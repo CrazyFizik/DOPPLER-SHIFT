@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { pdsAmmo, stockPds, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import { advanceSectorFrame, createSectorRun, openMission, openMissions, SECTOR_TUNING } from '../src/game/sector';
+import { advanceSectorFrame, createSectorRun, openMission, openMissions, requestService, SECTOR_TUNING, sendSos, servicePoints } from '../src/game/sector';
 import { SIM_DT } from '../src/sim/clock';
 import type { AiCaptain } from '../src/sim/ai/hunter';
 import { RANK_VALUE } from '../src/sim/ship/registry';
@@ -154,4 +154,79 @@ test('a burst that strikes a neutral is logged and fined; every fifth such strik
   expect(run.letters).toHaveLength(1);
   expect(run.letters[0]).toMatchObject({ title: 'Warning from Fleet Command' });
   expect(run.letters[0].body[0]).toContain(`${SECTOR_TUNING.collateralWarningEvery} ships`);
+});
+
+const now = (run: ReturnType<typeof createSectorRun>) => run.duel.encounter.tick * SIM_DT;
+
+test('a supply tender meets Kestrel on the way to the anchorage, later the farther out, and restocks her there', () => {
+  const t = SECTOR_TUNING;
+  const run = createSectorRun(undefined, 4);
+  const { player } = run.duel;
+  player.helm.s.pos = { x: 10_000, y: 0 };
+  player.helm.s.vel = { x: 0, y: 0 };
+  expect(requestService(run, 'supply')).toBe(true);
+  // One at a time.
+  expect(requestService(run, 'supply')).toBe(false);
+  const service = run.services.supply!;
+  expect(service.point.x).toBeCloseTo(10_000 - t.service.meet_km, 6);
+  expect(service.due_s - now(run)).toBeCloseTo(t.service.supply.prep_s + (10_000 - t.service.meet_km) / t.service.tenderSpeed_kms, 6);
+  expect(servicePoints(run).map((point) => point.label)).toEqual(['NEW KHIVA', expect.stringMatching(/^SUPPLY TENDER · \d+ MIN$/)]);
+  // Near the base nothing is sent: Kestrel comes alongside instead.
+  const near = createSectorRun(undefined, 4);
+  near.duel.player.helm.s.pos = { x: t.service.meet_km - 1, y: 0 };
+  expect(requestService(near, 'supply')).toBe(false);
+  expect(near.services.supply).toBeUndefined();
+  expect(near.bulletins.at(-1)!.text).toMatch(/Come alongside the base/);
+  // It arrives; Kestrel, 1,000 km off, is not served until she holds slow inside the dock radius.
+  stockTorpedoes(player, { fast: 0, arm: 0 });
+  stockPds(player, 0);
+  player.ew.chaff = 0;
+  player.helm.s.propellant /= 2;
+  service.due_s = now(run);
+  advanceSectorFrame(run, SECOND);
+  expect(run.services.supply?.waiting).toBe(true);
+  expect(player.weapons.stores.fast).toBe(0);
+  player.helm.s.pos = { ...service.point };
+  player.helm.s.vel = { x: 0, y: 0 };
+  advanceSectorFrame(run, SECOND);
+  expect(run.services.supply).toBeUndefined();
+  const aboard = (type: 'fast' | 'arm') => player.weapons.stores[type] + player.weapons.tubes.filter((tube) => tube.loaded === type).length;
+  expect(aboard('fast')).toBe(player.blueprint.loadout.fast);
+  expect(aboard('arm')).toBe(player.blueprint.loadout.arm);
+  expect(player.ew.chaff).toBe(player.blueprint.ew.decoyKits);
+  expect(pdsAmmo(player)).toBeGreaterThan(0);
+  expect(player.helm.s.propellant).toBeCloseTo(run.propellantCapacity, 0);
+  expect(run.bulletins.at(-1)!.text).toMatch(/^Supply tender alongside/);
+});
+
+test('a repair tender takes longer than a supply run and restores the hull and every system', () => {
+  const t = SECTOR_TUNING;
+  const run = createSectorRun(undefined, 4);
+  const { player } = run.duel;
+  player.helm.s.pos = { x: 5_000, y: 0 };
+  player.helm.s.vel = { x: 0, y: 0 };
+  player.weapons.hull = 40;
+  player.units.avionics.radar.condition = { status: 'offline', health: 0 };
+  requestService(run, 'supply');
+  requestService(run, 'repair');
+  expect(t.service.repair.prep_s).toBeGreaterThan(t.service.supply.prep_s);
+  expect(run.services.repair!.due_s).toBeGreaterThan(run.services.supply!.due_s);
+  run.services.repair!.due_s = now(run);
+  player.helm.s.pos = { ...run.services.repair!.point };
+  advanceSectorFrame(run, SECOND);
+  expect(run.services.repair).toBeUndefined();
+  expect(player.weapons.hull).toBe(100);
+  expect(player.units.avionics.radar.status).toBe('normal');
+  // The supply tender is still on its way.
+  expect(run.services.supply?.waiting).toBe(false);
+});
+
+test('an SOS from Kestrel gives her position to the Royal Fleet', () => {
+  const run = createSectorRun(undefined, 4);
+  const { player } = run.duel;
+  player.helm.s.pos = { x: 2_000, y: -3_000 };
+  sendSos(run);
+  expect(run.bulletins.at(-1)!.text).toMatch(/^SOS sent/);
+  advanceSectorFrame(run, SECOND);
+  expect(run.command.lastReport?.pos).toEqual({ x: 2_000, y: -3_000 });
 });

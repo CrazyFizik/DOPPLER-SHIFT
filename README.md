@@ -6,20 +6,20 @@ The jam release uses the ship’s former name, *Kestrel*.
 
 ## Your first patrol
 
-1. **Read COMM.** You start at rest at Arrival Anchorage with both radars and the transponder off. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
+1. **Read COMM.** You start at rest at New Khiva with both radars and the transponder off. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
 2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. Shift + right-click adds a waypoint; on a touchpad press **PLOT [T]** and click each waypoint (any other key ends PLOT). KEEP starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or order STOP to brake now. The clock starts at ×60. Press **1** for real time while learning the instruments.
-3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
+3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Bearing colour shows the sensor: magenta for ESM, violet for IR. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
 4. **Choose a target on NAV or WPN.** With fire control enabled, it follows a selected ranged track eligible for LOCK. FAST uses your ranged track for midcourse updates. A LOCK also supports its terminal semi-active mode. ARM can engage a transmitting contact on an ESM bearing. SALVO fires eligible ready tubes. WPN also lets you choose a loader and fire an individual tube. Point defence engages incoming torpedoes automatically while it has ammunition.
 
 ### The rest of the run
 
 After the main tasks in a round close, a 30-minute ship-time interval precedes the next orders. Later rounds can include lone searchers and escorted convoys. Neutral traders may generate identification tasks. Hostile kills and completed tasks earn score, and civilian losses incur a fine. Royal ships report encounters and send SOS calls. As kills mount, divisions and battle groups can join the hunt.
 
-To restock, return to within **500 km** of Arrival Anchorage at **under 0.3 km/s**. COMM shows **RESTOCKING** while hydrogen, torpedoes, decoy kits and point-defence ammunition replenish over time. When Burevestnik is destroyed, the loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
+To restock, return to within **500 km** of New Khiva at **under 0.3 km/s**. COMM shows **RESTOCKING** while hydrogen, torpedoes, decoy kits and point-defence ammunition replenish over time. Far from the base, **SUPPLY** and **REPAIR** on COMM ask Fleet Command for a tender. It meets you 1,000 km towards New Khiva, and the wait grows with your distance from the base. Hold inside its circle at under 0.3 km/s to be restocked or repaired. **SOS** (press twice) calls on the open channel: every ship, the Royal Fleet too, learns where you are. When Burevestnik is destroyed, the loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
 
 ## Bridge controls
 
-NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows the ship schematic, damage and remaining propellant. COMM holds the task board, sector bulletins, combat log and hit-sound switch. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
+NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows the ship schematic, damage and remaining propellant. COMM holds your orders as messages, Fleet Command requests (SUPPLY, REPAIR, SOS), sector bulletins, the combat log and the hit-sound switch. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
 
 | Control | Action |
 |---|---|
@@ -33,6 +33,7 @@ NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WP
 | N / X | Toggle the moving-target filter / transponder replies. |
 | J / G / Z | Toggle the jammer / transmit false radar targets / deploy one chaff-and-flare kit. |
 | E | Clear dead-reckoned contacts and last-known positions (DR and DATUM). |
+| O | Show or hide MARKS: guide lines from your ship to every task mark and to New Khiva, with bearing and range. |
 | Space | Fire a salvo at the selected contact. |
 | 1 / 2 | Run at ×1 / ×60. The simulation freezes while the browser tab is hidden. |
 | M / B / P / I | Open the dynamics, mass law, pilot or integrator list in SETTINGS. |

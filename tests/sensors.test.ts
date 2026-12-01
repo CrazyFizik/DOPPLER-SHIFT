@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
-import { drawTracks } from '../src/render/tracks';
+import { bearingColor, CONTACT_COLORS, drawTracks, SOURCE_COLORS } from '../src/render/tracks';
+import { RWR_COLORS } from '../src/render/receiverWarning';
+import { MISSION_COLOR } from '../src/render/missionMarks';
 import { shipView, type TrackView } from '../src/sim/ship/view';
 import { contactRows } from '../src/ui/hud';
 import { SIM_DT } from '../src/sim/clock';
@@ -412,4 +414,15 @@ test('a LOCK searches our estimate of the target, not the target: outside that a
   expect(lockPlots({ pos: { x: 4_000, y: 600 }, uncertainty: 500 })).toBeGreaterThan(10);
   // A virtual target that has drifted away from the real one: the beam looks at empty space.
   expect(lockPlots({ pos: { x: 4_000, y: 1_500 }, uncertainty: 100 })).toBe(0);
+});
+
+test('a bearing takes the colour of the sensor that gives it, never an affiliation, RWR or task colour', () => {
+  expect(bearingColor({ sources: ['I'] }, 'hostile')).toBe(SOURCE_COLORS.I);
+  expect(bearingColor({ sources: ['I', 'E'] }, 'hostile')).toBe(SOURCE_COLORS.E);
+  expect(bearingColor({ sources: ['R', 'I'] }, 'hostile')).toBe(SOURCE_COLORS.I);
+  // Radar and passive radar draw no line of their own: the affiliation colour stands in.
+  expect(bearingColor({ sources: ['R'] }, 'hostile')).toBe(CONTACT_COLORS.hostile);
+  const taken = new Set<string>([...Object.values(CONTACT_COLORS), ...Object.values(RWR_COLORS), MISSION_COLOR]);
+  for (const colour of Object.values(SOURCE_COLORS)) expect(taken.has(colour)).toBe(false);
+  expect(new Set(Object.values(SOURCE_COLORS)).size).toBe(2);
 });

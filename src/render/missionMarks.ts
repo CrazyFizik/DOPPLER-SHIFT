@@ -2,10 +2,54 @@
 // dashed circle with its name; a convoy's reported route is a dashed line with an arrow at its
 // end. They show intelligence, not contacts: nothing here is a sensor return.
 import type { Mission } from '../game/sector';
+import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 
-/** Task colour: distinct from every contact colour and from our torpedoes. */
-export const MISSION_COLOR = '#6ad7e8';
+/** Task colour: sea green, apart from every contact colour (allies are blue), our torpedoes and the sensor bearings. */
+export const MISSION_COLOR = '#20d0b8';
+
+/** One place a guide line points to: a task mark or a service point, in its own colour. */
+export interface GuideMark {
+  pos: Vec2;
+  label: string;
+  color: string;
+}
+
+/**
+ * Guide lines (MARKS [O]): a thin line from our ship to each mark, with its name, true bearing and
+ * range near our ship, so the player always knows the way to the tasks and to the base. These are
+ * directions to known places, not sensor bearings: dotted, faint and in the mark's colour.
+ */
+export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: Vec2, marks: readonly GuideMark[]): void {
+  const from = worldToScreen(cam, own);
+  ctx.save();
+  ctx.font = '10px monospace';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 6]);
+  for (const mark of marks) {
+    const dx = mark.pos.x - own.x;
+    const dy = mark.pos.y - own.y;
+    const range = Math.hypot(dx, dy);
+    if (range === 0) continue;
+    const to = worldToScreen(cam, mark.pos);
+    ctx.strokeStyle = mark.color;
+    ctx.fillStyle = mark.color;
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    // The caption sits a fixed screen distance out along the line, so it stays readable when the
+    // mark itself is off the plot.
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const out = Math.min(length / 2, 90);
+    const at = { x: from.x + (to.x - from.x) / length * out, y: from.y + (to.y - from.y) / length * out };
+    const bearing = ((90 - Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
+    ctx.globalAlpha = 0.85;
+    ctx.fillText(`${mark.label} ${String(Math.round(bearing) % 360).padStart(3, '0')}° ${Math.round(range).toLocaleString('en-US')} km`, at.x + 4, at.y - 4);
+  }
+  ctx.restore();
+}
 
 export function drawMissionMarks(ctx: CanvasRenderingContext2D, cam: Camera, missions: readonly Mission[]): void {
   ctx.save();

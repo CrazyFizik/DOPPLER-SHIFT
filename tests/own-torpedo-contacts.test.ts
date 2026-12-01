@@ -182,6 +182,9 @@ test('a click on a radar warning bearing selects the emitter we hold on that bea
   expect(pickContact({ ...warned, rwr: { ...warned.rwr, lockBearings: [] } }, point, 60)).toBeNull();
   // On the warning line it selects the transmitter on that bearing.
   expect(pickContact(warned, point, 60)).toEqual({ kind: 'track', number: 30 });
+  // A torpedo seeker's warning line (red) selects the contact on its bearing the same way.
+  expect(pickContact({ ...warned, rwr: { ...warned.rwr, lockBearings: [], seekerBearings: [bearing] } }, point, 60))
+    .toEqual({ kind: 'track', number: 30 });
   expect(emitterOnBearing(warned, bearing + 0.5)).toBeNull();
 });
 

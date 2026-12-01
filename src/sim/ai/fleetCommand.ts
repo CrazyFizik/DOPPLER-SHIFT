@@ -58,6 +58,11 @@ export class FleetCommand {
   /** Where the enemy was last reported (a contact, a loss, an SOS) and when. */
   lastReport: { pos: Vec2; time: number } | null = null;
   readonly groups: Group[] = [];
+  /**
+   * Enemy positions heard on the radio (an enemy's SOS): answered on the next step as a captain's
+   * contact report is.
+   */
+  readonly intercepts: Extract<Report, { kind: 'contact' }>[] = [];
   /** Every SOS heard, for whoever else listens to the radio. */
   readonly sosHeard: Extract<Report, { kind: 'sos' }>[] = [];
   private ships: readonly SpaceShip[] = [];
@@ -97,7 +102,7 @@ export class FleetCommand {
     const own = ships.filter((ship) => ship.identity.side === this.side && !ship.weapons.destroyed && ship.controller instanceof AiCaptain);
     const captain = (ship: SpaceShip) => ship.controller as AiCaptain;
     for (const group of this.groups) this.reform(group);
-    const reports = own.flatMap((ship) => captain(ship).takeReports());
+    const reports = [...own.flatMap((ship) => captain(ship).takeReports()), ...this.intercepts.splice(0)];
     const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
     const freeHunters = (near: Vec2) => this.groups.filter((group) => {
       if (group.role !== 'hunter' || group.recalled || group.task.kind !== 'patrol') return false;

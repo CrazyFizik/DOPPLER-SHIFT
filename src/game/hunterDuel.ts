@@ -18,7 +18,7 @@ export interface HunterDuel {
 }
 
 /**
- * The open sector: Kestrel alone at Arrival Anchorage in a quiet environment; the sector
+ * The open sector: Kestrel alone at New Khiva in a quiet environment; the sector
  * director (sector.ts) brings everyone else. There is no single opponent, so `raider` is the
  * player and the duel's verdict is not used: the run ends when Kestrel is lost.
  */

@@ -32,6 +32,7 @@ import { createRng } from '../sim/rng';
 import { createDefaultFlight, type FlightState } from '../sim/ship/flightState';
 import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
+import { repairShip } from '../sim/ship/damage';
 import { fromAngle, add, type Vec2 } from '../sim/vec';
 import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import { stepEncounter } from '../sim/ship/encounter';
@@ -45,6 +46,21 @@ export const SECTOR_TUNING = {
   dockSpeed_kms: 0.3,
   /** One torpedo, one chaff kit per interval; PDC seconds and propellant fraction per game second. */
   resupply: { torpedo_s: 120, chaff_s: 300, pdcPerSecond: 0.2, propellantPerSecond: 1 / 1_200 },
+  /**
+   * Services Fleet Command sends on request from COMM. A tender loads at the anchorage for the
+   * service's `prep_s` (a repair crew takes longer than a supply load), then sails at
+   * `tenderSpeed_kms` to a rendezvous `meet_km` from Kestrel on the line to the anchorage, so the
+   * wait grows with the distance from the fleet's base. Nearer the base than `meet_km` nothing is
+   * sent: Kestrel comes alongside the base instead. At the rendezvous it serves Kestrel inside the dock radius at dock speed, as the
+   * anchorage does. Speed: the farthest task ring (18,000 km) lies five hours out, about five
+   * minutes at x60. Meeting point: two dock radii out, so Kestrel moves to meet it.
+   */
+  service: {
+    supply: { prep_s: 1_800 },
+    repair: { prep_s: 3_600 },
+    tenderSpeed_kms: 1,
+    meet_km: 1_000,
+  },
   /**
    * Hunting zones: how many at the start, how far out (km), their radius, the boats in each, and
    * how long after a zone is cleared the next one is reported (s).
@@ -177,12 +193,27 @@ export interface SectorRun {
   survived_s: number;
   /** Things the director said, for COMM: newest last. */
   bulletins: { time: number; text: string }[];
+  /** Tenders Fleet Command has sent on request, by service. */
+  services: Partial<Record<ServiceKind, Service>>;
   /** Non-hostile ships struck by our torpedo bursts. */
   collateralHits: number;
   /** The last combat report of ours the director has read. */
   lastReportId: number;
   /** Letters from Fleet Command for the COMM inbox: newest last. */
   letters: Letter[];
+}
+
+/** What Kestrel can ask Fleet Command for on COMM. */
+export type ServiceKind = 'supply' | 'repair';
+
+/** A tender on its way to, or waiting at, a rendezvous. */
+export interface Service {
+  kind: ServiceKind;
+  point: Vec2;
+  requested_s: number;
+  /** When the tender reaches the rendezvous. */
+  due_s: number;
+  waiting: boolean;
 }
 
 export interface Letter {
@@ -443,11 +474,11 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
     wreckedAt: new Map(), convoys: [],
     torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
     docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
-    collateralHits: 0, lastReportId: 0, letters: [],
+    collateralHits: 0, lastReportId: 0, letters: [], services: {},
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
-  bulletin(run, `${run.duel.player.identity.name} of the ${FACTIONS.blue.name} is on station at Arrival Anchorage. Hunting zones are on COMM and marked on the plot. `
+  bulletin(run, `${run.duel.player.identity.name} of the ${FACTIONS.blue.name} is on station at New Khiva. Hunting zones are on COMM and marked on the plot. `
     + 'Hold here, slow, to restock.');
   return run;
 }
@@ -462,7 +493,7 @@ function resupply(run: SectorRun): void {
   const { player } = run.duel;
   const s = player.helm.s;
   const docked = distance(s.pos, t.anchorage) < t.dockRadius_km && Math.hypot(s.vel.x, s.vel.y) < t.dockSpeed_kms;
-  if (docked && !run.docked) bulletin(run, 'Docked at Arrival Anchorage: restocking.');
+  if (docked && !run.docked) bulletin(run, 'Docked at New Khiva: restocking.');
   run.docked = docked;
   if (!docked) return;
   const w = player.weapons;
@@ -614,6 +645,100 @@ function directorSecond(run: SectorRun): void {
   escalate(run);
   cull(run);
   resupply(run);
+  serve(run);
+}
+
+const SERVICE_NAMES: Record<ServiceKind, string> = { supply: 'supply tender', repair: 'repair tender' };
+
+/**
+ * Ask Fleet Command for a tender (COMM). One of each kind at a time: returns false while one is
+ * already on its way or waiting.
+ */
+export function requestService(run: SectorRun, kind: ServiceKind): boolean {
+  if (run.over || run.services[kind]) return false;
+  const t = SECTOR_TUNING;
+  if (nearBase(run)) {
+    bulletin(run, `Fleet Command: you are within ${t.service.meet_km.toLocaleString('en-US')} km of New Khiva. Come alongside the base.`);
+    return false;
+  }
+  const now = time(run);
+  const from = playerPos(run);
+  const away = distance(from, t.anchorage);
+  const point = add(from, { x: (t.anchorage.x - from.x) / away * t.service.meet_km, y: (t.anchorage.y - from.y) / away * t.service.meet_km });
+  const due_s = now + t.service[kind].prep_s + distance(t.anchorage, point) / t.service.tenderSpeed_kms;
+  run.services[kind] = { kind, point, requested_s: now, due_s, waiting: false };
+  bulletin(run, `Fleet Command: a ${SERVICE_NAMES[kind]} will meet you near ${where(point)} km in ${Math.ceil((due_s - now) / 60)} min. `
+    + 'Hold there, slow, when it arrives.');
+  return true;
+}
+
+/** Near the base Fleet Command sends no tender: Kestrel comes alongside. */
+export function nearBase(run: SectorRun): boolean {
+  return distance(playerPos(run), SECTOR_TUNING.anchorage) <= SECTOR_TUNING.service.meet_km;
+}
+
+/** Call for help on an open channel (COMM): every ship hears where Kestrel is, the Royal Fleet too. */
+export function sendSos(run: SectorRun): void {
+  if (run.over) return;
+  const { player } = run.duel;
+  const pos = { ...playerPos(run) };
+  run.command.intercepts.push({
+    kind: 'contact', from: player.id, time: time(run), pos, uncertainty: 0, track: 0, rank: player.identity.rank ?? undefined,
+  });
+  bulletin(run, `SOS sent on the open channel from ${where(pos)} km. Every ship in the sector heard it; Royal hunters will come.`);
+}
+
+/** Tenders arrive at their rendezvous and serve Kestrel there. */
+function serve(run: SectorRun): void {
+  const t = SECTOR_TUNING;
+  const now = time(run);
+  const { player } = run.duel;
+  const s = player.helm.s;
+  for (const service of Object.values(run.services)) {
+    if (!service) continue;
+    if (!service.waiting) {
+      if (now < service.due_s) continue;
+      service.waiting = true;
+      bulletin(run, `The ${SERVICE_NAMES[service.kind]} is at the rendezvous near ${where(service.point)} km.`);
+    }
+    const alongside = distance(s.pos, service.point) < t.dockRadius_km && Math.hypot(s.vel.x, s.vel.y) < t.dockSpeed_kms;
+    if (!alongside) continue;
+    if (service.kind === 'supply') restockFull(run);
+    else repairShip(player);
+    delete run.services[service.kind];
+    bulletin(run, service.kind === 'supply' ? 'Supply tender alongside: torpedoes, decoys, PDS rounds and propellant topped up.'
+      : 'Repair tender alongside: hull and every system restored.');
+  }
+}
+
+/** A supply tender's load: everything back to the loadout at once. */
+function restockFull(run: SectorRun): void {
+  const { player } = run.duel;
+  const w = player.weapons;
+  for (const type of TORPEDO_TYPES) {
+    const aboard = w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length;
+    w.stores[type] += Math.max(0, (player.blueprint.loadout[type] ?? 0) - aboard);
+  }
+  player.ew.chaff = Math.max(player.ew.chaff, player.blueprint.ew.decoyKits);
+  const pds = player.blueprint.pds;
+  stockPds(player, pds.mounts * pds.magazine_s + pds.reserve_s);
+  player.helm.s.propellant = Math.max(player.helm.s.propellant, run.propellantCapacity);
+}
+
+/** Fixed places on the NAV plot: the anchorage, and each tender's rendezvous. */
+export function servicePoints(run: SectorRun): { pos: Vec2; radius_km: number; label: string }[] {
+  const t = SECTOR_TUNING;
+  const now = time(run);
+  const points: { pos: Vec2; radius_km: number; label: string }[] = [{ pos: t.anchorage, radius_km: t.dockRadius_km, label: 'NEW KHIVA' }];
+  for (const service of Object.values(run.services)) {
+    if (!service) continue;
+    const name = SERVICE_NAMES[service.kind].toUpperCase();
+    points.push({
+      pos: service.point, radius_km: t.dockRadius_km,
+      label: service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - now) / 60)} MIN`,
+    });
+  }
+  return points;
 }
 
 /** Main tasks: one at a time; escalation groups and identify tasks come on top. */

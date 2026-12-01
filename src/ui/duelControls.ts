@@ -1,6 +1,12 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import type { DuelStatus } from '../game/hunterDuel';
-import type { Letter, Mission, SectorRun } from '../game/sector';
+import { nearBase, type Letter, type Mission, type SectorRun, type ServiceKind } from '../game/sector';
+
+/** What COMM asks of Fleet Command: a tender, or an SOS on the open channel. */
+export interface CommRequests {
+  request(kind: ServiceKind): void;
+  sos(): void;
+}
 
 const phases: Record<DuelStatus, { label: string; detail: string }> = {
   active: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
@@ -58,7 +64,7 @@ function shipTime(seconds: number): string {
     .map(part => String(part).padStart(2, '0')).join(':');
 }
 
-export function createDuelControls(topbar: HTMLElement, communication: HTMLElement) {
+export function createDuelControls(topbar: HTMLElement, communication: HTMLElement, requests?: CommRequests) {
   // COMM is the ship's radio room and mailbox: orders arrive as messages to read (the briefing
   // first, then each task, open or closed), the run's tally sits beside them, and the radio
   // traffic and combat log run small at the side.
@@ -72,9 +78,17 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
             <div><dt>SURVIVED</dt><dd id="run-time">00:00:00</dd></div>
             <div><dt>KILLS</dt><dd id="run-kills">0</dd></div>
             <div><dt>TASKS</dt><dd id="run-tasks">0 / 0</dd></div>
-            <div><dt>ANCHORAGE</dt><dd id="run-dock">AWAY</dd></div>
+            <div><dt>NEW KHIVA</dt><dd id="run-dock">AWAY</dd></div>
           </dl>
           <p id="hunter-detail" hidden></p>
+        </section>
+        <section class="instrument" aria-labelledby="request-title">
+          <h2 class="section" id="request-title">FLEET COMMAND</h2>
+          <div class="comm-requests">
+            <button type="button" id="comm-supply" title="Ask for a supply tender: torpedoes, decoys, PDS rounds and propellant. It meets you on the way to the anchorage; the farther out, the longer the wait.">SUPPLY</button>
+            <button type="button" id="comm-repair" title="Ask for a repair tender: hull and every system restored. It takes longer than a supply run.">REPAIR</button>
+            <button type="button" id="comm-sos" title="Distress call on the open channel: every ship hears where you are, the Royal Fleet too. Press twice to send.">SOS</button>
+          </div>
         </section>
         <section class="instrument comm-inbox-box" aria-labelledby="inbox-title">
           <h2 class="section" id="inbox-title">MESSAGES <span id="comm-unread"></span></h2>
@@ -143,7 +157,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
         'NAV is the plot and helm. COURSE [C] then a click (or a right-click) sets a destination; PLOT [T] lays waypoints click by click; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
         'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. FAST rides your LOCK; ARM homes on a radar or jammer.',
-        'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of Arrival Anchorage to restock and refuel.',
+        'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
         first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
       ],
       meta: ['Open NAV to begin.'],
@@ -178,7 +192,41 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     return [briefing(run), ...letters, ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
   }
 
+  const supplyButton = communication.querySelector<HTMLButtonElement>('#comm-supply')!;
+  const repairButton = communication.querySelector<HTMLButtonElement>('#comm-repair')!;
+  const sosButton = communication.querySelector<HTMLButtonElement>('#comm-sos')!;
+  supplyButton.addEventListener('click', () => requests?.request('supply'));
+  repairButton.addEventListener('click', () => requests?.request('repair'));
+  // SOS gives our position away: the first press arms it, a second within a few seconds sends it.
+  const SOS_CONFIRM_MS = 4_000;
+  let sosArmedAt = -Infinity;
+  sosButton.addEventListener('click', () => {
+    const now = performance.now();
+    if (now - sosArmedAt <= SOS_CONFIRM_MS) {
+      sosArmedAt = -Infinity;
+      requests?.sos();
+    } else {
+      sosArmedAt = now;
+    }
+  });
+
+  const relabel = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
+
+  function updateRequests(run: SectorRun, time: number): void {
+    for (const [kind, button, name] of [['supply', supplyButton, 'SUPPLY'], ['repair', repairButton, 'REPAIR']] as const) {
+      const service = run.services[kind];
+      const home = !service && nearBase(run);
+      relabel(button, home ? `${name} · AT BASE` : !service ? name : service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - time) / 60)} MIN`);
+      button.disabled = run.over || !!service || home;
+    }
+    const armed = performance.now() - sosArmedAt <= SOS_CONFIRM_MS;
+    relabel(sosButton, armed ? 'SOS · CONFIRM' : 'SOS');
+    sosButton.dataset.armed = String(armed);
+    sosButton.disabled = run.over;
+  }
+
   function updateRun(run: SectorRun, time: number): void {
+    updateRequests(run, time);
     score.textContent = String(run.score);
     survived.textContent = shipTime(run.survived_s);
     kills.textContent = String(run.kills);

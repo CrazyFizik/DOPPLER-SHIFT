@@ -233,6 +233,10 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .task-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
 .task-board li { margin: 0; }
 #station-communication .run-stats { grid-template-columns: 1fr; }
+#station-communication .comm-requests { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+#station-communication .comm-requests button { padding: 6px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#station-communication #comm-sos { color: var(--alarm); }
+#station-communication #comm-sos[data-armed="true"] { background: var(--alarm); color: var(--bg); }
 #station-communication .rail .run-stats div { display: flex; justify-content: space-between; align-items: baseline; }
 #station-communication .rail .run-stats dd { font-size: 15px; }
 .run-stats dd { text-shadow: var(--glow); }

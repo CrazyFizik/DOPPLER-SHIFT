@@ -39,6 +39,8 @@ export interface InputHandlers {
   setWarp(w: Warp): void;
   recenter(): void;
   zoom(direction: ZoomDirection): void;
+  /** O: MARKS — guide lines from our ship to the task marks and the base. */
+  toggleGuides(): void;
 }
 
 /** Held keys that pan the plot: arrows and WASD, as (x, y) directions on the screen, y up. */
@@ -67,13 +69,13 @@ const CLICK_SLOP_PX = 4;
 const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
 
 /** Keys that leave a plot tool active: the tools themselves and the view controls. */
-const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v']);
+const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v', 'o']);
 
 /** A HUD button and its shortcut issue the same discrete command. */
 export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => void> {
@@ -83,6 +85,7 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['h', h.stop],
     ['space', () => { h.startSalvo(); h.endSalvo(); }],
     ['v', () => h.recenter()],
+    ['o', () => h.toggleGuides()],
     ['m', h.openModels],
     ['b', h.openMass],
     ['p', h.openPilots],

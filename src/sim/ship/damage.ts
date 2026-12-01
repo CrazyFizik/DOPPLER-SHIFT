@@ -1,6 +1,7 @@
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
 import type { SubSystem } from './subsystem';
+import { allUnits } from './units';
 
 /** Game balance for a single equipment casualty on a surviving hull. */
 const DAMAGE = { offlineChance: 0.4, healthLoss: 0.5 };
@@ -13,6 +14,13 @@ export function syncFlightUnits(ship: SpaceShip): void {
     orderCoast(ship.helm);
   }
   setFlightEffectiveness(ship.helm, intact ? units.mainEngine.effectiveness() : 0, intact ? units.rcs.effectiveness() : 0);
+}
+
+/** A full repair (a tender's work): the hull to full strength and every unit back to normal. */
+export function repairShip(ship: SpaceShip): void {
+  if (ship.weapons.destroyed) return;
+  for (const unit of allUnits(ship.units)) unit.condition = { status: 'normal', health: 1 };
+  syncFlightUnits(ship);
 }
 
 /** The installed gameplay units a hit can disable, in roll order: those still working. */

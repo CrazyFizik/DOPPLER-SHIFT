@@ -18,7 +18,7 @@ test('right click navigates and keeps tracking; a middle drag pans until V recen
   const goTo = vi.fn();
   attachInput(canvas as unknown as HTMLCanvasElement, () => cam, (updated) => (cam = updated), {
     goTo, select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(),
     recenter: () => (cam = recenterOnShip(cam, ship)),
   });
   const pointer = (event: string, x: number, y: number, buttons = 2) => canvas.dispatchEvent(
@@ -75,7 +75,7 @@ function bindInput(shortcutAvailable?: (key: string) => boolean) {
   let camera: Camera = { center: vec(0, 0), followOffset: null, kmPerPx: 1, widthPx: 800, heightPx: 600 };
   const handlers = {
     goTo: vi.fn(), select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(),
     recenter: vi.fn(), zoom: vi.fn(),
   };
   const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers, shortcutAvailable, button as unknown as HTMLButtonElement);
@@ -153,7 +153,7 @@ test('map zoom accepts the main keyboard, local plus key and numeric keypad', ()
 test('HUD and keyboard share canonical command keys; unknown keys leave the event alone', () => {
   const { handlers, press } = bindInput();
   const commands = commandBindings(handlers);
-  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'p', 'r', 'space', 't', 'v', 'x', 'z']);
+  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'r', 'space', 't', 'v', 'x', 'z']);
   commands.get('space')!();
   expect(handlers.startSalvo).toHaveBeenCalledOnce();
   expect(handlers.endSalvo).toHaveBeenCalledOnce();

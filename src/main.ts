@@ -16,9 +16,11 @@ import { radarSwitchOrders } from './input/bridgeRadar';
 import { followShip, maxKmPerPx, recenterOnShip, zoomStep, type Camera } from './render/camera';
 import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
 import { drawPlot } from './render/plot';
-import { drawMissionMarks } from './render/missionMarks';
+import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
+import { drawServicePoints } from './render/servicePoints';
+import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension } from './game/plotForecast';
-import { advanceSectorFrame, createSectorRun, openMissions } from './game/sector';
+import { advanceSectorFrame, createSectorRun, openMissions, requestService, sendSos, servicePoints } from './game/sector';
 import { createRunOverlay } from './ui/runOverlay';
 import { createBridgeEffects } from './ui/effects';
 import { createEventLog } from './ui/eventLog';
@@ -157,6 +159,9 @@ document.addEventListener('tube-load', (event) => {
   if (TORPEDO_TYPES.includes(type)) issueOrder({ kind: 'tubeLoad', tube, type });
 });
 
+/** Guide lines from our ship to the task marks and the base (MARKS [O]): on by default, so nobody gets lost. */
+let guides = true;
+
 /** The plot tool for a touchpad: PLOT adds waypoints on each click, COURSE sets one destination. */
 let navTool: 'plot' | 'course' | null = null;
 
@@ -165,6 +170,7 @@ const controls: InputHandlers = {
   select: selectAt,
   coast() { issueOrder({ kind: 'coast' }); },
   plotTool() { navTool = navTool === 'plot' ? null : 'plot'; },
+  toggleGuides() { guides = !guides; },
   courseTool() { navTool = navTool === 'course' ? null : 'course'; },
   activeTool() { return navTool; },
   clearTool() { navTool = null; },
@@ -223,7 +229,10 @@ const settings = new SandboxSettings(document.getElementById('bridge-settings')!
 settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
 const effects = createBridgeEffects(document.getElementById('app')!);
 const showRunOver = createRunOverlay(document.getElementById('app')!, () => location.reload());
-const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!);
+const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!, {
+  request: (kind) => requestService(run, kind),
+  sos: () => sendSos(run),
+});
 const playHitSounds = createCombatSounds(document.querySelector<HTMLButtonElement>('#combat-sound')!);
 const support = createSupportStations(document.getElementById('station-engineering')!);
 const scopeRange = document.querySelector<HTMLSelectElement>('#scope-range')!;
@@ -327,6 +336,14 @@ function frame(now: number): void {
     if (!route && point.orderKind === 'stop' && forecast.stopped) target = forecast.end.s.pos;
     drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact);
     drawMissionMarks(ctx, cam, openMissions(run));
+    drawServicePoints(ctx, cam, servicePoints(run));
+    if (guides) {
+      drawGuideLines(ctx, cam, player.helm.s.pos, [
+        ...openMissions(run).filter((mission) => mission.point || mission.route?.length)
+          .map((mission) => ({ pos: (mission.point ?? mission.route![0]), label: mission.marker ?? mission.title, color: MISSION_COLOR })),
+        ...servicePoints(run).map((point) => ({ pos: point.pos, label: point.label, color: CONTACT_COLORS.friendly })),
+      ]);
+    }
     effects.drawBursts(ctx, cam, now);
   } else if (stations.active === 'station-weapon') {
     scope.draw(view, selectedContact, route && !route.finished ? route.points[route.index] : null);
@@ -353,6 +370,7 @@ function frame(now: number): void {
     powerMax: POINT_JET_POWER_GW,
     course: point.keepCourse,
     tool: navTool,
+    guides,
     selected: selectedContact,
   };
   const feedback = combatFeedback(encounter, player.id);

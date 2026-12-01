@@ -40,6 +40,8 @@ export interface HudModel {
   course: boolean;
   /** The plot tool in use (PLOT or COURSE), if any. */
   tool?: 'plot' | 'course' | null;
+  /** Guide lines to the task marks and the base are drawn (MARKS [O]). */
+  guides?: boolean;
   selected: ContactSelection;
 }
 
@@ -377,6 +379,9 @@ export function createHud(
       ${button('+', '', 'Zoom in', 'id="hud-zoom-in"')}
     </div>
     <div class="tool-group">
+      ${button('o', 'MARKS', 'Guide lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
+    </div>
+    <div class="tool-group">
       ${button('e', 'CLEAR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}
     </div>
     <div class="plot-scale">
@@ -547,6 +552,7 @@ export function createHud(
   const weaponPanels = [...station.querySelectorAll<HTMLElement>('[data-box="weapon"], [data-box="weapons"]')].map(weaponPanel);
   const drfmButton = station.querySelector<HTMLButtonElement>('#hud-drfm-button')!;
   const plotButton = panel.querySelector<HTMLButtonElement>('[data-order="plot"]')!;
+  const guidesButton = plotTools.querySelector<HTMLButtonElement>('#hud-guides')!;
   const courseToolButton = panel.querySelector<HTMLButtonElement>('[data-order="course-tool"]')!;
   const stopButton = panel.querySelector<HTMLButtonElement>('[data-order="stop"]')!;
   function updateContacts(view: ShipView, selected: ContactSelection, onNav: boolean): void {
@@ -759,6 +765,7 @@ export function createHud(
       setText(thr, `${Math.round(w.throttle * 100)} %`);
       setPressed(courseButton, model.course);
       setPressed(plotButton, model.tool === 'plot');
+      setPressed(guidesButton, model.guides === true);
       setPressed(courseToolButton, model.tool === 'course');
       setText(order, model.order);
       setText(phase, `${w.phase.toUpperCase()} · ${statusLabel[w.status]}`);

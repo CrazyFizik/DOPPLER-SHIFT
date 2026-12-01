@@ -1,0 +1,46 @@
+// Fleet service points on the NAV plot: the anchorage and any tender's rendezvous. Each is the
+// dock circle (hold inside it, slow, to be served) with a station mark at its centre, in our own
+// side's colour: these are places, not sensor contacts.
+import type { Vec2 } from '../sim/vec';
+import { worldToScreen, type Camera } from './camera';
+import { CONTACT_COLORS } from './tracks';
+
+export interface ServicePoint {
+  pos: Vec2;
+  radius_km: number;
+  label: string;
+}
+
+export function drawServicePoints(ctx: CanvasRenderingContext2D, cam: Camera, points: readonly ServicePoint[]): void {
+  ctx.save();
+  ctx.strokeStyle = CONTACT_COLORS.friendly;
+  ctx.fillStyle = CONTACT_COLORS.friendly;
+  ctx.lineWidth = 1.5;
+  ctx.font = 'bold 11px monospace';
+  // Points at one place (a rendezvous at the anchorage) stack their labels, one line apart.
+  const placed: Vec2[] = [];
+  for (const point of points) {
+    const c = worldToScreen(cam, point.pos);
+    const line = placed.filter((p) => Math.abs(p.x - c.x) < 1 && Math.abs(p.y - c.y) < 1).length;
+    placed.push(c);
+    const r = Math.max(8, point.radius_km / cam.kmPerPx);
+    ctx.globalAlpha = 0.45;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // The station mark: a square with a cross, unlike every contact symbol.
+    ctx.globalAlpha = 0.9;
+    const size = 5;
+    ctx.strokeRect(c.x - size, c.y - size, 2 * size, 2 * size);
+    ctx.beginPath();
+    ctx.moveTo(c.x - size, c.y - size);
+    ctx.lineTo(c.x + size, c.y + size);
+    ctx.moveTo(c.x + size, c.y - size);
+    ctx.lineTo(c.x - size, c.y + size);
+    ctx.stroke();
+    ctx.fillText(point.label, c.x - ctx.measureText(point.label).width / 2, c.y - r - 6 - 14 * line);
+  }
+  ctx.restore();
+}

@@ -1,8 +1,10 @@
-// Tracks on the plotter: shape and colour show observed affiliation. The contact table gives Vr.
-// The plot includes an error ellipse, the track number and its sources; ESM bearings as a faint
-// sector; raw radar plots as dots with afterglow. Everything comes from the ShipView: the plot
+// Tracks on the plotter: a symbol's shape and colour show observed affiliation; a bearing's colour
+// shows the sensor that gives it (SOURCE_COLORS). The contact table gives Vr. The plot includes
+// an error ellipse, the track number and its sources; bearings as a faint sector; raw radar plots
+// as dots with afterglow. Everything comes from the ShipView: the plot
 // shows no truth.
 import type { ShipView, TrackView } from '../sim/ship/view';
+import type { TrackSource } from '../sim/sensors/tracker';
 import { trackRelation, type Relation } from '../sim/ship/registry';
 import { add, fromAngle, type Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
@@ -49,6 +51,21 @@ function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
 export const CONTACT_COLORS = {
   hostile: '#ff766d', friendly: '#78b5ff', neutral: '#d8dadd', unknown: '#83a48b', ownTorpedo: '#ffd36a',
 } as const satisfies Record<Relation | 'ownTorpedo', string>;
+
+/**
+ * Bearing colours by the sensor that gives them (docs/_doppler_shift/sensors/instrument-ui.md,
+ * plot colours). Only ESM (magenta) and infrared (violet) give bearings; radar and passive radar
+ * give ranges and draw no line of their own. Both stay at least ΔE 38 (CIELAB) from every other
+ * plot colour: contact affiliations, RWR lines, task marks, our ship, its vectors and its flame.
+ */
+export const SOURCE_COLORS = { E: '#ff4fd8', I: '#a98bff' } as const satisfies Partial<Record<TrackSource, string>>;
+
+/** The colour of a contact's bearing line: its sensor's, ESM first; the affiliation colour if neither holds it. */
+export function bearingColor(track: Pick<TrackView, 'sources'>, relation: Relation): string {
+  if (track.sources.includes('E')) return SOURCE_COLORS.E;
+  if (track.sources.includes('I')) return SOURCE_COLORS.I;
+  return CONTACT_COLORS[relation];
+}
 
 function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: ReturnType<typeof trackRelation>, size: number): void {
   ctx.beginPath();
@@ -134,6 +151,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   ctx.fillStyle = ctx.strokeStyle;
   ctx.lineWidth = 1.5;
   if (track.pos === null) {
+    ctx.strokeStyle = ctx.fillStyle = bearingColor(track, relation);
     drawBearing(ctx, cam, view, track, false);
     ctx.restore();
     return;
@@ -187,12 +205,14 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     // Held by a bearing: a faint line from our ship to the contact says so.
     const from = worldToScreen(cam, view.own.pos);
     ctx.globalAlpha = 0.3;
+    ctx.strokeStyle = bearingColor(track, relation);
     ctx.setLineDash([4, 6]);
     ctx.beginPath();
     ctx.moveTo(from.x, from.y);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.strokeStyle = CONTACT_COLORS[relation];
   }
   // TRK is the brightest symbol, lit in its own colour; ACQ and PSV are dim and unlit.
   ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
@@ -326,7 +346,7 @@ export function drawTracks(ctx: CanvasRenderingContext2D, cam: Camera, view: Shi
   }
   if (selectedTrack?.pos === null) {
     ctx.save();
-    ctx.fillStyle = ctx.strokeStyle = '#e1f5b4';
+    ctx.fillStyle = ctx.strokeStyle = bearingColor(selectedTrack, trackRelation(view.identity.side, selectedTrack));
     drawBearing(ctx, cam, view, selectedTrack, true);
     ctx.restore();
   }
