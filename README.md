@@ -44,6 +44,10 @@ npm run release    # tests, production build, release/doppler-shift.zip for itch
 
 Blueprints, component sets and ship names are editable JSON in `data/`; they are checked on load.
 
+## Release
+
+Game Off 2026 submission: tag `game-off-2026`, commit `2103960765a0c351085c2ea15f7328fb55fa8d60`.
+
 ## Licence and credits
 
 MIT licence ([LICENSE](LICENSE)). Game Design and Development: CrazyFizik.
