@@ -70,7 +70,8 @@ export function createSupportStations(engineering: HTMLElement) {
   const deltaV = readout(flight, 'ΔV remaining / full');
   const hull = readout(flight, 'Hull integrity');
 
-  const propulsion = instrument(right, 'PROPULSION');
+  // One wide column of readouts beside the schematic: flight, propulsion, power, installed systems.
+  const propulsion = instrument(left, 'PROPULSION');
   const fuel = readout(propulsion, 'Fuel aboard / capacity');
   const thrust = readout(propulsion, 'Main thrust / rated');
   const exhaustSpeed = readout(propulsion, 'Exhaust speed');
@@ -85,7 +86,7 @@ export function createSupportStations(engineering: HTMLElement) {
   const reactor = readout(electrical, 'Reactor rating');
   readout(electrical, 'Ship load').textContent = 'Not metered';
 
-  const systems = instrument(right, 'INSTALLED SYSTEMS');
+  const systems = instrument(left, 'INSTALLED SYSTEMS');
   const lastHit = readout(systems, 'Last hit');
   lastHit.setAttribute('role', 'status');
   const dryMass = readout(systems, 'Total dry mass');

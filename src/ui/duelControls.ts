@@ -58,8 +58,11 @@ function shipTime(seconds: number): string {
 }
 
 export function createDuelControls(topbar: HTMLElement, communication: HTMLElement) {
+  // COMM is the ship's radio room and mailbox: orders arrive as messages to read (the briefing
+  // first, then each task, open or closed), the run's tally sits beside them, and the radio
+  // traffic and combat log run small at the side.
   communication.innerHTML = `
-    <div class="console">
+    <div class="console comm-console">
       <div class="rail rail-left">
         <section class="instrument" id="hunter-mission" aria-labelledby="hunter-orders">
           <h2 class="section" id="hunter-orders">SECTOR RUN <strong id="hunter-phase" aria-live="polite"></strong></h2>
@@ -67,21 +70,20 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
             <div><dt>SCORE</dt><dd id="run-score">0</dd></div>
             <div><dt>SURVIVED</dt><dd id="run-time">00:00:00</dd></div>
             <div><dt>KILLS</dt><dd id="run-kills">0</dd></div>
+            <div><dt>TASKS</dt><dd id="run-tasks">0 / 0</dd></div>
             <div><dt>ANCHORAGE</dt><dd id="run-dock">AWAY</dd></div>
           </dl>
+          <p id="hunter-detail" hidden></p>
         </section>
-        <section class="instrument" aria-labelledby="standing-orders">
-          <h2 class="section" id="standing-orders">STANDING ORDERS</h2>
-          <p>Survive as long as you can. Hostile raiders keep arriving, more often as the run goes on.</p>
-          <p>Hold fire on civilian and unidentified contacts: check the IFF pennant before FIRE [SPACE].</p>
-          <p>Hold slow inside 500 km of Arrival Anchorage to restock.</p>
-          <p id="hunter-detail"></p>
+        <section class="instrument comm-inbox-box" aria-labelledby="inbox-title">
+          <h2 class="section" id="inbox-title">MESSAGES <span id="comm-unread"></span></h2>
+          <ol class="comm-inbox" id="comm-inbox" aria-label="Messages: orders and tasks"></ol>
         </section>
       </div>
       <div class="console-main">
-        <section class="instrument" aria-labelledby="task-title">
-          <h2 class="section" id="task-title">TASKS</h2>
-          <ol class="task-board" id="task-board" aria-label="Open tasks"></ol>
+        <section class="instrument comm-reader" aria-labelledby="comm-read-title" aria-live="polite">
+          <h2 class="section" id="comm-read-title">MESSAGE</h2>
+          <article id="comm-read"></article>
         </section>
         <section class="instrument" id="hunter-combat-log" aria-labelledby="combat-log-title">
           <header id="combat-log-controls"><h2 class="section" id="combat-log-title">COMBAT LOG</h2>
@@ -93,8 +95,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       </div>
       <div class="rail rail-right">
         <section class="instrument" aria-labelledby="bulletin-title">
-          <h2 class="section" id="bulletin-title">SECTOR BULLETINS</h2>
-          <ol class="task-bulletins" id="task-bulletins" aria-label="Sector bulletins, newest first"></ol>
+          <h2 class="section" id="bulletin-title">RADIO AND BULLETINS</h2>
+          <ol class="task-bulletins" id="task-bulletins" aria-label="Radio traffic and sector bulletins, newest first"></ol>
         </section>
       </div>
     </div>`;
@@ -113,56 +115,120 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   let alertUntil = 0;
   let unread = true;
 
-  const board = communication.querySelector<HTMLOListElement>('#task-board')!;
+  const inbox = communication.querySelector<HTMLOListElement>('#comm-inbox')!;
+  const reader = communication.querySelector<HTMLElement>('#comm-read')!;
+  const unreadCount = communication.querySelector<HTMLElement>('#comm-unread')!;
   const bulletins = communication.querySelector<HTMLOListElement>('#task-bulletins')!;
   const score = communication.querySelector<HTMLElement>('#run-score')!;
   const survived = communication.querySelector<HTMLElement>('#run-time')!;
   const kills = communication.querySelector<HTMLElement>('#run-kills')!;
+  const tasks = communication.querySelector<HTMLElement>('#run-tasks')!;
   const dock = communication.querySelector<HTMLElement>('#run-dock')!;
-  let boardKey = '';
+  let inboxKey = '';
+  let readKey = '';
+  /** The message on the reader: the briefing until another is chosen. */
+  let selected = 'brief';
+  const seen = new Set<string>(['brief']);
   let lastBulletin: SectorRun['bulletins'][number] | undefined | null = null;
 
-  function taskItem(mission: Mission, time: number): HTMLLIElement {
-    const item = document.createElement('li');
-    item.dataset.kind = mission.kind;
-    item.dataset.status = mission.status;
-    const head = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = mission.title;
-    const reward = document.createElement('span');
-    reward.className = 'task-reward';
-    reward.textContent = `+${mission.reward}`;
-    head.append(title, reward);
-    const detail = document.createElement('p');
-    detail.textContent = mission.detail;
-    item.append(head, detail);
-    const notes: string[] = [];
-    if (mission.kind === 'patrol' && mission.held_s !== undefined) notes.push(`held ${Math.floor(mission.held_s / 60)} min`);
-    if (mission.deadline_s !== undefined) notes.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
-    if (notes.length > 0) {
-      const note = document.createElement('span');
-      note.className = 'task-note';
-      note.textContent = notes.join(' · ');
-      item.append(note);
+  interface Message { id: string; lamp: string; title: string; reward: string; body: string[]; meta: string[] }
+
+  /** The opening message: how to play, then the first order. */
+  function briefing(run: SectorRun): Message {
+    const first = run.missions[0];
+    return {
+      id: 'brief', lamp: 'BRIEF', title: 'Orders from Fleet Command', reward: '',
+      body: [
+        `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
+        'NAV is the plot and helm. COURSE [C] then a click (or a right-click) sets a destination; PLOT [T] lays waypoints click by click; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
+        'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. FAST rides your LOCK; ARM homes on a radar or jammer.',
+        'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of Arrival Anchorage to restock and refuel.',
+        first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
+      ],
+      meta: ['Open NAV to begin.'],
+    };
+  }
+
+  function taskMessage(run: SectorRun, mission: Mission, time: number): Message {
+    const lamp = mission.status === 'open' ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === 'done' ? 'DONE' : 'FAILED';
+    const meta: string[] = [`Received ${shipTime(mission.posted_s)}`];
+    const ids = mission.targetIds ?? (mission.targetId !== undefined ? [mission.targetId] : []);
+    if (ids.length > 0 && mission.kind !== 'identify') {
+      const ships = run.duel.encounter.ships;
+      const down = ids.filter((id) => ships.find((ship) => ship.id === id)?.weapons.destroyed ?? true).length;
+      meta.push(`Destroyed ${down} / ${ids.length}`);
     }
-    return item;
+    if (mission.marker) meta.push(`On NAV: ${mission.marker}`);
+    if (mission.deadline_s !== undefined && mission.status === 'open') meta.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
+    if (mission.closed_s !== undefined) meta.push(`${mission.status === 'done' ? 'Completed' : 'Failed'} ${shipTime(mission.closed_s)}`);
+    return { id: `m${mission.id}`, lamp, title: mission.title, reward: `+${mission.reward}`, body: [mission.detail], meta };
+  }
+
+  function messages(run: SectorRun, time: number): Message[] {
+    const open = run.missions.filter((m) => m.status === 'open').reverse();
+    const closed = run.missions.filter((m) => m.status !== 'open').sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
+    return [briefing(run), ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
   }
 
   function updateRun(run: SectorRun, time: number): void {
     score.textContent = String(run.score);
     survived.textContent = shipTime(run.survived_s);
     kills.textContent = String(run.kills);
+    const done = run.missions.filter((m) => m.status === 'done').length;
+    tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === 'open').length} open`;
     dock.textContent = run.docked ? 'RESTOCKING' : 'AWAY';
-    const open = run.missions.filter(mission => mission.status === 'open');
-    const key = open.map(mission => `${mission.id}:${Math.floor((mission.held_s ?? 0) / 60)}:${mission.deadline_s === undefined ? '' : Math.ceil((mission.deadline_s - time) / 60)}`).join('|');
-    if (key !== boardKey) {
-      boardKey = key;
-      board.replaceChildren(...open.map(mission => taskItem(mission, time)));
-      if (open.length === 0) {
-        const idle = document.createElement('li');
-        idle.textContent = 'No open tasks. Stand by for orders.';
-        board.append(idle);
-      }
+    const all = messages(run, time);
+    const unseen = all.filter((m) => m.lamp === 'NEW').length;
+    unreadCount.textContent = unseen > 0 ? `· ${unseen} NEW` : '';
+    const key = all.map((m) => `${m.id}:${m.lamp}`).join('|') + `#${selected}`;
+    if (key !== inboxKey) {
+      inboxKey = key;
+      inbox.replaceChildren(...all.map((message) => {
+        const item = document.createElement('li');
+        item.dataset.lamp = message.lamp.toLowerCase();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(message.id === selected));
+        const lamp = document.createElement('span');
+        lamp.className = 'comm-lamp';
+        lamp.textContent = message.lamp;
+        const title = document.createElement('span');
+        title.className = 'comm-title';
+        title.textContent = message.title;
+        const reward = document.createElement('span');
+        reward.className = 'task-reward';
+        reward.textContent = message.reward;
+        button.append(lamp, title, reward);
+        button.addEventListener('click', () => {
+          selected = message.id;
+          seen.add(message.id);
+          inboxKey = '';
+          readKey = '';
+        });
+        item.append(button);
+        return item;
+      }));
+    }
+    const shown = all.find((m) => m.id === selected) ?? all[0];
+    const read = `${shown.id}:${shown.lamp}:${shown.meta.join('|')}`;
+    if (read !== readKey) {
+      readKey = read;
+      const head = document.createElement('header');
+      const title = document.createElement('h3');
+      title.textContent = shown.title;
+      const reward = document.createElement('span');
+      reward.className = 'task-reward';
+      reward.textContent = shown.reward;
+      head.append(title, reward);
+      const body = shown.body.map((text) => {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = text;
+        return paragraph;
+      });
+      const meta = document.createElement('p');
+      meta.className = 'task-note';
+      meta.textContent = shown.meta.join(' · ');
+      reader.replaceChildren(head, ...body, meta);
     }
     if (run.bulletins.at(-1) !== lastBulletin) {
       const fresh = lastBulletin !== null;

@@ -32,6 +32,8 @@ export interface Torpedo {
   /** The last aim estimate: position and velocity at `aimTime`. */
   aim: { pos: Vec2; vel: Vec2; time: number };
   launched: number;
+  /** Whether the torpedo ever held a target, by its seeker or its ship's datalink track. */
+  held?: boolean;
 }
 
 export interface AimPoint {

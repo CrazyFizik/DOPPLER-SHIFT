@@ -7,7 +7,7 @@ import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const marks = { friendly: '○', neutral: '△', hostile: '◇', unknown: '□' } as const;
-const SEEKER_NAMES = { semiActive: 'semi-active', active: 'active', antiRadiation: 'anti-radiation', searching: 'searching' } as const;
+const SEEKER_NAMES = { semiActive: 'semi-active', active: 'active', antiRadiation: 'anti-radiation', infrared: 'infrared', searching: 'searching' } as const;
 
 interface Readout {
   label: string;

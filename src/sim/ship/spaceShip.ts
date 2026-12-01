@@ -279,12 +279,13 @@ export function launchTrack(ship: SpaceShip, number: number) {
 }
 
 /**
- * A track an anti-radiation torpedo can be fired at: one with a range, or a bearing-only contact
- * we hear transmitting (ESM).
+ * A track a torpedo can be sent at: one with a range, or a bearing-only contact we hear
+ * transmitting (ESM) or see burning (IR): the torpedo flies down the bearing on its own seeker.
  */
 export function emitterTrack(ship: SpaceShip, number: number) {
   return ship.sensors.tracker.tracks.find((item) => item.number === number
-    && (item.status === 'confirmed' || item.status === 'coasting') && (item.pos !== null || item.sources.includes('E')));
+    && (item.status === 'confirmed' || item.status === 'coasting')
+    && (item.pos !== null || item.sources.includes('E') || item.sources.includes('I')));
 }
 
 export function rangedTrack(ship: SpaceShip, number: number | null) {

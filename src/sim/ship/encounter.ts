@@ -260,6 +260,7 @@ function aimFor(encounter: Encounter, torpedo: Torpedo, time: number): AimPoint 
     if (target) {
       // The seeker's own estimate: kept if the seeker loses the target.
       torpedo.aim = { pos: { ...target.pos }, vel: { ...target.vel }, time };
+      torpedo.held = true;
       return { pos: target.pos, vel: target.vel };
     }
   }
@@ -268,7 +269,10 @@ function aimFor(encounter: Encounter, torpedo: Torpedo, time: number): AimPoint 
   const track = owner && !owner.weapons.destroyed && TORPEDOES[torpedo.type].datalink
     ? rangedTrack(owner, torpedo.trackNumber)
     : undefined;
-  if (track) torpedo.aim = { pos: trackPosition(track, time)!, vel: { ...trackVelocity(track) }, time };
+  if (track) {
+    torpedo.aim = { pos: trackPosition(track, time)!, vel: { ...trackVelocity(track) }, time };
+    torpedo.held = true;
+  }
   const age = time - torpedo.aim.time;
   return { pos: add(torpedo.aim.pos, { x: torpedo.aim.vel.x * age, y: torpedo.aim.vel.y * age }), vel: torpedo.aim.vel };
 }
@@ -286,6 +290,25 @@ function launchAim(ship: SpaceShip, track: NonNullable<ReturnType<typeof emitter
 /** What one seeker mode finds around `center`, or null (torpedoBlueprints.ts). */
 function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, center: Vec2): number | null {
   const seeker = TORPEDOES[torpedo.type].seeker;
+  if (mode === 'infrared') {
+    // The hottest source near the line to the aim point, inside the IR gate: a drive that burns,
+    // or a flare dropped to decoy it.
+    const line = angleOf(sub(center, torpedo.pos));
+    let best: number | null = null;
+    let bestHeat = 0;
+    for (const object of encounter.snapshot) {
+      if (object.id === torpedo.ownerId || object.kind === 'torpedo' || object.ir <= 0) continue;
+      const off = Math.abs(wrapAngle(angleOf(sub(object.pos, torpedo.pos)) - line));
+      if (off > seeker.irGate_deg * DEG) continue;
+      const range = Math.max(1, Math.hypot(object.pos.x - torpedo.pos.x, object.pos.y - torpedo.pos.y));
+      const heat = object.ir / (range * range);
+      if (heat > bestHeat) {
+        best = object.id;
+        bestHeat = heat;
+      }
+    }
+    return best;
+  }
   if (mode === 'antiRadiation') {
     // The transmitter nearest the line to the aim point, inside the seeker's gate.
     const line = angleOf(sub(center, torpedo.pos));
@@ -356,11 +379,9 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
     const w = ship.weapons;
     const bay = ship.weapons.destroyed ? 0 : ship.units.weapons.bay.effectiveness();
     const ready = (index: number) => w.tubes[index]?.loaded != null && w.tubes[index].readyAt <= time;
-    // A torpedo with a datalink needs a ranged track; an anti-radiation one also takes a bearing-only emitter.
-    const targetFor = (index: number, number: number) => {
-      const type = w.tubes[index].loaded!;
-      return TORPEDOES[type].datalink ? launchTrack(ship, number) : launchTrack(ship, number) ?? emitterTrack(ship, number);
-    };
+    // A ranged track takes any torpedo; a bearing-only one (ESM or IR) takes any torpedo too, sent
+    // down the bearing with its seeker open (anti-radiation on a transmitter, infrared on heat).
+    const targetFor = (_index: number, number: number) => launchTrack(ship, number) ?? emitterTrack(ship, number);
     const tubeFor = (request: { track: number; tube: number | null }) => request.tube !== null
       ? (ready(request.tube) && targetFor(request.tube, request.track) ? request.tube : -1)
       : w.tubes.findIndex((_, index) => ready(index) && targetFor(index, request.track));
@@ -385,8 +406,9 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
       encounter.torpedoes.push({
         id: encounter.nextTorpedoId++, ownerId: ship.id, trackNumber: track.number, pos: { ...ship.helm.s.pos },
         launchNumber, type, closest: null,
-        // A torpedo without a datalink flies on its own seeker from the tube.
-        mode: TORPEDOES[type].datalink ? null : TORPEDOES[type].seeker.modes[0], seekerOn: !TORPEDOES[type].datalink,
+        // A torpedo without a datalink, or one sent down a bearing, flies on its own seeker from the tube.
+        mode: TORPEDOES[type].datalink && track.pos !== null ? null : TORPEDOES[type].seeker.modes[0],
+        seekerOn: !TORPEDOES[type].datalink || track.pos === null,
         vel: { ...ship.helm.s.vel }, deltaVLeft: TORPEDOES[type].motor.deltaV_kms, homing: null, burning: false,
         aim: launchAim(ship, track, time), launched: time,
       });
@@ -448,7 +470,10 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
     // A torpedo whose seeker target has opened past it has missed; one that runs out of time is lost.
     const opening = torpedo.seekerOn && toAim > 2 * spec.fuse.proximity_km
       && Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y) > toAim && toAim < 200;
-    if (opening || time - torpedo.launched >= spec.life_s) {
+    // Self-destruct: a torpedo that held a target (its seeker's or its ship's datalink track) and
+    // has had no fresh fix on it for too long. The aim time is the last fix.
+    const abandoned = torpedo.held === true && time - torpedo.aim.time >= WEAPON_TUNING.guidance.selfDestruct_s;
+    if (opening || abandoned || time - torpedo.launched >= spec.life_s) {
       reportCombat(encounter.combatReports, torpedo.ownerId, time, { kind: opening ? 'miss' : 'expired', weapon: torpedo.launchNumber });
     } else {
       survivors.push(torpedo);

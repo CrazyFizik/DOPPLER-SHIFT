@@ -15,6 +15,10 @@
 
 /* ---- the station frame ---- */
 #station-weapon, #station-engineering, #station-communication { padding: 0; overflow: hidden; container-type: normal; }
+/* ENG: the readouts take both side columns in one, so no value wraps under its label. */
+#station-engineering .console { grid-template-columns: minmax(0, 1fr) calc((var(--col-inner) + var(--col-outer)) * var(--ui-scale)); }
+#station-engineering .rail-right { display: none; }
+#station-engineering .rail-left { overflow-y: auto; }
 #station-navigation, .weapon-layout, .console {
   display: grid;
   grid-template-columns: minmax(0, 1fr) calc(var(--col-inner) * var(--ui-scale)) calc(var(--col-outer) * var(--ui-scale));
@@ -209,6 +213,23 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 
 #station-communication .console-main { display: flex; flex-direction: column; gap: 8px; }
 #station-communication #hunter-combat-log, #station-communication .rail-right .instrument { flex: 1 1 0; min-height: 10em; }
+/* COMM as a radio room: the mailbox at left, the open message at centre, the log kept small. */
+#station-communication .comm-reader { flex: 3 1 0; min-height: 12em; overflow-y: auto; }
+#station-communication #hunter-combat-log { flex: 1 1 0; min-height: 6em; }
+#station-communication .comm-inbox-box { flex: 1 1 0; min-height: 10em; display: flex; flex-direction: column; }
+.comm-inbox { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; overflow-y: auto; align-content: start; }
+.comm-inbox li { margin: 0; }
+.comm-inbox button { width: 100%; display: grid; grid-template-columns: 7ch minmax(0, 1fr) auto; gap: 6px; align-items: baseline; text-align: left; padding: 5px 6px; }
+.comm-inbox button[aria-pressed="true"] { border-color: var(--phosphor); box-shadow: inset 0 0 0 1px var(--phosphor); }
+.comm-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comm-lamp { font-size: 10px; letter-spacing: .12em; color: var(--label); }
+.comm-inbox li[data-lamp="new"] .comm-lamp { color: var(--warn); text-shadow: var(--glow); }
+.comm-inbox li[data-lamp="open"] .comm-lamp, .comm-inbox li[data-lamp="brief"] .comm-lamp { color: var(--phosphor); }
+.comm-inbox li[data-lamp="failed"] .comm-lamp { color: var(--alarm); }
+.comm-inbox li[data-lamp="done"], .comm-inbox li[data-lamp="failed"] { opacity: .7; }
+#comm-read header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#comm-read h3 { margin: 0 0 6px; color: var(--phosphor); font: inherit; font-size: 14px; letter-spacing: .08em; }
+#comm-read p { margin: 0 0 8px; line-height: 1.5; }
 .task-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
 .task-board li { margin: 0; }
 #station-communication .run-stats { grid-template-columns: 1fr; }
@@ -387,7 +408,13 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 
 /* ---- tube keys: console keys (legend left, state right) with the four key colours ---- */
 /* NAV: a grid of tube keys, four to a row (a ship with eight tubes gets two rows). */
+#app [data-role="state"] { font-weight: 700; letter-spacing: .12em; }
+#app .row[data-role="state"][data-lock="on"] { color: var(--phosphor); text-shadow: var(--glow); }
+#app .row[data-role="state"][data-lock="off"] { color: var(--alarm); }
 #app .tube-keys { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 2px 0 6px; }
+/* Fewer tubes fill the same row: two keys take two columns each, one key the whole row. */
+#app .tube-keys:has(> button:nth-child(2):last-child) > button { grid-column: span 2; }
+#app .tube-keys:has(> button:only-child) > button { grid-column: span 4; }
 #app .tube-keys > button {
   /* Two lines, as narrow keys on a weapons console: the tube and its load over its state. */
   display: grid;

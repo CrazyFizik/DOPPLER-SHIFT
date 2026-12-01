@@ -343,7 +343,12 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
   setPressed(fire, availability.salvoAllowed && !weapons.salvo);
   setLamp(fire, bayOffline ? 'fail' : weapons.salvo || (availability.salvoAllowed && availability.readyForTarget === 0) ? 'busy' : null);
   fire.title = availability.salvoAllowed ? 'Fire every ready tube at the selected track, one after another.' : availability.fireReason;
-  setText(panel.state, availability.fireReason);
+  // One short word for the selected contact: a tube can engage it (TARGET LOCK) or none can
+  // (NO TARGET); the reason is in the tooltip.
+  const lock = availability.tubeEngages.some(Boolean);
+  setText(panel.state, lock ? 'TARGET LOCK' : 'NO TARGET');
+  panel.state.dataset.lock = lock ? 'on' : 'off';
+  panel.state.title = lock ? 'A tube can engage the selected contact' : availability.fireReason;
 }
 
 export function createHud(

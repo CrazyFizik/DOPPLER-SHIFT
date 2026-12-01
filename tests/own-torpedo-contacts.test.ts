@@ -154,20 +154,17 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(weaponControls(view, sensor).fireReason).toBe('Ship offline');
 });
 
-test('each tube is checked on its own: a bearing-only transmitter lights only the ARM tubes', () => {
+test('a bearing-only contact (ESM or IR) lights every loaded tube: the torpedo flies down the bearing on its own seeker', () => {
   const view = ownView();
   const heard = { ...track, pos: null, sources: ['E'] as TrackView['sources'] };
   const weapons = { ...view.weapons, tubeLoads: ['fast', 'fast', 'arm', 'arm'] as const, tubeReadyIn: [0, 0, 0, 0], tubesReady: 4 };
   const controls = weaponControls({ ...view, tracks: [heard], weapons }, sensor);
-  expect(controls).toMatchObject({ fireReason: '', salvoAllowed: true, readyForTarget: 2 });
-  expect(controls.tubeFires).toEqual([false, false, true, true]);
-  // With a range, every loaded and ready tube can fire.
-  expect(weaponControls({ ...view, tracks: [track], weapons }, sensor).tubeFires).toEqual([true, true, true, true]);
-  // FAST only, no range: nothing can engage.
+  expect(controls).toMatchObject({ fireReason: '', salvoAllowed: true, readyForTarget: 4 });
+  expect(controls.tubeFires).toEqual([true, true, true, true]);
+  // An infrared bearing takes a FAST salvo too.
+  const plume = { ...heard, sources: ['I'] as TrackView['sources'] };
   const fastOnly = { ...weapons, tubeLoads: ['fast', 'fast', 'fast', 'fast'] as const };
-  expect(weaponControls({ ...view, tracks: [heard], weapons: fastOnly }, sensor)).toMatchObject({
-    fireReason: expect.stringMatching(/^No range · load ARM/), salvoAllowed: false,
-  });
+  expect(weaponControls({ ...view, tracks: [plume], weapons: fastOnly }, sensor)).toMatchObject({ fireReason: '', salvoAllowed: true });
 });
 
 test('a click on a radar warning bearing selects the emitter we hold on that bearing', () => {

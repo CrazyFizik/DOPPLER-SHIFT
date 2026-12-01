@@ -1,5 +1,5 @@
 /** Switch workstations without replacing instruments or interrupting the shared encounter. */
-export function createBridgeStations(onSwitch: () => void) {
+export function createBridgeStations(onSwitch: (next: string) => void) {
   const tabs = [...document.querySelectorAll<HTMLButtonElement>('#station-tabs [role="tab"]')];
   const navigation = document.getElementById('station-navigation')!;
   const sensors = document.getElementById('sensor-station')!;
@@ -118,7 +118,7 @@ export function createBridgeStations(onSwitch: () => void) {
   function activate(index: number): void {
     const next = panels[index];
     if (active === next.id) return;
-    onSwitch();
+    onSwitch(next.id);
     if (next === navigation) arrange(navigation, LAYOUT['station-navigation']);
     else if (next.id === 'station-weapon') arrange(weaponLayout, LAYOUT['station-weapon']);
     if (next === navigation || next.id === 'station-weapon') {
@@ -155,6 +155,11 @@ export function createBridgeStations(onSwitch: () => void) {
 
   return {
     get active() { return active; },
+    /** Open a station by its panel id. */
+    show(id: string): void {
+      const index = panels.findIndex((panel) => panel.id === id);
+      if (index >= 0) activate(index);
+    },
     shortcutAvailable(key: string): boolean {
       if (key === 'pan') return active === navigation.id;
       const buttons = document.querySelectorAll<HTMLButtonElement>(`button[data-key="${key}"]:enabled`);

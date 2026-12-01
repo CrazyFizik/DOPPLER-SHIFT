@@ -235,9 +235,15 @@ const scope = createWeaponScope(document.querySelector<HTMLCanvasElement>('#weap
   vectors: document.querySelector<HTMLButtonElement>('#scope-vectors')!,
 }, selectAt, setCourse);
 const updateLog = createEventLog(document.getElementById('panel')!);
-const stations = createBridgeStations(() => cancelPlotGesture());
+// COMM is read at ×1; every other station runs the sector at ×60.
+const stations = createBridgeStations((next) => {
+  cancelPlotGesture();
+  clock.warp = next === 'station-communication' ? 1 : 60;
+});
 const cancelPlotGesture = attachInput(canvas, () => cam, (c) => (cam = c), controls, stations.shortcutAvailable,
   document.querySelector<HTMLButtonElement>('#hud-fire')!);
+// The run opens on COMM: the briefing and the first task are read there, at ×1.
+stations.show('station-communication');
 
 function resize(): void {
   const dpr = window.devicePixelRatio || 1;

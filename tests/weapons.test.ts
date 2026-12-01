@@ -137,7 +137,7 @@ test('with the LOCK released a fast torpedo opens its own radar: the target hear
   expect(combatFeedback(encounter, raider.id).filter((event) => event.kind === 'seeker-warning')).toHaveLength(1);
 });
 
-test('an anti-radiation torpedo homes in silence on a transmitting radar, and loses a silent one', () => {
+test('an anti-radiation torpedo homes in silence on a transmitting radar, and falls back to infrared on a silent one', () => {
   for (const transmitting of [true, false]) {
     const run = duel();
     const { player, raider, encounter, step, order } = run;
@@ -152,7 +152,8 @@ test('an anti-radiation torpedo homes in silence on a transmitting radar, and lo
     order({ kind: 'radar', on: false });
     order({ kind: 'launch', track: raiderTrack(player, raider) });
     step(1);
-    expect(encounter.torpedoes).toMatchObject([{ type: 'arm', mode: 'antiRadiation' }]);
+    // A silent target gives the anti-radiation receiver nothing: the seeker drops to infrared.
+    expect(encounter.torpedoes).toMatchObject([{ type: 'arm', mode: transmitting ? 'antiRadiation' : 'infrared' }]);
     let homed = false;
     let seekerSeen = false;
     for (let s = 0; s < 4_000 && encounter.torpedoes.length > 0; s++) {
@@ -161,6 +162,7 @@ test('an anti-radiation torpedo homes in silence on a transmitting radar, and lo
       seekerSeen ||= raider.rwr.seeker;
     }
     expect(seekerSeen).toBe(false);
+    // A coasting ship shows no plume: the infrared fallback has nothing to see either.
     expect(homed).toBe(transmitting);
     if (transmitting) expect(raider.weapons.hull).toBeCloseTo(Math.max(0, hullAfter(raider, TORPEDOES.arm.warhead.damage)), 6);
   }
@@ -445,4 +447,27 @@ test('the AI hunter hears our radar, searches, locks and fires, from its own tra
   expect(radarOn).toBe(true);
   expect(lockSeen).toBe(true);
   expect(fired).toBe(true);
+});
+
+test('a torpedo that loses its target self-destructs once it has had no fix for selfDestruct_s', () => {
+  const { player, raider, encounter, step, order } = duel();
+  stockPds(raider, 0);
+  order({ kind: 'radar', on: true });
+  step(4 * SENSOR_TUNING.radar.scan_s);
+  order({ kind: 'launch', track: raiderTrack(player, raider) });
+  step(1);
+  expect(encounter.torpedoes).toHaveLength(1);
+  // The target vanishes: far out of every sensor, our radar off, our track dropped.
+  order({ kind: 'radar', on: false });
+  raider.helm.s = { ...raider.helm.s, pos: { x: 1_000_000, y: 1_000_000 }, vel: { x: 0, y: 0 } };
+  const lostAt = encounter.tick * SIM_DT;
+  let gone = Infinity;
+  for (let s = 0; s < 2 * WEAPON_TUNING.guidance.selfDestruct_s && gone === Infinity; s++) {
+    player.sensors.tracker.tracks.length = 0;
+    step(1);
+    if (encounter.torpedoes.length === 0) gone = encounter.tick * SIM_DT - lostAt;
+  }
+  expect(gone).toBeGreaterThanOrEqual(WEAPON_TUNING.guidance.selfDestruct_s - 2);
+  expect(gone).toBeLessThan(WEAPON_TUNING.guidance.selfDestruct_s + 2);
+  expect(encounter.combatReports.get(player.id)?.some((report) => report.kind === 'expired')).toBe(true);
 });

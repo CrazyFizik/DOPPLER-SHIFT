@@ -4,6 +4,12 @@
 export const WEAPON_TUNING = {
   /** Torpedo guidance shared by every type (each type's numbers: torpedoBlueprints.ts). */
   guidance: {
+    /**
+     * A torpedo that lost its target self-destructs if it has no fresh fix in this time, s: ten
+     * minutes covers a target that cuts its drive for a short coast and burns again, and keeps a
+     * round that lost its target from drifting across the sector for the rest of its life.
+     */
+    selfDestruct_s: 600,
     /** Proportional navigation constant. */
     navigationConstant: 4,
     /** Shares of the Δv kept back: by the midcourse for the terminal phase, by the terminal

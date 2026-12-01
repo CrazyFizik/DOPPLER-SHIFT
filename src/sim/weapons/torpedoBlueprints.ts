@@ -20,7 +20,7 @@
 import torpedoes from '../../../data/torpedoes.json';
 import { checkOneOf, checkShape, withIds } from '../data';
 
-export type SeekerMode = 'semiActive' | 'active' | 'antiRadiation';
+export type SeekerMode = 'semiActive' | 'active' | 'antiRadiation' | 'infrared';
 
 export interface TorpedoBlueprint {
   id: string;
@@ -36,6 +36,11 @@ export interface TorpedoBlueprint {
     basket_km: number;
     /** Anti-radiation: a transmitter within this angle of the line to the aim point, degrees. */
     gate_deg: number;
+    /**
+     * Infrared, the fallback of every type when no other channel holds a target: the hottest
+     * source (a burning drive, a flare) within this angle of the line to the aim point, degrees.
+     */
+    irGate_deg: number;
     /** An active seeker's transmitter power (it is heard as a radar). */
     activePower: number;
     activeChannel: number;
@@ -61,7 +66,7 @@ export interface TorpedoBlueprint {
   life_s: number;
 }
 
-const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiation'];
+const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiation', 'infrared'];
 
 /** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
 export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
