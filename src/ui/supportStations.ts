@@ -162,7 +162,7 @@ export function createSupportStations(engineering: HTMLElement) {
       setText(rotation, turnRateText(view.own.angVel));
       setText(mass, `${tonnes.format(model.mass)} t`);
       setText(deltaV, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} km/s`);
-      setText(hull, view.weapons.destroyed ? 'DESTROYED' : `${view.weapons.hull} %`);
+      setText(hull, view.weapons.destroyed ? 'DESTROYED' : `${Math.ceil(view.weapons.hull)} %`);
       setText(fuel, `${tonnes.format(view.own.propellant)} / ${tonnes.format(units.flight.tank.spec.capacity_t)} t`);
       const ratedThrust = units.flight.mainEngine.spec.thrust_kN;
       setText(thrust, `${(view.throttle * ratedThrust).toFixed(0)} / ${ratedThrust} kN`);

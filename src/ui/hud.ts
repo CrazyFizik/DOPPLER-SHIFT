@@ -399,7 +399,7 @@ export function createHud(
       <h2 class="section" id="hud-engine-title">ENGINE</h2>
       <div class="row" title="Remaining and full-tank delta-v using the main engine"><span>ΔV</span><span id="hud-dv"></span></div>
       <div class="row"><span>FUEL</span><span id="hud-prop"></span></div>
-      <div class="row" title="Hull points: a torpedo hit takes 60"><span>HULL</span><span id="hud-hull"></span></div>
+      <div class="row" title="Hull integrity, percent of the structure (rounded up: a ship still afloat never reads 0)"><span>HULL</span><span id="hud-hull"></span></div>
       <div class="row" title="Delivered main-engine thrust as a percentage of rated thrust"><span>THR</span><span id="hud-thr"></span></div>
       <div id="hud-rcs" hidden>
         <div class="row" title="Translational thrust from the maneuvering jets"><span>RCS</span><span id="hud-rcs-translate"></span></div>
@@ -707,7 +707,7 @@ export function createHud(
       el('hud-reload-row').hidden = !onNav && (bayOffline || weapons.nextTubeReadyIn <= 0);
       const nextTube = weapons.nextTubeReadyIn > 0 ? clock(Math.ceil(weapons.nextTubeReadyIn)) : 'ALL READY';
       setText(el('hud-reload'), bayOffline ? 'OFFLINE' : nextTube);
-      setText(el('hud-hull'), weapons.destroyed ? 'DESTROYED' : `${weapons.hull} %`);
+      setText(el('hud-hull'), weapons.destroyed ? 'DESTROYED' : `${Math.ceil(weapons.hull)} %`);
       const availability = weaponControls(w, model.selected);
       // NAV's WEAPON CONTROL and WPN's WEAPONS are separate panels; only WEAPONS has the loaders.
       for (const panel of weaponPanels) renderWeaponPanel(panel, w, availability);
