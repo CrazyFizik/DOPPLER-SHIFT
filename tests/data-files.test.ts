@@ -14,11 +14,11 @@ test('every data file loads into typed blueprints: ships name their components b
     if (band) expect(massBudget(ship).wet).toBeGreaterThanOrEqual(band[0]);
   }
   expect(rankOf(massBudget(ROYAL_FLEET.patrolShip).wet)).toBe('III');
-  expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['kestrel', 'lancer', 'sovereign', 'collier']));
-  expect(SHIPS.kestrel.radar.id).toBe('corvette');
+  expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['burevestnik', 'lancer', 'sovereign', 'collier']));
+  expect(SHIPS.burevestnik.radar.id).toBe('corvette');
   expect(SHIPS.raider.radar.id).toBe('patrol');
   expect(ROYAL_FLEET.battlecruiser).toBe(SHIPS.sovereign);
-  expect(massBudget(SHIPS.kestrel).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
+  expect(massBudget(SHIPS.burevestnik).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
 });
 
 test('a data error names the file and the path', () => {

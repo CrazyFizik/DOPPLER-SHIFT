@@ -68,7 +68,7 @@ type RawShip = (typeof ships.ships)[keyof typeof ships.ships];
  */
 export const SHIPS: Readonly<Record<string, ShipBlueprint>> = (() => {
   const raw = ships.ships as Record<string, RawShip>;
-  checkShape('ships.json', raw, raw.kestrel, ['loadout']);
+  checkShape('ships.json', raw, raw.burevestnik, ['loadout']);
   const component = <T>(set: Readonly<Record<string, T>>, file: string, id: string, at: string): T =>
     set[id] ?? dataError('ships.json', at, `no "${id}" in data/${file}`);
   const built = Object.fromEntries(Object.entries(raw).map(([key, entry]) => [key, {
@@ -91,8 +91,8 @@ export const SHIPS: Readonly<Record<string, ShipBlueprint>> = (() => {
   return built;
 })();
 
-/** Kestrel: the player's corvette. */
-export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.kestrel;
+/** Burevestnik: the player's corvette (still KESTREL_BLUEPRINT in code). */
+export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.burevestnik;
 /** A raider: the Kestrel hull with a patrol array. */
 export const RAIDER_BLUEPRINT: ShipBlueprint = SHIPS.raider;
 /** A merchant: the Kestrel hull with a navigation radar. */

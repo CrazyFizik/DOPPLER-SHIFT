@@ -157,10 +157,17 @@ document.addEventListener('tube-load', (event) => {
   if (TORPEDO_TYPES.includes(type)) issueOrder({ kind: 'tubeLoad', tube, type });
 });
 
+/** The plot tool for a touchpad: PLOT adds waypoints on each click, COURSE sets one destination. */
+let navTool: 'plot' | 'course' | null = null;
+
 const controls: InputHandlers = {
   goTo,
   select: selectAt,
   coast() { issueOrder({ kind: 'coast' }); },
+  plotTool() { navTool = navTool === 'plot' ? null : 'plot'; },
+  courseTool() { navTool = navTool === 'course' ? null : 'course'; },
+  activeTool() { return navTool; },
+  clearTool() { navTool = null; },
   stop() { issueOrder({ kind: 'stop' }); },
   toggleCourse() { issueOrder({ kind: 'toggleCourse' }); },
   toggleRadar() { toggleBridgeRadar('radar'); },
@@ -339,6 +346,7 @@ function frame(now: number): void {
     power: point.thrust * POINT_JET_POWER_GW,
     powerMax: POINT_JET_POWER_GW,
     course: point.keepCourse,
+    tool: navTool,
     selected: selectedContact,
   };
   const feedback = combatFeedback(encounter, player.id);

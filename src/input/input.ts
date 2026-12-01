@@ -12,9 +12,16 @@ export interface InputHandlers {
   openMass(): void;
   openPilots(): void;
   openIntegration(): void;
-  /** K: COURSE — keep course past the last route point, or stop on it. */
+  /** K: KEEP — keep course past the last route point, or stop on it. */
   toggleCourse(): void;
   coast(): void;
+  /** T: PLOT — while active, each click on the plot adds a waypoint (for a touchpad: no right button). */
+  plotTool(): void;
+  /** C: COURSE — the next click on the plot sets the destination. */
+  courseTool(): void;
+  /** The plot tool in use, if any. */
+  activeTool(): 'plot' | 'course' | null;
+  clearTool(): void;
   stop(): void;
   /** R operates both radar sets on NAV. On WEAPON, R controls search and L controls fire control. */
   toggleRadar(): void;
@@ -60,15 +67,19 @@ const CLICK_SLOP_PX = 4;
 const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
 
+/** Keys that leave a plot tool active: the tools themselves and the view controls. */
+const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v']);
+
 /** A HUD button and its shortcut issue the same discrete command. */
 export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => void> {
   const commands = new Map<string, () => void>([
-    ['c', h.coast],
+    ['c', () => h.courseTool()],
+    ['t', () => h.plotTool()],
     ['h', h.stop],
     ['space', () => { h.startSalvo(); h.endSalvo(); }],
     ['v', () => h.recenter()],
@@ -92,6 +103,14 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
   for (const [index, level] of WARP_LEVELS.entries()) {
     commands.set(String(index + 1), function () { h.setWarp(level); });
   }
+  // Any other key or button ends a plot tool; the view keys do not, so the chart can move while plotting.
+  for (const [key, command] of commands) {
+    if (TOOL_KEEPERS.has(key)) continue;
+    commands.set(key, () => {
+      h.clearTool();
+      command();
+    });
+  }
   return commands;
 }
 
@@ -104,8 +123,9 @@ export function attachInput(
   salvoButton?: HTMLButtonElement,
 ): () => void {
   const commands = commandBindings(h);
-  // One gesture at a time. Left click selects, right click navigates (a press that moves farther
-  // than the slop is no click); the middle button drags the map. Arrows and WASD pan too.
+  // One gesture at a time. Left click selects (or, with PLOT or COURSE, navigates), right click
+  // navigates (a press that moves farther than the slop is no click); any button drags the map.
+  // Arrows and WASD pan too.
   // TEMPORARY (owner, 30.11): a right-button drag also pans, since a held drag and a click differ.
   let gesture: { button: number; from: Vec2; last: Vec2; dragging: boolean } | null = null;
 
@@ -129,7 +149,7 @@ export function attachInput(
     const p = local(e);
     if (!gesture.dragging && Math.hypot(p.x - gesture.from.x, p.y - gesture.from.y) <= CLICK_SLOP_PX) return;
     gesture.dragging = true;
-    if (gesture.button === 0) return;
+    // Any button drags the chart: a touchpad has only the left one.
     if (p.x === gesture.last.x && p.y === gesture.last.y) return;
     const cam = getCam();
     setCam({
@@ -148,7 +168,13 @@ export function attachInput(
     const p = local(e);
     const click = !gesture.dragging && Math.hypot(p.x - gesture.from.x, p.y - gesture.from.y) <= CLICK_SLOP_PX;
     gesture = null;
-    if (click && e.button === 0) h.select(screenToWorld(getCam(), p));
+    const tool = h.activeTool();
+    if (click && e.button === 0 && tool === 'course') {
+      h.goTo(screenToWorld(getCam(), p), false);
+      h.clearTool();
+    } else if (click && e.button === 0 && tool === 'plot') {
+      h.goTo(screenToWorld(getCam(), p), true);
+    } else if (click && e.button === 0) h.select(screenToWorld(getCam(), p));
     else if (click && e.button === 2) h.goTo(screenToWorld(getCam(), p), e.shiftKey);
   });
 

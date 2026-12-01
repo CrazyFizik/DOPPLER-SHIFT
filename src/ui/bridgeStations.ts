@@ -41,7 +41,8 @@ export function createBridgeStations(onSwitch: () => void) {
     section.append(heading, body);
     return section;
   }
-  const helm = keyboard('helm', 'ORDER', [['[data-order="coast"]'], ['[data-order="stop"]'], ['[data-order="course"]']]);
+  // Two rows of two: the plot tools (PLOT, COURSE) over the flight keys (STOP, KEEP).
+  const helm = keyboard('helm', 'ORDER', [['[data-order="plot"]', '[data-order="stop"]'], ['[data-order="course-tool"]', '[data-order="course"]']]);
   navigation.append(helm);
   // ORDER carries the order being executed: the readout and its warnings sit above its keys.
   const order = document.querySelector<HTMLElement>('[data-box="order"]')!;

@@ -38,6 +38,8 @@ export interface HudModel {
     torque: number;
   };
   course: boolean;
+  /** The plot tool in use (PLOT or COURSE), if any. */
+  tool?: 'plot' | 'course' | null;
   selected: ContactSelection;
 }
 
@@ -406,9 +408,10 @@ export function createHud(
     <div id="hud-route-fuel" hidden></div>
     <div id="hud-saturation" class="warn" role="status" hidden></div>
     <div class="buttons">
-      ${button('c', 'COAST', 'Cut thrust and coast', 'data-order="coast"')}
+      ${button('t', 'PLOT', 'Click the plot to add waypoints while PLOT is on; any other key or button ends it', 'data-order="plot" id="hud-plot"')}
+      ${button('c', 'COURSE', 'Click the plot once to set the destination', 'data-order="course-tool" id="hud-course-tool"')}
       ${button('h', 'STOP', 'Brake to a stop', 'data-order="stop"')}
-      ${button('k', 'COURSE', 'Fly through the final waypoint when selected', 'data-order="course" id="hud-course"')}
+      ${button('k', 'KEEP', 'Keep course through the final waypoint instead of stopping on it', 'data-order="course" id="hud-course"')}
     </div>
     </section>`;
 
@@ -537,7 +540,8 @@ export function createHud(
   const chaffButton = station.querySelector<HTMLButtonElement>('#hud-chaff-button')!;
   const weaponPanels = [...station.querySelectorAll<HTMLElement>('[data-box="weapon"], [data-box="weapons"]')].map(weaponPanel);
   const drfmButton = station.querySelector<HTMLButtonElement>('#hud-drfm-button')!;
-  const coastButton = panel.querySelector<HTMLButtonElement>('[data-order="coast"]')!;
+  const plotButton = panel.querySelector<HTMLButtonElement>('[data-order="plot"]')!;
+  const courseToolButton = panel.querySelector<HTMLButtonElement>('[data-order="course-tool"]')!;
   const stopButton = panel.querySelector<HTMLButtonElement>('[data-order="stop"]')!;
   function updateContacts(view: ShipView, selected: ContactSelection, onNav: boolean): void {
     const seen = new Set<string>();
@@ -634,7 +638,8 @@ export function createHud(
       const ewOffline = !w.ew.available;
       const onNav = station.parentElement?.id === 'station-navigation';
       const nav = w.navigationEffectiveness;
-      coastButton.disabled = controlsClosed;
+      plotButton.disabled = controlsClosed || nav < 1;
+      courseToolButton.disabled = controlsClosed || nav < 1;
       stopButton.disabled = controlsClosed || nav === 0;
       courseButton.toggleAttribute('disabled', controlsClosed || nav < 1);
       for (const button of sensorButtons) button.disabled = controlsClosed || sensorsOffline;
@@ -747,6 +752,8 @@ export function createHud(
       prop.classList.toggle('alarm', verniers !== undefined && percent === 0);
       setText(thr, `${Math.round(w.throttle * 100)} %`);
       setPressed(courseButton, model.course);
+      setPressed(plotButton, model.tool === 'plot');
+      setPressed(courseToolButton, model.tool === 'course');
       setText(order, model.order);
       setText(phase, `${w.phase.toUpperCase()} · ${statusLabel[w.status]}`);
       phase.classList.toggle('alarm', w.status === 'noPropellant');

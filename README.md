@@ -7,8 +7,8 @@ The jam release uses the ship’s former name, *Kestrel*.
 ## Your first patrol
 
 1. **Read COMM.** You start at rest at Arrival Anchorage with both radars and the transponder off. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
-2. **Plot an approach on NAV.** Right-click a destination. Shift + right-click adds a waypoint. COURSE starts on, so the autopilot flies through the final point. Switch COURSE off to arrive at rest, or order STOP to brake now. The clock starts at ×60. Press **1** for real time while learning the instruments.
-3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Click a symbol, bearing or CONTACTS row to inspect it. On WPN, a negative **RV** means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
+2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. Shift + right-click adds a waypoint; on a touchpad press **PLOT [T]** and click each waypoint (any other key ends PLOT). KEEP starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or order STOP to brake now. The clock starts at ×60. Press **1** for real time while learning the instruments.
+3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
 4. **Choose a target on NAV or WPN.** With fire control enabled, it follows a selected ranged track eligible for LOCK. FAST uses your ranged track for midcourse updates. A LOCK also supports its terminal semi-active mode. ARM can engage a transmitting contact on an ESM bearing. SALVO fires eligible ready tubes. WPN also lets you choose a loader and fire an individual tube. Point defence engages incoming torpedoes automatically while it has ammunition.
 
 ### The rest of the run
@@ -25,9 +25,9 @@ NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WP
 |---|---|
 | Right-click / Shift + right-click | NAV sets a destination / appends a waypoint. On WPN right-click sets a fly-through course. |
 | Left-click | Select a contact on either display or in CONTACTS. |
-| WASD, arrows, middle- or right-drag | Pan NAV. **V** centres the view on your ship and resumes following. |
+| WASD, arrows, or drag with any button | Pan NAV. **V** centres the view on your ship and resumes following. |
 | + / − or wheel | Change the NAV zoom or WPN scope range. |
-| C / H / K | Coast / brake to a stop / toggle fly-through at the final waypoint. |
+| T / C / H / K | PLOT: each click adds a waypoint / COURSE: the next click sets the destination / STOP: brake to a stop / KEEP: fly through the final waypoint. |
 | R | Toggle both radars on NAV or the search radar alone on WPN. |
 | L / F | WPN fire-control radar / next radar channel. |
 | N / X | Toggle the moving-target filter / transponder replies. |

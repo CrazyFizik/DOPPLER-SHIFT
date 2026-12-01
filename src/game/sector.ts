@@ -44,7 +44,7 @@ export const SECTOR_TUNING = {
   dockRadius_km: 500,
   dockSpeed_kms: 0.3,
   /** One torpedo, one chaff kit per interval; PDC seconds and propellant fraction per game second. */
-  resupply: { torpedo_s: 600, chaff_s: 900, pdcPerSecond: 0.05, propellantPerSecond: 1 / 3_600 },
+  resupply: { torpedo_s: 120, chaff_s: 300, pdcPerSecond: 0.2, propellantPerSecond: 1 / 1_200 },
   /**
    * Hunting zones: how many at the start, how far out (km), their radius, the boats in each, and
    * how long after a zone is cleared the next one is reported (s).
