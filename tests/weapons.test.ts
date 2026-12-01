@@ -223,19 +223,23 @@ test('each tube has its own loader: a change of type unloads that tube into the 
   const { player, encounter, step, order } = duel();
   const w = player.weapons;
   expect(w.tubes.map((tube) => tube.loaded)).toEqual(['fast', 'fast', 'fast', 'fast']);
-  expect(w.stores).toEqual({ fast: 6, arm: 6 });
-  expect(w.magazine).toBe(16);
+  // The magazine is the blueprint loadout, four FAST of it in the tubes.
+  const fast = KESTREL_BLUEPRINT.loadout.fast! - 4;
+  const arm = KESTREL_BLUEPRINT.loadout.arm!;
+  const aboard = fast + arm + 4;
+  expect(w.stores).toEqual({ fast, arm });
+  expect(w.magazine).toBe(aboard);
   // Each tube has its own loader: tube 2 goes to ARM, the others keep FAST ready.
   order({ kind: 'tubeLoad', tube: 1, type: 'arm' });
   step(SIM_DT);
-  expect(w.stores).toEqual({ fast: 7, arm: 5 });
+  expect(w.stores).toEqual({ fast: fast + 1, arm: arm - 1 });
   expect(w.tubes.map((tube) => tube.loaded)).toEqual(['fast', 'arm', 'fast', 'fast']);
   const view = () => shipView(player, null, encounter.tick * SIM_DT).weapons;
   expect(view().tubesReady).toBe(3);
   expect(view().tubeLoaders).toEqual(['fast', 'arm', 'fast', 'fast']);
   step(WEAPON_TUNING.tubes.reload_s);
   expect(view().tubesReady).toBe(4);
-  expect(w.magazine).toBe(16);
+  expect(w.magazine).toBe(aboard);
   // A loader set to the type already in the tube changes nothing.
   order({ kind: 'tubeLoad', tube: 0, type: 'fast' });
   step(SIM_DT);
