@@ -1,6 +1,6 @@
 # DOPPLER SHIFT
 
-A submarine hunt in space, for **GitHub Game Off 2026** (theme **SHIFT**). You command the corvette *Kestrel* of the Imperial Fleet, a nuclear rocket that only thrusts along its axis, and raid the Royal Fleet. Sensors are the game: radar finds the enemy and gives you away; passive sensors stay quiet but know less. The Doppler shift of every echo tells you whether a contact is closing or opening.
+A stealth hunt in space, for **GitHub Game Off 2026** (theme **SHIFT**). You command the corvette *Kestrel* of the Imperial Fleet, a nuclear rocket that only thrusts along its axis, and raid the Royal Fleet. Sensors are the game: radar finds the enemy and gives you away; passive sensors stay quiet but know less. The Doppler shift of every echo tells you whether a contact is closing or opening.
 
 ## How to play
 
