@@ -1,7 +1,7 @@
 {
   "ships": {
     "kestrel": {
-      "name": "Kestrel",
+      "name": "Burevestnik",
       "role": "Gas-core nuclear picket corvette",
       "fleetClass": "corvette",
       "thruster": {

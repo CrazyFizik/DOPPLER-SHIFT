@@ -70,10 +70,10 @@ test('random streams are per ship and purpose: a new consumer shifts no one else
   expect(streamFor(a, 1, 'esm')()).not.toBe(streamFor(a, 2, 'esm')());
 });
 
-test('the register: Kestrel is corvette FS, pennant F11, rank III, and its transponder answers IFF', () => {
+test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its transponder answers IFF', () => {
   const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  expect(identityLabel(ship.identity)).toBe('Kestrel · FS · F11 · III');
-  expect(interrogate(ship)).toEqual({ name: 'Kestrel', fleetClass: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
+  expect(identityLabel(ship.identity)).toBe('Burevestnik · FS · F11 · III');
+  expect(interrogate(ship)).toEqual({ name: 'Burevestnik', fleetClass: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
   ship.transponder.on = false;
   expect(interrogate(ship)).toBeNull();
   const view = shipView(ship);

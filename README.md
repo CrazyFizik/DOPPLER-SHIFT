@@ -1,53 +1,65 @@
 # DOPPLER SHIFT
 
-A stealth hunt in space, for **GitHub Game Off 2026** (theme **SHIFT**). You command the corvette *Kestrel* of the Imperial Fleet, a nuclear rocket that only thrusts along its axis, and raid the Royal Fleet. Sensors are the game: radar finds the enemy and gives you away; passive sensors stay quiet but know less. The Doppler shift of every echo tells you whether a contact is closing or opening.
+A stealth hunt in space for **GitHub Game Off 2026**. Command *Burevestnik*, a nuclear-powered corvette of the Imperial Fleet, and raid the Royal Fleet across an open sector. A radar echo tells you whether a contact is closing or opening. The transmission can also reveal you to a listening ship.
 
-## How to play
+The jam release uses the ship’s former name, *Kestrel*.
 
-The run starts quiet at Arrival Anchorage. **COMMUNICATIONS** lists your tasks; the NAV plot marks the hunting zones where Royal patrol boats work. Find them, identify them, destroy them. Each kill makes the Royal Fleet answer harder: searchers come to the fights their ships report, then destroyer divisions, battle groups and finally the Home Fleet. Convoys of colliers cross the sector under destroyer escort. Traders pass through too: you can fire on anyone, but a civilian destroyed costs a fine. The run ends when Kestrel is lost. Hold station slowly at the anchorage to restock.
+## Your first patrol
 
-- **Contacts** go from ACQ (acquiring) to TRK (tracked, the only ones with a velocity vector), PSV (held by passive bearings), DR (dead reckoning, a moving cross) and DATUM (where it was last). **CLEAR** forgets DR and DATUM contacts.
-- **Radar** gives range but every receiver hears it farther than it sees. **ESM** and **IR** give bearings only. A Royal ship under fire calls SOS on the open radio, and its friends come.
-- **Torpedoes:** FAST rides your fire-control LOCK, then its own seeker; ARM homes on a radar or jammer and needs no range. Each tube has its own loader; set it on WPN.
-- **Point defence** engages incoming torpedoes on its own. Chaff, the jammer and the DRFM break a seeker's or a radar's hold.
+1. **Read COMM.** You start at rest at Arrival Anchorage with both radars and the transponder off. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
+2. **Plot an approach on NAV.** Right-click a destination. Shift + right-click adds a waypoint. COURSE starts on, so the autopilot flies through the final point. Switch COURSE off to arrive at rest, or order STOP to brake now. The clock starts at ×60. Press **1** for real time while learning the instruments.
+3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Click a symbol, bearing or CONTACTS row to inspect it. On WPN, a negative **RV** means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
+4. **Choose a target on NAV or WPN.** With fire control enabled, it follows a selected ranged track eligible for LOCK. FAST uses your ranged track for midcourse updates. A LOCK also supports its terminal semi-active mode. ARM can engage a transmitting contact on an ESM bearing. SALVO fires eligible ready tubes. WPN also lets you choose a loader and fire an individual tube. Point defence engages incoming torpedoes automatically while it has ammunition.
 
-## Controls
+### The rest of the run
 
-Every key has a button with its label on screen.
+After the main tasks in a round close, a 30-minute ship-time interval precedes the next orders. Later rounds can include lone searchers and escorted convoys. Neutral traders may generate identification tasks. Hostile kills and completed tasks earn score, and civilian losses incur a fine. Royal ships report encounters and send SOS calls. As kills mount, divisions and battle groups can join the hunt.
 
-| Key | Action |
+To restock, return to within **500 km** of Arrival Anchorage at **under 0.3 km/s**. COMM shows **RESTOCKING** while hydrogen, torpedoes, decoy kits and point-defence ammunition replenish over time. When Burevestnik is destroyed, the loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
+
+## Bridge controls
+
+NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows the ship schematic, damage and remaining propellant. COMM holds the task board, sector bulletins, combat log and hit-sound switch. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
+
+| Control | Action |
 |---|---|
-| Right click | Fly to a point (Shift + right click adds a waypoint) |
-| Left click | Select a contact (also on the RWR bearings) |
-| W A S D, arrows | Pan the plot · **V** centre on Kestrel |
-| + / − , wheel | Zoom |
-| C / H / K | Coast / stop / show course |
-| Space | SALVO: fire every ready tube at the selected track |
-| R / L | Radar / fire-control radar |
-| F / N | Radar channel / moving-target filter |
-| X | Transponder (IFF reply) |
-| J / G / Z | Jammer / DRFM false targets / chaff and flare |
-| E | CLEAR dead-reckoned and datum contacts |
-| 1 / 2 | Time ×1 / ×60 (one game minute per second) |
-| M / B / P / I | Settings: dynamics, mass law, autopilot, integrator |
-
-Stations: **NAV** (plot and helm), **WPN** (radar scope, tubes and loaders), **ENG** (ship schematic and damage), **COMMUNICATIONS** (tasks, bulletins, combat log). Tab and the arrow keys switch stations.
+| Right-click / Shift + right-click | NAV sets a destination / appends a waypoint. On WPN right-click sets a fly-through course. |
+| Left-click | Select a contact on either display or in CONTACTS. |
+| WASD, arrows, middle- or right-drag | Pan NAV. **V** centres the view on your ship and resumes following. |
+| + / − or wheel | Change the NAV zoom or WPN scope range. |
+| C / H / K | Coast / brake to a stop / toggle fly-through at the final waypoint. |
+| R | Toggle both radars on NAV or the search radar alone on WPN. |
+| L / F | WPN fire-control radar / next radar channel. |
+| N / X | Toggle the moving-target filter / transponder replies. |
+| J / G / Z | Toggle the jammer / transmit false radar targets / deploy one chaff-and-flare kit. |
+| E | Clear dead-reckoned contacts and last-known positions (DR and DATUM). |
+| Space | Fire a salvo at the selected contact. |
+| 1 / 2 | Run at ×1 / ×60. The simulation freezes while the browser tab is hidden. |
+| M / B / P / I | Open the dynamics, mass law, pilot or integrator list in SETTINGS. |
 
 ## Build and run
 
+Run these commands in the folder containing the game's `package.json`.
+
+```sh
+npm ci
+npm run dev        # Start the game in Vite
+npm test           # Run the Vitest suite
+npm run build      # Type-check and build the game into dist/
+npm run preview    # Serve the production build
+npm run release    # Test, build and write release/doppler-shift.zip for itch.io
 ```
-npm install
-npm run dev        # development server
-npm test           # tests
-npm run release    # tests, production build, release/doppler-shift.zip for itch.io
-```
 
-Blueprints, component sets and ship names are editable JSON in `data/`; they are checked on load.
+**Flight Lab** compares autopilots on the same hull and route. Open it with `npm run lab`. To serve a production build of the lab, run `npm run build:lab` followed by `npm run preview:lab`. The two builds have separate output directories. The game ZIP contains `dist/` with `index.html` at the archive root.
 
-## Release
+Ship blueprints, radar and EW sets, point defence, torpedoes and name pools are editable in [data/](data/). The app checks them on load and bundles them into production builds.
 
-Game Off 2026 submission: tag `game-off-2026`, commit `2103960765a0c351085c2ea15f7328fb55fa8d60`.
+## Release and credits
 
-## Licence and credits
+The Game Off 2026 submission is tagged [game-off-2026](https://github.com/CrazyFizik/DOPPLER-SHIFT/tree/game-off-2026) at commit `2103960765a0c351085c2ea15f7328fb55fa8d60`.
 
-MIT licence ([LICENSE](LICENSE)). Game Design and Development: CrazyFizik.
+Game design and development by CrazyFizik. [MIT licence](LICENSE) · [Credits](CREDITS.md)
+
+## AI use
+
+AI assisted with code and programming, writing, and testing and debugging. No AI-generated art, music or sound.

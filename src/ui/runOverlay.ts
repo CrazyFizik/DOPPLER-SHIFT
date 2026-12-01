@@ -14,7 +14,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
   panel.setAttribute('aria-labelledby', 'run-over-title');
   panel.hidden = true;
   panel.innerHTML = `
-    <h2 id="run-over-title">KESTREL LOST</h2>
+    <h2 id="run-over-title">BUREVESTNIK LOST</h2>
     <dl class="run-stats">
       <div><dt>SURVIVED</dt><dd data-stat="time"></dd></div>
       <div><dt>SCORE</dt><dd data-stat="score"></dd></div>

@@ -3,18 +3,18 @@ import type { DuelStatus } from '../game/hunterDuel';
 import type { Mission, SectorRun } from '../game/sector';
 
 const phases: Record<DuelStatus, { label: string; detail: string }> = {
-  active: { label: 'ON THE HUNT', detail: 'Kestrel of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
-  resolving: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Kestrel or F72.' },
-  victory: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Kestrel survived.' },
-  defeat: { label: 'KESTREL LOST', detail: 'Kestrel was destroyed.' },
-  'mutual-loss': { label: 'KESTREL LOST', detail: 'Kestrel and F72 were both destroyed.' },
-  disarmed: { label: 'HUNTER: DRAW', detail: 'Kestrel and F72 survived the engagement.' },
+  active: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
+  resolving: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Burevestnik or F72.' },
+  victory: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Burevestnik survived.' },
+  defeat: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik was destroyed.' },
+  'mutual-loss': { label: 'BUREVESTNIK LOST', detail: 'Burevestnik and F72 were both destroyed.' },
+  disarmed: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
 };
 
 const signals = {
   launch: { label: 'LAUNCH', priority: 0 },
   hit: { label: 'TARGET HIT', priority: 3 },
-  damage: { label: 'KESTREL HIT', priority: 3 },
+  damage: { label: 'BUREVESTNIK HIT', priority: 3 },
   intercepted: { label: 'OWN TORPEDO INTERCEPTED', priority: 2 },
   defence: { label: 'PDS INTERCEPT', priority: 2 },
   miss: { label: 'MISS', priority: 2 },

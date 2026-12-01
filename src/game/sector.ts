@@ -430,7 +430,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
-  bulletin(run, `Kestrel of the ${FACTIONS.blue.name} is on station at Arrival Anchorage. Hunting zones are on COMM and marked on the plot. `
+  bulletin(run, `${run.duel.player.identity.name} of the ${FACTIONS.blue.name} is on station at Arrival Anchorage. Hunting zones are on COMM and marked on the plot. `
     + 'Hold here, slow, to restock.');
   return run;
 }
@@ -488,7 +488,7 @@ function account(run: SectorRun): void {
     } else if (ship.identity.side === 'neutral') {
       run.civiliansLost++;
       run.score -= SECTOR_TUNING.civilianFine;
-      bulletin(run, `A civilian ship was destroyed. The ${FACTIONS.blue.name} fines Kestrel ${SECTOR_TUNING.civilianFine}.`);
+      bulletin(run, `A civilian ship was destroyed. The ${FACTIONS.blue.name} fines ${run.duel.player.identity.name} ${SECTOR_TUNING.civilianFine}.`);
     }
   }
 }
@@ -622,7 +622,7 @@ export function stepSectorRun(run: SectorRun): void {
     run.over = true;
     run.duel.status = 'defeat';
     run.survived_s = time(run);
-    bulletin(run, 'Kestrel was destroyed. The run is over.');
+    bulletin(run, `${run.duel.player.identity.name} was destroyed. The run is over.`);
     return;
   }
   if (run.duel.encounter.tick % TICKS_PER_SECOND === 0) directorSecond(run);
