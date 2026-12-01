@@ -46,8 +46,8 @@
       "radar": "corvette",
       "ew": "corvette",
       "loadout": {
-        "fast": 8,
-        "arm": 5
+        "fast": 24,
+        "arm": 6
       },
       "tubes": 2,
       "pds": "corvette"
