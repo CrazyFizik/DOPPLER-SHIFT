@@ -266,8 +266,10 @@ function aimFor(encounter: Encounter, torpedo: Torpedo, time: number): AimPoint 
   }
   const owner = encounter.ships.find((ship) => ship.id === torpedo.ownerId);
   // Only a torpedo with a datalink is steered by its ship's track.
+  // A coasting track is our own guess: the torpedo keeps its last estimate instead, and the
+  // lost-target clock runs.
   const track = owner && !owner.weapons.destroyed && TORPEDOES[torpedo.type].datalink
-    ? rangedTrack(owner, torpedo.trackNumber)
+    ? launchTrack(owner, torpedo.trackNumber)
     : undefined;
   if (track) {
     torpedo.aim = { pos: trackPosition(track, time)!, vel: { ...trackVelocity(track) }, time };

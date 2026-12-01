@@ -271,11 +271,13 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
 }
 
 /**
- * A track a torpedo can be fired at: any ranged track. Weapons are free: whom to fire on is the
+ * A track a torpedo can be fired at: a ranged track a sensor holds now. A coasting (dead-reckoned)
+ * contact gives the torpedo nothing to follow. Weapons are free: whom to fire on is the
  * captain's call (the AI keeps to hostiles; the sector fines the player for civilians).
  */
 export function launchTrack(ship: SpaceShip, number: number) {
-  return rangedTrack(ship, number);
+  const track = rangedTrack(ship, number);
+  return track?.status === 'confirmed' ? track : undefined;
 }
 
 /**
@@ -284,7 +286,7 @@ export function launchTrack(ship: SpaceShip, number: number) {
  */
 export function emitterTrack(ship: SpaceShip, number: number) {
   return ship.sensors.tracker.tracks.find((item) => item.number === number
-    && (item.status === 'confirmed' || item.status === 'coasting')
+    && item.status === 'confirmed'
     && (item.pos !== null || item.sources.includes('E') || item.sources.includes('I')));
 }
 

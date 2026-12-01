@@ -99,6 +99,8 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   else if (selected?.kind === 'ownTorpedo') reason = 'Own torpedo';
   else if (!track) reason = 'Select a track';
   else if (track.status === 'lost') reason = 'Track lost';
+  // A coasting contact (DR, DATUM) is a remembered estimate: no sensor holds it to guide a torpedo.
+  else if (track.status === 'coasting') reason = 'Dead reckoning · no sensor holds it';
   // A bearing-only contact (ESM or IR) takes any torpedo, sent down the bearing on its own seeker.
   else if (!track.pos && !track.sources.includes('E') && !track.sources.includes('I')) reason = 'No range · no bearing to follow';
   else if (track.status === 'tentative') reason = 'Select a track';

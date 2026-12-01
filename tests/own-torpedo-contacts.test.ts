@@ -183,3 +183,11 @@ test('a click on a radar warning bearing selects the emitter we hold on that bea
   expect(pickContact(warned, point, 60)).toEqual({ kind: 'track', number: 30 });
   expect(emitterOnBearing(warned, bearing + 0.5)).toBeNull();
 });
+
+test('a dead-reckoned contact (coasting) cannot be fired on: no sensor holds it', () => {
+  const view = ownView();
+  const remembered = { ...track, status: 'coasting' as const, mode: 'DR' as const };
+  expect(weaponControls({ ...view, tracks: [remembered] }, sensor)).toMatchObject({
+    fireReason: expect.stringMatching(/^Dead reckoning/), salvoAllowed: false,
+  });
+});
