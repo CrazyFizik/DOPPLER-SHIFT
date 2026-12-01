@@ -48,10 +48,10 @@ npm run dev        # Start the game in Vite
 npm test           # Run the Vitest suite
 npm run build      # Type-check and build the game into dist/
 npm run preview    # Serve the production build
-npm run release    # Test, build and write release/doppler-shift-<version>.zip for itch.io
+npm run release    # Test, build and write release/doppler-shift-<major>.<minor>.<build>.zip for itch.io
 ```
 
-**Flight Lab** compares autopilots on the same hull and route. Open it with `npm run lab`. To serve a production build of the lab, run `npm run build:lab` followed by `npm run preview:lab`. The two builds have separate output directories. The game ZIP contains `dist/` with `index.html` at the archive root.
+**Flight Lab** compares autopilots on the same hull and route. Open it with `npm run lab`. To serve a production build of the lab, run `npm run build:lab` followed by `npm run preview:lab`. The two builds have separate output directories. The game ZIP contains `dist/` with `index.html` at the archive root. Its build number is the repository's commit count; major and minor come from `package.json`.
 
 Ship blueprints, radar and EW sets, point defence, torpedoes and name pools are editable in [data/](data/). The app checks them on load and bundles them into production builds.
 
