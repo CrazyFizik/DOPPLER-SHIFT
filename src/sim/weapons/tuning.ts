@@ -1,15 +1,42 @@
 // Weapon tuning (docs/design/doppler-shift.md §5), in one plain object. Times in game seconds,
 // distances in km, accelerations in km/s².
+import type { SeekerMode } from './torpedoBlueprints';
+
+/** Torpedo steering laws (torpedo.ts). */
+export type GuidanceLaw = 'proportional' | 'pursuit';
+
+/**
+ * What a round with no target in its seeker does once it has passed its estimate of the target:
+ *   seek   turn back and keep steering for the estimate, searching around it;
+ *   coast  stop steering and fly straight on, searching ahead; it steers again on a new target.
+ */
+export type PastEstimate = 'seek' | 'coast';
 
 export const WEAPON_TUNING = {
   /** Torpedo guidance shared by every type (each type's numbers: torpedoBlueprints.ts). */
   guidance: {
     /**
-     * A torpedo that lost its target self-destructs if it has no fresh fix in this time, s: ten
-     * minutes covers a target that cuts its drive for a short coast and burns again, and keeps a
-     * round that lost its target from drifting across the sector for the rest of its life.
+     * A torpedo that held a target and lost it disarms and is lost if it has no fresh fix in this
+     * time, s: its life runs from the last fix, not from the launch. Half an hour covers a target
+     * that cuts its drive for a long coast and burns again, and keeps a round that lost its target
+     * from drifting across the sector indefinitely.
      */
-    selfDestruct_s: 600,
+    lostLifetime_s: 1800,
+    /**
+     * A torpedo whose Δv is spent coasts this long, its fuse still armed, then disarms, s: a round
+     * that spent its last Δv on terminal corrections still reaches a target it is closing on.
+     */
+    fuelOut_s: 120,
+    /**
+     * The steering law of each seeker mode; the midcourse flies proportional navigation. The
+     * infrared seeker measures a bearing only, so it flies pure pursuit: it turns its own velocity
+     * onto the line of sight and ignores where the target is going.
+     */
+    laws: { semiActive: 'proportional', active: 'proportional', antiRadiation: 'proportional', infrared: 'pursuit' } as Readonly<Record<SeekerMode, GuidanceLaw>>,
+    /** Pure pursuit turns the velocity across the line of sight away with this time constant, s. */
+    pursuitTime_s: 5,
+    /** A round past its estimate with no target in its seeker (PastEstimate). */
+    pastEstimate: 'seek' as PastEstimate,
     /** Proportional navigation constant. */
     navigationConstant: 4,
     /** Shares of the Δv kept back: by the midcourse for the terminal phase, by the terminal
@@ -19,6 +46,11 @@ export const WEAPON_TUNING = {
     /** A torpedo fired at a bearing-only contact first aims this far along the bearing, km. */
     bearingAim_km: 20_000,
   },
+  /**
+   * The fuse arms once the round is first this many of its fragment radii from its launcher (or
+   * the launcher is gone), and stays armed: its own burst cannot reach the ship that fired it.
+   */
+  fuse: { armMargin: 1 },
   /** Torpedo tubes (how many: the ship blueprint): loading one takes `reload_s`; a salvo fires the ready tubes `salvoInterval_s` apart. */
   tubes: { reload_s: 600, salvoInterval_s: 5, declaration_s: 120 },
   /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */

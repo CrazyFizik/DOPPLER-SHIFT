@@ -1,9 +1,15 @@
 import type { SpaceShip } from '../ship/spaceShip';
 
+export type DisarmReason = 'fuel' | 'lost' | 'unfound';
+
 /** Each record is addressed to one bridge. A weapon number is always that bridge's own W number. */
 export type CombatDetail =
   | { kind: 'launch'; weapon: number; track: number }
-  | { kind: 'hit' | 'intercepted' | 'miss' | 'expired'; weapon: number }
+  | { kind: 'hit' | 'intercepted' | 'miss'; weapon: number }
+  /** A round that disarmed without a burst: its Δv spent, its target lost, or no target ever found. */
+  | { kind: 'expired'; weapon: number; reason: DisarmReason }
+  /** Our burst struck a ship that is not hostile to us (a neutral, an ally): named for the log. */
+  | { kind: 'collateral'; weapon: number; ship: string }
   | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null }
   | { kind: 'defence' | 'lock-warning' | 'seeker-warning' };
 

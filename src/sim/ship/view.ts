@@ -14,7 +14,8 @@ import { SENSOR_TUNING } from '../sensors/tuning';
 import { flightWorldView, type RouteBudget } from './flightState';
 import type { IffReply, ShipIdentity, Side } from './registry';
 import type { Rwr, SpaceShip } from './spaceShip';
-import type { Torpedo } from '../weapons/torpedo';
+import { guidanceLaw, type Torpedo } from '../weapons/torpedo';
+import type { GuidanceLaw } from '../weapons/tuning';
 import type { SeekerMode, TorpedoType } from '../weapons/torpedoBlueprints';
 
 /** One of the ship's own tracks, as its tracker holds it. */
@@ -64,6 +65,10 @@ export interface OwnTorpedoView {
   type: TorpedoType;
   /** The seeker mode in use once the terminal phase is open. */
   mode: SeekerMode | null;
+  /** The steering law in use: proportional navigation, or pure pursuit on an infrared seeker. */
+  law: GuidanceLaw;
+  /** The fuse is armed (clear of its launcher); false: still safe. */
+  armed: boolean;
   flightTime: number;
   targetTrack: number;
   trackAvailable: boolean;
@@ -170,7 +175,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     rwr: { ...ship.rwr },
     lock: radar.fireControlOn && radarAvailable ? radar.lock : null,
     torpedoes: torpedoes.filter((t) => t.ownerId === ship.id).map((t) => ({
-      launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, mode: t.mode,
+      launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, mode: t.mode, law: guidanceLaw(t), armed: t.armed === true,
       flightTime: time - t.launched,
       targetTrack: t.trackNumber,
       trackAvailable: tracks.some(track => track.number === t.trackNumber && track.pos !== null

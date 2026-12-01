@@ -97,6 +97,9 @@ export const SECTOR_TUNING = {
   killScorePerRankValue: 100,
   rewards: { zone: 200, convoy: 600, strike: 800, identify: 100 },
   civilianFine: 500,
+  /** Fine for each non-hostile ship our torpedo bursts strike, and a warning letter every so many. */
+  collateralFine: 100,
+  collateralWarningEvery: 5,
 } as const;
 
 export type MissionKind = 'hunt' | 'convoy' | 'strike' | 'destroy' | 'identify' | 'patrol';
@@ -174,6 +177,19 @@ export interface SectorRun {
   survived_s: number;
   /** Things the director said, for COMM: newest last. */
   bulletins: { time: number; text: string }[];
+  /** Non-hostile ships struck by our torpedo bursts. */
+  collateralHits: number;
+  /** The last combat report of ours the director has read. */
+  lastReportId: number;
+  /** Letters from Fleet Command for the COMM inbox: newest last. */
+  letters: Letter[];
+}
+
+export interface Letter {
+  id: number;
+  time: number;
+  title: string;
+  body: string[];
 }
 
 /**
@@ -427,6 +443,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
     wreckedAt: new Map(), convoys: [],
     torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
     docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
+    collateralHits: 0, lastReportId: 0, letters: [],
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
@@ -473,9 +490,30 @@ function close(run: SectorRun, mission: Mission, status: MissionStatus, note: st
   bulletin(run, `${status === 'done' ? 'Task complete' : 'Task failed'}: ${mission.title}. ${note}`);
 }
 
-/** Kills and civilian losses. */
+/** Kills, civilian losses, and non-hostile ships our bursts struck. */
 function account(run: SectorRun): void {
   const now = time(run);
+  const t = SECTOR_TUNING;
+  const player = run.duel.player;
+  for (const report of run.duel.encounter.combatReports.get(player.id) ?? []) {
+    if (report.id <= run.lastReportId) continue;
+    run.lastReportId = report.id;
+    if (report.kind !== 'collateral') continue;
+    run.collateralHits++;
+    run.score -= t.collateralFine;
+    bulletin(run, `W${String(report.weapon).padStart(2, '0')} struck ${report.ship}, a non-hostile ship. `
+      + `The ${FACTIONS.blue.name} fines ${player.identity.name} ${t.collateralFine}.`);
+    if (run.collateralHits % t.collateralWarningEvery === 0) {
+      run.letters.push({
+        id: run.letters.length + 1, time: now, title: 'Warning from Fleet Command',
+        body: [
+          `${player.identity.name}, your torpedoes have now struck ${run.collateralHits} ships that are not hostile to the ${FACTIONS.blue.name}. `
+            + `Each strike has been fined ${t.collateralFine}.`,
+          'Identify before you fire, and mind who is inside the fragment field of a burst. Fleet Command is watching your conduct.',
+        ],
+      });
+    }
+  }
   for (const ship of run.duel.encounter.ships) {
     if (ship === run.duel.player) continue;
     if (ship.weapons.destroyed && !run.wreckedAt.has(ship.id)) run.wreckedAt.set(ship.id, now);

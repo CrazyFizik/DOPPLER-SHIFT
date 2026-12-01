@@ -226,7 +226,7 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .comm-inbox li[data-lamp="new"] .comm-lamp { color: var(--warn); text-shadow: var(--glow); }
 .comm-inbox li[data-lamp="open"] .comm-lamp, .comm-inbox li[data-lamp="brief"] .comm-lamp { color: var(--phosphor); }
 .comm-inbox li[data-lamp="failed"] .comm-lamp { color: var(--alarm); }
-.comm-inbox li[data-lamp="done"], .comm-inbox li[data-lamp="failed"] { opacity: .7; }
+.comm-inbox li[data-lamp="done"], .comm-inbox li[data-lamp="failed"], .comm-inbox li[data-lamp="read"] { opacity: .7; }
 #comm-read header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 #comm-read h3 { margin: 0 0 6px; color: var(--phosphor); font: inherit; font-size: 14px; letter-spacing: .08em; }
 #comm-read p { margin: 0 0 8px; line-height: 1.5; }

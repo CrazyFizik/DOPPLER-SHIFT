@@ -43,12 +43,15 @@ export function createBridgeEffects(app: HTMLElement) {
       lastId = last.id;
       if (kind) trigger(kind);
     },
-    /** Rounds that left the encounter since the last frame become bursts where they were last seen. */
-    torpedoes(rounds: readonly Torpedo[], ownId: number, now: number): void {
+    /**
+     * Rounds that left the encounter since the last frame become bursts where they were last seen,
+     * except those that disarmed without one.
+     */
+    torpedoes(rounds: readonly Torpedo[], ownId: number, now: number, disarmed: readonly number[] = []): void {
       const next = new Map<number, Torpedo>();
       for (const round of rounds) next.set(round.id, round);
       for (const [id, round] of known) {
-        if (next.has(id)) continue;
+        if (next.has(id) || disarmed.includes(id)) continue;
         const ours = round.ownerId === ownId;
         if (ours || round.homing === ownId) bursts.push({ pos: { ...round.pos }, born: now, hostile: !ours });
       }

@@ -30,14 +30,19 @@ test('successful launches start at W01 even with a partial magazine and retain t
 
 test('miss and expiry give each owner one distinct terminal report at the exact game tick', () => {
   const owner = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  const encounter = createEncounter(1, [owner]);
+  // A hostile 100 km down the line: the first round's active seeker holds it while opening past.
+  const target = createSpaceShip(2, { side: 'red', hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
+  target.helm.s = { ...target.helm.s, pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 } };
+  const encounter = createEncounter(1, [owner, target]);
   const shot: Torpedo = {
-    id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 0 },
+    id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 },
     vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: 'active', closest: null, burning: false, launched: 0,
-    aim: { pos: { x: 100, y: 0 }, vel: { x: 0, y: 0 }, time: 0 },
+    aim: { pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 }, time: 0 },
   };
   encounter.torpedoes.push(shot, {
-    ...shot, id: encounter.nextTorpedoId++, launchNumber: 2, pos: { x: 1000, y: 0 }, launched: -TORPEDOES.fast.life_s,
+    // Far from everything; its only fix was the launch, its type's life ago.
+    ...shot, id: encounter.nextTorpedoId++, launchNumber: 2, pos: { x: 1_000_000, y: 0 }, launched: -TORPEDOES.fast.life_s,
+    aim: { pos: { x: 1_000_100, y: 0 }, vel: { x: 0, y: 0 }, time: -TORPEDOES.fast.life_s },
   });
   stepEncounter(encounter, SIM_DT);
   stepEncounter(encounter, SIM_DT);

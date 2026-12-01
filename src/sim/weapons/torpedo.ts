@@ -3,11 +3,15 @@
 //               while that track exists; otherwise the last estimate.
 //   Terminal  — the seeker opens near the aim point in the first of its type's modes that finds
 //               a target in its basket (torpedoBlueprints.ts).
-// Both phases steer by proportional navigation, a = N·Vc·λ̇ across the line of sight, and burn
-// along it to build closing speed up to a cruise speed, keeping the rest for the terminal phase.
+// The midcourse and the radar seekers steer by proportional navigation, a = N·Vc·λ̇ across the
+// line of sight; the infrared seeker, which measures a bearing only, by pure pursuit: it turns
+// the torpedo's own velocity onto the line of sight (WEAPON_TUNING.guidance.laws). Both burn
+// along the line to build closing speed up to a cruise speed, keeping the rest for the terminal
+// phase. Only the fuse bursts; a round that misses, has spent its Δv for a while, or has outlived
+// its last fix on the target disarms and is lost (encounter.ts).
 import { add, length, scale, sub, type Vec2 } from '../vec';
 import { TORPEDOES, type SeekerMode, type TorpedoType } from './torpedoBlueprints';
-import { WEAPON_TUNING } from './tuning';
+import { WEAPON_TUNING, type GuidanceLaw } from './tuning';
 
 export interface Torpedo {
   id: number;
@@ -34,6 +38,12 @@ export interface Torpedo {
   launched: number;
   /** Whether the torpedo ever held a target, by its seeker or its ship's datalink track. */
   held?: boolean;
+  /** It passed its estimate of the target with nothing in its seeker (cleared on a new target). */
+  passed?: boolean;
+  /** The fuse is armed: the round has cleared its launcher (WEAPON_TUNING.fuse). */
+  armed?: boolean;
+  /** When its Δv ran out, s (unset while it has Δv left). */
+  dryAt?: number;
 }
 
 export interface AimPoint {
@@ -41,7 +51,12 @@ export interface AimPoint {
   vel: Vec2;
 }
 
-/** Proportional navigation and boost: this tick's acceleration toward an aim point. */
+/** The steering law in use: the seeker mode's once the terminal phase is open. */
+export function guidanceLaw(torpedo: Torpedo): GuidanceLaw {
+  return torpedo.seekerOn && torpedo.mode !== null ? WEAPON_TUNING.guidance.laws[torpedo.mode] : 'proportional';
+}
+
+/** Steering and boost: this tick's acceleration toward an aim point. */
 export function guidance(torpedo: Torpedo, aim: AimPoint, terminal: boolean): Vec2 {
   const motor = TORPEDOES[torpedo.type].motor;
   const n = WEAPON_TUNING.guidance;
@@ -54,7 +69,11 @@ export function guidance(torpedo: Torpedo, aim: AimPoint, terminal: boolean): Ve
   const closing = -(r.x * v.x + r.y * v.y) / range;
   const losRate = (r.x * v.y - r.y * v.x) / (range * range);
   const across = { x: -los.y, y: los.x };
-  let lateral = n.navigationConstant * Math.max(closing, 0.5) * losRate;
+  // Pure pursuit damps the torpedo's own velocity across the line of sight; it knows the bearing
+  // and its own motion, not the target's, so a crossing target leaves it in a tail chase.
+  let lateral = guidanceLaw(torpedo) === 'pursuit'
+    ? -(torpedo.vel.x * across.x + torpedo.vel.y * across.y) / n.pursuitTime_s
+    : n.navigationConstant * Math.max(closing, 0.5) * losRate;
   lateral = Math.max(-motor.accel_kms2, Math.min(motor.accel_kms2, lateral));
   let along = 0;
   // Midcourse keeps a share of Δv for the terminal phase; the terminal phase keeps a smaller

@@ -239,6 +239,7 @@
 #hud-hit[data-kind="miss"], #combat-log [data-kind="miss"],
 #hud-hit[data-kind="expired"], #combat-log [data-kind="expired"],
 #combat-log [data-kind="lock-warning"] { --signal-color: #ffd36a; }
+#hud-hit[data-kind="collateral"], #combat-log [data-kind="collateral"] { --signal-color: #ff9a88; }
 .callsign-slot { position: relative; display: block; min-width: 0; }
 .callsign-slot:has(#hud-hit:not([hidden])) .callsign { visibility: hidden; }
 #hud-hit {

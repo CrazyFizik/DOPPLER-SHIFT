@@ -11,6 +11,7 @@ export interface CombatFeedbackEntry {
 
 const empty: readonly CombatFeedbackEntry[] = [];
 const formatted = new WeakMap<readonly CombatReport[], readonly CombatFeedbackEntry[]>();
+const DISARM_REASONS = { fuel: 'fuel spent', lost: 'target lost', unfound: 'no target found' } as const;
 const serial = (number: number): string => String(number).padStart(2, '0');
 
 function describe(report: CombatReport): string {
@@ -19,7 +20,8 @@ function describe(report: CombatReport): string {
     case 'hit': return `W${serial(report.weapon)} hit an enemy ship.`;
     case 'intercepted': return `W${serial(report.weapon)} was intercepted by enemy point defence.`;
     case 'miss': return `W${serial(report.weapon)} missed.`;
-    case 'expired': return `W${serial(report.weapon)} expired without a hit.`;
+    case 'collateral': return `W${serial(report.weapon)} struck a non-hostile ship: ${report.ship}.`;
+    case 'expired': return `W${serial(report.weapon)} disarmed: ${DISARM_REASONS[report.reason]}.`;
     case 'damage': {
       const unit = report.casualty;
       const casualty = unit ? ` ${unit.unit} ${unit.status} (${unit.section}).` : '';

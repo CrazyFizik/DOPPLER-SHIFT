@@ -49,7 +49,8 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
       { label: 'RNG', value: kilometres.format(length(offset)) + ' km' },
       { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' · Lost') },
       { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' s' },
-      { label: 'PHASE', value: own.seekerOn ? 'Terminal · ' + SEEKER_NAMES[own.mode ?? 'searching'] : 'Midcourse' },
+      { label: 'PHASE', value: (own.seekerOn ? 'Terminal · ' + SEEKER_NAMES[own.mode ?? 'searching'] : 'Midcourse') + (own.law === 'pursuit' ? ' · PP' : ' · PN') },
+      { label: 'FUSE', value: own.armed ? 'Armed' : 'Safe' },
       { label: 'SPD', value: length(own.vel).toFixed(2) + ' km/s' },
     ];
     return { id: 'W' + id, description: 'Own torpedo W' + id, color: CONTACT_COLORS.ownTorpedo, fields };

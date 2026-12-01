@@ -14,8 +14,11 @@
 //              bearing-only ESM contact.
 //   Motor    — acceleration, its own Δv, and the closing speed the midcourse builds to.
 //   Warhead  — damage at the centre and the radius of its fragment field.
-//   Fuse     — bursts within `proximity_km` of a hostile ship, or at the closest approach of a miss
-//              if that is inside the fragment field. The field strikes every ship inside it.
+//   Fuse     — safe until the round is clear of its launcher by its fragment radius with a margin
+//              (WEAPON_TUNING.fuse); then bursts within `proximity_km` of any ship but its
+//              launcher, an asteroid, a beacon, a buoy, a wreck, chaff or a flare, or at the closest
+//              approach of a miss of a ship if that is inside the fragment field. The field strikes
+//              every ship inside it.
 
 import torpedoes from '../../../data/torpedoes.json';
 import { checkOneOf, checkShape, withIds } from '../data';
@@ -62,7 +65,10 @@ export interface TorpedoBlueprint {
   rcs: number;
   /** Plume infrared while burning, relative to a ship's full plume. */
   ir: number;
-  /** A torpedo still flying this long after launch is lost, s. */
+  /**
+   * A torpedo that never held a target (one sent down a bearing) disarms this long after launch, s.
+   * One that held a target disarms WEAPON_TUNING.guidance.lostLifetime_s after it lost the target.
+   */
   life_s: number;
 }
 

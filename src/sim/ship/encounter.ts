@@ -35,7 +35,12 @@ export interface Encounter {
   torpedoes: Torpedo[];
   nextTorpedoId: number;
   combatReports: BridgeReports;
+  /** The ids of the last rounds that disarmed and left without a burst (bounded), for the plot. */
+  disarmed: number[];
 }
+
+/** How many disarmed round ids the encounter remembers. */
+const DISARMED_LIMIT = 64;
 
 /** Torpedo ids start here, above ship and environment ids. */
 export const TORPEDO_IDS = 500_000;
@@ -47,7 +52,7 @@ export function emptyEnvironment(): Environment {
 export function createEncounter(seed: number, ships: SpaceShip[], environment: Environment = emptyEnvironment()): Encounter {
   return {
     seed, tick: 0, ships: [...ships].sort((a, b) => a.id - b.id), environment, streams: new Map(), snapshot: [],
-    torpedoes: [], nextTorpedoId: TORPEDO_IDS, combatReports: new Map(),
+    torpedoes: [], nextTorpedoId: TORPEDO_IDS, combatReports: new Map(), disarmed: [],
   };
 }
 
@@ -432,51 +437,82 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
     const toAim = Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y);
     updateSeeker(encounter, torpedo, aim);
     const before = { ...torpedo.pos };
-    stepTorpedo(torpedo, guidance(torpedo, aimFor(encounter, torpedo, time), torpedo.seekerOn), dt);
-    // Fuse: within the proximity distance of a hostile ship, or on the way out of a near miss
-    // whose closest approach fell inside the fragment field.
-    const passOf = (ship: SpaceShip) => {
-      const after = ship.helm.s.pos;
-      return missDistance(before, torpedo.pos, { x: after.x - ship.helm.s.vel.x * dt, y: after.y - ship.helm.s.vel.y * dt }, after);
-    };
-    // The fuse arms on a hostile ship and on the ship the torpedo was fired at, whoever's: weapons
-    // are free, so a torpedo fired at a civilian bursts on it.
+    // Past its estimate with nothing in its seeker, a round either keeps seeking or coasts on.
+    if (torpedo.homing !== null) torpedo.passed = false;
+    const coasting = torpedo.passed === true && WEAPON_TUNING.guidance.pastEstimate === 'coast';
+    stepTorpedo(torpedo, coasting ? { x: 0, y: 0 } : guidance(torpedo, aimFor(encounter, torpedo, time), torpedo.seekerOn), dt);
+    // Fuse: safe until the round first clears its launcher by its fragment radius with a margin.
+    // Armed, it bursts within the proximity distance of any ship but the one that fired it
+    // (whoever's: a passing civilian too), of an asteroid, a beacon, a buoy, a wreck, chaff or a
+    // flare (decoys exist to set it off); or on the way out of a near miss of a live ship whose
+    // closest approach fell inside the fragment field.
+    const passOf = (pos: Vec2, vel: Vec2) =>
+      missDistance(before, torpedo.pos, { x: pos.x - vel.x * dt, y: pos.y - vel.y * dt }, pos);
+    const shipPass = (ship: SpaceShip) => passOf(ship.helm.s.pos, ship.helm.s.vel);
+    // A hit is a burst on a hostile ship or on the ship the torpedo was fired at.
     const owner = encounter.ships.find((ship) => ship.id === torpedo.ownerId);
     const intended = owner?.sensors.tracker.tracks.find((track) => track.number === torpedo.trackNumber)?.key;
-    const armsOn = (ship: SpaceShip) => relationTo(ship.identity.side, sideOf(torpedo.ownerId)) === 'hostile'
+    const aimedAt = (ship: SpaceShip) => relationTo(ship.identity.side, sideOf(torpedo.ownerId)) === 'hostile'
       || ship.id === torpedo.homing || ship.id === intended;
     let nearest = Infinity;
+    let obstacle = Infinity;
     for (const ship of encounter.ships) {
-      if (ship.weapons.destroyed || !armsOn(ship)) continue;
-      nearest = Math.min(nearest, passOf(ship));
+      if (ship.id === torpedo.ownerId) continue;
+      if (ship.weapons.destroyed) obstacle = Math.min(obstacle, shipPass(ship));
+      else nearest = Math.min(nearest, shipPass(ship));
     }
-    const burst = nearest <= spec.fuse.proximity_km
-      || (torpedo.closest !== null && nearest > torpedo.closest && torpedo.closest <= spec.warhead.fragmentRadius_km);
-    torpedo.closest = nearest;
-    if (burst) {
+    for (const object of encounter.environment.objects) obstacle = Math.min(obstacle, passOf(object.pos, object.vel));
+    const launcher = owner?.helm.s.pos;
+    torpedo.armed ||= !launcher || Math.hypot(torpedo.pos.x - launcher.x, torpedo.pos.y - launcher.y)
+      >= spec.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin;
+    const armed = torpedo.armed;
+    const fused = armed && (Math.min(nearest, obstacle) <= spec.fuse.proximity_km
+      || (torpedo.closest !== null && nearest > torpedo.closest && torpedo.closest <= spec.warhead.fragmentRadius_km));
+    // The near-miss memory starts once the fuse is armed: a pass before then is not a miss.
+    torpedo.closest = armed ? nearest : null;
+    if (torpedo.deltaVLeft <= 0) torpedo.dryAt ??= time;
+    if (fused) {
       // The fragment field strikes every ship inside it, whoever's.
       let hostileHit = false;
       for (const ship of encounter.ships) {
         if (ship.weapons.destroyed) continue;
-        const damage = fragmentDamage(spec, passOf(ship));
+        const damage = fragmentDamage(spec, shipPass(ship));
         if (damage <= 0) continue;
-        hostileHit ||= armsOn(ship);
+        hostileHit ||= aimedAt(ship);
         applyShipDamage(ship, damage, streamFor(encounter, ship.id, 'damage'));
         reportCombat(encounter.combatReports, ship.id, time, {
           kind: 'damage', hull: ship.weapons.hull, casualty: ship.lastHit && { ...ship.lastHit },
         });
+        // A neutral or an ally struck: the owner's log says so (the sector fines it).
+        if (ship.id !== torpedo.ownerId && relationTo(ship.identity.side, sideOf(torpedo.ownerId)) !== 'hostile') {
+          reportCombat(encounter.combatReports, torpedo.ownerId, time, {
+            kind: 'collateral', weapon: torpedo.launchNumber, ship: `${ship.identity.name} ${ship.identity.pennant}`,
+          });
+        }
       }
       reportCombat(encounter.combatReports, torpedo.ownerId, time, { kind: hostileHit ? 'hit' : 'miss', weapon: torpedo.launchNumber });
       continue;
     }
-    // A torpedo whose seeker target has opened past it has missed; one that runs out of time is lost.
-    const opening = torpedo.seekerOn && toAim > 2 * spec.fuse.proximity_km
+    // Only the fuse bursts. A round that missed or outlived its fuel or its life disarms and is lost.
+    // A torpedo whose seeker target has opened past it has missed. One with no target in its
+    // seeker only passed its estimate: it searches on (WEAPON_TUNING.guidance.pastEstimate)
+    // until its life runs out.
+    const past = torpedo.seekerOn && toAim > 2 * spec.fuse.proximity_km
       && Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y) > toAim && toAim < 200;
-    // Self-destruct: a torpedo that held a target (its seeker's or its ship's datalink track) and
-    // has had no fresh fix on it for too long. The aim time is the last fix.
-    const abandoned = torpedo.held === true && time - torpedo.aim.time >= WEAPON_TUNING.guidance.selfDestruct_s;
-    if (opening || abandoned || time - torpedo.launched >= spec.life_s) {
-      reportCombat(encounter.combatReports, torpedo.ownerId, time, { kind: opening ? 'miss' : 'expired', weapon: torpedo.launchNumber });
+    const opening = past && torpedo.homing !== null;
+    if (past && torpedo.homing === null) torpedo.passed = true;
+    // Its Δv spent and the coast run out, or its life over. The life runs from the last fix on the
+    // target (the aim time): a round that held a target (its seeker's or its ship's datalink
+    // track) lives lostLifetime_s after losing it; one that never held a target (sent down a
+    // bearing) lives its type's life_s from the launch, its only fix.
+    const dry = torpedo.dryAt !== undefined && time - torpedo.dryAt >= WEAPON_TUNING.guidance.fuelOut_s;
+    const life = torpedo.held === true ? WEAPON_TUNING.guidance.lostLifetime_s : spec.life_s;
+    if (opening || dry || time - torpedo.aim.time >= life) {
+      const weapon = torpedo.launchNumber;
+      reportCombat(encounter.combatReports, torpedo.ownerId, time, opening ? { kind: 'miss', weapon }
+        : { kind: 'expired', weapon, reason: dry ? 'fuel' : torpedo.held === true ? 'lost' : 'unfound' });
+      encounter.disarmed.push(torpedo.id);
+      if (encounter.disarmed.length > DISARMED_LIMIT) encounter.disarmed.shift();
     } else {
       survivors.push(torpedo);
     }

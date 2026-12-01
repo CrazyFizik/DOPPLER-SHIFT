@@ -7,6 +7,7 @@ import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { emitterOnBearing, pickContact, selectedRadarTrack, visibleSelection, weaponControls } from '../src/game/contactSelection';
 import { contactRows } from '../src/ui/hud';
 import { drawTracks } from '../src/render/tracks';
+import { navContactDetails } from '../src/ui/navContactCard';
 
 function munition(id: number, ownerId: number, launchNumber: number): Torpedo {
   return {
@@ -190,4 +191,20 @@ test('a dead-reckoned contact (coasting) cannot be fired on: no sensor holds it'
   expect(weaponControls({ ...view, tracks: [remembered] }, sensor)).toMatchObject({
     fireReason: expect.stringMatching(/^Dead reckoning/), salvoAllowed: false,
   });
+});
+
+test('an own torpedo card shows its steering law and fuse state; another ship\'s rounds have no card', () => {
+  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const ours = { ...munition(7, 1, 2), mode: 'infrared' as const };
+  const view = (armed: boolean) => shipView(ship, null, 42, undefined, [{ ...ours, armed }, { ...munition(8, 2, 1), armed: true }]);
+  const safe = view(false);
+  expect(safe.torpedoes).toHaveLength(1);
+  expect(safe.torpedoes[0]).toMatchObject({ launchNumber: 2, law: 'pursuit', armed: false });
+  const field = (v: ReturnType<typeof view>, label: string) =>
+    navContactDetails(v, { kind: 'ownTorpedo', number: 2 })?.fields.find((f) => f.label === label)?.value;
+  expect(field(safe, 'FUSE')).toBe('Safe');
+  expect(field(safe, 'PHASE')).toBe('Terminal · infrared · PP');
+  expect(field(view(true), 'FUSE')).toBe('Armed');
+  // The enemy round (owner 2, launch 1) is not ours: no card for it.
+  expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();
 });

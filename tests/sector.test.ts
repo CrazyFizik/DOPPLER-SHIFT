@@ -4,6 +4,7 @@ import { advanceSectorFrame, createSectorRun, openMission, openMissions, SECTOR_
 import { SIM_DT } from '../src/sim/clock';
 import type { AiCaptain } from '../src/sim/ai/hunter';
 import { RANK_VALUE } from '../src/sim/ship/registry';
+import { combatFeedback } from '../src/game/combatFeedback';
 
 const SECOND = Math.round(1 / SIM_DT);
 const destroy = (ship: { units: { hull: { structure: { condition: unknown } } } }) => {
@@ -122,4 +123,35 @@ test('Kestrel restocks only while slow at the anchorage', () => {
   player.helm.s.vel = { x: 5, y: 0 };
   advanceSectorFrame(run, SECOND);
   expect(run.docked).toBe(false);
+});
+
+test('a burst that strikes a neutral is logged and fined; every fifth such strike brings a warning letter', () => {
+  const run = createSectorRun();
+  run.nextNeutral_s = 0;
+  advanceSectorFrame(run, SECOND);
+  const { encounter, player } = run.duel;
+  const trader = encounter.ships.find(ship => ship.identity.side === 'neutral')!;
+  const strike = (n: number) => {
+    // An armed, spent round of ours 3 km from the trader: its fuse bursts at once.
+    const at = trader.helm.s.pos;
+    encounter.torpedoes.push({
+      id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: n, trackNumber: 99, type: 'fast', mode: null, closest: null,
+      pos: { x: at.x + 3, y: at.y }, vel: { ...trader.helm.s.vel }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
+      aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: 0 }, launched: 0, armed: true,
+    });
+    trader.weapons.hull = 100;
+    advanceSectorFrame(run, SECOND);
+  };
+  strike(1);
+  expect(combatFeedback(encounter, player.id).map(entry => entry.text))
+    .toContain(`W01 struck a non-hostile ship: ${trader.identity.name} ${trader.identity.pennant}.`);
+  expect(run.collateralHits).toBe(1);
+  expect(run.score).toBe(-SECTOR_TUNING.collateralFine);
+  expect(run.bulletins.at(-1)?.text).toMatch(/^W01 struck .* a non-hostile ship\. The .* fines/);
+  expect(run.letters).toHaveLength(0);
+  for (let n = 2; n <= SECTOR_TUNING.collateralWarningEvery; n++) strike(n);
+  expect(run.collateralHits).toBe(SECTOR_TUNING.collateralWarningEvery);
+  expect(run.letters).toHaveLength(1);
+  expect(run.letters[0]).toMatchObject({ title: 'Warning from Fleet Command' });
+  expect(run.letters[0].body[0]).toContain(`${SECTOR_TUNING.collateralWarningEvery} ships`);
 });

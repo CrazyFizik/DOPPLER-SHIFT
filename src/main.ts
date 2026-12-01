@@ -361,7 +361,7 @@ function frame(now: number): void {
   showRunOver(run);
   playHitSounds(feedback);
   effects.feedback(feedback);
-  effects.torpedoes(encounter.torpedoes, player.id, now);
+  effects.torpedoes(encounter.torpedoes, player.id, now, encounter.disarmed);
   hud.update(view, clock.warp, cam, instruments);
   if (stations.active === 'station-engineering') support.updateEngineering(player.units, view, instruments);
   requestAnimationFrame(frame);

@@ -9,11 +9,12 @@ import { lockInterval } from '../src/sim/sensors/radar';
 import { trackUncertainty } from '../src/sim/sensors/tracker';
 /** A track refined by LOCK well inside a FAST seeker's basket: the player's shot in these tests, km. */
 const REFINED_KM = 60;
-import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
+import { WEAPON_TUNING, type PastEstimate } from '../src/sim/weapons/tuning';
 import { PDS_SETS } from '../src/sim/weapons/pdsBlueprints';
 import { KESTREL_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../src/sim/blueprints';
 import { fragmentDamage, TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { combatFeedback } from '../src/game/combatFeedback';
+import { guidance, guidanceLaw, type Torpedo } from '../src/sim/weapons/torpedo';
 import { warningText } from '../src/game/bridgeWarnings';
 
 /** The tube and salvo mechanics are tested on a four-tube corvette, whatever the current design carries. */
@@ -218,7 +219,9 @@ test('a near miss bursts at its closest approach: the fragment field strikes eve
   const expected = (d: number) => hullAfter(raider, fragmentDamage(TORPEDOES.fast, d));
   expect(raider.weapons.hull).toBeCloseTo(expected(15), 0);
   expect(bystander.weapons.hull).toBeCloseTo(expected(10), 0);
-  expect(combatFeedback(encounter, player.id).filter((event) => event.weapon === 1).map((event) => event.kind)).toEqual(['hit']);
+  // The neutral bystander is named in our log as a non-hostile ship struck.
+  expect(combatFeedback(encounter, player.id).filter((event) => event.weapon === 1).map((event) => event.kind)).toEqual(['collateral', 'hit']);
+  expect(encounter.disarmed).toEqual([]);
 });
 
 /** A point defence that kills at once: for tests of the engagement, not of its odds. */
@@ -449,25 +452,257 @@ test('the AI hunter hears our radar, searches, locks and fires, from its own tra
   expect(fired).toBe(true);
 });
 
-test('a torpedo that loses its target self-destructs once it has had no fix for selfDestruct_s', () => {
-  const { player, raider, encounter, step, order } = duel();
+test('an infrared seeker flies pure pursuit: it turns its own velocity onto the line of sight', () => {
+  const round = (mode: 'infrared' | 'active'): Torpedo => ({
+    id: 1, ownerId: 1, launchNumber: 1, trackNumber: 1, type: 'fast', mode, closest: null,
+    pos: { x: 0, y: 0 }, vel: { x: 3, y: 1 }, deltaVLeft: TORPEDOES.fast.motor.deltaV_kms, homing: 2, seekerOn: true,
+    burning: false, aim: { pos: { x: 1_000, y: 0 }, vel: { x: 0, y: 5 }, time: 0 }, launched: 0,
+  });
+  // The target crosses the line of sight to +y, the torpedo drifts across it to +y too.
+  const target = { pos: { x: 1_000, y: 0 }, vel: { x: 0, y: 5 } };
+  const pursuit = round('infrared');
+  expect(guidanceLaw(pursuit)).toBe('pursuit');
+  // Pure pursuit ignores the target's motion and damps its own drift: it steers to -y.
+  expect(guidance(pursuit, target, true).y).toBeLessThan(0);
+  // Proportional navigation leads the crossing target: it steers to +y.
+  const proportional = round('active');
+  expect(guidanceLaw(proportional)).toBe('proportional');
+  expect(guidance(proportional, target, true).y).toBeGreaterThan(0);
+  // The midcourse always flies proportional navigation.
+  expect(guidanceLaw({ ...pursuit, seekerOn: false })).toBe('proportional');
+});
+
+test('an anti-radiation round falls back to infrared, chases a fleeing burning ship in pure pursuit and hits', () => {
+  const { player, raider, encounter, step } = duel();
   stockPds(raider, 0);
-  order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
-  order({ kind: 'launch', track: raiderTrack(player, raider) });
-  step(1);
-  expect(encounter.torpedoes).toHaveLength(1);
-  // The target vanishes: far out of every sensor, our radar off, our track dropped.
-  order({ kind: 'radar', on: false });
-  raider.helm.s = { ...raider.helm.s, pos: { x: 1_000_000, y: 1_000_000 }, vel: { x: 0, y: 0 } };
-  const lostAt = encounter.tick * SIM_DT;
-  let gone = Infinity;
-  for (let s = 0; s < 2 * WEAPON_TUNING.guidance.selfDestruct_s && gone === Infinity; s++) {
-    player.sensors.tracker.tracks.length = 0;
+  // The raider runs away down the torpedo's line with its drive lit; its radar is off. Pure
+  // pursuit wins a tail chase; a crossing target outruns its lag.
+  let ordered = false;
+  raider.controller = { orders: () => (ordered ? [] : (ordered = true, [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }])) };
+  step(30);
+  expect(raider.helm.thrust).toBeGreaterThan(0);
+  const at = raider.helm.s.pos;
+  encounter.torpedoes.push({
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: 'antiRadiation',
+    closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
+    homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
+    launched: encounter.tick * SIM_DT,
+  });
+  const laws = new Set<string>();
+  let homed = false;
+  for (let s = 0; s < 2_000 && encounter.torpedoes.length > 0; s++) {
     step(1);
-    if (encounter.torpedoes.length === 0) gone = encounter.tick * SIM_DT - lostAt;
+    for (const view of shipView(player, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes).torpedoes) laws.add(`${view.mode}:${view.law}`);
+    homed ||= encounter.torpedoes.some((torpedo) => torpedo.homing === raider.id);
   }
-  expect(gone).toBeGreaterThanOrEqual(WEAPON_TUNING.guidance.selfDestruct_s - 2);
-  expect(gone).toBeLessThan(WEAPON_TUNING.guidance.selfDestruct_s + 2);
-  expect(encounter.combatReports.get(player.id)?.some((report) => report.kind === 'expired')).toBe(true);
+  expect(homed).toBe(true);
+  expect(laws).toContain('infrared:pursuit');
+  expect(combatFeedback(encounter, player.id).map((event) => event.kind)).toEqual(['hit']);
+  expect(raider.weapons.hull).toBeLessThan(WEAPON_TUNING.hull.points);
+});
+
+/** A round placed by hand: its Δv, place and motion, aiming far down +x so nothing ever fuses it. */
+function placedRound(encounter: Encounter, ownerId: number, pos: { x: number; y: number }, deltaVLeft: number, held = false): Torpedo {
+  const time = encounter.tick * SIM_DT;
+  const round: Torpedo = {
+    id: encounter.nextTorpedoId++, ownerId, launchNumber: 1, trackNumber: 99, type: 'fast', mode: null, closest: null,
+    pos, vel: { x: 0, y: 0 }, deltaVLeft, homing: null, seekerOn: false, burning: false,
+    aim: { pos: { x: pos.x + 1_000_000, y: pos.y }, vel: { x: 0, y: 0 }, time }, launched: time, held,
+  };
+  encounter.torpedoes.push(round);
+  return round;
+}
+
+test('a torpedo whose Δv runs out coasts for fuelOut_s, then disarms and is lost without a burst', () => {
+  const { player, raider, encounter, step } = duel();
+  stockPds(raider, 0);
+  raider.helm.s.vel = { x: 0, y: 0 };
+  // Dry from the start, 20 km from the raider and at rest beside it: the fuse never closes.
+  const at = raider.helm.s.pos;
+  const round = placedRound(encounter, player.id, { x: at.x, y: at.y + 20 }, 0);
+  const start = encounter.tick * SIM_DT;
+  let gone = Infinity;
+  for (let s = 0; s < 2 * WEAPON_TUNING.guidance.fuelOut_s && gone === Infinity; s++) {
+    step(1);
+    if (!encounter.torpedoes.includes(round)) gone = encounter.tick * SIM_DT - start;
+  }
+  expect(gone).toBeGreaterThanOrEqual(WEAPON_TUNING.guidance.fuelOut_s);
+  expect(gone).toBeLessThan(WEAPON_TUNING.guidance.fuelOut_s + 2);
+  expect(raider.weapons.hull).toBe(WEAPON_TUNING.hull.points);
+  expect(combatFeedback(encounter, player.id).map((event) => event.kind)).toEqual(['expired']);
+  // The plot draws no burst for it.
+  expect(encounter.disarmed).toEqual([round.id]);
+});
+
+test('a torpedo that burns its last Δv keeps flying until the coast runs out, then disarms', () => {
+  const { player, encounter, step } = duel();
+  // Far from every ship, in the infrared terminal phase, drifting across its line of sight: pure
+  // pursuit spends its last 0.1 km/s damping the drift.
+  const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 0.1);
+  Object.assign(round, { seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
+  step(10);
+  expect(round.deltaVLeft).toBe(0);
+  const dryAt = round.dryAt!;
+  step(WEAPON_TUNING.guidance.fuelOut_s - 1 - (encounter.tick * SIM_DT - dryAt));
+  expect(encounter.torpedoes).toContain(round);
+  step(2);
+  expect(encounter.torpedoes).not.toContain(round);
+  const reports = combatFeedback(encounter, player.id);
+  expect(reports.map((event) => event.kind)).toEqual(['expired']);
+  expect(reports[0].text).toBe('W01 disarmed: fuel spent.');
+});
+
+test('a torpedo that lost its target disarms after lostLifetime_s, with Δv still in its tank', () => {
+  const { player, encounter, step } = duel();
+  // It held a fix that has now gone stale; far from every ship, with Δv to spare.
+  const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 1_000, true);
+  step(WEAPON_TUNING.guidance.lostLifetime_s - 1);
+  expect(encounter.torpedoes).toContain(round);
+  step(2);
+  expect(encounter.torpedoes).not.toContain(round);
+  expect(round.deltaVLeft).toBeGreaterThan(0);
+  expect(combatFeedback(encounter, player.id).map((event) => event.text)).toEqual(['W01 disarmed: target lost.']);
+});
+
+test('the life runs from the last fix: a round that never held a target disarms life_s after launch', () => {
+  const { player, encounter, step } = duel();
+  const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 1_000);
+  // Its only fix is the launch, life_s - 5 s ago; WEAPON_TUNING.guidance.lostLifetime_s is long past.
+  round.launched -= TORPEDOES.fast.life_s - 5;
+  round.aim.time = round.launched;
+  step(4);
+  expect(encounter.torpedoes).toContain(round);
+  step(2);
+  expect(encounter.torpedoes).not.toContain(round);
+  expect(combatFeedback(encounter, player.id).map((event) => event.text)).toEqual(['W01 disarmed: no target found.']);
+});
+
+test('a round that keeps its fix is never timed out, however long it flies', () => {
+  const { player, encounter, step } = duel();
+  const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 1_000, true);
+  round.launched -= 10 * TORPEDOES.fast.life_s;
+  for (let s = 0; s < 2 * WEAPON_TUNING.guidance.lostLifetime_s; s += 60) {
+    round.aim.time = encounter.tick * SIM_DT;
+    step(60);
+  }
+  expect(encounter.torpedoes).toContain(round);
+});
+
+test('the fuse is safe until the round clears its launcher by its fragment radius with a margin', () => {
+  const { player, raider, encounter, step } = duel();
+  stockPds(raider, 0);
+  player.helm.s.vel = { x: 0, y: 0 };
+  // A hostile 3 km from our own ship, a round just out of the tube beside us.
+  const at = player.helm.s.pos;
+  raider.helm.s = { ...raider.helm.s, pos: { x: at.x + 3, y: at.y }, vel: { x: 0, y: 0 } };
+  const round = placedRound(encounter, player.id, { ...at }, 0);
+  step(5);
+  expect(encounter.torpedoes).toContain(round);
+  expect(round.armed).toBe(false);
+  expect(raider.weapons.hull).toBe(WEAPON_TUNING.hull.points);
+  // Carried clear of us, it arms and stays armed.
+  round.pos = { x: at.x, y: at.y + TORPEDOES.fast.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin + 1_000 };
+  step(1);
+  expect(round.armed).toBe(true);
+});
+
+test('an armed fuse bursts on any body nearby: a passing neutral, an asteroid, chaff or a flare', () => {
+  for (const kind of ['neutral', 'asteroid', 'chaff', 'flare'] as const) {
+    const { player, encounter, step } = duel();
+    const pos = { x: -50_000, y: -50_000 };
+    const round = placedRound(encounter, player.id, { ...pos }, 0);
+    const near = { x: pos.x + 3, y: pos.y };
+    if (kind === 'neutral') {
+      const flight = createFlightState('m8', 'bangBang');
+      flight.s = { ...flight.s, pos: near, vel: { x: 0, y: 0 } };
+      encounter.ships.push(createSpaceShip(3, { side: 'neutral', hullNumber: 31, blueprint: TRADER_BLUEPRINT }, flight, { orders: () => [] }));
+    } else {
+      encounter.environment.objects.push({
+        id: encounter.environment.nextId++, kind, pos: near, vel: { x: 0, y: 0 }, rcs: 0.1, ir: kind === 'flare' ? 1 : 0,
+        ...(kind === 'flare' ? { expires: 1e9, born: 0, initial: 1 } : {}),
+      });
+    }
+    step(1);
+    expect(encounter.torpedoes, kind).not.toContain(round);
+    expect(encounter.disarmed, kind).toEqual([]);
+    expect(combatFeedback(encounter, player.id).map((event) => event.kind), kind)
+      .toEqual(kind === 'neutral' ? ['collateral', 'miss'] : ['miss']);
+  }
+});
+
+test('a flare dropped by a target that cuts its drive takes an infrared seeker; the fuse bursts at the decoy', () => {
+  const { player, raider, encounter, step } = duel();
+  stockPds(raider, 0);
+  // As in the tail chase above: the raider runs away burning, an ARM falls back to infrared.
+  let orders: Order[] = [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }];
+  raider.controller = { orders: () => orders.splice(0) };
+  step(30);
+  const at = raider.helm.s.pos;
+  encounter.torpedoes.push({
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: 'antiRadiation',
+    closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
+    homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
+    launched: encounter.tick * SIM_DT,
+  });
+  const round = encounter.torpedoes.at(-1)!;
+  const range = () => Math.hypot(round.pos.x - raider.helm.s.pos.x, round.pos.y - raider.helm.s.pos.y);
+  for (let s = 0; s < 2_000 && range() > 150; s++) step(1);
+  expect(round.homing).toBe(raider.id);
+  // Close in, the raider drops a decoy kit (chaff and a flare) and cuts its drive: a flare is
+  // cooler than a full plume (SENSOR_TUNING.flare), so it only wins against a dark drive.
+  orders = [{ kind: 'chaff' }, { kind: 'coast' }];
+  step(1);
+  const flare = encounter.environment.objects.find((object) => object.kind === 'flare')!;
+  expect(flare).toBeDefined();
+  let decoyed = false;
+  let lastPos = { ...round.pos };
+  // Tick by tick near the flare, to find where the round burst.
+  for (let k = 0; k < 600 / SIM_DT && encounter.torpedoes.includes(round); k++) {
+    lastPos = { ...round.pos };
+    step(SIM_DT);
+    decoyed ||= round.homing === flare.id;
+  }
+  expect(decoyed).toBe(true);
+  expect(encounter.torpedoes).not.toContain(round);
+  // A fuse burst, not a disarm, within the proximity distance (plus one tick's run) of the
+  // nearest body. The flare leaves the ship at 0.05 km/s, so the flare, the chaff and the raider
+  // sit within a couple of km: whichever enters the proximity distance first sets the fuse off.
+  expect(encounter.disarmed).toEqual([]);
+  const bodies = [...encounter.environment.objects.map((o) => o.pos), raider.helm.s.pos];
+  const nearestBody = Math.min(...bodies.map((p) => Math.hypot(lastPos.x - p.x, lastPos.y - p.y)));
+  const tickRun = Math.hypot(round.vel.x, round.vel.y) * SIM_DT + 1;
+  expect(nearestBody).toBeLessThan(TORPEDOES.arm.fuse.proximity_km + tickRun);
+  expect(Math.hypot(lastPos.x - flare.pos.x, lastPos.y - flare.pos.y)).toBeLessThan(10);
+});
+
+test('past its estimate with nothing in its seeker, a round seeks back or coasts on, as set; it is no miss', () => {
+  const guidanceTuning = WEAPON_TUNING.guidance as { pastEstimate: PastEstimate };
+  const saved = guidanceTuning.pastEstimate;
+  try {
+    for (const behaviour of ['seek', 'coast'] as const) {
+      guidanceTuning.pastEstimate = behaviour;
+      const { player, encounter, step } = duel();
+      // Far from every ship, seeker open, running at an empty estimate 500 km ahead.
+      const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, TORPEDOES.fast.motor.deltaV_kms, true);
+      Object.assign(round, { seekerOn: true, mode: 'active', vel: { x: 5, y: 0 } });
+      round.aim = { pos: { x: -49_500, y: -50_000 }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT };
+      for (let s = 0; s < 400 && !round.passed; s++) step(1);
+      expect(round.passed, behaviour).toBe(true);
+      const at = { vel: { ...round.vel }, deltaV: round.deltaVLeft };
+      step(120);
+      expect(encounter.torpedoes, behaviour).toContain(round);
+      if (behaviour === 'coast') {
+        // Straight on: no thrust, no Δv spent.
+        expect(round.vel).toEqual(at.vel);
+        expect(round.deltaVLeft).toBe(at.deltaV);
+      } else {
+        // Back toward the estimate: it brakes its run away from it.
+        expect(round.vel.x).toBeLessThan(at.vel.x);
+        expect(round.deltaVLeft).toBeLessThan(at.deltaV);
+      }
+      expect(combatFeedback(encounter, player.id)).toHaveLength(0);
+    }
+  } finally {
+    guidanceTuning.pastEstimate = saved;
+  }
 });

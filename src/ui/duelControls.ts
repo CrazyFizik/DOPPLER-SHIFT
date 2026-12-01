@@ -1,6 +1,6 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import type { DuelStatus } from '../game/hunterDuel';
-import type { Mission, SectorRun } from '../game/sector';
+import type { Letter, Mission, SectorRun } from '../game/sector';
 
 const phases: Record<DuelStatus, { label: string; detail: string }> = {
   active: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
@@ -18,7 +18,8 @@ const signals = {
   intercepted: { label: 'OWN TORPEDO INTERCEPTED', priority: 2 },
   defence: { label: 'PDS INTERCEPT', priority: 2 },
   miss: { label: 'MISS', priority: 2 },
-  expired: { label: 'EXPIRED', priority: 2 },
+  expired: { label: 'DISARMED', priority: 2 },
+  collateral: { label: 'NON-HOSTILE HIT', priority: 3 },
   'lock-warning': { label: 'RADAR LOCK', priority: 1 },
   'seeker-warning': { label: 'SEEKER WARNING', priority: 1 },
 } satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
@@ -164,10 +165,17 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     return { id: `m${mission.id}`, lamp, title: mission.title, reward: `+${mission.reward}`, body: [mission.detail], meta };
   }
 
+  /** A letter from Fleet Command (a conduct warning): NEW until opened. */
+  function letterMessage(letter: Letter): Message {
+    const id = `l${letter.id}`;
+    return { id, lamp: seen.has(id) ? 'READ' : 'NEW', title: letter.title, reward: '', body: letter.body, meta: [`Received ${shipTime(letter.time)}`] };
+  }
+
   function messages(run: SectorRun, time: number): Message[] {
     const open = run.missions.filter((m) => m.status === 'open').reverse();
     const closed = run.missions.filter((m) => m.status !== 'open').sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
-    return [briefing(run), ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
+    const letters = [...run.letters].reverse().map(letterMessage);
+    return [briefing(run), ...letters, ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
   }
 
   function updateRun(run: SectorRun, time: number): void {
