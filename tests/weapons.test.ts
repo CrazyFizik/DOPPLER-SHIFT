@@ -11,13 +11,16 @@ import { trackUncertainty } from '../src/sim/sensors/tracker';
 const REFINED_KM = 60;
 import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
 import { PDS_SETS } from '../src/sim/weapons/pdsBlueprints';
-import { KESTREL_BLUEPRINT, TRADER_BLUEPRINT } from '../src/sim/blueprints';
+import { KESTREL_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../src/sim/blueprints';
 import { fragmentDamage, TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { combatFeedback } from '../src/game/combatFeedback';
 import { warningText } from '../src/game/bridgeWarnings';
 
-function duel(range = 4_000, raiderBlueprint = KESTREL_BLUEPRINT): { player: SpaceShip; raider: SpaceShip; encounter: Encounter; step: (s: number) => void; order: (o: Order) => void } {
-  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createFlightState('m8', 'bangBang'), new PlayerHelm());
+/** The tube and salvo mechanics are tested on a four-tube corvette, whatever the current design carries. */
+const FOUR_TUBES: ShipBlueprint = { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } };
+
+function duel(range = 4_000, raiderBlueprint = FOUR_TUBES): { player: SpaceShip; raider: SpaceShip; encounter: Encounter; step: (s: number) => void; order: (o: Order) => void } {
+  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: FOUR_TUBES }, createFlightState('m8', 'bangBang'), new PlayerHelm());
   const raiderFlight = createFlightState('m8', 'bangBang');
   raiderFlight.s = { ...raiderFlight.s, pos: { x: range, y: 1_000 }, vel: { x: -0.2, y: 0.05 } };
   const raider = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: raiderBlueprint }, raiderFlight, { orders: () => [] });
@@ -224,8 +227,8 @@ test('each tube has its own loader: a change of type unloads that tube into the 
   const w = player.weapons;
   expect(w.tubes.map((tube) => tube.loaded)).toEqual(['fast', 'fast', 'fast', 'fast']);
   // The magazine is the blueprint loadout, four FAST of it in the tubes.
-  const fast = KESTREL_BLUEPRINT.loadout.fast! - 4;
-  const arm = KESTREL_BLUEPRINT.loadout.arm!;
+  const fast = FOUR_TUBES.loadout.fast! - 4;
+  const arm = FOUR_TUBES.loadout.arm!;
   const aboard = fast + arm + 4;
   expect(w.stores).toEqual({ fast, arm });
   expect(w.magazine).toBe(aboard);

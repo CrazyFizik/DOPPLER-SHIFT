@@ -46,10 +46,10 @@
       "radar": "corvette",
       "ew": "corvette",
       "loadout": {
-        "fast": 16,
-        "arm": 8
+        "fast": 8,
+        "arm": 5
       },
-      "tubes": 4,
+      "tubes": 2,
       "pds": "corvette"
     },
     "raider": {
@@ -98,10 +98,10 @@
       "radar": "patrol",
       "ew": "patrol",
       "loadout": {
-        "fast": 16,
-        "arm": 4
+        "fast": 10,
+        "arm": 3
       },
-      "tubes": 4,
+      "tubes": 2,
       "pds": "corvette"
     },
     "trader": {
@@ -201,7 +201,7 @@
       "loadout": {
         "fast": 4
       },
-      "tubes": 2,
+      "tubes": 1,
       "pds": "boat"
     },
     "pike": {
@@ -250,7 +250,7 @@
       "radar": "boat",
       "ew": "boat",
       "loadout": {
-        "fast": 6
+        "fast": 10
       },
       "tubes": 2,
       "pds": "boat"
@@ -304,7 +304,7 @@
         "fast": 8,
         "arm": 4
       },
-      "tubes": 4,
+      "tubes": 2,
       "pds": "corvette"
     },
     "sentinel": {
@@ -353,8 +353,8 @@
       "radar": "frigate",
       "ew": "frigate",
       "loadout": {
-        "fast": 16,
-        "arm": 16
+        "fast": 13,
+        "arm": 13
       },
       "tubes": 4,
       "pds": "frigate"
@@ -405,10 +405,10 @@
       "radar": "destroyer",
       "ew": "destroyer",
       "loadout": {
-        "fast": 28,
+        "fast": 22,
         "arm": 4
       },
-      "tubes": 6,
+      "tubes": 4,
       "pds": "destroyer"
     },
     "bastion": {
@@ -458,7 +458,7 @@
       "ew": "cruiser",
       "loadout": {
         "fast": 32,
-        "arm": 16
+        "arm": 15
       },
       "tubes": 6,
       "pds": "cruiser"
@@ -509,8 +509,8 @@
       "radar": "battlecruiser",
       "ew": "battlecruiser",
       "loadout": {
-        "fast": 48,
-        "arm": 24
+        "fast": 64,
+        "arm": 28
       },
       "tubes": 8,
       "pds": "battlecruiser"

@@ -1,3 +1,4 @@
+import { KESTREL_BLUEPRINT } from '../src/sim/blueprints';
 import { expect, test } from 'vitest';
 import { sandboxEnvironment } from '../src/game/sandboxScene';
 import { AiCaptain, legToward } from '../src/sim/ai/hunter';
@@ -13,7 +14,9 @@ import { REFERENCE_BLUEPRINT } from './fixtures/radar';
 function fixture() {
   const patrol = [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 0, y: 750 }];
   const captain = new AiCaptain(patrol);
-  const ship = createSpaceShip(2, { side: 'red', hullNumber: 72 }, createDefaultFlight(), captain);
+  // Loader and salvo rules are tested on a four-tube corvette, whatever the current design carries.
+  const ship = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } } },
+    createDefaultFlight(), captain);
   return { patrol, ship, captain };
 }
 
