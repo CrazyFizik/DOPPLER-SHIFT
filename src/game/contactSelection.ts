@@ -38,17 +38,22 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
   // Inspect the centre of a drawn bearing beyond the crowded origin. A click supplies no range.
   // Bearings are drawn from our ship as it is now (render/tracks.ts).
   const own = view.own.pos;
-  const offLine = (bearing: number) => {
+  const offLine = (bearing: number, reach = Infinity) => {
     const dx = point.x - own.x;
     const dy = point.y - own.y;
     const x = Math.cos(bearing);
     const y = Math.sin(bearing);
-    return dx * x + dy * y < 2 * radiusKm ? Infinity : Math.abs(dx * y - dy * x);
+    const along = dx * x + dy * y;
+    return along < 2 * radiusKm || along > reach ? Infinity : Math.abs(dx * y - dy * x);
   };
   let closestLine = radiusKm / 2;
   for (const track of view.tracks) {
-    if (track.pos) continue;
-    const distance = offLine(track.bearing);
+    // A bearing-only track draws a line to the edge of the plot; a PSV contact (held by a bearing)
+    // a line from our ship to its symbol: both select their contact.
+    if (track.pos && track.mode !== 'PSV') continue;
+    const distance = track.pos
+      ? offLine(Math.atan2(track.pos.y - own.y, track.pos.x - own.x), Math.hypot(track.pos.x - own.x, track.pos.y - own.y))
+      : offLine(track.bearing);
     if (distance < closestLine) {
       closestLine = distance;
       nearest = { kind: 'track', number: track.number };

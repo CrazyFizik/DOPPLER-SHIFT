@@ -208,3 +208,16 @@ test('an own torpedo card shows its steering law and fuse state; another ship\'s
   // The enemy round (owner 2, launch 1) is not ours: no card for it.
   expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();
 });
+
+test('a click on the faint line of a PSV contact (held by a bearing) selects it, up to the contact', () => {
+  const view = ownView();
+  const at = view.own.pos;
+  const held = { ...track, number: 40, mode: 'PSV' as const, pos: { x: at.x + 3_000, y: at.y }, sources: ['I'] as TrackView['sources'] };
+  const firm = { ...track, number: 41, mode: 'TRK' as const, pos: { x: at.x, y: at.y + 3_000 } };
+  const plot = { ...view, torpedoes: [], tracks: [held, firm] };
+  // On the PSV line, halfway out: the contact.
+  expect(pickContact(plot, { x: at.x + 1_500, y: at.y + 3 }, 20)).toEqual({ kind: 'track', number: 40 });
+  // Beyond the contact the line ends; a tracked contact draws no line at all.
+  expect(pickContact(plot, { x: at.x + 4_500, y: at.y + 3 }, 20)).toBeNull();
+  expect(pickContact(plot, { x: at.x + 3, y: at.y + 1_500 }, 20)).toBeNull();
+});
