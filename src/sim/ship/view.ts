@@ -1,0 +1,180 @@
+import { ewEffectiveness, radarEffectiveness } from './spaceShip';
+import { radarFrame } from '../sensors/radar';
+// ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
+// its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
+// plotter and (later) sound read only this, never another ship's state: the bridge knows its own
+// ship, its charts and what its sensors report.
+import type { Vec2 } from '../vec';
+import type { WorldView } from '../worldView';
+import type { Environment } from '../environment';
+import type { EmitterKind } from '../sensors/passive';
+import type { Signature } from '../sensors/signature';
+import { recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
+import { SENSOR_TUNING } from '../sensors/tuning';
+import { flightWorldView, type RouteBudget } from './flightState';
+import type { IffReply, ShipIdentity, Side } from './registry';
+import type { Rwr, SpaceShip } from './spaceShip';
+import type { Torpedo } from '../weapons/torpedo';
+import type { SeekerMode, TorpedoType } from '../weapons/torpedoBlueprints';
+
+/** One of the ship's own tracks, as its tracker holds it. */
+export interface TrackView {
+  number: number;
+  status: TrackStatus;
+  sources: readonly TrackSource[];
+  /** Estimated position now (predicted while coasting); null for a bearing-only track. */
+  pos: Vec2 | null;
+  vel: Vec2;
+  /** Measured radial velocity, km/s, positive opening. */
+  radial: number;
+  /** One-sigma errors along and across the line of sight, km (across: radians for a bearing-only track). */
+  errAlong: number;
+  errCross: number;
+  bearing: number;
+  origin: Vec2;
+  /** Seconds since the last plot: the LDT. */
+  age: number;
+  /** Seconds since the last ranged plot (radar or passive radar); absent for a hand-built view. */
+  sinceRange?: number;
+  /**
+   * What holds the contact now (§7.1): ACQ a range sensor, its error still converging; TRK a range
+   * sensor, at its accuracy; PSV bearings only (IR, ESM) correcting a remembered position; DR
+   * nothing: a virtual target dead-reckoned from its last velocity; DATUM a virtual target whose
+   * uncertainty passed its distance (pos is then the place of last contact and uncertainty the
+   * furthest-on radius); BRG a bearing-only contact; TEN a first plot; LOST forgotten.
+   */
+  mode?: TrackMode;
+  /** One-sigma position uncertainty now, km, growing while the track coasts. */
+  uncertainty: number;
+  /** Enough range plots for a trustworthy velocity vector. */
+  mature: boolean;
+  emitter?: EmitterKind;
+  broadcastRole?: Signature['broadcastRole'];
+  /** The contact's IFF reply; null when it stays silent; undefined before interrogation. */
+  iff?: IffReply | null;
+  lastIff?: IffReply;
+  declaredSide?: Side;
+}
+
+export interface OwnTorpedoView {
+  launchNumber: number;
+  pos: Vec2;
+  vel: Vec2;
+  seekerOn: boolean;
+  type: TorpedoType;
+  /** The seeker mode in use once the terminal phase is open. */
+  mode: SeekerMode | null;
+  flightTime: number;
+  targetTrack: number;
+  trackAvailable: boolean;
+}
+
+export interface ShipView extends WorldView {
+  identity: ShipIdentity;
+  readonly lastHit: Readonly<NonNullable<SpaceShip['lastHit']>> | null;
+  navigationEffectiveness: number;
+  transponderOn: boolean;
+  radar: { on: boolean; fireControlOn: boolean; available: boolean; channel: number; mti: boolean;
+    /** Instrumented range set by RANGE, km, and the search frame it gives, s (§3.7). */
+    range_km: number; frame_s: number };
+  /** ESM, IR and passive radar work (the shared sensor electronics). */
+  sensorsAvailable: boolean;
+  ew: { available: boolean; jammer: boolean; drfmActive: boolean; drfmReadyIn: number; chaff: number };
+  /** Charted debris fields. */
+  fields: readonly { center: Vec2; radius: number }[];
+  tracks: readonly TrackView[];
+  /** Raw radar plots in the afterglow: position and age, s. */
+  plots: readonly { pos: Vec2; age: number }[];
+  weapons: {
+    tubesReady: number;
+    tubes: number;
+    /** Game seconds for each tube to finish reloading, in tube order (0: ready or empty). */
+    tubeReadyIn: readonly number[];
+    /** The type in each tube, in tube order (null: empty). */
+    tubeLoads: readonly (TorpedoType | null)[];
+    /** A salvo is firing. */
+    salvo: boolean;
+    /** Game seconds until the first occupied tube finishes, or zero when all are ready. */
+    nextTubeReadyIn: number;
+    magazine: number;
+    /** Torpedoes in the magazine by type. */
+    stores: Readonly<Record<TorpedoType, number>>;
+    /** The type each tube's loader feeds, in tube order. */
+    tubeLoaders: readonly TorpedoType[];
+    /** Point defence: mounts, those able to fire now, loaded and reserve seconds of fire, effectiveness. */
+    pds: { mounts: number; ready: number; reloading: number; loaded_s: number; reserve_s: number; effectiveness: number };
+    hull: number;
+    destroyed: boolean;
+    bayEffectiveness: number;
+  };
+  rwr: Readonly<Rwr>;
+  /** The track number our radar holds a LOCK on, or null. */
+  lock: number | null;
+  /** Our own torpedoes, known over their datalinks. */
+  torpedoes: readonly OwnTorpedoView[];
+}
+
+/** The view at encounter time `time`, s (coasting tracks are predicted to it). */
+export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0, environment?: Environment,
+  torpedoes: readonly Torpedo[] = []): ShipView {
+  let own: WorldView;
+  if (budget === undefined) own = flightWorldView(ship.helm);
+  else own = flightWorldView(ship.helm, budget);
+  const tracks = ship.sensors.tracker.tracks.map((track): TrackView => ({
+    number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
+    vel: { ...trackVelocity(track) }, radial: track.radial, errAlong: track.errAlong, errCross: track.errCross,
+    bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
+    iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide,
+    uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
+    mature: track.updates >= SENSOR_TUNING.tracker.matureUpdates,
+  }));
+  // A DATUM is no longer a point: where the contact was, and how far from there it could be.
+  for (const [i, view] of tracks.entries()) {
+    if (view.mode !== 'DATUM') continue;
+    const datum = trackDatum(ship.sensors.tracker.tracks[i], time);
+    view.pos = datum.pos;
+    view.uncertainty = datum.radius;
+    view.mature = false;
+  }
+  const radar = ship.sensors.radar;
+  const radarAvailable = radarEffectiveness(ship) > 0;
+  const drfm = ship.ew.drfm;
+  const tubeReadyIn = ship.weapons.tubes.map(tube => tube.loaded ? Math.max(0, tube.readyAt - time) : 0);
+  const reloading = tubeReadyIn.filter(seconds => seconds > 0);
+  const loadedReady = ship.weapons.tubes.filter(tube => tube.loaded && tube.readyAt <= time).length;
+  return {
+    ...own, identity: ship.identity, transponderOn: ship.transponder.on,
+    lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
+    radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && radarAvailable,
+      available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar) },
+    sensorsAvailable: !ship.weapons.destroyed && ship.units.avionics.sensors.effectiveness() > 0,
+    ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,
+      drfmReadyIn: Math.max(0, drfm.ready - time), chaff: ship.ew.chaff },
+    fields: (environment?.fields ?? []).map((field) => ({ center: { ...field.center }, radius: field.radius_km })),
+    tracks,
+    plots: ship.sensors.tracker.plots.map((plot) => ({ pos: { ...plot.pos }, age: time - plot.time })),
+    weapons: {
+      tubesReady: ship.weapons.destroyed || ship.units.weapons.bay.effectiveness() === 0 ? 0 : loadedReady,
+      tubeReadyIn, tubeLoads: ship.weapons.tubes.map(tube => tube.loaded), salvo: ship.weapons.salvo !== null, nextTubeReadyIn: reloading.length ? Math.min(...reloading) : 0,
+      tubes: ship.weapons.tubes.length, bayEffectiveness: ship.units.weapons.bay.effectiveness(),
+      magazine: ship.weapons.magazine, stores: { ...ship.weapons.stores }, tubeLoaders: ship.weapons.tubes.map(tube => tube.load),
+      pds: {
+        mounts: ship.weapons.pds.mounts.length,
+        ready: ship.weapons.pds.mounts.filter((mount) => mount.ammo_s > 0 && mount.reloadUntil === 0).length,
+        reloading: ship.weapons.pds.mounts.filter((mount) => mount.reloadUntil > 0).length,
+        loaded_s: ship.weapons.pds.mounts.reduce((sum, mount) => sum + mount.ammo_s, 0),
+        reserve_s: ship.weapons.pds.reserve_s,
+        effectiveness: ship.weapons.destroyed ? 0 : ship.units.weapons.pds.effectiveness(),
+      }, hull: ship.weapons.hull, destroyed: ship.weapons.destroyed,
+    },
+    rwr: { ...ship.rwr },
+    lock: radar.fireControlOn && radarAvailable ? radar.lock : null,
+    torpedoes: torpedoes.filter((t) => t.ownerId === ship.id).map((t) => ({
+      launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, mode: t.mode,
+      flightTime: time - t.launched,
+      targetTrack: t.trackNumber,
+      trackAvailable: tracks.some(track => track.number === t.trackNumber && track.pos !== null
+        && (track.status === 'confirmed' || track.status === 'coasting')),
+    })),
+  };
+}

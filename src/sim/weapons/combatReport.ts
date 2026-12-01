@@ -1,0 +1,21 @@
+import type { SpaceShip } from '../ship/spaceShip';
+
+/** Each record is addressed to one bridge. A weapon number is always that bridge's own W number. */
+export type CombatDetail =
+  | { kind: 'launch'; weapon: number; track: number }
+  | { kind: 'hit' | 'intercepted' | 'miss' | 'expired'; weapon: number }
+  | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null }
+  | { kind: 'defence' | 'lock-warning' | 'seeker-warning' };
+
+export type CombatReport = CombatDetail & { id: number; time: number };
+
+export const COMBAT_REPORT_LIMIT = 64;
+export type BridgeReports = Map<number, readonly CombatReport[]>;
+
+export function reportCombat(reports: BridgeReports, shipId: number, time: number, event: CombatDetail): void {
+  const previous = reports.get(shipId) ?? [];
+  const id = (previous.at(-1)?.id ?? 0) + 1;
+  const retained = previous.slice(1 - COMBAT_REPORT_LIMIT);
+  retained.push({ ...event, id, time });
+  reports.set(shipId, retained);
+}

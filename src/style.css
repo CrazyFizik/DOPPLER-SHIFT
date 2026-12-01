@@ -1,0 +1,436 @@
+:root {
+  --bg: #050a08;
+  --panel: #08110d;
+  --rule: #1c3326;
+  --phosphor: #b8ff6a;
+  --text: #9fd08a;
+  --dim: #4f7a52;
+  --label: #83a48b;
+  --accent: #e8f4ff;
+  --warn: #ffb347;
+  --alarm: #ff3b3b;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+#app [hidden] { display: none; }
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  overflow: hidden;
+}
+
+#app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+}
+
+#station-navigation {
+  display: grid;
+  grid-template-columns: clamp(210px, 18%, 258px) minmax(0, 1fr) clamp(248px, 21%, 310px);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+#topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  white-space: nowrap;
+}
+
+.flight-status, .flight-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flight-status { width: max-content; }
+#bridge-readouts { margin-left: auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+#bridge-settings { flex: none; }
+#hud-rwr:empty { display: none; }
+#topbar .warp { gap: 3px; }
+#topbar .warp button { padding-inline: 5px; }
+
+#plot-station {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+
+#plot-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.tool-group, .warp, .plot-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tool-group + .tool-group {
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+}
+
+.tool-label, .plot-scale, #hud-camera {
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: var(--label);
+}
+
+#hud-camera {
+  min-width: 6ch;
+  margin-left: 3px;
+}
+
+.plot-scale {
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  margin-left: auto;
+}
+
+.plot-scale span {
+  white-space: nowrap;
+}
+
+.plot-scale b {
+  font-weight: normal;
+  color: var(--text);
+}
+
+#plot {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+#panel, #station-navigation #sensor-station {
+  background: var(--panel);
+  padding: 10px 12px;
+}
+#panel {
+  border-right: 1px solid var(--rule);
+  overflow: auto;
+}
+
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--rule);
+  min-height: 27px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+button:where(:enabled):hover {
+  border-color: var(--dim);
+  color: var(--phosphor);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  color: var(--dim);
+  border-color: transparent;
+  cursor: default;
+}
+
+button kbd {
+  color: var(--label);
+  font: inherit;
+  font-size: 11px;
+}
+
+button kbd::before { content: '['; }
+button kbd::after { content: ']'; }
+
+#plot-tools button[data-key="-"], #plot-tools button[data-key="+"] {
+  min-width: 32px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.instrument {
+  border: 1px solid var(--rule);
+  padding: 5px 8px;
+}
+
+.instrument + .instrument {
+  margin-top: 8px;
+}
+
+.section {
+  font: inherit;
+  margin: 12px 0 4px;
+  color: var(--label);
+  letter-spacing: 0.15em;
+  border-bottom: 1px solid var(--rule);
+}
+
+.section:first-child {
+  margin-top: 0;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.row span:last-child {
+  color: var(--phosphor);
+}
+
+#hud-order {
+  color: var(--phosphor);
+}
+
+.flight-options button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+
+.flight-picker {
+  width: min(24rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 14px;
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--dim);
+}
+
+.flight-picker::backdrop { background: rgb(3 9 6 / 75%); }
+
+.flight-picker header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.flight-picker h2 {
+  margin: 0;
+  color: var(--phosphor);
+  font-size: 14px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.flight-options { display: grid; gap: 6px; }
+.flight-options button {
+  min-height: 40px;
+  padding: 6px 10px;
+}
+
+.flight-options button[aria-pressed="true"]::before {
+  content: "✓";
+}
+
+.flight-options button kbd {
+  margin-left: auto;
+}
+
+#hud-phase.alarm, #hud-prop.alarm {
+  color: var(--alarm);
+}
+
+#hud-phase.warn, #hud-route-fuel.warn, #hud-saturation.warn {
+  color: var(--warn);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+button:is([aria-pressed="true"], [aria-pressed="mixed"]) {
+  border-color: var(--phosphor);
+  color: var(--bg);
+  background: var(--phosphor);
+}
+
+button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
+  color: var(--bg);
+}
+
+@media (max-width: 860px) {
+  #plot-tools { gap: 5px 10px; }
+  .plot-scale { margin-left: 0; }
+}
+
+@media (max-width: 850px) {
+  #topbar { gap: 6px; padding-inline: 4px; }
+  .flight-status, .flight-id { gap: 5px; }
+  .warp-caption { display: none; }
+}
+@media (max-width: 1050px) {
+  .flight-id { display: contents; }
+  #hud-rwr { order: -2; }
+  #hud-time { order: -1; }
+  .callsign-slot { order: 1; }
+}
+@media (max-width: 600px) {
+  .flight-status { font-size: 12px; }
+  #topbar .warp button { padding-inline: 3px; }
+}
+@media (max-width: 360px) {
+  #hud-rwr { font-size: 11px; }
+}
+
+
+/* Flight orders, central navigation plot, then the shared tactical instruments. */
+#panel { grid-column: 1; grid-row: 1; }
+#plot-station { grid-column: 2; grid-row: 1; }
+#sensor-station { grid-column: 3; grid-row: 1; }
+
+#sensor-station {
+  padding: 8px 10px;
+  border-left: 1px solid var(--rule);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+#hud-target { font-size: 12px; }
+#hud-target .row { gap: 6px; }
+#hud-target .row > :last-child { text-align: right; }
+#station-navigation #hud-target-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+#hud-nav-contact-id { font-weight: 700; letter-spacing: .03em; }
+.nav-contact-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  gap: 3px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.nav-contact-details > div { min-width: 0; }
+.nav-contact-details dt { color: var(--text); }
+.nav-contact-details dd { margin: 0; color: var(--phosphor); text-align: end; overflow-wrap: anywhere; }
+.nav-contact-details .contact-iff dd { color: var(--contact-ink); }
+.nav-contact-details .contact-wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 6.5ch minmax(0, 1fr);
+  align-items: baseline;
+}
+.nav-contact-details .contact-wide + div:not(.contact-wide),
+.nav-contact-details .contact-wide + div:not(.contact-wide) + div { margin-top: 3px; }
+#hud-rwr { font-weight: bold; }
+
+#sensor-station .contacts-section {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+}
+
+.contact[role="option"] { cursor: pointer; }
+.contact.selected { background: #15251c; outline: 1px solid currentColor; outline-offset: -1px; }
+.contact[role="option"] span:nth-child(5) { color: var(--accent); }
+
+.contacts {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.contact {
+  display: grid;
+  grid-template-columns: 3.6em 3.2em 3.2em 1fr 4em 3.2em;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+
+.contact.head {
+  color: #5f7f63;
+  border-bottom: 1px solid #1f3a27;
+  margin-bottom: 2px;
+}
+
+.contact span:nth-child(4),
+.contact span:nth-child(5) {
+  text-align: right;
+}
+
+.contact.empty {
+  display: block;
+  color: var(--label);
+}
+
+#station-navigation .extended-detail { display: none; }
+#station-navigation .contact:not(.empty) {
+  grid-template-columns: minmax(3.4ch, .7fr) minmax(6ch, 1fr) minmax(9ch, 1.4fr);
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 3px;
+  font-size: 14px;
+}
+#station-navigation .contact.head { color: var(--label); font-size: 12px; }
+#station-navigation .contact > :last-child { text-align: right; }
+#station-navigation #hud-target { font-size: 13px; }
+#sensor-station .buttons, #weapon-systems .buttons { margin-top: 4px; gap: 4px; }
+#weapon-instruments .buttons button, #weapon-systems .buttons button { padding-inline: 6px; }
+#weapon-instruments .buttons b, #weapon-systems .buttons b { font-weight: 600; }
+#station-navigation .nav-command-group .buttons b { font-weight: inherit; }
+#hud-tube-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; margin: 3px 0; color: var(--label); }
+#hud-weapon-state { margin-top: 3px; color: var(--label); }
+#hud-fire.is-held { color: var(--bg); background: #ffd36a; border-color: #ffd36a; outline: 2px solid #ffd36a; outline-offset: 1px; }
+#hud-fire.is-held kbd { color: var(--bg); }
+
+/* ---- KEY PARAMETERS: the balance table (src/ui/parameterTable.ts) ---- */
+.parameter-dialog { width: min(1200px, 96vw); max-height: 90vh; overflow: auto; }
+.parameter-note { margin: 4px 0 10px; color: var(--label); }
+.parameter-dialog section { margin-bottom: 14px; }
+.parameter-dialog h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .15em; color: var(--phosphor); }
+.parameter-dialog h3 small { margin-left: 8px; font-size: 11px; letter-spacing: normal; color: var(--dim); }
+.parameter-scroll { overflow-x: auto; }
+.parameter-dialog table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.parameter-dialog th, .parameter-dialog td { padding: 2px 8px; border: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+.parameter-dialog th { color: var(--label); font-weight: 400; }
+.parameter-dialog td:first-child, .parameter-dialog th:first-child { text-align: left; color: var(--phosphor); }
+.parameters-button { margin-top: 10px; width: 100%; }

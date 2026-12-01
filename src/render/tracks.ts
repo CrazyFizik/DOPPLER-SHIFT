@@ -1,0 +1,353 @@
+// Tracks on the plotter: shape and colour show observed affiliation. The contact table gives Vr.
+// The plot includes an error ellipse, the track number and its sources; ESM bearings as a faint
+// sector; raw radar plots as dots with afterglow. Everything comes from the ShipView: the plot
+// shows no truth.
+import type { ShipView, TrackView } from '../sim/ship/view';
+import { trackRelation, type Relation } from '../sim/ship/registry';
+import { add, fromAngle, type Vec2 } from '../sim/vec';
+import { worldToScreen, type Camera } from './camera';
+import { appendVisibleLeg } from './trackExtension';
+import type { ContactSelection } from '../game/contactSelection';
+import { SENSOR_TUNING } from '../sim/sensors/tuning';
+
+/** A matured track's velocity vector points this far ahead, s (ten game minutes). */
+const VECTOR_LEAD_S = 600;
+
+/**
+ * How reliability reads on the plot (instrument-ui §1.1): shape and colour carry affiliation;
+ * brightness and the vector carry how well a sensor holds the contact. Pixel sizes are typography.
+ */
+const SYMBOLS = {
+  /** Half-size of a contact symbol, px. */
+  size_px: 9,
+  /** Opacity of a contact a sensor holds only partly (ACQ, PSV) or not at all (DR, DATUM). */
+  dim: 0.55,
+  /** History dots behind a DR cross: they span the same time as a TRK vector, so the two compare. */
+  historyDots: 3,
+} as const;
+
+function elapsed(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function clockHhMm(seconds: number): string {
+  const minutes = Math.max(0, Math.floor(seconds / 60));
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/** A diagonal cross: a position no sensor holds (DR, DATUM). */
+function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
+  ctx.beginPath();
+  ctx.moveTo(p.x - size, p.y - size);
+  ctx.lineTo(p.x + size, p.y + size);
+  ctx.moveTo(p.x + size, p.y - size);
+  ctx.lineTo(p.x - size, p.y + size);
+  ctx.stroke();
+}
+
+export const CONTACT_COLORS = {
+  hostile: '#ff766d', friendly: '#78b5ff', neutral: '#d8dadd', unknown: '#83a48b', ownTorpedo: '#ffd36a',
+} as const satisfies Record<Relation | 'ownTorpedo', string>;
+
+function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: ReturnType<typeof trackRelation>, size: number): void {
+  ctx.beginPath();
+  if (shape === 'friendly') {
+    ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+  } else if (shape === 'neutral') {
+    ctx.moveTo(p.x, p.y - size);
+    ctx.lineTo(p.x + size, p.y + size);
+    ctx.lineTo(p.x - size, p.y + size);
+    ctx.closePath();
+  } else if (shape === 'hostile') {
+    ctx.moveTo(p.x, p.y - size);
+    ctx.lineTo(p.x + size, p.y);
+    ctx.lineTo(p.x, p.y + size);
+    ctx.lineTo(p.x - size, p.y);
+    ctx.closePath();
+  } else {
+    ctx.rect(p.x - size, p.y - size, 2 * size, 2 * size);
+  }
+  ctx.stroke();
+}
+
+function drawEllipse(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView, p: Vec2): void {
+  // Two sigma along and across the line of sight, grown by what the track lost since its last plot.
+  const growth = Math.max(0, track.uncertainty - Math.hypot(track.errAlong, track.errCross));
+  const along = 2 * (track.errAlong + growth) / cam.kmPerPx;
+  const across = 2 * (track.errCross + growth) / cam.kmPerPx;
+  if (along < 2 && across < 2) return;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, Math.max(along, 1), Math.max(across, 1), -track.bearing, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/**
+ * A bearing-only track: a steady sector of ±2σ with its centre line, drawn from our ship as it is
+ * now. A bearing is taken from where the ship was at the plot, but a contact that has no range is
+ * far away, so the direction is the same; drawn from the old position, the line's foot would hop
+ * behind a moving ship at every new plot.
+ */
+function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, selected: boolean): void {
+  const origin = view.own.pos;
+  const offsetX = cam.center.x - origin.x;
+  const offsetY = cam.center.y - origin.y;
+  const reach = Math.hypot(offsetX, offsetY) + Math.hypot(cam.widthPx, cam.heightPx) * cam.kmPerPx;
+  const from = worldToScreen(cam, origin);
+  const edge = (offset: number): Vec2 => worldToScreen(cam, add(origin, fromAngle(track.bearing + offset, reach)));
+  const spread = 2 * track.errCross;
+  ctx.save();
+  ctx.globalAlpha = selected ? 0.26 : 0.12;
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  const left = edge(-spread);
+  const right = edge(spread);
+  ctx.lineTo(left.x, left.y);
+  ctx.lineTo(right.x, right.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = selected ? 1 : 0.6;
+  ctx.lineWidth = selected ? 2.5 : 1.5;
+  ctx.setLineDash(selected ? [] : [6, 4]);
+  ctx.beginPath();
+  appendVisibleLeg(ctx, cam, origin, add(origin, fromAngle(track.bearing, reach)));
+  ctx.stroke();
+  if (selected) {
+    // The label follows the visible line as the chart pans. Its placement is purely typographic.
+    const along = offsetX * Math.cos(track.bearing) + offsetY * Math.sin(track.bearing);
+    const near = Math.min(cam.widthPx, cam.heightPx) * cam.kmPerPx / 5;
+    const at = worldToScreen(cam, add(origin, fromAngle(track.bearing, Math.max(near, along))));
+    ctx.font = 'bold 11px monospace';
+    const label = `T${String(track.number).padStart(2, '0')} · BEARING ONLY`;
+    if (at.x >= 0 && at.x <= cam.widthPx && at.y >= 0 && at.y <= cam.heightPx) {
+      ctx.fillText(label, Math.max(3, Math.min(at.x + 6, cam.widthPx - ctx.measureText(label).width - 3)),
+        Math.max(14, Math.min(at.y - 6, cam.heightPx - 3)));
+    }
+  }
+  ctx.restore();
+}
+
+function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, vectors: boolean, selected = false): void {
+  ctx.save();
+  const relation = trackRelation(view.identity.side, track);
+  ctx.strokeStyle = CONTACT_COLORS[relation];
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineWidth = 1.5;
+  if (track.pos === null) {
+    drawBearing(ctx, cam, view, track, false);
+    ctx.restore();
+    return;
+  }
+  const p = worldToScreen(cam, track.pos);
+  // A tentative track is a single plot so far: it shows as that raw plot, not as a symbol.
+  if (track.status === 'tentative') {
+    ctx.restore();
+    return;
+  }
+  // A forgotten contact is gone from the plot.
+  if (track.status === 'lost') {
+    ctx.restore();
+    return;
+  }
+  const mode = track.mode ?? (track.status === 'coasting' ? 'DR' : 'TRK');
+  const label = (tag: string) => {
+    ctx.setLineDash([]);
+    ctx.font = 'bold 12px monospace';
+    let text = `T${String(track.number).padStart(2, '0')} ${tag}`;
+    if (track.emitter === 'jammer') text += ' JAM';
+    if (track.iff) text += ` ${track.iff.prefix} ${track.iff.pennant}`;
+    else if (track.lastIff) text += ` ${track.lastIff.pennant}*`;
+    ctx.fillText(text, p.x + SYMBOLS.size_px + 3, p.y - SYMBOLS.size_px - 2);
+  };
+  if (mode === 'DATUM') {
+    drawDatum(ctx, cam, view, track, p, selected);
+    ctx.restore();
+    return;
+  }
+  if (mode === 'DR') {
+    // A virtual target: a cross moving with the last velocity, dots where it was dead-reckoned.
+    ctx.globalAlpha = SYMBOLS.dim;
+    drawCross(ctx, p, SYMBOLS.size_px * 0.8);
+    for (let k = 1; k <= SYMBOLS.historyDots; k++) {
+      const back = -VECTOR_LEAD_S * k / SYMBOLS.historyDots;
+      const q = worldToScreen(cam, add(track.pos, { x: track.vel.x * back, y: track.vel.y * back }));
+      ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3);
+    }
+    // Its error only when selected: dozens of growing ellipses of things no sensor holds would bury the plot.
+    if (selected) {
+      ctx.setLineDash([2, 3]);
+      drawEllipse(ctx, cam, track, p);
+    }
+    label(`DR ${elapsed(track.age)}`);
+    ctx.restore();
+    return;
+  }
+  const firm = mode === 'TRK';
+  if (mode === 'PSV') {
+    // Held by a bearing: a faint line from our ship to the contact says so.
+    const from = worldToScreen(cam, view.own.pos);
+    ctx.globalAlpha = 0.3;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // TRK is the brightest symbol, lit in its own colour; ACQ and PSV are dim and unlit.
+  ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
+  ctx.lineWidth = 2.2;
+  ctx.shadowColor = CONTACT_COLORS[relation];
+  ctx.shadowBlur = firm ? 6 : 0;
+  drawSymbol(ctx, p, relation, SYMBOLS.size_px);
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1.5;
+  if (firm && vectors && track.mature) {
+    // The tracker's prediction: where the contact will be in VECTOR_LEAD_S (an ARPA vector).
+    // Only a tracked contact has one: ACQ has not settled its velocity, PSV has no range on it.
+    const lead = worldToScreen(cam, add(track.pos, { x: track.vel.x * VECTOR_LEAD_S, y: track.vel.y * VECTOR_LEAD_S }));
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(lead.x, lead.y);
+    ctx.stroke();
+  }
+  // The error ellipse: at the sensor's accuracy for TRK, large while ACQ converges, growing while
+  // PSV holds only a bearing. It is what tells ACQ and PSV from TRK, so it is always drawn.
+  ctx.globalAlpha = 0.45;
+  drawEllipse(ctx, cam, track, p);
+  ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
+  label(firm ? track.sources.join('') : mode);
+  ctx.restore();
+}
+
+/**
+ * A DATUM: no point any more. A diagonal cross that stays on the place of last range, labelled
+ * with the datum time, fading out over the time the ship remembers a contact. For the selected
+ * one the furthest-on circle: the dashed edge of where the contact could be by now (drawn for one
+ * only, or a field of old echoes would fill the plot with circles).
+ */
+function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, p: Vec2, selected: boolean): void {
+  const fade = Math.max(0, 1 - track.age / SENSOR_TUNING.tracker.lost_s);
+  ctx.globalAlpha = SYMBOLS.dim * fade;
+  ctx.lineWidth = 1.5;
+  drawCross(ctx, p, SYMBOLS.size_px * 0.8);
+  const radius = track.uncertainty / cam.kmPerPx;
+  if (selected && radius > SYMBOLS.size_px) {
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.font = 'bold 12px monospace';
+  const datumTime = view.time - (track.sinceRange ?? track.age);
+  ctx.fillText(`T${String(track.number).padStart(2, '0')} DATUM T+${clockHhMm(datumTime)}`, p.x + SYMBOLS.size_px + 3, p.y - SYMBOLS.size_px - 2);
+}
+
+/** Raw radar plots, true and false alike, fading over the afterglow. */
+function drawPlots(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
+  if (view.plots.length === 0) return;
+  const afterglow = SENSOR_TUNING.tracker.afterglow_s;
+  ctx.save();
+  ctx.fillStyle = '#7dff9a';
+  for (const plot of view.plots) {
+    const p = worldToScreen(cam, plot.pos);
+    // A P7-style echo: a bright core in a faint halo, both fading over the afterglow.
+    // Dimmer than the track symbols, so the symbols read first.
+    const glow = 0.65 * Math.max(0, 1 - plot.age / afterglow);
+    ctx.globalAlpha = glow * 0.23;
+    ctx.fillRect(p.x - 4.5, p.y - 4.5, 9, 9);
+    ctx.globalAlpha = glow;
+    ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+  }
+  ctx.restore();
+}
+
+/**
+ * While our radar transmits: the range at which it sees a corvette in profile half the time, and
+ * the three-times-farther range at which every ESM hears it. No moving beam.
+ */
+function drawRadarRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
+  if (!view.radar.on) return;
+  const c = worldToScreen(cam, view.own.pos);
+  const rings: [number, string, string][] = [
+    [SENSOR_TUNING.radar.rangeRef_km, '#7dff9a', 'RADAR SEES'],
+    [SENSOR_TUNING.esm.rangeRef_km, '#ff8a6a', 'RADAR HEARD'],
+  ];
+  ctx.save();
+  ctx.font = '10px monospace';
+  for (const [range, colour, caption] of rings) {
+    const r = range / cam.kmPerPx;
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.globalAlpha = 0.35;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.6;
+    ctx.fillText(caption, c.x + 4, c.y - r - 4);
+  }
+  ctx.restore();
+}
+
+/** Our torpedoes: small arrowheads along their velocity, brighter once the seeker is open. */
+function drawTorpedoes(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, selected: ContactSelection): void {
+  ctx.save();
+  ctx.fillStyle = CONTACT_COLORS.ownTorpedo;
+  for (const torpedo of view.torpedoes) {
+    const p = worldToScreen(cam, torpedo.pos);
+    const heading = Math.atan2(torpedo.vel.y, torpedo.vel.x);
+    ctx.globalAlpha = torpedo.seekerOn ? 1 : 0.7;
+    ctx.beginPath();
+    ctx.moveTo(p.x + 7 * Math.cos(heading), p.y - 7 * Math.sin(heading));
+    ctx.lineTo(p.x + 4 * Math.cos(heading + 2.5), p.y - 4 * Math.sin(heading + 2.5));
+    ctx.lineTo(p.x + 4 * Math.cos(heading - 2.5), p.y - 4 * Math.sin(heading - 2.5));
+    ctx.closePath();
+    ctx.fill();
+    if (selected?.kind === 'ownTorpedo' && selected.number === torpedo.launchNumber) {
+      ctx.font = '11px monospace';
+      ctx.fillText(`OWN W${String(torpedo.launchNumber).padStart(2, '0')}`, p.x + 12, p.y - 12);
+    }
+  }
+  ctx.restore();
+}
+
+export interface TrackLayers { echoes: boolean; vectors: boolean }
+const ALL_LAYERS: TrackLayers = { echoes: true, vectors: true };
+
+export function drawTracks(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, selected: ContactSelection = null,
+  layers: TrackLayers = ALL_LAYERS): void {
+  drawRadarRings(ctx, cam, view);
+  if (layers.echoes) drawPlots(ctx, cam, view);
+  const selectedTrack = selected?.kind === 'track' ? view.tracks.find(track => track.number === selected.number) : undefined;
+  for (const track of view.tracks) {
+    if (track !== selectedTrack || track.pos) drawTrack(ctx, cam, view, track, layers.vectors, track === selectedTrack);
+  }
+  if (selectedTrack?.pos === null) {
+    ctx.save();
+    ctx.fillStyle = ctx.strokeStyle = '#e1f5b4';
+    drawBearing(ctx, cam, view, selectedTrack, true);
+    ctx.restore();
+  }
+  if (view.torpedoes.length > 0) drawTorpedoes(ctx, cam, view, selected);
+  const chosen = selected?.kind === 'ownTorpedo'
+    ? view.torpedoes.find(torpedo => torpedo.launchNumber === selected.number) : selectedTrack;
+  if (chosen?.pos) {
+    // Selection brackets around the selected contact.
+    const p = worldToScreen(cam, chosen.pos);
+    ctx.save();
+    ctx.strokeStyle = selectedTrack ? CONTACT_COLORS[trackRelation(view.identity.side, selectedTrack)] : CONTACT_COLORS.ownTorpedo;
+    ctx.lineWidth = 1.5;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      ctx.beginPath();
+      const outer = SYMBOLS.size_px + 6;
+      const inner = SYMBOLS.size_px;
+      ctx.moveTo(p.x + sx * outer, p.y + sy * inner);
+      ctx.lineTo(p.x + sx * outer, p.y + sy * outer);
+      ctx.lineTo(p.x + sx * inner, p.y + sy * outer);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

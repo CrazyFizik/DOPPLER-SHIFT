@@ -1,0 +1,638 @@
+// The sector run: a roguelike hunt. Kestrel of the Imperial Fleet starts alone at Arrival
+// Anchorage in an open sector and raids the Royal Fleet until it is lost. A director keeps the
+// sector alive and answers the player:
+//
+//   Tasks           in rounds. The run opens with a lesson: the nearest hunting zone, one patrol
+//                   boat, one bearing to follow, so the first fight comes at once. When every main
+//                   task of a round is closed, the director offers the next round: several tasks
+//                   on rings at different distances, each kind weighed by roulette (a hunting zone
+//                   always; a lone searcher from the first round; a convoy from the second). Each
+//                   round has more tasks, farther out and heavier than the last.
+//   Searchers       lone corvettes (later frigates, cruisers) roam far out. The Royal Fleet's
+//                   commander (fleetCommand.ts) hears its captains' reports and SOS calls and sends
+//                   them where the enemy was last reported.
+//   Convoys         colliers escorted by destroyers cross the sector; COMM posts the route.
+//   Escalation      every few kills the fleet sends more: destroyer divisions to the last fight, then
+//                   battle groups around a battlecruiser, then the full fleet.
+//   Traders         neutral traffic crosses now and then. Weapons are free, but a civilian destroyed
+//                   costs the run a fine.
+//
+// Kestrel restocks slowly while it holds station at the anchorage. Everything here is seeded.
+import { SIM_DT } from '../sim/clock';
+import { CRUISE_TUNING } from '../sim/ai/cruise';
+import { AiCaptain } from '../sim/ai/hunter';
+import { LaneTraffic } from '../sim/ai/traffic';
+import { TRADER_BLUEPRINT } from '../sim/blueprints';
+import { ROYAL_FLEET } from '../sim/fleetBlueprints';
+import { FleetCommand, type GroupRole } from '../sim/ai/fleetCommand';
+import { roulette } from '../sim/ai/stateMachine/roulette';
+import { NameRegistry, sizeTag } from '../sim/shipNames';
+import { massBudget } from '../sim/blueprints';
+import { createRng } from '../sim/rng';
+import { createDefaultFlight, type FlightState } from '../sim/ship/flightState';
+import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
+import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
+import { fromAngle, add, type Vec2 } from '../sim/vec';
+import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import { stepEncounter } from '../sim/ship/encounter';
+import { createOpenDuel, type HunterDuel } from './hunterDuel';
+import { sectorEnvironment } from './sandboxScene';
+
+export const SECTOR_TUNING = {
+  anchorage: { x: 0, y: 0 },
+  /** Kestrel restocks inside this radius, slower than this, km and km/s. */
+  dockRadius_km: 500,
+  dockSpeed_kms: 0.3,
+  /** One torpedo, one chaff kit per interval; PDC seconds and propellant fraction per game second. */
+  resupply: { torpedo_s: 600, chaff_s: 900, pdcPerSecond: 0.05, propellantPerSecond: 1 / 3_600 },
+  /**
+   * Hunting zones: how many at the start, how far out (km), their radius, the boats in each, and
+   * how long after a zone is cleared the next one is reported (s).
+   */
+  /** The lesson zone is the nearest; zone radius; boats per zone at most; a patrol ship leads from this round. */
+  zones: { lesson_km: [3_000, 5_000], radius_km: 1_500, maxBoats: 4, patrolShipFrom: 3 },
+  /**
+   * Rounds: the next comes `next_s` after the last main task of a round closes. A round offers one
+   * task per ring (nearest first), as many as the round number allows. Each round (the tier)
+   * carries the rings out by `growth` of their base and adds a boat every two rounds. Roulette
+   * weights per kind, and the round from which a kind is offered.
+   */
+  missions: {
+    next_s: 1_800, growth: 0.25, rings_km: [[5_000, 8_000], [8_000, 12_000], [12_000, 18_000]],
+    weights: { hunt: 2, searcher: 1, convoy: 1 }, searcherFrom: 1, convoyFrom: 2,
+    /** Clustered tasks lie within this angle of the round's bearing, rad: a sector a zone wide at the near ring. */
+    clusterSpread_rad: 0.5,
+  },
+  /** Boats keep this far apart in a formation, km. */
+  formationSpacing_km: 60,
+  /** Searchers: how many to start with, how far out, how wide they roam (km). */
+  searchers: { roam_km: 12_000 },
+  /** Convoys: first and interval (s), how far from Kestrel they start and end, closest pass (km). */
+  convoy: { reach_km: 15_000, colliers: 2, escorts: 2 },
+  /** Neutral traffic. */
+  neutralFirst_s: 1_800,
+  neutralInterval_s: 5_400,
+  neutralsMax: 2,
+  neutralLane_km: 16_000,
+  laneStep_km: 600,
+  /**
+   * Escalation by Royal Fleet kills: frigates join the search from `frigatesFrom`, cruisers from
+   * `cruisersFrom`; a destroyer division
+   * every `divisionEvery` kills from `divisionFrom`; a strike group every `strikeEvery` from
+   * `strikeFrom`; the full fleet from `fleetFrom`.
+   */
+  escalation: {
+    frigatesFrom: 3, cruisersFrom: 8,
+    divisionFrom: 4, divisionEvery: 4, divisionSize: 3,
+    strikeFrom: 8, strikeEvery: 8, fleetFrom: 14,
+    arrival_km: 20_000,
+  },
+  /** Ships farther than this from Kestrel and in no open task leave the sector; wrecks after `wreck_s`. */
+  cull_km: 60_000,
+  wreck_s: 3_600,
+  /** No more ships than this in the encounter (wrecks count): sensor cost grows with n². */
+  shipsMax: 22,
+  /** Score for each Royal Fleet kill by class, for tasks, and the fine for a civilian destroyed. */
+  /** Score for a Royal Fleet kill, per rank value (registry.ts RANK_VALUE: IV 1, III 2, II 4, I 8). */
+  killScorePerRankValue: 100,
+  rewards: { zone: 200, convoy: 600, strike: 800, identify: 100 },
+  civilianFine: 500,
+} as const;
+
+export type MissionKind = 'hunt' | 'convoy' | 'strike' | 'destroy' | 'identify' | 'patrol';
+export type MissionStatus = 'open' | 'done' | 'failed';
+
+export interface Mission {
+  id: number;
+  kind: MissionKind;
+  title: string;
+  detail: string;
+  status: MissionStatus;
+  reward: number;
+  posted_s: number;
+  closed_s?: number;
+  deadline_s?: number;
+  targetId?: number;
+  /** Every ship the task is about (a zone's boats, a convoy's colliers, a group). */
+  targetIds?: number[];
+  /** Where the task is: a zone's centre, a convoy's crossing point. Marked on the plot. */
+  point?: Vec2;
+  radius_km?: number;
+  /** A reported route (a convoy's), marked on the plot. */
+  route?: Vec2[];
+  /** Short label for the plot marker. */
+  marker?: string;
+  held_s?: number;
+}
+
+interface Convoy {
+  mission: number;
+  colliers: number[];
+  escorts: number[];
+  end: Vec2;
+}
+
+export interface SectorRun {
+  duel: HunterDuel;
+  seed: number;
+  random: () => number;
+  missions: Mission[];
+  nextMissionId: number;
+  nextShipId: number;
+  nextRedHull: number;
+  nextNeutralHull: number;
+  /** Ship names handed out in this run (shipNames.ts): never twice, so a name keys a ship. */
+  names: NameRegistry;
+  /** The Royal Fleet's commander: its captains' reports and its orders. */
+  command: FleetCommand;
+  /** Ships whose SOS the director has passed on to Kestrel's radio log. */
+  sosLogged: Set<number>;
+  zonesOpened: number;
+  /** Rounds done: how many tasks the next round offers, how far out and how heavy. */
+  tier: number;
+  /** When the director offers the next round. */
+  nextMission_s: number;
+  nextNeutral_s: number;
+  /** Kills at which the next division and strike group come. */
+  nextDivisionAt: number;
+  nextStrikeAt: number;
+  fleetSent: boolean;
+  /** When each ship was destroyed. */
+  wreckedAt: Map<number, number>;
+  convoys: Convoy[];
+  /** Resupply clocks, game seconds of docking accumulated. */
+  torpedoClock_s: number;
+  chaffClock_s: number;
+  propellantCapacity: number;
+  docked: boolean;
+  score: number;
+  kills: number;
+  civiliansLost: number;
+  /** Ship ids already counted as kills or civilian losses. */
+  counted: Set<number>;
+  over: boolean;
+  survived_s: number;
+  /** Things the director said, for COMM: newest last. */
+  bulletins: { time: number; text: string }[];
+}
+
+/**
+ * A wandering chain of close waypoints from `from` toward `to`: legs of `step` km, each turned by
+ * up to `jitter` radians off the line to the goal, then the goal itself.
+ */
+export function wanderRoute(from: Vec2, to: Vec2, random: () => number, step: number, jitter: number): Vec2[] {
+  const points: Vec2[] = [];
+  let at = from;
+  for (let i = 0; i < 200 && Math.hypot(to.x - at.x, to.y - at.y) > step; i++) {
+    const heading = Math.atan2(to.y - at.y, to.x - at.x) + jitter * (2 * random() - 1);
+    at = add(at, fromAngle(heading, step));
+    points.push(at);
+  }
+  points.push({ ...to });
+  return points;
+}
+
+/** A 32-bit mix of two integers, for per-ship random streams. */
+function mix(a: number, b: number): number {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ b;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function time(run: SectorRun): number {
+  return run.duel.encounter.tick * SIM_DT;
+}
+
+function between(random: () => number, [low, high]: readonly [number, number]): number {
+  return low + (high - low) * random();
+}
+
+const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+const where = (p: Vec2) => `${Math.round(p.x).toLocaleString('en-US')}, ${Math.round(p.y).toLocaleString('en-US')}`;
+const playerPos = (run: SectorRun) => run.duel.player.helm.s.pos;
+const live = (ship: SpaceShip) => !ship.weapons.destroyed;
+const ZONE_NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliet', 'Kilo', 'Lima'];
+
+function label(ship: SpaceShip): string {
+  return `${ship.identity.name} (${FLEET_CLASSES[ship.identity.fleetClass].prefix} ${ship.identity.pennant})`;
+}
+
+function post(run: SectorRun, mission: Omit<Mission, 'id' | 'status' | 'posted_s'>): Mission {
+  const posted: Mission = { ...mission, id: run.nextMissionId++, status: 'open', posted_s: time(run) };
+  run.missions.push(posted);
+  return posted;
+}
+
+function bulletin(run: SectorRun, text: string): void {
+  run.bulletins.push({ time: time(run), text });
+  if (run.bulletins.length > 40) run.bulletins.shift();
+}
+
+function room(run: SectorRun, ships: number): boolean {
+  return run.duel.encounter.ships.length + ships <= SECTOR_TUNING.shipsMax;
+}
+
+/** A Royal Fleet ship of a class at `pos`, flown by `controller`. */
+function royalShip(run: SectorRun, fleetClass: FleetClass, pos: Vec2, controller: (id: number) => Controller): SpaceShip {
+  const id = run.nextShipId++;
+  // The Royal Fleet sails under the English names of the ship's size group.
+  const name = `HMS ${run.names.draw('english', sizeTag(massBudget(ROYAL_FLEET[fleetClass]).wet, FLEET_CLASSES[fleetClass].hull), id)}`;
+  const flight = createDefaultFlight();
+  flight.s.pos = { ...pos };
+  const ship = createSpaceShip(id, { side: 'red', hullNumber: run.nextRedHull++, name, blueprint: ROYAL_FLEET[fleetClass] }, flight, controller(id));
+  run.duel.encounter.ships.push(ship);
+  return ship;
+}
+
+const captain = (run: SectorRun, route: readonly Vec2[], patrolSpeed_kms?: number) =>
+  (id: number) => new AiCaptain(route, 0, mix(run.seed, id), { patrolSpeed_kms });
+
+/** Waypoints inside a circle, for a zone patrol or a search. */
+function areaRoute(random: () => number, center: Vec2, radius: number, points: number): Vec2[] {
+  return Array.from({ length: points }, () => add(center, fromAngle(2 * Math.PI * random(), radius * Math.sqrt(random()))));
+}
+
+/**
+ * A formation for the commander: ships placed on their stations around the route's start (the
+ * first ship leads, or the guarded ship does), then formed into one group with one order.
+ */
+function formation(run: SectorRun, classes: readonly FleetClass[], route: readonly Vec2[], role: GroupRole,
+  task: Parameters<FleetCommand['form']>[2], speed?: number, guarded?: SpaceShip): SpaceShip[] {
+  const spacing = SECTOR_TUNING.formationSpacing_km;
+  const slots = classes.length + (guarded ? 1 : 0);
+  const offsets: Vec2[] = [];
+  const ships = classes.map((fleetClass, slot) => {
+    const index = slot + (guarded ? 1 : 0);
+    const offset = index === 0 ? { x: 0, y: 0 } : fromAngle(2 * Math.PI * index / slots, spacing * Math.ceil(index / 2));
+    offsets.push(offset);
+    return royalShip(run, fleetClass, add(route[0], offset), captain(run, route, speed));
+  });
+  run.command.form(ships, role, task, offsets, guarded);
+  return ships;
+}
+
+// ── Hunting zones ─────────────────────────────────────────────────────────────────────────────
+
+function openZone(run: SectorRun, center: Vec2): void {
+  const t = SECTOR_TUNING;
+  const boats = Math.min(t.zones.maxBoats, 1 + Math.floor(run.tier / 2));
+  const classes: FleetClass[] = [...(run.tier >= t.zones.patrolShipFrom ? ['patrolShip' as const] : []), ...Array.from({ length: boats }, () => 'boat' as const)];
+  if (!room(run, classes.length)) return;
+  const name = ZONE_NAMES[run.zonesOpened++ % ZONE_NAMES.length];
+  const route = areaRoute(run.random, center, t.zones.radius_km, 4);
+  const group = formation(run, classes, route, 'patrol', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.patrol_kms });
+  post(run, {
+    kind: 'hunt', title: `Hunting zone ${name}`, marker: `ZONE ${name.toUpperCase()}`,
+    detail: `Royal patrol boats work the area around ${where(center)} km, ${t.zones.radius_km.toLocaleString('en-US')} km across its centre: `
+      + `${group.map(label).join(', ')}. Destroy them.`,
+    reward: t.rewards.zone, targetIds: group.map((ship) => ship.id), point: { ...center }, radius_km: t.zones.radius_km,
+  });
+}
+
+/** How far out the tasks are now: the base distance carried out by the tier. */
+function reach(run: SectorRun): number {
+  return 1 + SECTOR_TUNING.missions.growth * run.tier;
+}
+
+type Band = readonly [number, number];
+
+/**
+ * A point `band` away from `from` (the band carried out by the round, but never past the far
+ * ring's outer edge), toward `bearing` if given, else in a random direction.
+ */
+function placed(run: SectorRun, from: Vec2, band: Band, bearing?: number): Vec2 {
+  const rings = SECTOR_TUNING.missions.rings_km;
+  const distance = Math.min(rings[rings.length - 1][1], reach(run) * between(run.random, band));
+  return add(from, fromAngle(bearing ?? 2 * Math.PI * run.random(), distance));
+}
+
+// ── Searchers, divisions, strike groups ───────────────────────────────────────────────────────
+
+function searcherClass(run: SectorRun): FleetClass {
+  const e = SECTOR_TUNING.escalation;
+  const pool: FleetClass[] = ['corvette'];
+  if (run.kills >= e.frigatesFrom) pool.push('frigate');
+  if (run.kills >= e.cruisersFrom) pool.push('cruiser');
+  return pool[Math.floor(run.random() * pool.length)];
+}
+
+function spawnSearcher(run: SectorRun, band: Band, bearing?: number): void {
+  const t = SECTOR_TUNING;
+  if (!room(run, 1)) return;
+  const start = placed(run, playerPos(run), band, bearing);
+  const route = [start, ...areaRoute(run.random, playerPos(run), t.searchers.roam_km, 6)];
+  const ship = royalShip(run, searcherClass(run), start, captain(run, route, CRUISE_TUNING.approach_kms));
+  run.command.form([ship], 'hunter', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.approach_kms });
+  post(run, {
+    kind: 'destroy', title: `Hunt ${label(ship)}`,
+    detail: `Signals intelligence: a Royal ${FLEET_CLASSES[ship.identity.fleetClass].name.toLowerCase()} is searching for you, last placed near ${where(start)} km. Find it first.`,
+    reward: t.rewards.strike, targetIds: [ship.id],
+  });
+}
+
+/** A group sent at the last fight from far out: it flies there, then searches around it. */
+function sendGroup(run: SectorRun, classes: FleetClass[], what: string, reward: number): void {
+  const e = SECTOR_TUNING.escalation;
+  if (!room(run, classes.length)) return;
+  const goal = run.command.lastReport?.pos ?? playerPos(run);
+  const start = add(goal, fromAngle(2 * Math.PI * run.random(), e.arrival_km));
+  const route = [start, ...areaRoute(run.random, goal, SECTOR_TUNING.zones.radius_km * 2, 4)];
+  const group = formation(run, classes, route, 'hunter', { kind: 'attack', point: goal }, CRUISE_TUNING.approach_kms);
+  post(run, {
+    kind: 'strike', title: what, marker: what.toUpperCase(),
+    detail: `${group.map(label).join(', ')}. Sent toward ${where(goal)} km, where the fleet last heard of you. Destroy them all, or stay out of their way.`,
+    reward, targetIds: group.map((ship) => ship.id), point: { ...goal }, radius_km: SECTOR_TUNING.zones.radius_km * 2,
+  });
+  bulletin(run, `Royal Fleet: ${what.toLowerCase()} is under way toward ${where(goal)} km.`);
+}
+
+function escalate(run: SectorRun): void {
+  const e = SECTOR_TUNING.escalation;
+  if (run.kills >= run.nextDivisionAt) {
+    run.nextDivisionAt += e.divisionEvery;
+    sendGroup(run, Array.from({ length: e.divisionSize }, () => 'destroyer' as const), 'Destroyer division', SECTOR_TUNING.rewards.strike);
+  }
+  if (run.kills >= run.nextStrikeAt) {
+    run.nextStrikeAt += e.strikeEvery;
+    sendGroup(run, ['battlecruiser', 'destroyer', 'destroyer', 'boat', 'boat'], 'Battle group', SECTOR_TUNING.rewards.strike * 2);
+  }
+  if (!run.fleetSent && run.kills >= e.fleetFrom) {
+    run.fleetSent = true;
+    sendGroup(run, ['battlecruiser', 'cruiser', 'frigate', 'destroyer', 'destroyer', 'corvette', 'patrolShip', 'boat'], 'Home Fleet', SECTOR_TUNING.rewards.strike * 4);
+  }
+}
+
+// ── Convoys and traders ───────────────────────────────────────────────────────────────────────
+
+function spawnConvoy(run: SectorRun, band: Band, bearing?: number): void {
+  const c = SECTOR_TUNING.convoy;
+  if (!room(run, c.colliers + c.escorts)) return;
+  const here = playerPos(run);
+  const pass = placed(run, here, band, bearing);
+  const across = Math.atan2(pass.y - here.y, pass.x - here.x);
+  const heading = across + Math.PI / 2;
+  const start = add(pass, fromAngle(heading + Math.PI, c.reach_km));
+  const end = add(pass, fromAngle(heading, c.reach_km));
+  const speed = CRUISE_TUNING.trade_kms;
+  const colliers = Array.from({ length: c.colliers }, (_, i) => {
+    const offset = fromAngle(heading + Math.PI / 2, SECTOR_TUNING.formationSpacing_km * (i - (c.colliers - 1) / 2));
+    return royalShip(run, 'auxiliary', add(start, offset),
+      (id) => new LaneTraffic([add(start, offset), add(end, offset)], SECTOR_TUNING.laneStep_km / 10, createRng(mix(run.seed, id)), speed));
+  });
+  const escorts = formation(run, Array.from({ length: c.escorts }, () => 'destroyer' as const), [start, end], 'convoy',
+    { kind: 'patrol', route: [end], speed_kms: speed }, speed, colliers[0]);
+  const transit_s = 2 * c.reach_km / speed;
+  const mission = post(run, {
+    kind: 'convoy', title: `Convoy ${colliers[0].identity.pennant}`, marker: `CONVOY ${colliers[0].identity.pennant}`,
+    detail: `${colliers.map(label).join(' and ')}, escorted by ${escorts.map(label).join(' and ')}, cross the sector from ${where(start)} to ${where(end)} km. `
+      + 'Destroy the colliers before they get through.',
+    reward: SECTOR_TUNING.rewards.convoy, targetIds: colliers.map((ship) => ship.id), route: [start, end], point: pass,
+    deadline_s: time(run) + transit_s * 1.5,
+  });
+  run.convoys.push({ mission: mission.id, colliers: colliers.map((ship) => ship.id), escorts: escorts.map((ship) => ship.id), end });
+  bulletin(run, `Intercepted signal: a Royal convoy is crossing the sector. Route on COMM and on the plot.`);
+}
+
+function spawnNeutral(run: SectorRun): void {
+  const t = SECTOR_TUNING;
+  if (!room(run, 1)) return;
+  const angle = 2 * Math.PI * run.random();
+  const from = add(playerPos(run), fromAngle(angle, t.neutralLane_km));
+  const to = add(playerPos(run), fromAngle(angle + Math.PI + (run.random() - 0.5), t.neutralLane_km));
+  const flight = createDefaultFlight();
+  flight.s.pos = { ...from };
+  const id = run.nextShipId++;
+  const ship = createSpaceShip(id, { side: 'neutral', hullNumber: run.nextNeutralHull++, name: 'Lane Trader', blueprint: TRADER_BLUEPRINT },
+    flight, new LaneTraffic([from, to], t.laneStep_km / 10, createRng(mix(run.seed, id))));
+  stockPds(ship, 0);
+  run.duel.encounter.ships.push(ship);
+  // Half the traders arrive unidentified on purpose: someone has to look at them.
+  if (run.random() < 0.5) {
+    post(run, { kind: 'identify', title: 'Identify the contact entering the sector',
+      detail: `An unannounced hull is crossing the sector. Get an IFF reply or a declaration from it before anyone fires: ${FACTIONS.neutral.name} pay no fines.`,
+      reward: t.rewards.identify, targetId: ship.id });
+  }
+}
+
+// ── The run ───────────────────────────────────────────────────────────────────────────────────
+
+export function createSectorRun(flight: FlightState = createDefaultFlight(), seed = 1): SectorRun {
+  const t = SECTOR_TUNING;
+  const duel = createOpenDuel(flight, sectorEnvironment(mix(seed, 7) % 1_000_000));
+  const run: SectorRun = {
+    duel, seed, random: createRng(seed ^ 0x5eed), missions: [], nextMissionId: 1, nextShipId: 2, nextRedHull: 20, nextNeutralHull: 40,
+    names: new NameRegistry(createRng(mix(seed, 77))), command: new FleetCommand('red', fromAngle(2 * Math.PI * ((seed % 360) / 360), 70_000), createRng(mix(seed, 99))),
+    sosLogged: new Set(), zonesOpened: 0, tier: 0, nextMission_s: Infinity,
+    nextNeutral_s: t.neutralFirst_s, nextDivisionAt: t.escalation.divisionFrom, nextStrikeAt: t.escalation.strikeFrom, fleetSent: false,
+    wreckedAt: new Map(), convoys: [],
+    torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
+    docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
+  };
+  // The lesson: the nearest zone, one boat, one bearing to follow.
+  openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
+  bulletin(run, `Kestrel of the ${FACTIONS.blue.name} is on station at Arrival Anchorage. Hunting zones are on COMM and marked on the plot. `
+    + 'Hold here, slow, to restock.');
+  return run;
+}
+
+function identified(player: SpaceShip, targetId: number): boolean {
+  return player.sensors.tracker.tracks.some(track => track.key === targetId
+    && trackRelation(player.identity.side, track) !== 'unknown');
+}
+
+function resupply(run: SectorRun): void {
+  const t = SECTOR_TUNING;
+  const { player } = run.duel;
+  const s = player.helm.s;
+  const docked = distance(s.pos, t.anchorage) < t.dockRadius_km && Math.hypot(s.vel.x, s.vel.y) < t.dockSpeed_kms;
+  if (docked && !run.docked) bulletin(run, 'Docked at Arrival Anchorage: restocking.');
+  run.docked = docked;
+  if (!docked) return;
+  const w = player.weapons;
+  // Torpedoes come back one at a time, the type furthest below its loadout first.
+  const aboard = (type: TorpedoType) => w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length;
+  const shortBy = (type: TorpedoType) => aboard(type) - (player.blueprint.loadout[type] ?? 0);
+  const short = TORPEDO_TYPES.filter((type) => shortBy(type) < 0).sort((a, b) => shortBy(a) - shortBy(b))[0];
+  if (short && (run.torpedoClock_s += 1) >= t.resupply.torpedo_s) {
+    run.torpedoClock_s = 0;
+    w.stores[short]++;
+  }
+  if (player.ew.chaff < player.blueprint.ew.decoyKits && (run.chaffClock_s += 1) >= t.resupply.chaff_s) {
+    run.chaffClock_s = 0;
+    player.ew.chaff++;
+  }
+  const pdsFull = player.blueprint.pds.mounts * player.blueprint.pds.magazine_s + player.blueprint.pds.reserve_s;
+  stockPds(player, Math.min(pdsFull, pdsAmmo(player) + t.resupply.pdcPerSecond));
+  s.propellant = Math.min(run.propellantCapacity, s.propellant + run.propellantCapacity * t.resupply.propellantPerSecond);
+}
+
+function close(run: SectorRun, mission: Mission, status: MissionStatus, note: string): void {
+  mission.status = status;
+  mission.closed_s = time(run);
+  if (status === 'done') run.score += mission.reward;
+  bulletin(run, `${status === 'done' ? 'Task complete' : 'Task failed'}: ${mission.title}. ${note}`);
+}
+
+/** Kills and civilian losses. */
+function account(run: SectorRun): void {
+  const now = time(run);
+  for (const ship of run.duel.encounter.ships) {
+    if (ship === run.duel.player) continue;
+    if (ship.weapons.destroyed && !run.wreckedAt.has(ship.id)) run.wreckedAt.set(ship.id, now);
+    if (!ship.weapons.destroyed || run.counted.has(ship.id)) continue;
+    run.counted.add(ship.id);
+    if (ship.identity.side === 'red') {
+      run.kills++;
+      run.score += SECTOR_TUNING.killScorePerRankValue * RANK_VALUE[ship.identity.rank ?? 'IV'];
+      bulletin(run, `${label(ship)} destroyed.`);
+    } else if (ship.identity.side === 'neutral') {
+      run.civiliansLost++;
+      run.score -= SECTOR_TUNING.civilianFine;
+      bulletin(run, `A civilian ship was destroyed. The ${FACTIONS.blue.name} fines Kestrel ${SECTOR_TUNING.civilianFine}.`);
+    }
+  }
+}
+
+function judge(run: SectorRun): void {
+  const ships = run.duel.encounter.ships;
+  const byId = (id: number | undefined) => ships.find(ship => ship.id === id);
+  const destroyed = (id: number) => byId(id)?.weapons.destroyed ?? true;
+  const now = time(run);
+  for (const mission of run.missions) {
+    if (mission.status !== 'open') continue;
+    if (mission.kind === 'hunt' || mission.kind === 'strike' || mission.kind === 'convoy' || mission.kind === 'destroy') {
+      const ids = mission.targetIds ?? [];
+      const main = MAIN_TASKS.includes(mission.kind);
+      if (ids.every(destroyed)) {
+        close(run, mission, 'done', mission.kind === 'hunt' ? 'The zone is clear.' : 'All destroyed.');
+      } else if (mission.deadline_s !== undefined && now > mission.deadline_s) {
+        close(run, mission, 'failed', 'It got through.');
+      }
+      // The round is over when its last main task closes: the next comes after a pause.
+      if (main && mission.status !== 'open' && !run.missions.some((m) => m.status === 'open' && MAIN_TASKS.includes(m.kind))) {
+        run.tier++;
+        run.nextMission_s = now + SECTOR_TUNING.missions.next_s;
+      }
+    } else if (mission.kind === 'identify') {
+      const target = byId(mission.targetId);
+      if (!target) continue;
+      if (identified(run.duel.player, target.id)) {
+        close(run, mission, 'done', `The contact is ${target.identity.side === 'red' ? 'hostile' : 'civilian'} ${target.identity.pennant}.`);
+      } else if (target.weapons.destroyed) {
+        close(run, mission, 'failed', 'The contact was destroyed before anyone knew what it was.');
+      }
+    }
+  }
+}
+
+/** Convoys that reach the end of their route leave the sector; so do ships far away, and old wrecks. */
+function cull(run: SectorRun): void {
+  const now = time(run);
+  const here = playerPos(run);
+  const gone = new Set<number>();
+  for (const convoy of run.convoys) {
+    for (const id of convoy.colliers) {
+      const ship = run.duel.encounter.ships.find((s) => s.id === id);
+      if (ship && live(ship) && distance(ship.helm.s.pos, convoy.end) < SECTOR_TUNING.zones.radius_km) gone.add(id);
+    }
+    const mission = run.missions.find((m) => m.id === convoy.mission);
+    if (mission && mission.status !== 'open') for (const id of convoy.escorts) gone.add(id);
+  }
+  const tasked = new Set(run.missions.filter((m) => m.status === 'open').flatMap((m) => [...(m.targetIds ?? []), ...(m.targetId ? [m.targetId] : [])]));
+  for (const ship of run.duel.encounter.ships) {
+    if (ship === run.duel.player) continue;
+    const wreck = run.wreckedAt.get(ship.id);
+    if (wreck !== undefined && now - wreck > SECTOR_TUNING.wreck_s) gone.add(ship.id);
+    if (!tasked.has(ship.id) && distance(ship.helm.s.pos, here) > SECTOR_TUNING.cull_km) gone.add(ship.id);
+  }
+  if (gone.size === 0) return;
+  run.duel.encounter.ships = run.duel.encounter.ships.filter((ship) => !gone.has(ship.id));
+  for (const id of gone) run.command.forget(id);
+}
+
+/** The director's second: spawns, tasks, resupply and the verdict on every open task. */
+function directorSecond(run: SectorRun): void {
+  const now = time(run);
+  const t = SECTOR_TUNING;
+  account(run);
+  run.command.step(run.duel.encounter.ships, now);
+  // An SOS is an open call: Kestrel's radio hears it too.
+  for (const sos of run.command.sosHeard.splice(0)) {
+    const ship = run.duel.encounter.ships.find((s) => s.id === sos.from);
+    if (!ship || run.sosLogged.has(ship.id)) continue;
+    run.sosLogged.add(ship.id);
+    bulletin(run, `Radio intercept: SOS from ${label(ship)} near ${where(sos.pos)} km. Royal ships will answer it.`);
+  }
+  judge(run);
+  if (now >= run.nextMission_s) {
+    run.nextMission_s = Infinity;
+    openRound(run);
+  }
+  if (now >= run.nextNeutral_s) {
+    run.nextNeutral_s = now + t.neutralInterval_s * (0.7 + 0.6 * run.random());
+    const neutrals = run.duel.encounter.ships.filter(ship => ship.identity.side === 'neutral' && live(ship));
+    if (neutrals.length < t.neutralsMax) spawnNeutral(run);
+  }
+  escalate(run);
+  cull(run);
+  resupply(run);
+}
+
+/** Main tasks: one at a time; escalation groups and identify tasks come on top. */
+const MAIN_TASKS: readonly MissionKind[] = ['hunt', 'destroy', 'convoy'];
+type TaskKind = keyof typeof SECTOR_TUNING.missions.weights;
+
+/**
+ * A round: one task per ring, nearest first, as many as the round allows. Tasks may cluster: each
+ * goes, by an even roulette, near the round's bearing (within `clusterSpread_rad`) or anywhere.
+ */
+export function openRound(run: SectorRun): void {
+  const m = SECTOR_TUNING.missions;
+  const count = Math.min(m.rings_km.length, run.tier + 1);
+  const bearing = 2 * Math.PI * run.random();
+  for (let i = 0; i < count; i++) {
+    const clustered = roulette([{ value: true, weight: 1 }, { value: false, weight: 1 }], run.random);
+    openMission(run, m.rings_km[i], undefined, clustered ? bearing + m.clusterSpread_rad * (2 * run.random() - 1) : undefined);
+  }
+  bulletin(run, `New orders: ${count === 1 ? 'a task' : `${count} tasks`} on COMM and on the plot.`);
+}
+
+/**
+ * One main task `band` from where Kestrel is now (carried out by the round), its kind weighed by
+ * roulette over the kinds the round allows (or the given kind).
+ */
+export function openMission(run: SectorRun, band: Band, kind?: TaskKind, bearing?: number): void {
+  const m = SECTOR_TUNING.missions;
+  const choice = kind ?? roulette([
+    { value: 'hunt' as const, weight: m.weights.hunt },
+    { value: 'searcher' as const, weight: run.tier >= m.searcherFrom ? m.weights.searcher : 0 },
+    { value: 'convoy' as const, weight: run.tier >= m.convoyFrom ? m.weights.convoy : 0 },
+  ], run.random) ?? 'hunt';
+  if (choice === 'hunt') openZone(run, placed(run, playerPos(run), band, bearing));
+  else if (choice === 'searcher') spawnSearcher(run, band, bearing);
+  else spawnConvoy(run, band, bearing);
+}
+
+const TICKS_PER_SECOND = Math.round(1 / SIM_DT);
+
+export function stepSectorRun(run: SectorRun): void {
+  stepEncounter(run.duel.encounter, SIM_DT);
+  if (run.over) return;
+  if (run.duel.player.weapons.destroyed) {
+    run.over = true;
+    run.duel.status = 'defeat';
+    run.survived_s = time(run);
+    bulletin(run, 'Kestrel was destroyed. The run is over.');
+    return;
+  }
+  if (run.duel.encounter.tick % TICKS_PER_SECOND === 0) directorSecond(run);
+  run.survived_s = time(run);
+}
+
+export function advanceSectorFrame(run: SectorRun, steps: number): void {
+  for (let i = 0; i < steps; i++) stepSectorRun(run);
+}
+
+export function openMissions(run: SectorRun): Mission[] {
+  return run.missions.filter(mission => mission.status === 'open');
+}

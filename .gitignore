@@ -1,0 +1,33 @@
+# DOPPLER SHIFT is published as its own repository: everything it must not carry.
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+release/
+coverage/
+*.zip
+*.tsbuildinfo
+.vite/
+
+# Restricted assets used only in the itch build (see CREDITS.md)
+assets-private/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+butler_creds*
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

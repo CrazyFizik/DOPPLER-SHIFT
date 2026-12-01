@@ -1,0 +1,29 @@
+// Electronic warfare suites as built (sensor-model §6). A ship blueprint names its suite; the ship
+// installs an EW unit from it (ship/units.ts): the noise jammer, the DRFM and the decoy dispensers.
+// Plain data, one entry per suite. How a jammer's noise and a DRFM's ghosts behave stays in the
+// sensor tuning (jamming, drfm, chaff, flare); a suite says how much of each a ship carries.
+
+import ew from '../../../data/ew.json';
+import { checkShape, withIds } from '../data';
+
+export interface EwBlueprint {
+  id: string;
+  /** Name on the damage board. */
+  name: string;
+  /** Installed mass, t (carved out of the blueprint's sensors mass). */
+  mass_t: number;
+  /** Noise jammer power relative to the reference: jam-to-noise scales with it (§6). 0: no jammer. */
+  jammerPower: number;
+  /** DRFM false targets per activation (0: no DRFM). */
+  drfmGhosts: number;
+  /** How long the false targets are transmitted, s. */
+  drfmActive_s: number;
+  /** Reload after an activation ends, s. */
+  drfmReload_s: number;
+  /** Paired chaff and flare kits in the dispensers. */
+  decoyKits: number;
+}
+
+/** The sets as built: data/ew.json, one entry per set; its key is its id (edit there). */
+export const EW_SUITES: Readonly<Record<keyof typeof ew, EwBlueprint>> = withIds(ew);
+checkShape('ew.json', ew, ew.corvette);

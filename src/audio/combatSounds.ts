@@ -1,0 +1,50 @@
+import type { CombatFeedbackEntry } from '../game/combatFeedback';
+
+/** A rising confirmation for an outgoing hit and a low falling alarm for hull damage. */
+export function createCombatSounds(button: HTMLButtonElement) {
+  let audio: AudioContext | undefined;
+  let enabled = true;
+  let lastId = -1;
+
+  function unlock(): void {
+    if (!enabled || !window.AudioContext) return;
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') void audio.resume().catch(() => {});
+  }
+  // Browsers require a user gesture before the bridge can play sound.
+  document.addEventListener('pointerdown', unlock, { passive: true });
+  document.addEventListener('keydown', unlock);
+  button.addEventListener('click', () => {
+    enabled = !enabled;
+    button.setAttribute('aria-pressed', String(enabled));
+    if (enabled) unlock();
+  });
+
+  return (entries: readonly CombatFeedbackEntry[]): void => {
+    const latest = entries[entries.length - 1];
+    if (!latest || latest.id === lastId) return;
+    let hit = false;
+    let damage = false;
+    for (let i = entries.length - 1; i >= 0 && entries[i].id > lastId; i--) {
+      hit ||= entries[i].kind === 'hit';
+      damage ||= entries[i].kind === 'damage';
+    }
+    lastId = latest.id;
+    if ((!hit && !damage) || !enabled || document.hidden || audio?.state !== 'running') return;
+    const start = audio.currentTime;
+    const end = start + (damage ? 0.42 : 0.26);
+    const tone = audio.createOscillator();
+    const gain = audio.createGain();
+    tone.type = damage ? 'triangle' : 'sine';
+    tone.frequency.setValueAtTime(damage ? 240 : 520, start);
+    tone.frequency.exponentialRampToValueAtTime(damage ? 90 : 810, end);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.09, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, end);
+    tone.connect(gain);
+    gain.connect(audio.destination);
+    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+    tone.start(start);
+    tone.stop(end);
+  };
+}

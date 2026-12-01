@@ -1,0 +1,24 @@
+.flight-setting-groups {
+  display: grid;
+  gap: 6px;
+}
+
+.flight-setting-groups button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 12px;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.flight-setting-groups .setting-caption {
+  color: var(--label);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+
+.flight-setting-groups .setting-value {
+  grid-column: 1 / -1;
+  white-space: normal;
+}

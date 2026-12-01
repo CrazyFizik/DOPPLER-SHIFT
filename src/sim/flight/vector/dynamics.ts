@@ -1,0 +1,119 @@
+import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+/** Compatibility model facades: existing desired-motion callers compose an actuator
+ * allocation with the independent low-level physics kernel. */
+import { FlightModel, type FlightStep, type VectorCommand } from '../flightModel';
+import { ConstantMassLaw, RocketMassLaw, type MassLaw } from '../massLaws';
+import { allocateVectorActuation } from './actuator';
+import { stepVectorPhysics, type VectorState } from './physics';
+
+export type { VectorCommand } from '../flightModel';
+export type { VectorState } from './physics';
+
+interface DriveRatings {
+  /** kN */
+  thrust: number;
+  /** km/s */
+  exhaustVelocity: number;
+}
+
+/** M1 isolates translational guidance. It can apply any vector inside a circular thrust bound.
+ * Constant wet mass gives Δv = Ve·Δfuel/m. The tank still limits the total impulse. */
+export class ConstantMassPoint extends FlightModel<VectorState, VectorCommand> {
+  readonly thrust: number;
+  readonly exhaustVelocity: number;
+  private readonly massLaw: ConstantMassLaw;
+
+  constructor(readonly ratings: DriveRatings & { mass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+    super();
+    this.thrust = ratings.thrust;
+    this.exhaustVelocity = ratings.exhaustVelocity;
+    this.massLaw = new ConstantMassLaw(ratings.mass, ratings.exhaustVelocity);
+  }
+
+  massOf(propellant: number): number {
+    return this.massLaw.massOf(propellant);
+  }
+
+  accelNow(propellant: number): number {
+    if (propellant <= 0) {
+      return 0;
+    }
+    return this.thrust / this.massOf(propellant) / 1000;
+  }
+
+  deltaVLeft(propellant: number): number {
+    return this.massLaw.deltaVLeft(propellant);
+  }
+
+  burnFuel(initialMass: number, deltaV: number): number {
+    return this.massLaw.burnFuel(initialMass, deltaV);
+  }
+
+  step(state: VectorState, command: VectorCommand, dt: number): FlightStep<VectorState> {
+    const fullFlow = this.thrust / this.exhaustVelocity / 1000;
+    return stepVector(this.massLaw, fullFlow, state, command, dt, this.exhaustVelocity, this.integrationMethod);
+  }
+}
+
+/** M2 adds rocket mass loss to the same vector actuator. Full flow raises available acceleration
+ * as the tank empties. The integrated burn and subsequent coast also cover a partly dry tick. */
+export class VariableMassPoint extends FlightModel<VectorState, VectorCommand> {
+  readonly thrust: number;
+  readonly exhaustVelocity: number;
+  private readonly massLaw: RocketMassLaw;
+
+  constructor(readonly ratings: DriveRatings & { dryMass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+    super();
+    this.thrust = ratings.thrust;
+    this.exhaustVelocity = ratings.exhaustVelocity;
+    this.massLaw = new RocketMassLaw(ratings.dryMass, ratings.exhaustVelocity);
+  }
+
+  massOf(propellant: number): number {
+    return this.massLaw.massOf(propellant);
+  }
+
+  accelNow(propellant: number): number {
+    if (propellant <= 0) {
+      return 0;
+    }
+    return this.thrust / this.massOf(propellant) / 1000;
+  }
+
+  deltaVLeft(propellant: number): number {
+    return this.massLaw.deltaVLeft(propellant);
+  }
+
+  burnFuel(initialMass: number, deltaV: number): number {
+    return this.massLaw.burnFuel(initialMass, deltaV);
+  }
+
+  step(state: VectorState, command: VectorCommand, dt: number): FlightStep<VectorState> {
+    const fullFlow = this.thrust / this.exhaustVelocity / 1000;
+    return stepVector(this.massLaw, fullFlow, state, command, dt, this.exhaustVelocity, this.integrationMethod);
+  }
+}
+
+/** Compatibility composition: public desired acceleration -> nozzle allocation -> physics.
+ * Direct physical commands belong to stepVectorPhysics, not this navigation-facing facade. */
+function stepVector(
+  massLaw: MassLaw,
+  fullFlow: number,
+  state: VectorState,
+  command: VectorCommand,
+  dt: number,
+  exhaustVelocity: number,
+  method: IntegrationMethod,
+): FlightStep<VectorState> {
+  const { actuation, saturation } = allocateVectorActuation(state, command, dt, fullFlow, massLaw, exhaustVelocity);
+  const next = stepVectorPhysics(state, actuation, dt, massLaw, method);
+  let throttle = 0;
+  if (next.fuelUsed > 0) {
+    throttle = next.fuelUsed / (fullFlow * dt);
+  }
+  return {
+    state: next.state,
+    throttle,
+    saturation,
+  };
+}

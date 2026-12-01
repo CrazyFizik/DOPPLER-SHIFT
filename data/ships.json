@@ -1,0 +1,578 @@
+{
+  "ships": {
+    "kestrel": {
+      "name": "Kestrel",
+      "role": "Gas-core nuclear picket corvette",
+      "fleetClass": "corvette",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 720
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "corvette",
+      "ew": "corvette",
+      "loadout": {
+        "fast": 10,
+        "arm": 6
+      },
+      "tubes": 4,
+      "pds": "corvette"
+    },
+    "raider": {
+      "name": "RS Kestrel",
+      "role": "Gas-core nuclear picket corvette",
+      "fleetClass": "corvette",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 1030
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "patrol",
+      "ew": "patrol",
+      "loadout": {
+        "fast": 12,
+        "arm": 4
+      },
+      "tubes": 4,
+      "pds": "corvette"
+    },
+    "trader": {
+      "name": "RS Kestrel",
+      "role": "Gas-core nuclear picket corvette",
+      "fleetClass": "corvette",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 1030
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "merchant",
+      "ew": "merchant",
+      "loadout": {},
+      "tubes": 4,
+      "pds": "none"
+    },
+    "lancer": {
+      "name": "Lancer-class torpedo boat",
+      "role": "Patrol and torpedo boat",
+      "fleetClass": "boat",
+      "thruster": {
+        "engine": {
+          "name": "Gas-core boat drive",
+          "mass_t": 30,
+          "thrust_kN": 700,
+          "exhaustVelocity_kms": 30
+        },
+        "tanks_t": 10,
+        "rcs": {
+          "mass_t": 6,
+          "angularAccel_degs2": 3,
+          "maxTurnRate_degs": 12,
+          "translationThrust_kN": 120,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 8,
+        "electric_MW": 2
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 103
+      },
+      "massGeometry": {
+        "dryLength_m": 40,
+        "tankLength_m": 25,
+        "tankRadius_m": 2.5
+      },
+      "structure": {
+        "mass_t": 22
+      },
+      "payload": {
+        "crew": 3,
+        "habitat_t": 8,
+        "command_t": 1,
+        "sensors_t": 4,
+        "weapons_t": 14
+      },
+      "radar": "boat",
+      "ew": "boat",
+      "loadout": {
+        "fast": 2
+      },
+      "tubes": 2,
+      "pds": "boat"
+    },
+    "pike": {
+      "name": "Pike-class patrol ship",
+      "role": "Formation patrol ship: leads a boat group",
+      "fleetClass": "patrolShip",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 400
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "boat",
+      "ew": "boat",
+      "loadout": {
+        "fast": 4
+      },
+      "tubes": 2,
+      "pds": "boat"
+    },
+    "vigilant": {
+      "name": "Vigilant-class picket corvette",
+      "role": "Picket and lone searcher",
+      "fleetClass": "corvette",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 700
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "patrol",
+      "ew": "patrol",
+      "loadout": {
+        "fast": 6,
+        "arm": 2
+      },
+      "tubes": 4,
+      "pds": "corvette"
+    },
+    "sentinel": {
+      "name": "Sentinel-class frigate",
+      "role": "Extended patrol and emitter hunter",
+      "fleetClass": "frigate",
+      "thruster": {
+        "engine": {
+          "name": "Closed gas-core NTR",
+          "mass_t": 560,
+          "thrust_kN": 8000,
+          "exhaustVelocity_kms": 33
+        },
+        "tanks_t": 200,
+        "rcs": {
+          "mass_t": 40,
+          "angularAccel_degs2": 0.8,
+          "maxTurnRate_degs": 5,
+          "translationThrust_kN": 1000,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 120,
+        "electric_MW": 20
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 2000
+      },
+      "massGeometry": {
+        "dryLength_m": 130,
+        "tankLength_m": 100,
+        "tankRadius_m": 9
+      },
+      "structure": {
+        "mass_t": 430
+      },
+      "payload": {
+        "crew": 12,
+        "habitat_t": 200,
+        "command_t": 30,
+        "sensors_t": 70,
+        "weapons_t": 350
+      },
+      "radar": "frigate",
+      "ew": "frigate",
+      "loadout": {
+        "fast": 8,
+        "arm": 8
+      },
+      "tubes": 4,
+      "pds": "frigate"
+    },
+    "halberd": {
+      "name": "Halberd-class destroyer",
+      "role": "Fleet escort and screen",
+      "fleetClass": "destroyer",
+      "thruster": {
+        "engine": {
+          "name": "Closed gas-core NTR",
+          "mass_t": 560,
+          "thrust_kN": 9000,
+          "exhaustVelocity_kms": 32
+        },
+        "tanks_t": 200,
+        "rcs": {
+          "mass_t": 40,
+          "angularAccel_degs2": 0.8,
+          "maxTurnRate_degs": 5,
+          "translationThrust_kN": 1000,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 120,
+        "electric_MW": 20
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 2000
+      },
+      "massGeometry": {
+        "dryLength_m": 130,
+        "tankLength_m": 100,
+        "tankRadius_m": 9
+      },
+      "structure": {
+        "mass_t": 430
+      },
+      "payload": {
+        "crew": 12,
+        "habitat_t": 200,
+        "command_t": 30,
+        "sensors_t": 70,
+        "weapons_t": 350
+      },
+      "radar": "destroyer",
+      "ew": "destroyer",
+      "loadout": {
+        "fast": 16,
+        "arm": 2
+      },
+      "tubes": 6,
+      "pds": "destroyer"
+    },
+    "bastion": {
+      "name": "Bastion-class cruiser",
+      "role": "Sustained independent presence",
+      "fleetClass": "cruiser",
+      "thruster": {
+        "engine": {
+          "name": "Closed gas-core NTR",
+          "mass_t": 1100,
+          "thrust_kN": 37400,
+          "exhaustVelocity_kms": 30
+        },
+        "tanks_t": 680,
+        "rcs": {
+          "mass_t": 100,
+          "angularAccel_degs2": 0.5,
+          "maxTurnRate_degs": 3,
+          "translationThrust_kN": 2500,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 180,
+        "electric_MW": 30
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 6820
+      },
+      "massGeometry": {
+        "dryLength_m": 180,
+        "tankLength_m": 150,
+        "tankRadius_m": 12
+      },
+      "structure": {
+        "mass_t": 740
+      },
+      "payload": {
+        "crew": 30,
+        "habitat_t": 300,
+        "command_t": 30,
+        "sensors_t": 60,
+        "weapons_t": 220
+      },
+      "radar": "cruiser",
+      "ew": "cruiser",
+      "loadout": {
+        "fast": 16,
+        "arm": 8
+      },
+      "tubes": 6,
+      "pds": "cruiser"
+    },
+    "sovereign": {
+      "name": "Sovereign-class battlecruiser",
+      "role": "Principal line unit",
+      "fleetClass": "battlecruiser",
+      "thruster": {
+        "engine": {
+          "name": "Closed gas-core NTR cluster",
+          "mass_t": 2600,
+          "thrust_kN": 60000,
+          "exhaustVelocity_kms": 28
+        },
+        "tanks_t": 2000,
+        "rcs": {
+          "mass_t": 200,
+          "angularAccel_degs2": 0.3,
+          "maxTurnRate_degs": 2,
+          "translationThrust_kN": 6000,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 600,
+        "electric_MW": 80
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 20000
+      },
+      "massGeometry": {
+        "dryLength_m": 250,
+        "tankLength_m": 200,
+        "tankRadius_m": 16
+      },
+      "structure": {
+        "mass_t": 2170
+      },
+      "payload": {
+        "crew": 120,
+        "habitat_t": 1200,
+        "command_t": 80,
+        "sensors_t": 150,
+        "weapons_t": 1000
+      },
+      "radar": "battlecruiser",
+      "ew": "battlecruiser",
+      "loadout": {
+        "fast": 24,
+        "arm": 12
+      },
+      "tubes": 8,
+      "pds": "battlecruiser"
+    },
+    "collier": {
+      "name": "Collier-class fleet auxiliary",
+      "role": "Stores and propellant for the fleet",
+      "fleetClass": "auxiliary",
+      "thruster": {
+        "engine": {
+          "name": "Open-cycle gas-core NTR",
+          "mass_t": 200,
+          "thrust_kN": 3500,
+          "exhaustVelocity_kms": 35
+        },
+        "tanks_t": 103,
+        "rcs": {
+          "mass_t": 5,
+          "angularAccel_degs2": 1,
+          "maxTurnRate_degs": 6,
+          "translationThrust_kN": 450,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 25,
+        "electric_MW": 10
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 1030
+      },
+      "massGeometry": {
+        "dryLength_m": 160,
+        "tankLength_m": 130,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30
+      },
+      "radar": "merchant",
+      "ew": "merchant",
+      "loadout": {},
+      "tubes": 0,
+      "pds": "none"
+    }
+  },
+  "royalFleet": {
+    "boat": "lancer",
+    "patrolShip": "pike",
+    "corvette": "vigilant",
+    "frigate": "sentinel",
+    "cruiser": "bastion",
+    "destroyer": "halberd",
+    "battlecruiser": "sovereign",
+    "auxiliary": "collier"
+  }
+}

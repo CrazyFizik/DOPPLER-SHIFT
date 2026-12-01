@@ -1,0 +1,125 @@
+import { TORPEDOES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import type { ShipView, TrackView } from '../sim/ship/view';
+import type { Vec2 } from '../sim/vec';
+
+/** Track numbers and own launch numbers are separate namespaces on the bridge. */
+export type ContactSelection = { kind: 'track' | 'ownTorpedo'; number: number } | null;
+
+/** A first range plot remains an anonymous dot. Even a first passive bearing is drawn as a ray. */
+export function inspectableTrack(track: TrackView): boolean {
+  return track.status !== 'tentative' || track.pos === null;
+}
+
+export function visibleSelection(view: ShipView, selected: ContactSelection): ContactSelection {
+  if (!selected) return null;
+  const visible = selected.kind === 'track'
+    ? view.tracks.some(track => track.number === selected.number && inspectableTrack(track))
+    : view.torpedoes.some(torpedo => torpedo.launchNumber === selected.number);
+  return visible ? selected : null;
+}
+
+/** Both displays hit-test the same symbols, with their own pixel scale. */
+export function pickContact(view: ShipView, point: Vec2, radiusKm: number): ContactSelection {
+  let nearest: ContactSelection = null;
+  let best = radiusKm;
+  function consider(pos: Vec2, kind: 'track' | 'ownTorpedo', number: number): void {
+    const distance = Math.hypot(pos.x - point.x, pos.y - point.y);
+    if (distance <= best) {
+      best = distance;
+      nearest = { kind, number };
+    }
+  }
+  for (const track of view.tracks) {
+    if (track.pos && inspectableTrack(track)) consider(track.pos, 'track', track.number);
+  }
+  // Arrowheads are drawn over tracks, so they win a tie at the same screen position.
+  for (const torpedo of view.torpedoes) consider(torpedo.pos, 'ownTorpedo', torpedo.launchNumber);
+  if (nearest) return nearest;
+  // Inspect the centre of a drawn bearing beyond the crowded origin. A click supplies no range.
+  // Bearings are drawn from our ship as it is now (render/tracks.ts).
+  const own = view.own.pos;
+  const offLine = (bearing: number) => {
+    const dx = point.x - own.x;
+    const dy = point.y - own.y;
+    const x = Math.cos(bearing);
+    const y = Math.sin(bearing);
+    return dx * x + dy * y < 2 * radiusKm ? Infinity : Math.abs(dx * y - dy * x);
+  };
+  let closestLine = radiusKm / 2;
+  for (const track of view.tracks) {
+    if (track.pos) continue;
+    const distance = offLine(track.bearing);
+    if (distance < closestLine) {
+      closestLine = distance;
+      nearest = { kind: 'track', number: track.number };
+    }
+  }
+  if (nearest) return nearest;
+  // A radar warning bearing (a LOCK on us) is a warning, not a contact: a click on it selects the
+  // contact we hold on that bearing, the emitter (ESM) first.
+  for (const bearing of view.rwr.lockBearings) {
+    if (offLine(bearing) >= radiusKm / 2) continue;
+    return emitterOnBearing(view, bearing);
+  }
+  return null;
+}
+
+/** The held contact on a bearing from our ship, within 3°: one we hear transmitting first, then the nearest in angle. */
+export function emitterOnBearing(view: ShipView, bearing: number): ContactSelection {
+  const own = view.own.pos;
+  let best: { track: TrackView; score: number } | null = null;
+  for (const track of view.tracks) {
+    if (track.status === 'lost' || !inspectableTrack(track)) continue;
+    const angle = track.pos ? Math.atan2(track.pos.y - own.y, track.pos.x - own.x) : track.bearing;
+    const off = Math.abs(Math.atan2(Math.sin(angle - bearing), Math.cos(angle - bearing)));
+    if (off > 3 * Math.PI / 180) continue;
+    const score = off + (track.sources.includes('E') ? 0 : 1);
+    if (!best || score < best.score) best = { track, score };
+  }
+  return best ? { kind: 'track', number: best.track.number } : null;
+}
+
+/** Fire control follows the selected ranged track independently of the navigation radar. */
+export function selectedRadarTrack(view: ShipView, selected: ContactSelection): number | null {
+  if (!view.radar.available || !view.radar.fireControlOn || selected?.kind !== 'track') return null;
+  const track = view.tracks.find(t => t.number === selected.number);
+  return track?.pos && (track.status === 'confirmed' || track.status === 'coasting') ? track.number : null;
+}
+
+/**
+ * Why a round cannot leave its tube, for SALVO and for each tube key. Target checks first (a held
+ * track, not ours or neutral, a range or, for a torpedo without a datalink, a transmitter), then
+ * each tube: its type must be able to engage this contact (the simulation checks the same at
+ * launch, resolveWeapons).
+ */
+export function weaponControls(view: ShipView, selected: ContactSelection) {
+  const track = selected?.kind === 'track' ? view.tracks.find(t => t.number === selected.number) : undefined;
+  let reason = '';
+  if (view.weapons.destroyed) reason = 'Ship offline';
+  else if (selected?.kind === 'ownTorpedo') reason = 'Own torpedo';
+  else if (!track) reason = 'Select a track';
+  else if (track.status === 'lost') reason = 'Track lost';
+  // A bearing-only contact we hear transmitting (ESM) can take an anti-radiation torpedo; an
+  // infrared bearing cannot: there is nothing for its receiver to hear.
+  else if (!track.pos && !track.sources.includes('E')) reason = 'No range · not transmitting: nothing for ARM to hear';
+  else if (!track.pos && !view.weapons.tubeLoads.some((load) => load !== null && !TORPEDOES[load].datalink)) reason = 'No range · load ARM for a transmitter';
+  else if (track.status === 'tentative') reason = 'Select a track';
+  else if (track.mode === 'DATUM') reason = 'Datum: contact lost, only where it was';
+
+  // Weapons are free: a friendly or civilian contact can be fired on (the sector fines it).
+  let fireReason = reason;
+  if (!fireReason && view.weapons.bayEffectiveness <= 0) fireReason = 'Weapon bay offline';
+  if (!fireReason && view.weapons.magazine === 0) fireReason = 'Magazine empty';
+  // Per tube: can the type in it (or the one its loader brings) engage this contact?
+  const w = view.weapons;
+  const engages = (type: TorpedoType | null) => type !== null && !!track && (track.pos !== null || !TORPEDOES[type].datalink);
+  const tubeEngages = w.tubeLoads.map((load, i) => !fireReason && engages(load ?? w.tubeLoaders[i]));
+  const tubeFires = w.tubeLoads.map((load, i) => tubeEngages[i] && load !== null && w.tubeReadyIn[i] <= 0 && !w.destroyed);
+  const readyForTarget = tubeFires.filter(Boolean).length;
+  const salvoAllowed = !fireReason && tubeEngages.some(Boolean);
+  if (!fireReason && !salvoAllowed) fireReason = 'No tube can engage this contact';
+  // With none ready, say whether a load is coming.
+  const loading = w.tubeLoads.some((load) => load !== null) || w.tubeLoaders.some((type) => w.stores[type] > 0);
+  if (!fireReason && readyForTarget === 0) fireReason = loading ? 'Tubes reloading' : 'Nothing to load: set a loader';
+  return { fireReason, salvoAllowed, tubeEngages, tubeFires, readyForTarget };
+}

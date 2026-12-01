@@ -1,0 +1,457 @@
+/* One console for all four stations, after real plotters (ARPA radar, PCBME). The instrument
+   (plot, scope, schematic or task board) fills the left. Two columns stand on its right: the
+   inner one, next to the instrument, holds the controls and what they act on; the outer one holds
+   the lists. The columns are drawn for 1920x1080 (design px below) and scaled as a whole to the
+   window by --ui-scale (set from script), so every box keeps its place and proportions. */
+:root {
+  --ui-scale: 1;
+  --col-inner: 300px;
+  --col-outer: 290px;
+  --box-head: #0b1811;
+  --box-edge: #2c4d39;
+  --glow: 0 0 5px rgb(184 255 106 / 30%);
+  --key-h: 40px;
+}
+
+/* ---- the station frame ---- */
+#station-weapon, #station-engineering, #station-communication { padding: 0; overflow: hidden; container-type: normal; }
+#station-navigation, .weapon-layout, .console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--col-inner) * var(--ui-scale)) calc(var(--col-outer) * var(--ui-scale));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0 8px 0 0;
+  align-items: stretch;
+}
+/* The original rails only feed the station switcher; the boxes now live in the two columns. */
+#app #panel, #app #sensor-station, #station-navigation #sensor-station, #app #weapon-systems, #app #weapon-instruments,
+#weapon-instruments #sensor-station { display: contents; }
+#plot-station, .scope-instrument { grid-column: 1; grid-row: 1; border-right: 1px solid var(--rule); min-width: 0; min-height: 0; }
+.console-col, .console > .rail {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding-block: 8px;
+  overflow: hidden;
+  zoom: var(--ui-scale);
+}
+.col-inner, .console > .rail-left { grid-column: 2; }
+.col-outer, .console > .rail-right { grid-column: 3; }
+.console > .console-main { grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; overflow: auto; padding: 8px 14px; border-right: 1px solid var(--rule); }
+[data-box="ew"] { display: none !important; }
+
+/* ---- box sizes (design px). Boxes side by side share a height, so their edges line up. ---- */
+.console-col > .instrument { flex: none; }
+/* Every box takes its content's height; the two lists (LOG inside, CONTACTS outside) take the rest. */
+.console-col > [data-box] { height: auto; }
+.col-inner [data-box="weapon"], .col-inner [data-box="sensors"], .col-outer [data-box="weapon"], .col-outer [data-box="sensors"] { overflow: hidden; }
+#app #hud-weapon-state { min-height: 18px; }
+#app #hud-reload-row { display: none; }
+.col-inner > [data-box="log"], .col-outer > [data-box="contacts"] { flex: 1 1 0; min-height: 0; }
+
+/* ---- boxes: a titled frame, label left, value right ---- */
+#app .instrument {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 10px 8px;
+  border: 1px solid var(--box-edge);
+  background: var(--panel);
+  max-width: none;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#app .instrument + .instrument { margin-top: 0; }
+#app .instrument > .section:first-child,
+#app .instrument > header:first-child {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -10px 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--box-edge);
+  background: var(--box-head);
+  color: var(--phosphor);
+  font-size: 12px;
+  letter-spacing: .2em;
+}
+#app .instrument > header:first-child .section { margin: 0; border: 0; font-size: inherit; color: inherit; }
+.row { gap: 10px; font-variant-numeric: tabular-nums; }
+.row > span:first-child { color: var(--label); }
+.row > span:last-child { font-weight: 700; text-shadow: var(--glow); }
+#hud-order { font-size: 15px; color: var(--phosphor); text-shadow: var(--glow); }
+#hud-nav-limit:empty, #hud-phase:empty, #hud-saturation[hidden], #hud-route-fuel[hidden] { display: none; }
+[data-box="order"] > div { margin: 0; }
+#hud-target { font-size: 13px; }
+.contacts { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#station-navigation #hud-weapon-state { height: auto; white-space: normal; }
+
+/* One contact table on both stations: TRK SRC BRG RNG Vr ID. */
+#app .contacts .contact:not(.empty), #app .contact.head {
+  display: grid;
+  grid-template-columns: 6.5ch 4.5ch 4.5ch minmax(6.5ch, 1fr) 5.5ch minmax(5ch, .9fr);
+  gap: 5px;
+  padding: 1px 2px;
+  font-size: 13px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+#app .contact > span { overflow: hidden; text-overflow: ellipsis; }
+#app .contact > :nth-child(4), #app .contact > :nth-child(5) { text-align: right; }
+#app .contact > :last-child { text-align: left; padding-left: 4px; }
+#station-navigation .extended-detail { display: revert; }
+
+/* ---- keys: plain bracketed legends, as on old consoles ---- */
+button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
+
+/* ---- keyboards: equal keys; a key never changes size with its state ---- */
+.keyboard { overflow: hidden !important; border-color: var(--dim) !important; }
+.deck-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; align-items: start; }
+.deck-keys { display: grid; grid-auto-rows: var(--key-h); gap: 6px; }
+.deck-keys button {
+  display: grid;
+  /* The legend gives way to the state: a long legend ("NAV RADAR") wraps onto a second line
+     instead of running under a long state ("LOCK T02"). */
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: var(--key-h);
+  min-height: 0;
+  padding: 0 7px;
+  font-size: 12px;
+  line-height: 1.1;
+  text-align: start;
+  overflow: hidden;
+}
+.deck-keys button > b, .deck-keys button > #hud-salvo-qty, .deck-keys button > kbd { white-space: nowrap; }
+.deck-keys button > b, .deck-keys button > #hud-salvo-qty { justify-self: end; font-weight: 700; }
+.deck-keys button > kbd { justify-self: end; margin: 0; }
+[data-box="helm"] .deck-keys button { grid-template-columns: minmax(0, 1fr) auto; }
+#hud-fire { border-color: var(--dim); }
+
+/* ---- the instruments: corner annunciators over the plot and the scope ---- */
+#plot-station { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); }
+#plot-station #plot { grid-row: 1; grid-column: 1; }
+#plot-tools {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 2;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+#plot-tools > * { pointer-events: auto; }
+#plot-tools button { background: var(--panel); }
+
+.scope-instrument {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  background: var(--bg);
+  container-type: size;
+}
+.scope-tools {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 2;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.scope-tools > * { pointer-events: auto; }
+#weapon-scope {
+  grid-row: 1;
+  width: min(100cqw - 24px, 100cqh - 48px);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 24px 0 0;
+}
+
+/* ---- ENGINEERING and COMMUNICATIONS ---- */
+.rail .instrument { flex: none; }
+.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; height: 100%; max-width: 900px; margin: 0 auto; }
+/* Each deck's height follows its unit count, so every unit row gets the same room. */
+.decks { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.deck { flex-basis: 0; min-height: min-content; }
+.unit-name { font-size: 14px; }
+.unit-bar { height: 6px; }
+.schematic-title { display: flex; justify-content: space-between; color: var(--phosphor); font-size: 12px; letter-spacing: .2em; }
+.deck { display: grid; grid-template-columns: 7ch minmax(0, 1fr); border: 1px solid var(--box-edge); background: var(--panel); }
+.deck > h3 { margin: 0; padding: 6px; border-right: 1px solid var(--box-edge); background: var(--box-head); color: var(--label); font: inherit; font-size: 11px; letter-spacing: .15em; }
+.deck-units { display: grid; gap: 4px; padding: 6px 8px; align-content: space-evenly; }
+.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch; align-items: center; gap: 2px 8px; --unit-color: var(--phosphor); }
+.unit[data-status="damaged"] { --unit-color: var(--warn); }
+.unit[data-status="offline"] { --unit-color: #ff9a88; }
+.unit[data-status="destroyed"] { --unit-color: var(--alarm); }
+.unit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unit-state { color: var(--unit-color); text-align: right; font-size: 11px; }
+.unit-bar { grid-column: 1 / -1; height: 4px; background: #0f1d15; }
+.unit-bar > i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--unit-color) 0 6px, transparent 6px 8px); }
+.unit[data-status="destroyed"] .unit-name { color: var(--dim); text-decoration: line-through; }
+.deck-engine { text-align: center; color: var(--dim); font-size: 11px; letter-spacing: .3em; }
+
+#station-communication .console-main { display: flex; flex-direction: column; gap: 8px; }
+#station-communication #hunter-combat-log, #station-communication .rail-right .instrument { flex: 1 1 0; min-height: 10em; }
+.task-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
+.task-board li { margin: 0; }
+#station-communication .run-stats { grid-template-columns: 1fr; }
+#station-communication .rail .run-stats div { display: flex; justify-content: space-between; align-items: baseline; }
+#station-communication .rail .run-stats dd { font-size: 15px; }
+.run-stats dd { text-shadow: var(--glow); }
+
+/* ---- effects: kept faint ---- */
+#plot, #weapon-scope { filter: drop-shadow(0 0 1px rgb(184 255 106 / 35%)); }
+#fx-flash { position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0; border: 3px solid var(--fx, var(--phosphor)); }
+#fx-flash[data-kind="damage"] { --fx: var(--alarm); }
+#fx-flash[data-kind="defence"], #fx-flash[data-kind="warning"] { --fx: var(--warn); }
+#fx-flash.on { animation: fx-flash 700ms ease-out; }
+@keyframes fx-flash { 0% { opacity: .8; } 100% { opacity: 0; } }
+@keyframes blink { 50% { opacity: .35; } }
+#hud-hit[data-kind="damage"], #hud-hit[data-kind="seeker-warning"] { animation: blink 1.2s steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  #fx-flash.on, #hud-rwr:not(:empty), #hud-hit { animation: none; }
+}
+
+/* ---- old school: square corners, faint scanlines, uppercase headings ---- */
+#app * { border-radius: 0 !important; }
+#app::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: repeating-linear-gradient(rgb(0 0 0 / 0%) 0 2px, rgb(0 0 0 / 7%) 2px 3px);
+}
+#station-tabs button, .section { text-transform: uppercase; }
+
+/* ---- narrow windows (phones, tall windows): the columns go under the instrument ---- */
+@media (max-width: 900px) {
+  #station-navigation, .weapon-layout, .console {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 62vh auto;
+    height: auto;
+    padding: 0 8px 8px;
+  }
+  #app > [role="tabpanel"] { overflow: auto; }
+  #plot-station, .scope-instrument, .console > .console-main { grid-column: 1 / -1; grid-row: 1; border-right: 0; }
+  .col-inner, .console > .rail-left { grid-column: 1; grid-row: 2; }
+  .col-outer, .console > .rail-right { grid-column: 2; grid-row: 2; }
+  .console-col, .console > .rail { overflow: visible; }
+  .col-inner > [data-box="log"], .col-outer > [data-box="contacts"] { flex: none; height: 300px; }
+}
+
+/* ---- NAV keeps a short contact list (TRK ID RNG): the TARGET box has the rest ---- */
+#app #station-navigation .contacts .contact:not(.empty), #app #station-navigation .contact.head {
+  grid-template-columns: 7ch minmax(0, 1fr) 9ch;
+}
+#app #station-navigation .contact > :nth-child(3) { text-align: right; padding-left: 0; }
+#app #station-navigation .contact > :nth-child(2) { text-align: left; padding-left: 0; }
+
+/* ---- WEAPON CONTROL: tube lamps, readouts, one wide FIRE key ---- */
+#hud-tubes-row, #hud-sensor-buttons:empty { display: none !important; }
+#app #hud-tube-list { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 2px 0 6px; }
+.tube-lamp {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px;
+  line-height: 30px;
+  border: 1px solid var(--lamp-off);
+  color: var(--dim);
+  font-size: 12px;
+}
+.tube-lamp b { font-weight: 700; }
+.tube-lamp small { font-size: 11px; }
+.tube-lamp[data-state="ready"] { border-color: var(--lamp-on); background: var(--lamp-on); color: var(--bg); }
+.tube-lamp[data-state="reload"] { border-color: var(--lamp-busy); background: var(--lamp-busy); color: var(--bg); }
+.tube-lamp[data-state="offline"] { border-color: var(--lamp-fail); background: var(--lamp-fail); color: var(--bg); }
+#app .nav-salvo > .section { order: -2; }
+#app .nav-salvo > .buttons { order: 0; margin: 6px 0 0; display: block; }
+#app .nav-salvo > #hud-weapon-state { order: 1; margin-top: 4px; color: var(--label); }
+#hud-fire {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: .15em;
+  border-color: var(--dim);
+}
+#hud-fire > #hud-salvo-qty { justify-self: end; font-weight: 700; letter-spacing: normal; }
+#hud-fire > kbd { margin: 0; }
+/* EW keypad */
+.ew-keys { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 6px; }
+[data-box="sensors"] > .row { flex: none; }
+
+/* ---- TARGET: a fixed box, so selecting a contact never moves the boxes under it. Heights fit the
+   longest card: NAV 9 rows (a contact), WPN 11 rows (a rarer twelfth scrolls). ---- */
+/* NAV: header 26 + 6, 9 rows of 18 with 8 gaps of 3, padding 8, borders 2 = 228, plus 4 for rounding at any UI scale. */
+#station-navigation [data-box="target"] { height: 232px; overflow: hidden !important; }
+#station-weapon [data-box="target"] { height: 241px; }
+/* ---- TARGET: one column, label left, value right ---- */
+#app #hud-target .nav-contact-details { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+#app #hud-target .nav-contact-details .contact-wide { grid-template-columns: 10ch minmax(0, 1fr); }
+#app #hud-target .nav-contact-details dt { color: var(--label); }
+#app #hud-target .nav-contact-details dd { font-weight: 700; }
+
+/* ---- LOG ---- */
+.event-lines { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; font-size: 12px; }
+.event-lines li { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 6px; padding: 1px 0; color: var(--text); }
+.event-lines li[data-kind="bulletin"] { color: var(--label); }
+.event-lines li[data-kind="hit"], .event-lines li[data-kind="defence"] { color: var(--phosphor); }
+.event-lines li[data-kind="damage"], .event-lines li[data-kind="seeker-warning"] { color: #ff9a88; }
+.event-lines li[data-kind="lock-warning"], .event-lines li[data-kind="miss"], .event-lines li[data-kind="intercepted"] { color: #ffd36a; }
+/* HELM: the order readout over the keys. */
+[data-box="helm"] #hud-order { margin-bottom: 2px; }
+[data-box="helm"] .deck-cols { margin-top: 6px; }
+
+#app [data-box][hidden], #app .row[hidden], #app button[hidden] { display: none !important; }
+
+/* ---- four lamp colours for every key: grey unavailable, green on, yellow busy, red failed ---- */
+:root { --lamp-off: #34463a; --lamp-on: var(--phosphor); --lamp-busy: #ffd36a; --lamp-fail: #ff5a4a; }
+#app button:disabled { color: var(--dim); border-color: var(--lamp-off); background: transparent; }
+#app button:disabled kbd { color: var(--lamp-off); }
+#app button[aria-pressed="true"]:not([data-lamp]), #app button[aria-pressed="mixed"]:not([data-lamp]) {
+  color: var(--bg); border-color: var(--lamp-on); background: var(--lamp-on);
+}
+#app button[data-lamp="busy"] { color: var(--bg); border-color: var(--lamp-busy); background: var(--lamp-busy); }
+#app button[data-lamp="fail"] { color: var(--bg); border-color: var(--lamp-fail); background: var(--lamp-fail); }
+#app button:is([aria-pressed="true"], [aria-pressed="mixed"], [data-lamp]) kbd { color: rgb(5 10 8 / 70%); }
+
+/* ---- the contact list's scroll bar: wide, square, phosphor ---- */
+#app #hud-contacts { scrollbar-width: auto; scrollbar-color: auto; padding-right: 2px; }
+#app #hud-contacts::-webkit-scrollbar { width: 14px; }
+#app #hud-contacts::-webkit-scrollbar-track { background: var(--bg); border-left: 1px solid var(--box-edge); }
+#app #hud-contacts::-webkit-scrollbar-thumb { background: var(--dim); border: 3px solid var(--bg); }
+#app #hud-contacts::-webkit-scrollbar-thumb:hover { background: var(--phosphor); }
+#app #hud-contacts::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) {
+  #app #hud-contacts { scrollbar-color: var(--dim) var(--bg); }
+}
+
+/* ---- RWR annunciators in EW & COUNTERMEASURES: SIGNAL, LOCK (yellow), SEEKER (red) ---- */
+.rwr-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.rwr-list li {
+  --rwr: var(--label);
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  height: 38px; padding: 0 4px; border: 1px solid var(--lamp-off); color: var(--dim);
+  font-size: 11px; line-height: 1.2; text-align: center; overflow: hidden; white-space: nowrap;
+}
+.rwr-list li b { font-weight: 700; letter-spacing: .12em; }
+.rwr-list li span { font-size: 11px; font-weight: 700; }
+.rwr-list li[data-kind="lock"] { --rwr: var(--lamp-busy); }
+.rwr-list li[data-kind="seeker"] { --rwr: var(--lamp-fail); }
+.rwr-list li[data-state="on"] { border-color: var(--rwr); background: var(--rwr); color: var(--bg); }
+.rwr-list li[data-state="fail"] { border-color: var(--lamp-fail); color: var(--lamp-fail); }
+
+/* ---- lit keys keep a rim (a coloured edge, a dark gap, a lit face); indicators are flat, so a
+   key and a lamp never look alike ---- */
+#app button[aria-pressed="true"]:not([data-lamp]), #app button[aria-pressed="mixed"]:not([data-lamp]),
+#app button[data-lamp] {
+  box-shadow: inset 0 0 0 2px var(--bg);
+}
+.tube-lamp[data-state="empty"] { border-color: var(--lamp-off); background: var(--lamp-off); color: var(--label); }
+
+/* ---- a faint ordered dither over the two radar displays, as on an old raster console ---- */
+#plot-station::after, .scope-instrument::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image: repeating-conic-gradient(rgb(0 0 0 / 16%) 0 25%, transparent 0 50%);
+  background-size: 2px 2px;
+}
+
+/* ---- tube keys: console keys (legend left, state right) with the four key colours ---- */
+/* NAV: a grid of tube keys, four to a row (a ship with eight tubes gets two rows). */
+#app .tube-keys { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 2px 0 6px; }
+#app .tube-keys > button {
+  /* Two lines, as narrow keys on a weapons console: the tube and its load over its state. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: auto auto;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  height: 40px;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#app .tube-keys > button > b { font-weight: 700; }
+/* WPN: a row per tube, the tube key and its loader selector; any number of tubes scrolls. */
+#app .tube-rows { display: grid; gap: 4px; margin: 2px 0 6px; max-height: 260px; overflow-y: auto; }
+#app .tube-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+#app .tube-row > .tube-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto !important;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#app .tube-row > .tube-key > b { justify-self: end; font-weight: 700; }
+#app .tube-row > .loader-select {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--phosphor);
+  background: var(--bg);
+  border: 1px solid var(--box-edge);
+}
+#app .tube-row > .loader-select[data-changing="true"] { border-color: var(--lamp-busy); color: var(--lamp-busy); }
+#app .tube-row > .loader-select:disabled { color: var(--dim); border-color: var(--lamp-off); }
+#app .salvo-key {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: .15em;
+  border-color: var(--dim);
+}
+#app .salvo-key > .salvo-qty { justify-self: end; font-weight: 700; letter-spacing: normal; }
+#app .salvo-key > kbd { margin: 0; }
+#app .wpn-weapons > .buttons { margin: 6px 0 0; display: block; }
+#app .wpn-weapons > .weapon-state { margin-top: 4px; min-height: 18px; color: var(--label); }
+
+/* TARGET on NAV: the sources as fixed letter lamps, lit when that sensor feeds the track. */
+#app #hud-target .source-lamps { display: flex; justify-content: flex-end; gap: 4px; height: 18px; }
+#app #hud-target .source-lamps > span { box-sizing: border-box; height: 18px; min-width: 2ch; padding: 0 3px; line-height: 16px; text-align: center; border: 1px solid var(--lamp-off); color: var(--dim); font-weight: 700; }
+#app #hud-target .source-lamps > span[data-on="true"] { border-color: var(--lamp-on); background: var(--lamp-on); color: var(--bg); }
+#app #hud-target .nav-contact-details dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#app #hud-target .nav-contact-details .contact-stale dd { opacity: .55; }

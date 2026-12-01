@@ -1,0 +1,74 @@
+{
+  "corvette": {
+    "name": "EW suite",
+    "mass_t": 3,
+    "jammerPower": 1,
+    "drfmGhosts": 3,
+    "drfmActive_s": 300,
+    "drfmReload_s": 450,
+    "decoyKits": 16
+  },
+  "patrol": {
+    "name": "EW suite",
+    "mass_t": 3,
+    "jammerPower": 1,
+    "drfmGhosts": 3,
+    "drfmActive_s": 300,
+    "drfmReload_s": 450,
+    "decoyKits": 16
+  },
+  "boat": {
+    "name": "Decoy dispenser",
+    "mass_t": 1,
+    "jammerPower": 0,
+    "drfmGhosts": 0,
+    "drfmActive_s": 0,
+    "drfmReload_s": 0,
+    "decoyKits": 2
+  },
+  "frigate": {
+    "name": "EW suite",
+    "mass_t": 8,
+    "jammerPower": 1.5,
+    "drfmGhosts": 4,
+    "drfmActive_s": 300,
+    "drfmReload_s": 400,
+    "decoyKits": 24
+  },
+  "destroyer": {
+    "name": "EW suite",
+    "mass_t": 6,
+    "jammerPower": 1,
+    "drfmGhosts": 3,
+    "drfmActive_s": 300,
+    "drfmReload_s": 450,
+    "decoyKits": 20
+  },
+  "cruiser": {
+    "name": "EW suite",
+    "mass_t": 15,
+    "jammerPower": 2,
+    "drfmGhosts": 5,
+    "drfmActive_s": 300,
+    "drfmReload_s": 400,
+    "decoyKits": 30
+  },
+  "battlecruiser": {
+    "name": "Fleet EW suite",
+    "mass_t": 30,
+    "jammerPower": 3,
+    "drfmGhosts": 6,
+    "drfmActive_s": 300,
+    "drfmReload_s": 400,
+    "decoyKits": 40
+  },
+  "merchant": {
+    "name": "Decoy dispenser",
+    "mass_t": 1,
+    "jammerPower": 0,
+    "drfmGhosts": 0,
+    "drfmActive_s": 0,
+    "drfmReload_s": 0,
+    "decoyKits": 4
+  }
+}

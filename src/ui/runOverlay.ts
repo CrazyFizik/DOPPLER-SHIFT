@@ -1,0 +1,42 @@
+import type { SectorRun } from '../game/sector';
+
+function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+}
+
+/** The loss screen: the run's numbers and NEW RUN [N], which starts a fresh sector. */
+export function createRunOverlay(root: HTMLElement, newRun: () => void) {
+  const panel = document.createElement('section');
+  panel.id = 'run-over';
+  panel.setAttribute('role', 'alertdialog');
+  panel.setAttribute('aria-labelledby', 'run-over-title');
+  panel.hidden = true;
+  panel.innerHTML = `
+    <h2 id="run-over-title">KESTREL LOST</h2>
+    <dl class="run-stats">
+      <div><dt>SURVIVED</dt><dd data-stat="time"></dd></div>
+      <div><dt>SCORE</dt><dd data-stat="score"></dd></div>
+      <div><dt>KILLS</dt><dd data-stat="kills"></dd></div>
+      <div><dt>TASKS DONE</dt><dd data-stat="tasks"></dd></div>
+    </dl>
+    <button type="button" id="run-new">NEW RUN [N]</button>`;
+  root.append(panel);
+  panel.querySelector('#run-new')!.addEventListener('click', newRun);
+  window.addEventListener('keydown', event => {
+    if (!panel.hidden && (event.key === 'n' || event.key === 'N') && !event.repeat) newRun();
+  });
+  let shown = false;
+  return (run: SectorRun): void => {
+    if (!run.over || shown) return;
+    shown = true;
+    const set = (stat: string, text: string) => { panel.querySelector(`[data-stat="${stat}"]`)!.textContent = text; };
+    set('time', clock(run.survived_s));
+    set('score', String(run.score));
+    set('kills', String(run.kills));
+    set('tasks', String(run.missions.filter(mission => mission.status === 'done').length));
+    panel.hidden = false;
+    panel.querySelector<HTMLButtonElement>('#run-new')!.focus();
+  };
+}

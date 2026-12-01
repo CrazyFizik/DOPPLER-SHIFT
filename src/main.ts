@@ -1,0 +1,355 @@
+import {
+  createFlightForecast,
+  createFlightState,
+  createDefaultFlight,
+  flightDeltaV,
+  flightMassTonnes,
+  routeBudget,
+  setPilot,
+  setIntegrationMethod,
+  type PilotKind,
+  type FlightState,
+} from './sim/ship/flightState';
+import { TORPEDO_TYPES, type TorpedoType } from './sim/weapons/torpedoBlueprints';
+import { attachInput, commandBindings, panDirection, type InputHandlers } from './input/input';
+import { radarSwitchOrders } from './input/bridgeRadar';
+import { followShip, maxKmPerPx, recenterOnShip, zoomStep, type Camera } from './render/camera';
+import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
+import { drawPlot } from './render/plot';
+import { drawMissionMarks } from './render/missionMarks';
+import { flightTrackExtension } from './game/plotForecast';
+import { advanceSectorFrame, createSectorRun, openMissions } from './game/sector';
+import { createRunOverlay } from './ui/runOverlay';
+import { createBridgeEffects } from './ui/effects';
+import { createEventLog } from './ui/eventLog';
+import { combatFeedback } from './game/combatFeedback';
+import { createCombatSounds } from './audio/combatSounds';
+import type { Order } from './sim/ship/spaceShip';
+import { syncFlightUnits } from './sim/ship/damage';
+import { shipView } from './sim/ship/view';
+import { createDuelControls } from './ui/duelControls';
+import { SENSOR_TUNING } from './sim/sensors/tuning';
+import type { FlightModelId } from './sim/flight/installed';
+import { KESTREL_BLUEPRINT } from './sim/blueprints';
+import { advanceClock, createClock, SIM_DT } from './sim/clock';
+import { angleOf, length, sub, toBearingDeg, type Vec2 } from './sim/vec';
+import { createHud, type HudModel } from './ui/hud';
+import { SandboxSettings } from './ui/sandboxSettings';
+import { createBridgeStations } from './ui/bridgeStations';
+import { createSupportStations } from './ui/supportStations';
+import { createWeaponScope } from './render/weaponScope';
+import { MIN_RADAR_RANGE_KM } from './sim/sensors/radar';
+import type { IntegrationMethod } from './sim/physics/integrator';
+
+const FORECAST_MINUTES = 15;
+const TRACK_HORIZON_TICKS = Math.round(FORECAST_MINUTES * 60 / SIM_DT);
+const TRACK_STEPS_PER_FRAME = 2400;
+const INITIAL_CHART_WIDTH_KM = 8_000;
+/** Space and the on-screen button use the same repeat interval in real time at either warp. */
+
+let model: FlightModelId = 'm8';
+
+const canvas = document.getElementById('plot') as HTMLCanvasElement;
+const ctx = canvas.getContext('2d')!;
+const points = {
+  m1: createFlightState('m1'),
+  m2: createFlightState('m2'),
+  m3: createFlightState('m3'),
+  m4: createFlightState('m4'),
+  m5: createFlightState('m5'),
+  m6: createFlightState('m6'),
+  m7: createFlightState('m7'),
+  m8: createDefaultFlight(),
+};
+// Player helms fly through the last waypoint until the captain selects a stop.
+for (const flight of Object.values(points)) flight.keepCourse = true;
+const clock = createClock();
+const pointForecasts = {
+  m1: createFlightForecast(),
+  m2: createFlightForecast(),
+  m3: createFlightForecast(),
+  m4: createFlightForecast(),
+  m5: createFlightForecast(),
+  m6: createFlightForecast(),
+  m7: createFlightForecast(),
+  m8: createFlightForecast(),
+};
+// Each page load is a new run: the seed comes from the wall clock here, outside the simulation.
+const run = createSectorRun(points[model], Date.now() >>> 0);
+const duel = run.duel;
+const { player, encounter } = duel;
+
+function issueOrder(order: Order): void {
+  if (player.weapons.destroyed) return;
+  duel.playerHelm.push(order);
+}
+
+function ownPosition(): Vec2 {
+  return points[model].s.pos;
+}
+let cam: Camera = { center: ownPosition(), kmPerPx: 10, widthPx: 0, heightPx: 0, followOffset: { x: 0, y: 0 },
+  maxSpanKm: 2 * SENSOR_TUNING.radar.maxRange_km * (1 + SENSOR_TUNING.radar.displayMargin) };
+
+const pad3 = (n: number): string => String(Math.round(n) % 360).padStart(3, '0');
+const engine = KESTREL_BLUEPRINT.thruster.engine;
+/** Jet power of the point models' drive at full thrust, F·Ve/2 (kN·km/s = MW → GW). */
+const POINT_JET_POWER_GW = engine.thrust_kN * engine.exhaustVelocity_kms / 2000;
+
+/** WPN scope: steer toward a point and keep the course past it (COURSE on), with no stop. */
+function setCourse(p: Vec2): void {
+  issueOrder({ kind: 'goTo', point: p });
+  if (!player.helm.keepCourse) issueOrder({ kind: 'toggleCourse' });
+}
+
+function goTo(p: Vec2, append: boolean): void {
+  issueOrder({ kind: append ? 'addPoint' : 'goTo', point: p });
+}
+
+function toggleBridgeRadar(control: 'radar' | 'fireControl'): void {
+  for (const order of radarSwitchOrders(stations.active, control, player.sensors.radar)) issueOrder(order);
+}
+
+function selectModel(chosen: FlightModelId): void {
+  model = chosen;
+  player.helm = points[model];
+  syncFlightUnits(player);
+  cam = followShip(cam, ownPosition());
+  settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
+}
+
+function selectPilot(kind: PilotKind): void {
+  setPilot(points[model], kind);
+  settings.update(model, kind, points[model].flight.integrationMethod);
+}
+
+function selectIntegration(method: IntegrationMethod): void {
+  setIntegrationMethod(points[model], method);
+  settings.update(model, points[model].flight.pilot.kind, method);
+}
+
+/** Selection is shared by both plots and the contact list. */
+let selectedContact: ContactSelection = null;
+/** A left click selects the nearest contact symbol within this many pixels. */
+const SELECT_RADIUS_PX = 14;
+
+let bridgeView = shipView(player, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+
+function selectContact(contact: ContactSelection): void {
+  if (contact?.kind !== selectedContact?.kind || contact?.number !== selectedContact?.number) {
+    cancelPlotGesture();
+  }
+  selectedContact = contact;
+}
+
+function selectAt(p: Vec2, camera = cam): void {
+  selectContact(pickContact(bridgeView, p, SELECT_RADIUS_PX * camera.kmPerPx));
+}
+
+/** A tube key: launch from that tube at the selected track. */
+function fireTube(tube: number): void {
+  if (selectedContact?.kind !== 'track' || !weaponControls(bridgeView, selectedContact).salvoAllowed) return;
+  issueOrder({ kind: 'launch', track: selectedContact.number, tube });
+}
+document.addEventListener('tube-fire', (event) => fireTube((event as CustomEvent<number>).detail));
+/** A loader selector on WPN: that tube's loader feeds the chosen type. */
+document.addEventListener('tube-load', (event) => {
+  const { tube, type } = (event as CustomEvent<{ tube: number; type: TorpedoType }>).detail;
+  if (TORPEDO_TYPES.includes(type)) issueOrder({ kind: 'tubeLoad', tube, type });
+});
+
+const controls: InputHandlers = {
+  goTo,
+  select: selectAt,
+  coast() { issueOrder({ kind: 'coast' }); },
+  stop() { issueOrder({ kind: 'stop' }); },
+  toggleCourse() { issueOrder({ kind: 'toggleCourse' }); },
+  toggleRadar() { toggleBridgeRadar('radar'); },
+  toggleFireControl() { toggleBridgeRadar('fireControl'); },
+  nextChannel() { issueOrder({ kind: 'channel', channel: (player.sensors.radar.channel + 1) % SENSOR_TUNING.radar.channels }); },
+  toggleMti() { issueOrder({ kind: 'mti', on: !player.sensors.radar.mti }); },
+  toggleTransponder() { issueOrder({ kind: 'transponder', on: !player.transponder.on }); },
+  toggleJammer() { issueOrder({ kind: 'jammer', on: !player.ew.jammer }); },
+  startDrfm() { issueOrder({ kind: 'drfm' }); },
+  dropChaff() { issueOrder({ kind: 'chaff' }); },
+  clearMemory() { issueOrder({ kind: 'clearMemory' }); },
+
+  // SALVO: every ready tube fires at the selected track, one after another (WEAPON_TUNING.tubes).
+  startSalvo() {
+    if (selectedContact?.kind !== 'track' || !weaponControls(bridgeView, selectedContact).salvoAllowed) return;
+    issueOrder({ kind: 'salvo', track: selectedContact.number });
+  },
+  endSalvo() {},
+  setWarp: (w) => (clock.warp = w),
+  recenter: () => (cam = recenterOnShip(cam, ownPosition())),
+  zoom(direction) {
+    if (stations.active === 'station-weapon') scope.zoom(direction);
+    else if (stations.active === 'station-navigation') cam = zoomStep(cam, direction);
+  },
+  openModels() {
+    cancelPlotGesture();
+    settings.openModels(model, selectModel);
+  },
+  openMass() {
+    cancelPlotGesture();
+    settings.openMass(model, selectModel);
+  },
+  openPilots() {
+    cancelPlotGesture();
+    settings.openPilots(model, points[model].flight.pilot.kind, selectPilot);
+  },
+  openIntegration() {
+    cancelPlotGesture();
+    settings.openIntegration(points[model].flight.integrationMethod, selectIntegration);
+  },
+};
+
+const topbar = document.getElementById('topbar')!;
+const commands = commandBindings(controls);
+const hud = createHud(
+  document.getElementById('bridge-readouts')!,
+  document.getElementById('plot-tools')!,
+  document.getElementById('panel')!,
+  commands,
+  selectContact,
+);
+const settings = new SandboxSettings(document.getElementById('bridge-settings')!, commands, () => cancelPlotGesture());
+settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
+const effects = createBridgeEffects(document.getElementById('app')!);
+const showRunOver = createRunOverlay(document.getElementById('app')!, () => location.reload());
+const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!);
+const playHitSounds = createCombatSounds(document.querySelector<HTMLButtonElement>('#combat-sound')!);
+const support = createSupportStations(document.getElementById('station-engineering')!);
+const scopeRange = document.querySelector<HTMLSelectElement>('#scope-range')!;
+const scope = createWeaponScope(document.querySelector<HTMLCanvasElement>('#weapon-scope')!, {
+  range: document.querySelector<HTMLSelectElement>('#scope-range')!,
+  zoomIn: document.querySelector<HTMLButtonElement>('#scope-zoom-in')!,
+  zoomOut: document.querySelector<HTMLButtonElement>('#scope-zoom-out')!,
+  echoes: document.querySelector<HTMLButtonElement>('#scope-echoes')!,
+  vectors: document.querySelector<HTMLButtonElement>('#scope-vectors')!,
+}, selectAt, setCourse);
+const updateLog = createEventLog(document.getElementById('panel')!);
+const stations = createBridgeStations(() => cancelPlotGesture());
+const cancelPlotGesture = attachInput(canvas, () => cam, (c) => (cam = c), controls, stations.shortcutAvailable,
+  document.querySelector<HTMLButtonElement>('#hud-fire')!);
+
+function resize(): void {
+  const dpr = window.devicePixelRatio || 1;
+  const r = canvas.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return;
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const scale = cam.widthPx === 0 ? INITIAL_CHART_WIDTH_KM / r.width : cam.kmPerPx;
+  cam = { ...cam, widthPx: r.width, heightPx: r.height };
+  cam = { ...cam, kmPerPx: Math.min(scale, maxKmPerPx(cam)) };
+}
+new ResizeObserver(resize).observe(canvas);
+resize();
+
+function pointOrderText(point: FlightState): string {
+  if (point.orderKind === 'stop') return 'STOP';
+  const r = point.route;
+  if (!r) return 'COAST';
+  if (r.finished) return `KEEP COURSE ${pad3(toBearingDeg(angleOf(point.s.vel)))}`;
+  const d = sub(r.points[r.index], point.s.pos);
+  const leg = r.points.length > 1 ? `ROUTE ${r.index + 1}/${r.points.length} · ` : 'GO TO ';
+  return `${leg}${pad3(toBearingDeg(angleOf(d)))} / ${length(d).toFixed(0)} km`;
+}
+
+function routeFuelText(point: FlightState, budget: ReturnType<typeof routeBudget>): string {
+  if (!point.route || !budget) return '';
+  const issue = budget.firstIssue;
+  if (issue) {
+    if (issue.index === point.route.index) return ''; // The active leg has its own status line.
+    const reason = issue.feasibility === 'insufficientDeltaV' ? 'INSUFFICIENT ΔV' : 'PLAN UNVERIFIED';
+    return `LEG ${issue.index + 1} · ${reason}`;
+  }
+  if (point.route.points.length < 2 || budget.remainingAtEnd == null) return '';
+  if (point.model === 'm7' || point.model === 'm8') {
+    return `EST. AT ROUTE END · ${budget.remainingAtEnd.toFixed(1)} t H₂`;
+  }
+  return `EST. AT ROUTE END · ${budget.remainingAtEnd.toFixed(1)} t PROP`;
+}
+
+let lastFrame = performance.now();
+document.addEventListener('visibilitychange', () => {
+  // Browsers can suspend animation frames for the entire hidden interval.
+  lastFrame = performance.now();
+  clock.accumulator = 0;
+});
+
+/** Held pan keys move the view by this share of its width per real second. */
+const KEY_PAN_PER_SECOND = 0.5;
+
+function frame(now: number): void {
+  const pan = panDirection();
+  if (stations.active === 'station-navigation' && (pan.x !== 0 || pan.y !== 0)) {
+    const step = KEY_PAN_PER_SECOND * cam.widthPx * cam.kmPerPx * Math.min(0.1, (now - lastFrame) / 1000);
+    cam = { ...cam, followOffset: null, center: { x: cam.center.x + pan.x * step, y: cam.center.y + pan.y * step } };
+  }
+  const steps = advanceClock(clock, (now - lastFrame) / 1000, document.hidden);
+  lastFrame = now;
+  if (steps > 0) {
+    const radarTrack = selectedRadarTrack(bridgeView, selectedContact);
+    if (radarTrack !== bridgeView.lock) issueOrder({ kind: 'lock', track: radarTrack });
+  }
+  advanceSectorFrame(run, steps);
+  const point = player.helm;
+
+  cam = followShip(cam, ownPosition());
+  const forecast = pointForecasts[model].updateWithEnd(point, point.version, TRACK_HORIZON_TICKS, TRACK_STEPS_PER_FRAME);
+  const route = point.route;
+  const budget = routeBudget(point, forecast);
+  const view = shipView(player, budget, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+  bridgeView = view;
+  // RANGE follows the display, as the RANGE control of a marine radar: the NAV zoom (the plot's
+  // half-diagonal) or the WPN scope's range. The search frame shortens with it (§3.7).
+  const displayRange = stations.active === 'station-navigation' ? cam.kmPerPx * Math.hypot(cam.widthPx, cam.heightPx) / 2
+    : stations.active === 'station-weapon' ? Number(scopeRange.value) : view.radar.range_km;
+  const wantedRange = Math.min(SENSOR_TUNING.radar.maxRange_km, Math.max(MIN_RADAR_RANGE_KM, displayRange));
+  if (Math.abs(wantedRange - view.radar.range_km) > 0.02 * view.radar.range_km) issueOrder({ kind: 'radarRange', km: wantedRange });
+  selectContact(visibleSelection(view, selectedContact));
+  if (stations.active === 'station-navigation') {
+    let target = route && !route.finished ? route.points[route.index] : null;
+    if (!route && point.orderKind === 'stop' && forecast.stopped) target = forecast.end.s.pos;
+    drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact);
+    drawMissionMarks(ctx, cam, openMissions(run));
+    effects.drawBursts(ctx, cam, now);
+  } else if (stations.active === 'station-weapon') {
+    scope.draw(view, selectedContact, route && !route.finished ? route.points[route.index] : null);
+  }
+  const dvFull = flightDeltaV(point, KESTREL_BLUEPRINT.propellant.capacity_t);
+  let verniers: HudModel['verniers'];
+  if (model === 'm7' || model === 'm8') {
+    verniers = {
+      translation: point.rcsTranslation,
+      torque: point.rcsTorque,
+    };
+  }
+  const instruments: HudModel = {
+    mass: flightMassTonnes(point),
+    dv: flightDeltaV(point),
+    dvFull,
+    verniers,
+    order: pointOrderText(point),
+    routeFuel: routeFuelText(point, budget),
+    routeFuelWarning: !!budget?.firstIssue,
+    accel: point.accel,
+    mainAccelMax: point.flight.propulsion.accelNow(point.s.propellant),
+    power: point.thrust * POINT_JET_POWER_GW,
+    powerMax: POINT_JET_POWER_GW,
+    course: point.keepCourse,
+    selected: selectedContact,
+  };
+  const feedback = combatFeedback(encounter, player.id);
+  updateMission(duel.status, feedback, now, run, encounter.tick * SIM_DT);
+  updateLog(feedback, run.bulletins);
+  showRunOver(run);
+  playHitSounds(feedback);
+  effects.feedback(feedback);
+  effects.torpedoes(encounter.torpedoes, player.id, now);
+  hud.update(view, clock.warp, cam, instruments);
+  if (stations.active === 'station-engineering') support.updateEngineering(player.units, view, instruments);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

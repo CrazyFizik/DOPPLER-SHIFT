@@ -1,0 +1,63 @@
+{
+  "fast": {
+    "code": "FAST",
+    "name": "Fast torpedo, semi-active and active seeker",
+    "seeker": {
+      "modes": [
+        "semiActive",
+        "active"
+      ],
+      "range_km": 3000,
+      "basket_km": 400,
+      "gate_deg": 0,
+      "activePower": 0.02,
+      "activeChannel": 3
+    },
+    "datalink": true,
+    "motor": {
+      "accel_kms2": 0.025,
+      "deltaV_kms": 10,
+      "cruise_kms": 6
+    },
+    "warhead": {
+      "damage": 250,
+      "fragmentRadius_km": 30
+    },
+    "fuse": {
+      "proximity_km": 5
+    },
+    "rcs": 0.01,
+    "ir": 0.3,
+    "life_s": 7200
+  },
+  "arm": {
+    "code": "ARM",
+    "name": "Anti-radiation torpedo, passive seeker",
+    "seeker": {
+      "modes": [
+        "antiRadiation"
+      ],
+      "range_km": 0,
+      "basket_km": 0,
+      "gate_deg": 5,
+      "activePower": 0,
+      "activeChannel": 0
+    },
+    "datalink": false,
+    "motor": {
+      "accel_kms2": 0.008,
+      "deltaV_kms": 18,
+      "cruise_kms": 3.5
+    },
+    "warhead": {
+      "damage": 500,
+      "fragmentRadius_km": 40
+    },
+    "fuse": {
+      "proximity_km": 5
+    },
+    "rcs": 0.008,
+    "ir": 0.15,
+    "life_s": 14400
+  }
+}

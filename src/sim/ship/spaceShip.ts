@@ -1,0 +1,327 @@
+// SpaceShip: the hull, its installed units and the controller that gives it orders. Player and AI
+// ships are the same type; only the controller differs (ship-systems.md "The design"). The
+// FlightState holds what the ship needs to fly: route, order, autopilot and body. A forecast copies
+// only the FlightState, never the other units or any random stream.
+import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
+import { allUnits, unitsFromBlueprint, type ShipUnits } from './units';
+import type { Vec2 } from '../vec';
+import { addRoutePoint, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
+import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity, type Side } from './registry';
+import { createRadar, setRadarLock, setRadarRange, type RadarState } from '../sensors/radar';
+import type { EwBlueprint } from '../sensors/ewBlueprints';
+import type { DrfmGhost } from '../sensors/signature';
+import { createTracker, type Track, type Tracker } from '../sensors/tracker';
+import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { WEAPON_TUNING } from '../weapons/tuning';
+import type { Section, UnitStatus } from './subsystem';
+
+export type { Side };
+
+/** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
+export type Order =
+  | { kind: 'goTo'; point: Vec2 }
+  | { kind: 'addPoint'; point: Vec2 }
+  | { kind: 'stop' }
+  | { kind: 'coast' }
+  | { kind: 'toggleCourse' }
+  | { kind: 'radar'; on: boolean }
+  | { kind: 'fireControl'; on: boolean }
+  | { kind: 'channel'; channel: number }
+  | { kind: 'mti'; on: boolean }
+  /** RANGE: the search radar's instrumented range, km (the frame time scales with it). */
+  | { kind: 'radarRange'; km: number }
+  | { kind: 'transponder'; on: boolean }
+  | { kind: 'jammer'; on: boolean }
+  | { kind: 'drfm' }
+  | { kind: 'chaff' }
+  /** Radar LOCK on one of our tracks by its number, or release it (null). */
+  | { kind: 'lock'; track: number | null }
+  /** Fire one torpedo at one of our tracks: from the given tube, or the first ready one. */
+  | { kind: 'launch'; track: number; tube?: number }
+  /** Fire every ready tube at one track, one after another (null: stop the salvo). */
+  | { kind: 'salvo'; track: number | null }
+  /** A tube's loader feeds this type from now on; a tube holding another type unloads and reloads. */
+  | { kind: 'tubeLoad'; tube: number; type: TorpedoType }
+  /** CLEAR: forget every contact no sensor holds (DR and DATUM), instrument-ui §1.1. */
+  | { kind: 'clearMemory' };
+
+/** Torpedo tubes, point defence and the hull. */
+export interface ShipWeapons {
+  /**
+   * Each tube with its own loader: the type the loader feeds (set on WPN), the type in the tube
+   * (null: empty) and the game time the load is ready.
+   */
+  tubes: { load: TorpedoType; loaded: TorpedoType | null; readyAt: number }[];
+  /** Torpedoes in the magazine, by type (not counting those in the tubes). */
+  stores: Record<TorpedoType, number>;
+  /** All torpedoes aboard: the magazine and the tubes. */
+  readonly magazine: number;
+  /** A salvo in progress: the track and the game time of its next launch. */
+  salvo: { track: number; nextAt: number } | null;
+  /** Count of accepted launches by this ship, independent of the ammunition on board. */
+  totalLaunches: number;
+  /** Game time until which a launch publicly declares our faction to observers of this contact. */
+  declarationUntil: number;
+  /** Launches requested this tick (track number, tube or null for the first ready). The encounter validates them. */
+  launches: { track: number; tube: number | null }[];
+  /** Point defence: each mount's loaded seconds of fire and reload end (0: not reloading), and the reserve. */
+  pds: { mounts: { ammo_s: number; reloadUntil: number }[]; reserve_s: number };
+  hull: number;
+  readonly destroyed: boolean;
+}
+
+/** Radar warning receiver: what other ships are doing to us right now. */
+export interface Rwr {
+  /** The last passive receiver sample heard a radar other than a chart beacon. */
+  radarSignal: boolean;
+  /** An enemy radar holds a LOCK on us. */
+  lock: boolean;
+  /** A torpedo seeker is homing on us. */
+  seeker: boolean;
+  /** World bearings (radians) from us to each radar holding a LOCK on us: the receiver hears its direction. */
+  lockBearings: number[];
+  /** World bearings (radians) from us to each torpedo seeker homing on us. */
+  seekerBearings: number[];
+}
+
+/** Electronic warfare aboard: the noise jammer, DRFM and paired chaff/flare kits. */
+export interface ShipEw {
+  jammer: boolean;
+  /** DRFM false targets while active; the game time the DRFM is active until and reloaded at. */
+  drfm: { ghosts: DrfmGhost[]; until: number; ready: number; requested: boolean; activations: number };
+  chaff: number;
+  /** Kits released this tick, awaiting placement in the environment. */
+  pendingDrops: number;
+}
+
+export interface SpaceShip {
+  id: number;
+  blueprint: ShipBlueprint;
+  /** Name, class, pennant, rank and side: the fleet register entry. */
+  identity: ShipIdentity;
+  /** The transponder answers IFF interrogation while it is on (EMCON turns it off). */
+  transponder: { on: boolean };
+  /** The avionics' working state: the radar and the tracker with the ship's own tracks. */
+  sensors: { radar: RadarState; tracker: Tracker };
+  ew: ShipEw;
+  weapons: ShipWeapons;
+  lastHit: { unit: string; section: Section; status: UnitStatus } | null;
+  rwr: Rwr;
+  units: ShipUnits;
+  /** What the ship needs to fly: route, order, autopilot and body. A forecast copies only this. */
+  helm: FlightState;
+  controller: Controller;
+}
+
+/** Who gives a ship its orders. Called once per tick, at the start of the encounter step. */
+export interface Controller {
+  orders(ship: SpaceShip): Order[];
+}
+
+/** The player's controller: orders from the input wait here for the next tick. */
+export class PlayerHelm implements Controller {
+  private queue: Order[] = [];
+
+  push(order: Order): void {
+    this.queue.push(order);
+  }
+
+  orders(): Order[] {
+    return this.queue.splice(0);
+  }
+}
+
+export interface ShipRegistration {
+  side: Side;
+  /** The digits of the pennant number. */
+  hullNumber: number;
+  /** Defaults to the blueprint's class name. */
+  name?: string;
+  blueprint?: ShipBlueprint;
+}
+
+export function createSpaceShip(id: number, registration: ShipRegistration, helm: FlightState,
+  controller: Controller): SpaceShip {
+  const blueprint = registration.blueprint ?? KESTREL_BLUEPRINT;
+  const identity: ShipIdentity = {
+    name: registration.name ?? blueprint.name,
+    fleetClass: blueprint.fleetClass,
+    pennant: pennantOf(blueprint.fleetClass, registration.hullNumber),
+    rank: rankOf(massBudget(blueprint).wet),
+    side: registration.side,
+  };
+  const ew: ShipEw = { jammer: false, drfm: { ghosts: [], until: 0, ready: 0, requested: false, activations: 0 },
+    chaff: blueprint.ew.decoyKits, pendingDrops: 0 };
+  const units = unitsFromBlueprint(blueprint);
+  const weapons: ShipWeapons = {
+    tubes: Array.from({ length: blueprint.tubes }, () => ({ load: TORPEDO_TYPES[0], loaded: null, readyAt: 0 })),
+    stores: Object.fromEntries(TORPEDO_TYPES.map((type) => [type, 0])) as Record<TorpedoType, number>,
+    salvo: null,
+    get magazine() {
+      return TORPEDO_TYPES.reduce((sum, type) => sum + this.stores[type], 0) + this.tubes.filter((tube) => tube.loaded).length;
+    },
+    launches: [], totalLaunches: 0, declarationUntil: 0,
+    pds: {
+      mounts: Array.from({ length: blueprint.pds.mounts }, () => ({ ammo_s: blueprint.pds.magazine_s, reloadUntil: 0 })),
+      reserve_s: blueprint.pds.reserve_s,
+    },
+    get hull() { return units.hull.structure.health * WEAPON_TUNING.hull.points; },
+    set hull(percent: number) { units.hull.structure.hitPoints = percent / WEAPON_TUNING.hull.points * units.hull.structure.spec.maxPoints; },
+    get destroyed() { return units.hull.structure.status === 'destroyed'; },
+  };
+  const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
+    weapons, rwr: { radarSignal: false, lock: false, seeker: false, lockBearings: [], seekerBearings: [] },
+    units, helm, controller, lastHit: null };
+  stockTorpedoes(ship, blueprint.loadout);
+  return ship;
+}
+
+/**
+ * Stock the torpedoes (sailing, scenario stores): every loader is set to the first type that has
+ * any, the tubes are loaded and ready first, the rest go to the magazine.
+ */
+export function stockTorpedoes(ship: SpaceShip, counts: Partial<Record<TorpedoType, number>>): void {
+  const w = ship.weapons;
+  for (const type of TORPEDO_TYPES) w.stores[type] = counts[type] ?? 0;
+  const first = TORPEDO_TYPES.find((type) => w.stores[type] > 0) ?? TORPEDO_TYPES[0];
+  for (const tube of w.tubes) {
+    tube.load = first;
+    const loaded = w.stores[first] > 0 ? first : null;
+    if (loaded) w.stores[loaded]--;
+    tube.loaded = loaded;
+    tube.readyAt = 0;
+  }
+}
+
+/** The transponder's answer to an IFF interrogation, or silence. */
+export function interrogate(ship: SpaceShip): IffReply | null {
+  if (ship.weapons.destroyed || !ship.transponder.on) return null;
+  return iffReply(ship.identity);
+}
+
+/** Dry mass of every installed unit plus the propellant aboard, t. */
+export function shipMass(ship: SpaceShip): number {
+  let mass = ship.helm.s.propellant;
+  for (const unit of allUnits(ship.units)) mass += unit.installedMass();
+  return mass;
+}
+
+export function applyOrder(ship: SpaceShip, order: Order): void {
+  const helm = ship.helm;
+  if (ship.weapons.destroyed) return;
+  const nav = ship.units.flight.computer.effectiveness();
+  if (nav < 1 && (order.kind === 'goTo' || order.kind === 'addPoint' || order.kind === 'toggleCourse')) return;
+  if (nav === 0 && order.kind === 'stop') return;
+  if (order.kind === 'goTo') goToPoint(helm, order.point);
+  else if (order.kind === 'addPoint') addRoutePoint(helm, order.point);
+  else if (order.kind === 'stop') orderStop(helm);
+  else if (order.kind === 'coast') orderCoast(helm);
+  else if (order.kind === 'toggleCourse') toggleKeepCourse(helm);
+  else if (order.kind === 'radar') {
+    const on = order.on && radarEffectiveness(ship) > 0;
+    if (ship.sensors.radar.on && !on) {
+      for (const track of ship.sensors.tracker.tracks) track.iff = undefined;
+    }
+    ship.sensors.radar.on = on;
+  } else if (order.kind === 'fireControl') {
+    ship.sensors.radar.fireControlOn = order.on && radarEffectiveness(ship) > 0;
+    if (!ship.sensors.radar.fireControlOn) setRadarLock(ship.sensors.radar, null);
+  } else if (order.kind === 'channel') ship.sensors.radar.channel = order.channel;
+  else if (order.kind === 'mti') ship.sensors.radar.mti = order.on;
+  else if (order.kind === 'radarRange') setRadarRange(ship.sensors.radar, order.km);
+  else if (order.kind === 'transponder') ship.transponder.on = order.on;
+  else if (order.kind === 'jammer') ship.ew.jammer = order.on && ewEffectiveness(ship) > 0 && ewSuite(ship).jammerPower > 0;
+  else if (order.kind === 'drfm') ship.ew.drfm.requested = ewEffectiveness(ship) > 0 && ewSuite(ship).drfmGhosts > 0;
+  else if (order.kind === 'chaff' && ship.ew.chaff > 0 && ewEffectiveness(ship) > 0) {
+    ship.ew.chaff--;
+    ship.ew.pendingDrops++;
+  } else if (order.kind === 'lock') {
+    const radar = ship.sensors.radar;
+    const valid = radar.fireControlOn && radarEffectiveness(ship) > 0 && rangedTrack(ship, order.track);
+    setRadarLock(radar, valid ? order.track : null);
+  } else if (order.kind === 'tubeLoad') {
+    // A tube's loader changes type: a torpedo of another type in that tube goes back to the
+    // magazine and the tube reloads with the new type.
+    const w = ship.weapons;
+    const tube = w.tubes[order.tube];
+    if (!tube) return;
+    tube.load = order.type;
+    if (tube.loaded !== null && tube.loaded !== order.type) {
+      w.stores[tube.loaded]++;
+      tube.loaded = null;
+    }
+  } else if (order.kind === 'launch') {
+    const track = launchTrack(ship, order.track) ?? emitterTrack(ship, order.track);
+    if (track) ship.weapons.launches.push({ track: track.number, tube: order.tube ?? null });
+  } else if (order.kind === 'clearMemory') {
+    // A contact no sensor holds is a remembered position coasting with no plot (DR, DATUM).
+    const tracker = ship.sensors.tracker;
+    const forget = (track: Track) => track.pos !== null && track.status === 'coasting';
+    for (const track of tracker.tracks) {
+      if (!forget(track)) continue;
+      if (tracker.byKey.get(track.key) === track) tracker.byKey.delete(track.key);
+      if (ship.sensors.radar.lock === track.number) setRadarLock(ship.sensors.radar, null);
+      if (ship.weapons.salvo?.track === track.number) ship.weapons.salvo = null;
+    }
+    tracker.tracks = tracker.tracks.filter((track) => !forget(track));
+  } else if (order.kind === 'salvo') {
+    const track = order.track === null ? undefined : launchTrack(ship, order.track) ?? emitterTrack(ship, order.track);
+    ship.weapons.salvo = track ? { track: track.number, nextAt: 0 } : null;
+  }
+}
+
+/**
+ * A track a torpedo can be fired at: any ranged track. Weapons are free: whom to fire on is the
+ * captain's call (the AI keeps to hostiles; the sector fines the player for civilians).
+ */
+export function launchTrack(ship: SpaceShip, number: number) {
+  return rangedTrack(ship, number);
+}
+
+/**
+ * A track an anti-radiation torpedo can be fired at: one with a range, or a bearing-only contact
+ * we hear transmitting (ESM).
+ */
+export function emitterTrack(ship: SpaceShip, number: number) {
+  return ship.sensors.tracker.tracks.find((item) => item.number === number
+    && (item.status === 'confirmed' || item.status === 'coasting') && (item.pos !== null || item.sources.includes('E')));
+}
+
+export function rangedTrack(ship: SpaceShip, number: number | null) {
+  if (number === null) return undefined;
+  return ship.sensors.tracker.tracks.find((track) => track.number === number && track.pos !== null
+    && (track.status === 'confirmed' || track.status === 'coasting'));
+}
+
+/** The radar works as well as both its own unit and the shared sensor electronics. */
+export function radarEffectiveness(ship: SpaceShip): number {
+  if (ship.weapons.destroyed) return 0;
+  return Math.min(ship.units.avionics.sensors.effectiveness(), ship.units.avionics.radar.effectiveness());
+}
+
+/** Point defence ammunition aboard, s of fire: loaded in the mounts plus the reserve. */
+export function pdsAmmo(ship: SpaceShip): number {
+  return ship.weapons.pds.mounts.reduce((sum, mount) => sum + mount.ammo_s, 0) + ship.weapons.pds.reserve_s;
+}
+
+/** Stock point defence with `seconds` of fire (scenario stores, restock): mounts first, then the reserve. */
+export function stockPds(ship: SpaceShip, seconds: number): void {
+  const set = ship.blueprint.pds;
+  let left = Math.max(0, seconds);
+  for (const mount of ship.weapons.pds.mounts) {
+    mount.ammo_s = Math.min(set.magazine_s, left);
+    mount.reloadUntil = 0;
+    left -= mount.ammo_s;
+  }
+  ship.weapons.pds.reserve_s = left;
+}
+
+/** The EW suite is a unit of its own: jammer, DRFM and decoys work as well as it does. */
+export function ewEffectiveness(ship: SpaceShip): number {
+  return ship.weapons.destroyed ? 0 : ship.units.avionics.ew.effectiveness();
+}
+
+/** The installed EW suite's blueprint. */
+export function ewSuite(ship: SpaceShip): EwBlueprint {
+  return ship.units.avionics.ew.spec.set;
+}

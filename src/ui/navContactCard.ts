@@ -1,0 +1,153 @@
+import type { ContactSelection } from '../game/contactSelection';
+import { CONTACT_COLORS } from '../render/tracks';
+import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
+import { FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
+import type { ShipView } from '../sim/ship/view';
+import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
+
+const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const marks = { friendly: '○', neutral: '△', hostile: '◇', unknown: '□' } as const;
+const SEEKER_NAMES = { semiActive: 'semi-active', active: 'active', antiRadiation: 'anti-radiation', searching: 'searching' } as const;
+
+interface Readout {
+  label: string;
+  value: string;
+  wide?: boolean;
+  /** A remembered value, no longer confirmed: shown dimmed. */
+  stale?: boolean;
+  /** A fixed row of letter lamps instead of text (the sources). */
+  lamps?: { letter: string; on: boolean }[];
+}
+
+/** Track sources: radar, passive radar, ESM, infrared. */
+const SOURCES = ['R', 'P', 'E', 'I'] as const;
+
+function clock(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  const h = Math.floor(whole / 3600);
+  const m = String(Math.floor(whole / 60) % 60).padStart(2, '0');
+  const s = String(whole % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+}
+
+function bearing(angle: number): string {
+  return String(Math.round(toBearingDeg(angle)) % 360).padStart(3, '0') + '°';
+}
+
+/** Only observed tracks, transponder replies and our own datalinks reach this card. */
+export function navContactDetails(view: ShipView, selected: ContactSelection) {
+  if (!selected) return null;
+  const id = String(selected.number).padStart(2, '0');
+  if (selected.kind === 'ownTorpedo') {
+    const own = view.torpedoes.find(t => t.launchNumber === selected.number);
+    if (!own) return null;
+    const offset = sub(own.pos, view.own.pos);
+    const fields: Readout[] = [
+      { label: 'CLASS', value: 'Torpedo ' + TORPEDOES[own.type].code, wide: true },
+      { label: 'LINK', value: 'Own datalink', wide: true },
+      { label: 'BRG', value: bearing(angleOf(offset)) },
+      { label: 'RNG', value: kilometres.format(length(offset)) + ' km' },
+      { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' · Lost') },
+      { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' s' },
+      { label: 'PHASE', value: own.seekerOn ? 'Terminal · ' + SEEKER_NAMES[own.mode ?? 'searching'] : 'Midcourse' },
+      { label: 'SPD', value: length(own.vel).toFixed(2) + ' km/s' },
+    ];
+    return { id: 'W' + id, description: 'Own torpedo W' + id, color: CONTACT_COLORS.ownTorpedo, fields };
+  }
+
+  const track = view.tracks.find(t => t.number === selected.number);
+  if (!track) return null;
+  const reply = track.iff ?? track.lastIff;
+  const relation = trackRelation(view.identity.side, track);
+  const offset = track.pos && sub(track.pos, view.own.pos);
+  // One column, as an ARPA target box: who it is, where it is, how it moves, and how fresh. The
+  // track number is the card's badge; its error and the full source names are on WPN.
+  const fields: Readout[] = [
+    // A previous IFF reply (the contact no longer answers) is shown dimmed.
+    { label: 'NAME', wide: true, stale: !!reply && !track.iff,
+      value: reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'No reply' : 'Unknown' },
+    // Class and rank (I–IV): what the ship is and what it is worth.
+    { label: 'CLS', wide: true, value: reply ? `${FLEET_CLASSES[reply.fleetClass].name}${reply.rank ? ` · ${reply.rank}` : ''}` : 'Unknown' },
+    { label: 'BRG', wide: true, value: bearing(offset ? angleOf(offset) : track.bearing) },
+    { label: 'RNG', wide: true, value: offset ? kilometres.format(length(offset)) + ' km' : '—' },
+  ];
+  const datum = track.mode === 'DATUM';
+  // Signed radial velocity: minus closes, plus opens.
+  if (!datum && (offset || track.sources.includes('E'))) {
+    fields.push({ label: 'RV', wide: true, value: (track.radial < 0 ? '−' : '+') + Math.abs(track.radial).toFixed(2) + ' km/s' });
+  }
+  if (offset && track.mature && !datum) {
+    // Course and speed; the closest point of approach is a WEAPON station number.
+    const speed = length(track.vel);
+    fields.push({ label: 'CRS', wide: true, value: speed > 0.001 ? bearing(angleOf(track.vel)) : '—' });
+    fields.push({ label: 'SPD', wide: true, value: speed.toFixed(2) + ' km/s' });
+  }
+  // What holds it now, and for PSV and DR how long since the last range (DR: since any contact).
+  const mode = track.mode ?? (track.status === 'confirmed' ? 'TRK' : 'DR');
+  let lcd: string = mode;
+  if (mode === 'PSV') lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
+  else if (mode === 'DR' || mode === 'DATUM' || mode === 'LOST') lcd = `${mode} ${clock(track.age)}`;
+  fields.push({ label: 'LCD', wide: true, value: lcd });
+  // Sources as a fixed row of lamps: lit when that sensor feeds the track.
+  fields.push({ label: 'SRC', wide: true, value: SOURCES.join(' '), lamps: SOURCES.map((letter) => ({ letter, on: track.sources.includes(letter) })) });
+  return { id: marks[relation] + ' T' + id, description: relation + ' contact T' + id, color: CONTACT_COLORS[relation], fields };
+}
+
+/** Keep live values as text so names are displayed literally and the card stays stable between ticks. */
+export function createNavContactCard(badge: HTMLElement) {
+  const body = document.createElement('div');
+  const empty = document.createElement('div');
+  empty.className = 'contact empty';
+  empty.textContent = 'Select a contact';
+  const list = document.createElement('dl');
+  list.className = 'nav-contact-details';
+  body.append(empty, list);
+  const lines: { row: HTMLDivElement; label: HTMLElement; value: HTMLElement }[] = [];
+
+  return {
+    body,
+    update(view: ShipView, selected: ContactSelection) {
+      const card = navContactDetails(view, selected);
+      empty.hidden = !!card;
+      list.hidden = !card;
+      badge.hidden = !card;
+      if (!card) return;
+      if (badge.textContent !== card.id) {
+        badge.textContent = card.id;
+        badge.setAttribute('aria-label', card.description);
+        badge.style.color = card.color;
+        body.style.setProperty('--contact-ink', card.color);
+      }
+      for (const [i, field] of card.fields.entries()) {
+        if (!lines[i]) {
+          const row = document.createElement('div');
+          const label = document.createElement('dt');
+          const value = document.createElement('dd');
+          row.append(label, value);
+          list.append(row);
+          lines.push({ row, label, value });
+        }
+        const { row, label, value } = lines[i];
+        row.classList.toggle('contact-wide', !!field.wide);
+        row.classList.toggle('contact-iff', field.label === 'NAME');
+        row.classList.toggle('contact-stale', !!field.stale);
+        if (label.textContent !== field.label) label.textContent = field.label;
+        if (field.lamps) {
+          if (value.childElementCount !== field.lamps.length) {
+            value.replaceChildren(...field.lamps.map(() => document.createElement('span')));
+            value.className = 'source-lamps';
+          }
+          for (const [k, lamp] of field.lamps.entries()) {
+            const span = value.children[k] as HTMLElement;
+            if (span.textContent !== lamp.letter) span.textContent = lamp.letter;
+            span.dataset.on = String(lamp.on);
+          }
+        } else {
+          if (value.className) value.className = '';
+          if (value.textContent !== field.value) value.textContent = field.value;
+        }
+      }
+      while (lines.length > card.fields.length) lines.pop()!.row.remove();
+    },
+  };
+}

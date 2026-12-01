@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flight Lab · DOPPLER SHIFT</title>
+    <link rel="stylesheet" href="./src/lab/lab.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Flight Lab</h1>
+      <label for="hull">Hull <kbd>M</kbd></label>
+      <select id="hull" aria-keyshortcuts="M">
+        <option value="m1">M1 · Vector / constant mass</option>
+        <option value="m2">M2 · Vector / variable mass</option>
+        <option value="m3" selected>M3 · Axial / constant mass</option>
+        <option value="m4">M4 · Axial / variable mass</option>
+        <option value="m5">M5 · Inertial / constant mass</option>
+        <option value="m6">M6 · Inertial / variable mass</option>
+        <option value="m7">M7 · Axial + verniers / constant mass</option>
+        <option value="m8">M8 · Axial + verniers / variable mass</option>
+      </select>
+      <label for="pilot">Plot pilot <kbd>P</kbd></label>
+      <select id="pilot" aria-keyshortcuts="P"></select>
+      <label for="integration">Integrator <kbd>I</kbd></label>
+      <select id="integration" aria-keyshortcuts="I"></select>
+      <label for="warp">Warp</label>
+      <select id="warp"></select>
+    </header>
+    <main>
+      <section class="plot" aria-label="Flight plot">
+        <canvas id="c" tabindex="-1" aria-label="Click to plot a waypoint. Shift-click to append."></canvas>
+        <div class="plot-info"><span id="info"></span><span>Click to plot · Shift+click to append</span></div>
+      </section>
+      <aside>
+        <section>
+          <h2>Test route</h2>
+          <div class="buttons">
+            <button id="east" aria-keyshortcuts="E">100 km east <kbd>E</kbd></button>
+            <button id="route" aria-keyshortcuts="G">Random route <kbd>G</kbd></button>
+            <button id="follow" aria-keyshortcuts="F">Follow leader <kbd>F</kbd></button>
+            <button id="kick" aria-keyshortcuts="J">Random velocity <kbd>J</kbd></button>
+            <button id="course" aria-keyshortcuts="K" aria-pressed="false" title="Fly through the final plotted waypoint">Course <kbd>K</kbd></button>
+          </div>
+          <p id="order"></p>
+          <ol id="waypoints" aria-label="Waypoint positions and arrival instructions"></ol>
+        </section>
+        <section>
+          <h2>Pilot trials</h2>
+          <button id="compare-pilots" aria-keyshortcuts="R"><span id="compare-label">Compare pilots</span> <kbd>R</kbd></button>
+          <p id="compare-summary" aria-live="polite"></p>
+          <table id="comparison-table">
+            <caption>ARRIVED records when the pilot accepts the final waypoint. Rotation can settle afterward.</caption>
+            <thead><tr><th scope="col">Measure</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Result</th></tr>
+              <tr><th scope="row">Flight time (s)</th></tr>
+              <tr><th scope="row">Delivered Δv (m/s)</th></tr>
+              <tr><th scope="row">Position error (m)</th></tr>
+              <tr><th scope="row">Velocity error (m/s)</th></tr>
+              <tr hidden data-fuel><th scope="row">Hydrogen used (t)</th></tr>
+              <tr hidden data-fuel><th scope="row">Main engine (t)</th></tr>
+              <tr hidden data-fuel><th scope="row">RCS translation (t)</th></tr>
+              <tr hidden data-fuel><th scope="row">RCS rotation (t)</th></tr>
+            </tbody>
+          </table>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="./src/lab/flightLab.ts"></script>
+  </body>
+</html>

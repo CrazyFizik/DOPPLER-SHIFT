@@ -1,0 +1,87 @@
+// Torpedoes as built (doppler-shift.md §5): each type is a set of components, as a radar set is.
+// The flight model stays a point mass steered by proportional navigation (torpedo.ts); the
+// components only set its numbers and the order in which its seeker modes are tried.
+//
+//   Seeker   — how the terminal phase finds its target:
+//              semiActive     the reflection of our own fire-control LOCK: silent; the target hears
+//                             only the LOCK. Needs the LOCK held on that target to the end.
+//              active         its own small radar: the target's RWR warns of it; chaff can win.
+//              antiRadiation  a passive receiver homing on a radar or jammer: silent and far-seeing,
+//                             but blind to a target that stops transmitting. It takes the
+//                             transmitter nearest its line to the target, not the loudest.
+//   Datalink — whether the launching ship's track steers the midcourse. An anti-radiation torpedo
+//              has none: it flies on its own seeker from the tube, so it can be fired at a
+//              bearing-only ESM contact.
+//   Motor    — acceleration, its own Δv, and the closing speed the midcourse builds to.
+//   Warhead  — damage at the centre and the radius of its fragment field.
+//   Fuse     — bursts within `proximity_km` of a hostile ship, or at the closest approach of a miss
+//              if that is inside the fragment field. The field strikes every ship inside it.
+
+import torpedoes from '../../../data/torpedoes.json';
+import { checkOneOf, checkShape, withIds } from '../data';
+
+export type SeekerMode = 'semiActive' | 'active' | 'antiRadiation';
+
+export interface TorpedoBlueprint {
+  id: string;
+  /** Short code on the weapons panel. */
+  code: string;
+  name: string;
+  seeker: {
+    /** Modes tried in order when the terminal phase opens (and again if the current one loses its target). */
+    modes: readonly SeekerMode[];
+    /** The terminal phase opens this far from the aim point, km. */
+    range_km: number;
+    /** Active and semi-active: a target within this distance of the aim point, km. */
+    basket_km: number;
+    /** Anti-radiation: a transmitter within this angle of the line to the aim point, degrees. */
+    gate_deg: number;
+    /** An active seeker's transmitter power (it is heard as a radar). */
+    activePower: number;
+    activeChannel: number;
+  };
+  /** The launching ship's track steers the midcourse (false: the seeker alone, from the tube). */
+  datalink: boolean;
+  motor: {
+    accel_kms2: number;
+    deltaV_kms: number;
+    /** Midcourse burns stop at this closing speed; the rest is kept for the terminal phase. */
+    cruise_kms: number;
+  };
+  warhead: {
+    /** Hit points inside the fuse distance (a hull has its full-load mass in tonnes); falling as 1/d² beyond. */
+    damage: number;
+    fragmentRadius_km: number;
+  };
+  fuse: { proximity_km: number };
+  rcs: number;
+  /** Plume infrared while burning, relative to a ship's full plume. */
+  ir: number;
+  /** A torpedo still flying this long after launch is lost, s. */
+  life_s: number;
+}
+
+const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiation'];
+
+/** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
+export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
+checkShape('torpedoes.json', torpedoes, torpedoes.fast);
+for (const [type, spec] of Object.entries(TORPEDOES)) {
+  spec.seeker.modes.forEach((mode, i) => checkOneOf('torpedoes.json', `${type}.seeker.modes[${i}]`, mode, SEEKER_MODES));
+}
+
+export type TorpedoType = keyof typeof TORPEDOES;
+export const TORPEDO_TYPES = Object.keys(TORPEDOES) as TorpedoType[];
+
+/**
+ * Hit points a burst deals at distance `d` from a ship. The fragments fly apart, so their density
+ * falls as 1/d²: full damage inside the fuse distance, damage·(proximity/d)² beyond it, none past
+ * the field's radius (at 10 km a quarter, at 15 km a ninth, at 30 km 3 %).
+ */
+export function fragmentDamage(spec: TorpedoBlueprint, d: number): number {
+  const { proximity_km } = spec.fuse;
+  const { damage, fragmentRadius_km } = spec.warhead;
+  if (d > fragmentRadius_km) return 0;
+  if (d <= proximity_km) return damage;
+  return damage * (proximity_km / d) ** 2;
+}

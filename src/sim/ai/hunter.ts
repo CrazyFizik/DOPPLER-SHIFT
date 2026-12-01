@@ -1,0 +1,374 @@
+// Hunter reads the same contacts and warnings as the player. Its patrol and escape legs are
+// scenario waypoints. Unidentified contacts can prompt a search while patrol continues.
+//
+// The captain is two probabilistic state machines (stateMachine/machine.ts) stepped together on
+// each decision:
+//   HELM     patrol ⇄ contact, either → evade while a seeker is on us; the moves and the EW suite.
+//   WEAPONS  hold → salvo → hold; from hold a roulette over every torpedo it could fire now and
+//            "wait", weighted by expected damage (weaponChoice.ts), so a good shot is near-certain
+//            and a poor one is sometimes taken, sometimes held for a better track.
+// The helm's transitions are guards (weight 0 or 1); the weapons' are probabilities.
+import { SIM_DT } from '../clock';
+import { createRng } from '../rng';
+import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
+import { trackRelation, type Rank } from '../ship/registry';
+import { shipView, type ShipView, type TrackView } from '../ship/view';
+import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { Cruise, CRUISE_TUNING } from './cruise';
+import { StateMachine, type Choice, type State } from './stateMachine/machine';
+import { fireOptions, loaderPlan, readyTubes, type FireOption } from './weaponChoice';
+import type { Vec2 } from '../vec';
+
+export const HUNTER_TUNING = {
+  decide_s: 5,
+  /** A datalink torpedo is fired only at a ranged track this close (it rides our track and LOCK). */
+  fireRange_km: 12_000,
+  /** Salvo of two, then wait. */
+  salvo: 2,
+  salvoInterval_s: 600,
+  /** Close to this range of the target, then hold. */
+  standoff_km: 7_000,
+  /**
+   * The longest leg of any move order. A goTo far away is flown bang-bang (full thrust to the
+   * midpoint, then braking) and peaks at √(a·d): 5 km/s over 10,000 km. Legs of this length keep
+   * patrols, approaches and escapes near 1–1.5 km/s; the next leg follows on arrival.
+   */
+  leg_km: 800,
+  /** A patrol waypoint counts as reached within this distance. */
+  reached_km: 20,
+} as const;
+
+/** The next leg toward a point: the point itself, or `leg_km` along the way to it. */
+export function legToward(from: Vec2, to: Vec2, leg = HUNTER_TUNING.leg_km): Vec2 {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance <= leg) return { ...to };
+  return { x: from.x + dx * leg / distance, y: from.y + dy * leg / distance };
+}
+
+/**
+ * What a commander orders a captain (fleetCommand.ts): general orders, not helm commands.
+ * PATROL an area (its route); RECON a point; ATTACK a reported enemy; ESCORT a ship, keeping
+ * station off it over the formation's datalink (`leader` gives its position, null once it is
+ * lost). Whatever the order, the captain fights what its own sensors find and evades a seeker.
+ */
+export type CaptainOrder =
+  | { kind: 'patrol'; route: readonly Vec2[]; speed_kms?: number }
+  | { kind: 'recon' | 'attack'; point: Vec2 }
+  | { kind: 'escort'; leader: () => Vec2 | null; offset: Vec2 };
+
+/**
+ * What a captain reports up (fleetCommand.ts):
+ *   CONTACT     a hostile track from its own sensors: the estimate, not the truth
+ *   LOST        a reported contact no longer held: where it was last
+ *   COMPLETE    a recon or attack order reached its point and found nothing
+ *   DAMAGE      the hull took a hit: what is left of it, percent
+ *   WINCHESTER  no torpedoes left aboard
+ *   SOS         under fire or a seeker on the ship: an open radio call every ship hears
+ */
+export type Report =
+  | { kind: 'contact'; from: number; time: number; pos: Vec2; uncertainty: number; track: number; rank?: Rank }
+  | { kind: 'lost'; from: number; time: number; pos: Vec2; track: number }
+  | { kind: 'complete'; from: number; time: number; pos: Vec2; order: 'recon' | 'attack' }
+  | { kind: 'damage'; from: number; time: number; pos: Vec2; hull: number }
+  | { kind: 'winchester'; from: number; time: number; pos: Vec2 }
+  | { kind: 'sos'; from: number; time: number; pos: Vec2 };
+
+/** What both machines read and write on one decision. */
+interface Decision {
+  ship: SpaceShip;
+  view: ShipView;
+  time: number;
+  own: Vec2;
+  tracks: TrackView[];
+  hostile: TrackView[];
+  /** The nearest hostile contact with a position: the one the helm closes on and locks. */
+  target: TrackView | undefined;
+  orders: Order[];
+}
+
+const range = (d: Decision, t: TrackView): number => (t.pos ? Math.hypot(t.pos.x - d.own.x, t.pos.y - d.own.y) : Infinity);
+
+export class AiCaptain implements Controller {
+  private lastSalvo = -Infinity;
+  private escape: Vec2 | null = null;
+  private patrolIndex = 0;
+  /** The patrol state was entered on this decision (the arrival test waits one decision). */
+  private freshPatrol = true;
+  /** Legs are flown burn, coast, burn: a coasting ship is dark to infrared (cruise.ts). */
+  private readonly cruise = new Cruise();
+  private readonly helm: StateMachine<Decision>;
+  private readonly weapons: StateMachine<Decision>;
+  /** The commander's order beyond the standing patrol, or null. */
+  private order: Exclude<CaptainOrder, { kind: 'patrol' }> | null = null;
+  /** Reports for the commander since the last `takeReports`. */
+  private outbox: Report[] = [];
+  /** Hull at the last decision: a drop means the ship is under fire. */
+  private lastHull: number | null = null;
+  /** Where each hostile track was last reported, by track number. */
+  private readonly reported = new Map<number, Vec2>();
+  /** WINCHESTER has been reported (once per empty magazine). */
+  private emptyReported = false;
+  private shipId = -1;
+  /** Patrol speed, km/s: a zone patrol idles, a searcher sweeps, an escort keeps the convoy's pace. */
+  private patrolSpeed: number;
+
+  constructor(private patrol: readonly Vec2[], private tick = 0, seed = 1, options: { patrolSpeed_kms?: number } = {}) {
+    this.patrolSpeed = options.patrolSpeed_kms ?? CRUISE_TUNING.patrol_kms;
+    const random = createRng(seed);
+    this.helm = new StateMachine(this.helmStates(), 'patrol', random);
+    this.weapons = new StateMachine(this.weaponStates(), 'hold', random);
+  }
+
+  orders(ship: SpaceShip): Order[] {
+    const time = this.tick++ * SIM_DT;
+    if (this.tick % Math.round(HUNTER_TUNING.decide_s / SIM_DT) !== 1) return [];
+    const view = shipView(ship, null, time);
+    const tracks = view.tracks.filter(t => t.status === 'confirmed' || t.status === 'coasting');
+    const hostile = tracks.filter(t => t.broadcastRole !== 'NAV' && trackRelation(view.identity.side, t) === 'hostile');
+    const d: Decision = { ship, view, time, own: view.own.pos, tracks, hostile, target: undefined, orders: [] };
+    d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
+    this.report(d);
+    this.helm.step(d);
+    this.weapons.step(d);
+    return d.orders;
+  }
+
+  // ── HELM ────────────────────────────────────────────────────────────────────────────────────
+
+  private helmStates(): Record<string, State<Decision>> {
+    const seeker = (d: Decision) => d.view.rwr.seeker;
+    return {
+      patrol: {
+        next: (d) => [
+          { to: 'evade', weight: seeker(d) ? 1 : 0 },
+          { to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 },
+          { to: 'order', weight: !seeker(d) && !d.target && this.order ? 1 : 0 },
+        ],
+        enter: () => {
+          this.cruise.reset();
+          this.freshPatrol = true;
+        },
+        act: (d) => {
+          this.quiet(d);
+          if (d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: false });
+          if (this.patrol.length > 0) {
+            const waypoint = this.patrol[this.patrolIndex];
+            // The waypoint is reached when the ship has braked onto it.
+            const arrived = !this.freshPatrol && d.ship.helm.orderKind === 'goTo' && d.ship.helm.flight.pilot.arrived;
+            const atWaypoint = Math.hypot(d.own.x - waypoint.x, d.own.y - waypoint.y) <= HUNTER_TUNING.reached_km;
+            const startsHere = this.freshPatrol && d.own.x === waypoint.x && d.own.y === waypoint.y;
+            if ((arrived && atWaypoint) || startsHere) this.patrolIndex = (this.patrolIndex + 1) % this.patrol.length;
+            d.orders.push(...this.cruise.to(d.ship, this.patrol[this.patrolIndex], this.patrolSpeed));
+          } else if (d.ship.helm.orderKind !== 'coast') {
+            d.orders.push({ kind: 'coast' });
+          }
+          this.freshPatrol = false;
+        },
+      },
+      // The commander's order: recon and attack fly to the point and end there (the radar takes
+      // over); escort keeps station on a point that moves with the escorted ship.
+      order: {
+        next: (d) => [
+          { to: 'evade', weight: seeker(d) ? 1 : 0 },
+          { to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 },
+          { to: 'patrol', weight: !seeker(d) && !d.target && !this.order ? 1 : 0 },
+        ],
+        enter: () => this.cruise.reset(),
+        act: (d) => {
+          this.quiet(d);
+          const order = this.order!;
+          if (order.kind === 'escort') {
+            const leader = order.leader();
+            // The charge is lost: the order is void; the commander re-forms the group.
+            if (!leader) {
+              this.order = null;
+              return;
+            }
+            const station = { x: leader.x + order.offset.x, y: leader.y + order.offset.y };
+            if (Math.hypot(station.x - d.own.x, station.y - d.own.y) > HUNTER_TUNING.reached_km) {
+              d.orders.push(...this.cruise.to(d.ship, station, CRUISE_TUNING.approach_kms));
+            }
+            return;
+          }
+          const away = Math.hypot(order.point.x - d.own.x, order.point.y - d.own.y);
+          // A report locates the enemy to within a leg: there the ship's own sensors take over.
+          if (away <= HUNTER_TUNING.leg_km) {
+            this.outbox.push({ kind: 'complete', from: d.ship.id, time: d.time, pos: { ...d.own }, order: order.kind });
+            this.order = null;
+            return;
+          }
+          d.orders.push(...this.cruise.to(d.ship, order.point, CRUISE_TUNING.approach_kms));
+        },
+      },
+      contact: {
+        next: (d) => [{ to: 'evade', weight: seeker(d) ? 1 : 0 }, { to: 'patrol', weight: !seeker(d) && !d.target ? 1 : 0 }],
+        enter: () => this.cruise.reset(),
+        act: (d) => {
+          this.quiet(d);
+          const target = d.target!;
+          this.holdLock(d, target);
+          const r = range(d, target);
+          const p = target.pos!;
+          const h = HUNTER_TUNING;
+          if (r > h.standoff_km + 1_000) {
+            const k = (r - h.standoff_km) / r;
+            d.orders.push(...this.cruise.to(d.ship, { x: d.own.x + (p.x - d.own.x) * k, y: d.own.y + (p.y - d.own.y) * k }, CRUISE_TUNING.approach_kms));
+          } else if (d.ship.helm.orderKind === 'goTo' || (r < h.standoff_km - 2_000 && d.ship.helm.orderKind !== 'stop')) {
+            this.cruise.reset();
+            d.orders.push({ kind: 'stop' });
+          }
+        },
+      },
+      evade: {
+        // A seeker on us: the whole EW suite. One decoy kit per alarm, the jammer to blind the
+        // shooter's track, the DRFM to give its radar false targets, and an escape leg.
+        next: (d) => [{ to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 }, { to: 'patrol', weight: !seeker(d) && !d.target ? 1 : 0 }],
+        enter: (d) => {
+          if (d.ship.ew.chaff > 0) d.orders.push({ kind: 'chaff' });
+          if (this.patrol.length > 0) this.escape = this.patrol[(this.patrolIndex + 1) % this.patrol.length];
+        },
+        act: (d) => {
+          if (!d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: true });
+          d.orders.push({ kind: 'drfm' });
+          if (this.escape) d.orders.push(...this.cruise.to(d.ship, this.escape, CRUISE_TUNING.evade_kms));
+          // Escaping does not end the fight: the lock keeps refining the track for the weapons.
+          if (d.target) this.holdLock(d, d.target);
+        },
+      },
+    };
+  }
+
+  /** An order from the commander. */
+  command(order: CaptainOrder): void {
+    if (order.kind === 'patrol') {
+      this.patrol = order.route.map((point) => ({ ...point }));
+      this.patrolIndex = 0;
+      if (order.speed_kms !== undefined) this.patrolSpeed = order.speed_kms;
+      this.order = null;
+    } else if (order.kind === 'escort') {
+      this.order = { ...order, offset: { ...order.offset } };
+    } else {
+      this.order = { kind: order.kind, point: { ...order.point } };
+    }
+  }
+
+  /** The order the captain is following now. */
+  get currentOrder(): CaptainOrder['kind'] {
+    return this.order?.kind ?? 'patrol';
+  }
+
+  /**
+   * An SOS heard on the radio. The captain answers it unless it is escorting (its charge comes
+   * first) or already attacking: it goes to look where the call came from.
+   */
+  hearSos(sos: Extract<Report, { kind: 'sos' }>): void {
+    if (sos.from === this.shipId || this.order?.kind === 'escort' || this.order?.kind === 'attack') return;
+    this.order = { kind: 'recon', point: { ...sos.pos } };
+  }
+
+  /** Reports since the last call, for the commander. */
+  takeReports(): Report[] {
+    const reports = this.outbox;
+    this.outbox = [];
+    return reports;
+  }
+
+  /**
+   * Report up. SOS and DAMAGE when the hull drops, SOS alone when a seeker first comes on; CONTACT
+   * for each hostile track on first sight and again whenever its estimate has moved by more than
+   * its own uncertainty; LOST when a reported track is no longer held as a position (gone, DR or
+   * DATUM: the datum is all that is left); WINCHESTER once the magazine is empty.
+   */
+  private report(d: Decision): void {
+    const base = { from: d.ship.id, time: d.time };
+    this.shipId = d.ship.id;
+    const hull = d.ship.weapons.hull;
+    const hit = this.lastHull !== null && hull < this.lastHull;
+    this.lastHull = hull;
+    if (hit) this.outbox.push({ kind: 'damage', ...base, pos: { ...d.own }, hull });
+    if (hit || (d.view.rwr.seeker && this.helm.state !== 'evade')) this.outbox.push({ kind: 'sos', ...base, pos: { ...d.own } });
+    const held = new Set<number>();
+    for (const track of d.hostile) {
+      if (!track.pos || track.mode === 'DR' || track.mode === 'DATUM') continue;
+      held.add(track.number);
+      const last = this.reported.get(track.number);
+      if (last && Math.hypot(last.x - track.pos.x, last.y - track.pos.y) <= track.uncertainty) continue;
+      this.reported.set(track.number, { ...track.pos });
+      const rank = (track.iff ?? track.lastIff)?.rank;
+      this.outbox.push({ kind: 'contact', ...base, pos: { ...track.pos }, uncertainty: track.uncertainty, track: track.number, ...(rank ? { rank } : {}) });
+    }
+    for (const [number, pos] of this.reported) {
+      if (held.has(number)) continue;
+      this.reported.delete(number);
+      this.outbox.push({ kind: 'lost', ...base, pos: { ...pos }, track: number });
+    }
+    const empty = d.ship.weapons.magazine === 0 && d.ship.blueprint.tubes > 0;
+    if (empty && !this.emptyReported) this.outbox.push({ kind: 'winchester', ...base, pos: { ...d.own } });
+    this.emptyReported = empty;
+  }
+
+  /** Out of a seeker's reach: jammer off, false targets for a LOCK, search radar while anything unknown is about. */
+  private quiet(d: Decision): void {
+    if (d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: false });
+    if (d.ship.rwr.lock) d.orders.push({ kind: 'drfm' });
+    const search = d.hostile.length > 0
+      || d.tracks.some(t => t.broadcastRole === 'SHIP' && trackRelation(d.view.identity.side, t) === 'unknown');
+    if (d.view.radar.on !== search) d.orders.push({ kind: 'radar', on: search });
+  }
+
+  /** Fire control on and the LOCK on the target: it refines the track (§7.2.1) and guides FAST. */
+  private holdLock(d: Decision, target: TrackView): void {
+    if (!d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: true });
+    if (d.view.lock !== target.number) d.orders.push({ kind: 'lock', track: target.number });
+  }
+
+  // ── WEAPONS ─────────────────────────────────────────────────────────────────────────────────
+
+  private weaponStates(): Record<string, State<Decision>> {
+    return {
+      hold: {
+        act: (d) => this.setLoaders(d),
+        next: (d): Choice[] => {
+          if (d.time - this.lastSalvo <= HUNTER_TUNING.salvoInterval_s) return [];
+          const options = fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km);
+          if (options.length === 0) return [];
+          // Waiting can at best turn the best shot now into a perfect one: that is what it is worth.
+          const best = options.reduce((a, b) => (b.value > a.value ? b : a));
+          return [
+            ...options.map((option) => ({ to: 'salvo', weight: option.value, data: option })),
+            { to: 'hold', weight: best.shortfall },
+          ];
+        },
+      },
+      salvo: {
+        enter: (d, data) => {
+          const option = data as FireOption;
+          for (const tube of readyTubes(d.ship, d.time, option.type).slice(0, HUNTER_TUNING.salvo)) {
+            d.orders.push({ kind: 'launch', track: option.track, tube });
+          }
+          this.lastSalvo = d.time;
+        },
+        next: () => [{ to: 'hold', weight: 1 }],
+      },
+    };
+  }
+
+  /**
+   * Each tube's loader feeds the type the plan gives it: the tubes shared by the mix aboard
+   * (weaponChoice.loaderPlan). Changing a loader sends a torpedo of another type back to the
+   * magazine and reloads the tube, so with a hostile contact about only tubes that are empty or
+   * already hold the planned type are changed; out of contact the captain pays the reload.
+   */
+  private setLoaders(d: Decision): void {
+    const w = d.ship.weapons;
+    const aboard = Object.fromEntries(TORPEDO_TYPES.map((type) => [type, w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length])) as Record<TorpedoType, number>;
+    const plan = loaderPlan(w.tubes.length, aboard);
+    for (const [index, tube] of w.tubes.entries()) {
+      const type = plan[index];
+      if (!type || tube.load === type) continue;
+      if (d.hostile.length === 0 || tube.loaded === null || tube.loaded === type) d.orders.push({ kind: 'tubeLoad', tube: index, type });
+    }
+  }
+}

@@ -1,0 +1,90 @@
+import { add, length, normalize, sub, type Vec2 } from '../vec';
+import { endpointRouteVelocity, roundingBound, ZERO, type FlightPilot, type Goal, type PilotKind, type RouteView, type VectorView } from './flightPilot';
+
+// The route owns point order and leg-entry acceleration. Each installed pilot assigns
+// its passage speed from the incoming and outgoing displacements.
+
+export interface Route {
+  points: Vec2[];
+  /** Index of the point being flown to. */
+  index: number;
+  /** Where the route started (the "previous point" of the first one). */
+  start: Vec2;
+  /** Fly-on mode only: the last point is passed and the ship keeps its course. */
+  finished: boolean;
+  /** Full-thrust acceleration at leg entry fixes its requested pass velocity as mass changes. */
+  legAccel: number | null;
+  /** A copy of a flight may share this immutable order until either copy enters a new leg. */
+  legOrder?: { index: number; next?: Vec2; stop: boolean; pilot: PilotKind; goal: Goal };
+}
+
+export function createRoute(start: Vec2, points: Vec2[]): Route {
+  return { points: [...points], index: 0, start: { ...start }, finished: false, legAccel: null };
+}
+
+type RoutePilot = Pick<FlightPilot<VectorView, unknown>, 'kind' | 'routeVelocity'>;
+
+/** Supply the two leg displacements to the installed pilot's speed policy. */
+export function routeGoal(route: Route, currentAccel: number, stopAtEnd = true, pilot?: RoutePilot, view?: RouteView): Goal {
+  const acceleration = route.legAccel ?? currentAccel;
+  const index = route.index;
+  const point = route.points[index];
+  const next = route.points[index + 1];
+  const order = route.legOrder;
+  if (order && order.index === index && order.next === next && order.stop === (!next && stopAtEnd)
+      && order.pilot === pilot?.kind && order.goal.pos === point) return order.goal;
+  let previous = route.start;
+  if (index > 0) {
+    previous = route.points[index - 1];
+  }
+  const incoming = sub(point, previous);
+  if (!next && stopAtEnd) return { pos: point, vel: ZERO, arrive: ZERO };
+  const outgoing = next && sub(next, point);
+  const arrive = pilot ? pilot.routeVelocity(incoming, outgoing, acceleration, view)
+    : endpointRouteVelocity(incoming, outgoing, acceleration);
+  const goal: Goal = { pos: point, vel: ZERO, arrive };
+  if (outgoing) {
+    goal.via = true;
+    // At zero authority every geometric speed is zero. A true reversal or repeated point
+    // requests a stop; an ordinary bend can still hand off on its ballistic crossing.
+    if (pilot?.kind === 'reactive' && acceleration === 0 && length(incoming) > 0 && length(outgoing) > 0
+        && length(add(normalize(incoming), normalize(outgoing))) > 2 * roundingBound(4)) goal.ballisticVia = true;
+  }
+  return goal;
+}
+
+function assignLeg(route: Route, accel: number, stop: boolean, pilot: RoutePilot, view: RouteView): Goal {
+  const goal = routeGoal(route, accel, stop, pilot, view);
+  if (route.legOrder?.goal !== goal) {
+    const next = route.points[route.index + 1];
+    route.legOrder = { index: route.index, next, stop: !next && stop, pilot: pilot.kind, goal };
+  }
+  return goal;
+}
+
+/**
+ * One step along the route: when the pilot completes its current task, move on to the
+ * next point and return that goal. Scheduled pilots meet the waypoint endpoint; reactive
+ * pilots hand off at braking distance. In fly-on mode a reactive pilot may acquire the
+ * final course before the marker, then coast along that line through and beyond it.
+ * A stop already flown still counts when a new point is appended after landing.
+ */
+export function routeGoalForStep(route: Route, pilot: RoutePilot & Pick<FlightPilot<VectorView, unknown>, 'goal' | 'hasArrived'>,
+  accel: number, ship: RouteView, stopAtEnd: boolean, dt: number): Goal | null {
+  if (route.finished) return null;
+  route.legAccel ??= accel;
+  let goal = assignLeg(route, accel, stopAtEnd, pilot, ship);
+  const previous = pilot.goal;
+  const samePoint = previous && previous.pos.x === goal.pos.x && previous.pos.y === goal.pos.y;
+  if (samePoint && pilot.hasArrived(ship, previous, dt)) {
+    if (route.index < route.points.length - 1) {
+      route.index++;
+      route.legAccel = accel;
+      goal = assignLeg(route, accel, stopAtEnd, pilot, ship);
+    } else if (!stopAtEnd && pilot.hasArrived(ship, goal, dt)) {
+      route.finished = true;
+      return null;
+    }
+  }
+  return goal;
+}

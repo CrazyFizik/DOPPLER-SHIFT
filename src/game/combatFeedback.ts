@@ -1,0 +1,47 @@
+import type { Encounter } from '../sim/ship/encounter';
+import type { CombatReport } from '../sim/weapons/combatReport';
+
+export interface CombatFeedbackEntry {
+  readonly id: number;
+  readonly time: number;
+  readonly kind: CombatReport['kind'];
+  readonly text: string;
+  readonly weapon?: number;
+}
+
+const empty: readonly CombatFeedbackEntry[] = [];
+const formatted = new WeakMap<readonly CombatReport[], readonly CombatFeedbackEntry[]>();
+const serial = (number: number): string => String(number).padStart(2, '0');
+
+function describe(report: CombatReport): string {
+  switch (report.kind) {
+    case 'launch': return `W${serial(report.weapon)} launched at T${serial(report.track)}.`;
+    case 'hit': return `W${serial(report.weapon)} hit an enemy ship.`;
+    case 'intercepted': return `W${serial(report.weapon)} was intercepted by enemy point defence.`;
+    case 'miss': return `W${serial(report.weapon)} missed.`;
+    case 'expired': return `W${serial(report.weapon)} expired without a hit.`;
+    case 'damage': {
+      const unit = report.casualty;
+      const casualty = unit ? ` ${unit.unit} ${unit.status} (${unit.section}).` : '';
+      return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}`;
+    }
+    case 'defence': return 'Point defence intercepted a hostile torpedo.';
+    case 'lock-warning': return 'The radar warning receiver detected a lock.';
+    case 'seeker-warning': return 'A torpedo seeker has locked onto us.';
+  }
+}
+
+/** Oldest first; the same immutable presentation is reused between reports on this bridge. */
+export function combatFeedback(encounter: Encounter, shipId: number): readonly CombatFeedbackEntry[] {
+  const reports = encounter.combatReports.get(shipId);
+  if (!reports) return empty;
+  let rows = formatted.get(reports);
+  if (!rows) {
+    rows = reports.map((report) => ({
+      id: report.id, time: report.time, kind: report.kind, text: describe(report),
+      weapon: 'weapon' in report ? report.weapon : undefined,
+    }));
+    formatted.set(reports, rows);
+  }
+  return rows;
+}

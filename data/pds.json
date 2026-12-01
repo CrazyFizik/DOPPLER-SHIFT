@@ -1,0 +1,72 @@
+{
+  "corvette": {
+    "name": "Point defence",
+    "mass_t": 4,
+    "mounts": 2,
+    "range_km": 80,
+    "killRate_s": 0.03,
+    "magazine_s": 20,
+    "reload_s": 120,
+    "reserve_s": 80
+  },
+  "boat": {
+    "name": "Point defence",
+    "mass_t": 2,
+    "mounts": 2,
+    "range_km": 60,
+    "killRate_s": 0.03,
+    "magazine_s": 10,
+    "reload_s": 120,
+    "reserve_s": 20
+  },
+  "frigate": {
+    "name": "Point defence",
+    "mass_t": 8,
+    "mounts": 4,
+    "range_km": 80,
+    "killRate_s": 0.03,
+    "magazine_s": 20,
+    "reload_s": 120,
+    "reserve_s": 200
+  },
+  "destroyer": {
+    "name": "Point defence",
+    "mass_t": 12,
+    "mounts": 6,
+    "range_km": 100,
+    "killRate_s": 0.04,
+    "magazine_s": 20,
+    "reload_s": 100,
+    "reserve_s": 240
+  },
+  "cruiser": {
+    "name": "Point defence",
+    "mass_t": 16,
+    "mounts": 8,
+    "range_km": 100,
+    "killRate_s": 0.04,
+    "magazine_s": 20,
+    "reload_s": 100,
+    "reserve_s": 320
+  },
+  "battlecruiser": {
+    "name": "Point defence",
+    "mass_t": 32,
+    "mounts": 16,
+    "range_km": 120,
+    "killRate_s": 0.04,
+    "magazine_s": 20,
+    "reload_s": 100,
+    "reserve_s": 640
+  },
+  "none": {
+    "name": "No point defence",
+    "mass_t": 0,
+    "mounts": 0,
+    "range_km": 0,
+    "killRate_s": 0,
+    "magazine_s": 0,
+    "reload_s": 0,
+    "reserve_s": 0
+  }
+}
