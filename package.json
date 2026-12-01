@@ -1,7 +1,7 @@
 {
   "name": "doppler-shift",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "type": "module",
   "description": "DOPPLER SHIFT - a realistic nuclear-rocket warship sim where sensors are the game. GitHub Game Off 2026.",
   "scripts": {
