@@ -240,6 +240,9 @@
 #hud-hit[data-kind="expired"], #combat-log [data-kind="expired"],
 #combat-log [data-kind="lock-warning"] { --signal-color: #ffd36a; }
 #hud-hit[data-kind="collateral"], #combat-log [data-kind="collateral"] { --signal-color: #ff9a88; }
+/* A power loss on the banner: REACTOR DOWN red, POWER DOWN orange. */
+#hud-hit[data-power="scram"] { --signal-color: #ff3b30; font-weight: 700; }
+#hud-hit[data-power="down"] { --signal-color: #ff8c00; font-weight: 700; }
 .callsign-slot { position: relative; display: block; min-width: 0; }
 .callsign-slot:has(#hud-hit:not([hidden])) .callsign { visibility: hidden; }
 #hud-hit {

@@ -267,6 +267,9 @@ button kbd::after { content: ']'; }
   margin-left: auto;
 }
 
+#hud-nav-limit.power-down { color: #ff8c00; font-weight: 700; }
+#hud-nav-limit.alarm { font-weight: 700; }
+
 #hud-phase.alarm, #hud-prop.alarm, #hud-dv.alarm, #hud-nav-limit.alarm {
   color: var(--alarm);
 }

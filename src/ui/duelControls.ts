@@ -33,9 +33,12 @@ const signals = {
   power: { label: 'POWER', priority: 3 },
 } satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
 
-/** The alert banner names a power change itself (REACTOR SCRAM, REACTOR RESTARTED, POWER DOWN...). */
+/** The alert banner names a power change itself: REACTOR DOWN (a SCRAM), POWER DOWN, or the restart. */
 function reportLabel(entry: CombatFeedbackEntry): string {
-  return entry.kind === 'power' ? entry.text.split(':')[0].toUpperCase() : signals[entry.kind].label;
+  if (entry.kind !== 'power') return signals[entry.kind].label;
+  if (entry.power === 'scram') return 'REACTOR DOWN';
+  if (entry.power === 'down') return 'POWER DOWN';
+  return entry.text.split(':')[0].toUpperCase();
 }
 
 /** Hold a report in real time, even if several minutes of ship time pass between glances. */
@@ -351,6 +354,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       displayedId = current.id;
       alert.hidden = false;
       alert.dataset.kind = current.kind;
+      alert.dataset.power = current.power ?? '';
       const weapon = current.weapon === undefined ? '' : `W${String(current.weapon).padStart(2, '0')} · `;
       alert.textContent = weapon + (current.kind === 'intercepted' ? 'INTERCEPTED' : reportLabel(current));
       alert.title = current.text;

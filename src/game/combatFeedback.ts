@@ -1,5 +1,6 @@
 import type { Encounter } from '../sim/ship/encounter';
 import type { CombatReport } from '../sim/weapons/combatReport';
+import type { PowerState } from '../sim/ship/units';
 
 export interface CombatFeedbackEntry {
   readonly id: number;
@@ -7,6 +8,8 @@ export interface CombatFeedbackEntry {
   readonly kind: CombatReport['kind'];
   readonly text: string;
   readonly weapon?: number;
+  /** A power report's new state (ON, SCRAM, DOWN). */
+  readonly power?: PowerState;
 }
 
 const empty: readonly CombatFeedbackEntry[] = [];
@@ -52,6 +55,7 @@ export function combatFeedback(encounter: Encounter, shipId: number): readonly C
     rows = reports.map((report) => ({
       id: report.id, time: report.time, kind: report.kind, text: describe(report),
       weapon: 'weapon' in report ? report.weapon : undefined,
+      power: report.kind === 'power' ? report.state : undefined,
     }));
     formatted.set(reports, rows);
   }

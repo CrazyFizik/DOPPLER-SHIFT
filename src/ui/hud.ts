@@ -677,8 +677,9 @@ export function createHud(
         : nav === 0 ? 'Flight computer offline · coast only'
         : nav < 1 ? 'Flight computer damaged · stop or coast only' : '';
       setText(el('hud-nav-limit'), navLimit);
-      // A SCRAM or POWER DOWN burns in alarm red until the reactor restarts or the plant is back.
-      el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power !== 'on');
+      // A SCRAM burns in alarm red, a POWER DOWN in orange, until the power is back.
+      el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power === 'scram');
+      el('hud-nav-limit').classList.toggle('power-down', !controlsClosed && w.power === 'down');
       setText(el('hud-callsign'), identityLabel(w.identity).toUpperCase());
       const searchState = sensorsOffline ? 'OFFLINE' : w.radar.on ? 'SEARCH' : 'OFF';
       let fireControlState = 'OFF';
