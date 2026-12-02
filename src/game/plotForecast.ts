@@ -1,5 +1,4 @@
 import type { TrackExtension } from '../render/trackExtension';
-import { SIM_DT } from '../sim/clock';
 import { tolerances, ZERO } from '../sim/flight/flightPilot';
 import { routeGoal } from '../sim/flight/route';
 import type { TrackForecast, TrackPoint } from '../sim/rollingTrack';
@@ -20,7 +19,7 @@ export function flightTrackExtension(forecast: TrackForecast<FlightState>): Trac
   if (orderKind === 'stop') {
     const available = flight.propulsion.deltaVLeft(s.propellant);
     const residual = length(velocity) - available;
-    const tolerance = tolerances(flight.view(s), { pos: route.points[route.index] }, SIM_DT);
+    const tolerance = tolerances(flight.view(s), { pos: route.points[route.index] }, forecast.end.dt);
     if (residual > tolerance.vel) return drift;
   }
 

@@ -163,6 +163,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     view.mature = false;
   }
   const radar = ship.sensors.radar;
+  const lockKey = radar.lock === null ? undefined : ship.sensors.tracker.byNumber.get(radar.lock)?.key;
   const radarAvailable = radarEffectiveness(ship) > 0;
   const fireControlAvailable = fireControlEffectiveness(ship) > 0;
   const drfm = ship.ew.drfm;
@@ -176,9 +177,8 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
       available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
-      illuminating: fireControlAvailable && radar.fireControlOn && radar.lock !== null && torpedoes.some((t) => t.ownerId === ship.id
-        && t.seekerOn && t.mode === 'semiActive' && t.homing !== null
-        && t.homing === ship.sensors.tracker.tracks.find((track) => track.number === radar.lock)?.key) },
+      illuminating: fireControlAvailable && radar.fireControlOn && lockKey !== undefined && torpedoes.some((t) => t.ownerId === ship.id
+        && t.seekerOn && t.mode === 'semiActive' && t.homing === lockKey) },
     esmAvailable: sensorEffectiveness(ship, 'esm') > 0,
     cmsAvailable: sensorEffectiveness(ship, 'cms') > 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,

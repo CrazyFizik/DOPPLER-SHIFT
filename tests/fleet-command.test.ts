@@ -3,6 +3,7 @@
 import { expect, test } from 'vitest';
 import { AiCaptain } from '../src/sim/ai/hunter';
 import { FleetCommand } from '../src/sim/ai/fleetCommand';
+import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, stockTorpedoes } from '../src/sim/ship/spaceShip';
@@ -21,7 +22,7 @@ const enemy = (pos: { x: number; y: number }): Track => ({
 });
 
 type Ship = ReturnType<typeof captainShip>;
-const decide = (ships: Ship[]) => { for (const ship of ships) ship.controller.orders(ship); };
+const decide = (ships: Ship[]) => { for (const ship of ships) ship.controller.orders(ship, SIM_DT); };
 const order = (ship: Ship) => (ship.controller as AiCaptain).currentOrder;
 const patrol = (at: { x: number; y: number }) => ({ kind: 'patrol' as const, route: [at] });
 

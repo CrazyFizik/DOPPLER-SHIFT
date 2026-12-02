@@ -7,11 +7,12 @@ export interface InputHandlers {
   goTo(p: Vec2, append: boolean): void;
   /** Left click: select the contact under the pointer, or clear the selection. */
   select(p: Vec2): void;
-  /** M/B/P/I open dynamics, mass law, pilot and integration settings. */
+  /** M/B/P/I/U open dynamics, mass law, pilot, integration and simulation step settings. */
   openModels(): void;
   openMass(): void;
   openPilots(): void;
   openIntegration(): void;
+  openSimulationStep(): void;
   /** K: KEEP — keep course past the last route point, or stop on it. */
   toggleCourse(): void;
   coast(): void;
@@ -72,7 +73,7 @@ const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
   ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
@@ -93,6 +94,7 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['b', h.openMass],
     ['p', h.openPilots],
     ['i', h.openIntegration],
+    ['u', h.openSimulationStep],
     ['k', () => h.toggleCourse()],
     ['r', () => h.toggleRadar()],
     ['l', () => h.toggleFireControl()],

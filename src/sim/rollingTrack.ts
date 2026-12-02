@@ -28,7 +28,7 @@ export class RollingTrack<S extends { tick: number }> {
   private lastTick = -1;
   private readonly samples: TrackPoint[] = [];
 
-  constructor(private readonly model: FlightModel<S>, private readonly sampleEvery = 15) {}
+  constructor(private readonly model: FlightModel<S>, private readonly sampleEvery: number | ((ship: S) => number) = 15) {}
 
   update(live: S, revision: unknown, horizonTicks: number, maxSteps = Infinity): TrackPoint[] {
     return this.updateWithEnd(live, revision, horizonTicks, maxSteps).points;
@@ -53,9 +53,10 @@ export class RollingTrack<S extends { tick: number }> {
     while (past < this.samples.length && this.samples[past].tick <= now) past++;
     if (past) this.samples.splice(0, past);
 
+    const samplesEvery = typeof this.sampleEvery === 'number' ? this.sampleEvery : this.sampleEvery(live);
     for (let i = 0; i < maxSteps && tail.tick < endTick && !this.model.stopped(tail); i++) {
       this.model.step(tail);
-      if (tail.tick % this.sampleEvery === 0) {
+      if (tail.tick % samplesEvery === 0) {
         this.samples.push({ tick: tail.tick, pos: this.model.position(tail) });
       }
     }

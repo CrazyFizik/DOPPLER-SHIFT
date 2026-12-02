@@ -6,6 +6,7 @@ import { bindButtons } from './bindButtons';
 import { openPicker, type Choice } from './flightPicker';
 import { DYNAMICS_FAMILIES, familyOf, massLawOf } from './sandboxModels';
 import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS, type IntegrationMethod } from '../sim/physics/integrator';
+import { SIMULATION_RATES, type SimulationRate } from '../sim/clock';
 import './sandboxSettings.css';
 
 function integrationLabel(method: IntegrationMethod): string {
@@ -14,6 +15,10 @@ function integrationLabel(method: IntegrationMethod): string {
     return label;
   }
   return label + ' · Experimental';
+}
+
+function simulationStepLabel(rate: SimulationRate): string {
+  return rate === 1 ? '1 s · Default' : `1/${rate} s · Fine`;
 }
 
 function setting(id: string, caption: string, key: string): string {
@@ -29,10 +34,12 @@ export class SandboxSettings {
   private readonly massLaw: HTMLElement;
   private readonly pilotName: HTMLElement;
   private readonly integrationName: HTMLElement;
+  private readonly simulationStep: HTMLElement;
   private readonly modelButton: HTMLButtonElement;
   private readonly massButton: HTMLButtonElement;
   private readonly pilotButton: HTMLButtonElement;
   private readonly integrationButton: HTMLButtonElement;
+  private readonly simulationStepButton: HTMLButtonElement;
 
   constructor(topbar: HTMLElement, commands: ReadonlyMap<string, () => void>, onOpen?: () => void) {
     this.launcher = document.createElement('button');
@@ -56,15 +63,18 @@ export class SandboxSettings {
     group.innerHTML = `${setting('model', 'DYNAMICS', 'm')}
       ${setting('mass-law', 'MASS LAW', 'b')}
       ${setting('pilot', 'AUTOPILOT', 'p')}
-      ${setting('integration', 'INTEGRATOR', 'i')}`;
+      ${setting('integration', 'INTEGRATOR', 'i')}
+      ${setting('simulation-step', 'SIMULATION STEP', 'u')}`;
     this.modelName = group.querySelector('#hud-model')!;
     this.massLaw = group.querySelector('#hud-mass-law')!;
     this.pilotName = group.querySelector('#hud-pilot')!;
     this.integrationName = group.querySelector('#hud-integration')!;
+    this.simulationStep = group.querySelector('#hud-simulation-step')!;
     this.modelButton = group.querySelector('#hud-model-button')!;
     this.massButton = group.querySelector('#hud-mass-law-button')!;
     this.pilotButton = group.querySelector('#hud-pilot-button')!;
     this.integrationButton = group.querySelector('#hud-integration-button')!;
+    this.simulationStepButton = group.querySelector('#hud-simulation-step-button')!;
     bindButtons(group, commands);
     this.dialog.append(group);
     // HIT EFFECTS: each part of a torpedo burst on the plot can be switched off.
@@ -101,8 +111,8 @@ export class SandboxSettings {
       if (event.key === 'Tab') {
         if (event.shiftKey && document.activeElement === close) {
           event.preventDefault();
-          this.integrationButton.focus();
-        } else if (!event.shiftKey && document.activeElement === this.integrationButton) {
+          this.simulationStepButton.focus();
+        } else if (!event.shiftKey && document.activeElement === this.simulationStepButton) {
           event.preventDefault();
           close.focus();
         }
@@ -168,5 +178,16 @@ export class SandboxSettings {
       value, label: integrationLabel(value), shortcut: String(index + 1),
     }));
     openPicker(this.dialog.open ? this.integrationButton : this.launcher, 'Physics integration', choices, current, select);
+  }
+
+  updateSimulationStep(rate: SimulationRate): void {
+    this.simulationStep.textContent = simulationStepLabel(rate);
+  }
+
+  openSimulationStep(current: SimulationRate, select: (rate: SimulationRate) => void): void {
+    const choices = SIMULATION_RATES.map((value, index) => ({
+      value, label: simulationStepLabel(value), shortcut: String(index + 1),
+    }));
+    openPicker(this.dialog.open ? this.simulationStepButton : this.launcher, 'Simulation step (game seconds)', choices, current, select);
   }
 }

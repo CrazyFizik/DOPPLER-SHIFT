@@ -5,6 +5,7 @@ import {
   flightDeltaV,
   flightMassTonnes,
   routeBudget,
+  setFlightStep,
   setPilot,
   setIntegrationMethod,
   type PilotKind,
@@ -23,7 +24,7 @@ import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missio
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension, forecastTargetVelocity } from './game/plotForecast';
-import { advanceSectorFrame, createSectorRun, openMissions, requestService, sendSos, servicePoints, tugMark } from './game/sector';
+import { advanceSectorFrame, createSectorRun, openMissions, requestService, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
 import { createRunOverlay } from './ui/runOverlay';
 import { createBridgeEffects } from './ui/effects';
 import { createEventLog } from './ui/eventLog';
@@ -32,11 +33,12 @@ import { createCombatSounds } from './audio/combatSounds';
 import type { Order } from './sim/ship/spaceShip';
 import { isSwitchedOff, switchable, syncFlightUnits, toggleUnit } from './sim/ship/damage';
 import { shipView } from './sim/ship/view';
+import { encounterTime } from './sim/ship/encounter';
 import { createDuelControls } from './ui/duelControls';
 import { SENSOR_TUNING } from './sim/sensors/tuning';
 import type { FlightModelId } from './sim/flight/installed';
 import { KESTREL_BLUEPRINT } from './sim/blueprints';
-import { advanceClock, createClock, SIM_DT } from './sim/clock';
+import { advanceClock, createClock, TICKS_PER_SECOND, type SimulationRate } from './sim/clock';
 import { angleOf, length, sub, toBearingDeg, type Vec2 } from './sim/vec';
 import { createHud, type HudModel } from './ui/hud';
 import { SandboxSettings } from './ui/sandboxSettings';
@@ -47,7 +49,6 @@ import { MIN_RADAR_RANGE_KM } from './sim/sensors/radar';
 import type { IntegrationMethod } from './sim/physics/integrator';
 
 const FORECAST_MINUTES = 15;
-const TRACK_HORIZON_TICKS = Math.round(FORECAST_MINUTES * 60 / SIM_DT);
 const TRACK_STEPS_PER_FRAME = 2400;
 const INITIAL_CHART_WIDTH_KM = 8_000;
 /** Space and the on-screen button use the same repeat interval in real time at either warp. */
@@ -132,12 +133,18 @@ function selectIntegration(method: IntegrationMethod): void {
   settings.update(model, points[model].flight.pilot.kind, method);
 }
 
+function selectSimulationStep(rate: SimulationRate): void {
+  setSectorSimulationRate(run, rate);
+  for (const point of Object.values(points)) setFlightStep(point, 1 / rate);
+  settings.updateSimulationStep(rate);
+}
+
 /** Selection is shared by both plots and the contact list. */
 let selectedContact: ContactSelection = null;
 /** A left click selects the nearest contact symbol within this many pixels. */
 const SELECT_RADIUS_PX = 14;
 
-let bridgeView = shipView(player, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+let bridgeView = shipView(player, null, encounterTime(encounter), encounter.environment, encounter.torpedoes);
 
 function selectContact(contact: ContactSelection): void {
   if (contact?.kind !== selectedContact?.kind || contact?.number !== selectedContact?.number) {
@@ -219,6 +226,10 @@ const controls: InputHandlers = {
     cancelPlotGesture();
     settings.openIntegration(points[model].flight.integrationMethod, selectIntegration);
   },
+  openSimulationStep() {
+    cancelPlotGesture();
+    settings.openSimulationStep(run.simulationRate, selectSimulationStep);
+  },
 };
 
 const topbar = document.getElementById('topbar')!;
@@ -233,6 +244,7 @@ const hud = createHud(
 );
 const settings = new SandboxSettings(document.getElementById('bridge-settings')!, commands, () => cancelPlotGesture());
 settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
+settings.updateSimulationStep(run.simulationRate);
 const effects = createBridgeEffects(document.getElementById('app')!);
 const showRunOver = createRunOverlay(document.getElementById('app')!, () => location.reload());
 const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!, {
@@ -320,7 +332,7 @@ function frame(now: number): void {
     const step = KEY_PAN_PER_SECOND * cam.widthPx * cam.kmPerPx * Math.min(0.1, (now - lastFrame) / 1000);
     cam = { ...cam, followOffset: null, center: { x: cam.center.x + pan.x * step, y: cam.center.y + pan.y * step } };
   }
-  const steps = advanceClock(clock, (now - lastFrame) / 1000, document.hidden);
+  const steps = advanceClock(clock, (now - lastFrame) / 1000, document.hidden, run.simulationRate);
   lastFrame = now;
   if (steps > 0) {
     const radarTrack = selectedRadarTrack(bridgeView, selectedContact);
@@ -328,12 +340,14 @@ function frame(now: number): void {
   }
   advanceSectorFrame(run, steps);
   const point = player.helm;
+  const time = encounterTime(encounter);
 
   cam = followShip(cam, ownPosition());
-  const forecast = pointForecasts[model].updateWithEnd(point, point.version, TRACK_HORIZON_TICKS, TRACK_STEPS_PER_FRAME);
+  const horizon = FORECAST_MINUTES * 60 * run.simulationRate;
+  const forecast = pointForecasts[model].updateWithEnd(point, point.version, horizon, TRACK_STEPS_PER_FRAME);
   const route = point.route;
   const budget = routeBudget(point, forecast);
-  const view = shipView(player, budget, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+  const view = shipView(player, budget, time, encounter.environment, encounter.torpedoes);
   bridgeView = view;
   // RANGE follows the display, as the RANGE control of a marine radar: the NAV zoom (the plot's
   // half-diagonal) or the WPN scope's range. The search frame shortens with it (§3.7).
@@ -348,7 +362,9 @@ function frame(now: number): void {
     // No power, no plot: the chart goes dark until the reactor restarts or the plant is back.
     if (view.power === 'scram' || view.power === 'down') drawPowerLoss(ctx, cam.widthPx, cam.heightPx, view.power);
     else {
-      drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact);
+      const pathClock = run.simulationRate === TICKS_PER_SECOND && encounter.timeTicks === point.tick
+        ? undefined : { start: encounter.timeTicks, step: TICKS_PER_SECOND / run.simulationRate };
+      drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact, pathClock);
       drawMissionMarks(ctx, cam, openMissions(run));
       drawServicePoints(ctx, cam, servicePoints(run));
       drawTug(ctx, cam, tugMark(run));
@@ -387,7 +403,7 @@ function frame(now: number): void {
     routeFuelWarning: !!budget?.firstIssue,
     accel: point.accel,
     mainAccelMax: point.flight.propulsion.accelNow(point.s.propellant),
-    targetVelocity: point.orderKind === 'coast' ? null : forecastTargetVelocity(forecast.points, length(point.s.vel), SIM_DT, forecast.stopped),
+    targetVelocity: point.orderKind === 'coast' ? null : forecastTargetVelocity(forecast.points, length(point.s.vel), point.dt, forecast.stopped),
     power: point.thrust * POINT_JET_POWER_GW,
     powerMax: POINT_JET_POWER_GW,
     course: point.keepCourse,
@@ -396,7 +412,7 @@ function frame(now: number): void {
     selected: selectedContact,
   };
   const feedback = combatFeedback(encounter, player.id);
-  updateMission(duel.status, feedback, now, run, encounter.tick * SIM_DT);
+  updateMission(duel.status, feedback, now, run, time);
   updateLog(feedback, run.bulletins);
   showRunOver(run);
   playHitSounds(feedback);

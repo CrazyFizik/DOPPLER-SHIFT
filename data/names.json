@@ -1,5 +1,5 @@
 {
-  "note": "Ship names by size tag, from P22 Space Battle (ShipNames.cs, CalculateSizeType). The size tag follows from registered mass and hull type (star ship: boats, patrol ships, corvettes, frigates, destroyers; star cruiser: cruisers, battlecruisers) with the floors below, t; it is independent of the rank. Each entry is [transliterated, English]: the Imperial Fleet uses the first, the Royal Fleet the second.",
+  "note": "The Imperial Fleet uses the first, the Royal Fleet the second.",
   "floors_t": {"HeavyStarCruiser": 25000, "LightStarCruiser": 7500, "LargeStarShip": 3500, "MediumStarShip": 1250},
   "groups": {
     "HeavyStarCruiser": [

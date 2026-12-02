@@ -6,37 +6,43 @@ The jam release uses the ship’s former name, *Kestrel*.
 
 ## Your first patrol
 
-1. **Read COMM.** You start at rest at New Khiva with both radars and the transponder off. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
-2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. Shift + right-click adds a waypoint; on a touchpad press **PLOT [T]** and click each waypoint (any other key ends PLOT). KEEP starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or order STOP to brake now. The clock starts at ×60. Press **1** for real time while learning the instruments.
+1. **Read the briefing on COMM.** You start at rest at New Khiva with both radars and the transponder off. Time runs at ×1 while you read. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
+2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. To add waypoints, use Shift + right-click or activate **PLOT [T]** and click each point. Press **T** again to leave PLOT. **KEEP [K]** starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or use **STOP [H]** to brake now. Opening NAV sets time to ×60.
 3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Bearing colour shows the sensor: magenta for ESM, violet for IR. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
-4. **Choose a target on NAV or WPN.** With fire control enabled, it follows a selected ranged track eligible for LOCK. FAST uses your ranged track for midcourse updates. A LOCK also supports its terminal semi-active mode. ARM can engage a transmitting contact on an ESM bearing. SALVO fires eligible ready tubes. WPN also lets you choose a loader and fire an individual tube. Point defence engages incoming torpedoes automatically while it has ammunition.
+4. **Choose a target on NAV or WPN.** Fire control follows an eligible selected ranged track within its own range. FAST uses ranged track updates in flight and can home on fire-control illumination near the target. An ESM-only bearing needs ARM. Both torpedoes can launch on an IR bearing and use their infrared seekers. A yellow tube key means its loaded weapon has no firing channel to that contact. SALVO fires eligible ready tubes. WPN lets you choose a loader for each tube. Point defence engages incoming torpedoes automatically while it has ammunition.
 
 ### The rest of the run
 
-After the main tasks in a round close, a 30-minute ship-time interval precedes the next orders. Later rounds can include lone searchers and escorted convoys. Neutral traders may generate identification tasks. Hostile kills and completed tasks earn score, and civilian losses incur a fine. Royal ships report encounters and send SOS calls. As kills mount, divisions and battle groups can join the hunt.
+After the main tasks in a round close, the next orders arrive after 30 minutes of game time. Later rounds can include lone searchers and escorted convoys. Neutral traders may generate identification tasks. Hostile kills and completed tasks earn score. A torpedo burst that strikes a non-hostile ship costs 100 points. A civilian loss costs another 500 points. Royal ships report encounters and send SOS calls. As kills mount, divisions and battle groups can join the hunt.
 
-To restock, return to within **500 km** of New Khiva at **under 0.3 km/s**. COMM shows **RESTOCKING** while hydrogen, torpedoes, decoy kits and point-defence ammunition replenish over time. Far from the base, **SUPPLY** and **REPAIR** on COMM ask Fleet Command for a tender. It meets you 1,000 km towards New Khiva, and the wait grows with your distance from the base. Hold inside its circle at under 0.3 km/s to be restocked or repaired. **SOS** calls on the open channel: every ship, the Royal Fleet too, learns where you are. When Burevestnik is destroyed, the loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
+- **New Khiva.** Hold less than 500 km from the base at under 0.3 km/s. COMM shows **RESTOCKING** while hydrogen, torpedoes, decoy kits and point-defence ammunition replenish over time.
+- **Tenders.** Beyond 1,000 km from New Khiva, use **SUPPLY** to request stores or **REPAIR** to request hull and equipment repairs. The rendezvous is fixed 1,000 km towards New Khiva from your position at the time of the request. Wait for the tender, then get inside its 500 km circle at under 0.3 km/s.
+- **SOS.** One press on COMM launches *Bogatyr*. The beacon keeps the transponder answering and broadcasts your position on the open channel, including to the Royal Fleet. The tug follows your drift and fills your tank on contact. If repairs are needed, the tug completes them after 30 game minutes alongside. The tug itself can be tracked and attacked.
+- **Loss.** The loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
 
 ## Bridge controls
 
-NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows the ship schematic, damage and remaining propellant. COMM holds your orders as messages, Fleet Command requests (SUPPLY, REPAIR, SOS), sector bulletins, the combat log and the hit-sound switch. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
+NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows subsystem condition by section, propulsion and power. A **REACTOR SCRAM** cuts thrust and normal ship power until the drive restarts. The battery-backed SOS remains available on COMM, alongside orders, Fleet Command requests, bulletins and the combat log. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
 
 | Control | Action |
 |---|---|
 | Right-click / Shift + right-click | NAV sets a destination / appends a waypoint. On WPN right-click sets a fly-through course. |
-| Left-click | Select a contact on either display or in CONTACTS. |
-| WASD, arrows, or drag with any button | Pan NAV. **V** centres the view on your ship and resumes following. |
+| Left-click | Select a contact on either display or in CONTACTS. On NAV, an active COURSE or PLOT tool takes the plot click. |
+| WASD, arrows, or drag with any button | Pan NAV. **V** toggles following and centres the view when it turns following on. |
 | + / − or wheel | Change the NAV zoom or WPN scope range. |
 | T / C / H / K | PLOT: each click adds a waypoint / COURSE: the next click sets the destination / STOP: brake to a stop / KEEP: fly through the final waypoint. |
 | R | Toggle both radars on NAV or the search radar alone on WPN. |
 | L / F | WPN fire-control radar / next radar channel. |
 | N / X | Toggle the moving-target filter / transponder replies. |
 | J / G / Z | Toggle the jammer / transmit false radar targets / deploy one chaff-and-flare kit. |
-| E | Clear dead-reckoned contacts and last-known positions (DR and DATUM). |
-| O | Show or hide MARKS: guide lines from your ship to every task mark and to New Khiva, with bearing and range. |
+| E | **CLR** removes dead-reckoned contacts, last-known positions and KIA wreck entries. |
+| O | **OBJ** toggles lines to task markers and New Khiva, with bearing and range. |
 | Space | Fire a salvo at the selected contact. |
-| 1 / 2 | Run at ×1 / ×60. The simulation freezes while the browser tab is hidden. |
+| 1 / 2 | Fire tube 1 or 2 at the selected contact when the tube is ready and can engage it. |
 | M / B / P / I | Open the dynamics, mass law, pilot or integrator list in SETTINGS. |
+| U | Open **SIMULATION STEP** in SETTINGS and choose 1 s (default) or 1/60 s (fine). The current run and elapsed time carry over. |
+
+Changing stations sets time to ×1 on COMM and ×60 on NAV, WPN and ENG. A hidden browser tab freezes the simulation. **Known control issue.** The ×1 and ×60 buttons in the header currently share the tube bindings. Use station changes to control time.
 
 ## Build and run
 
@@ -51,13 +57,15 @@ npm run preview    # Serve the production build
 npm run release    # Test, build and write release/doppler-shift-<major>.<minor>.<build>.zip for itch.io
 ```
 
-**Flight Lab** compares autopilots on the same hull and route. Open it with `npm run lab`. To serve a production build of the lab, run `npm run build:lab` followed by `npm run preview:lab`. The two builds have separate output directories. The game ZIP contains `dist/` with `index.html` at the archive root. Its build number is the repository's commit count; major and minor come from `package.json`.
+**Flight Lab** compares autopilots on the same hull and route at a fixed 1/60 s step. Open it with `npm run lab`. To serve its production build, run `npm run build:lab` followed by `npm run preview:lab`.
+
+`npm run zip` packages the existing `dist/` with `index.html` at the archive root. The version uses the major and minor values from `package.json` and the commit count of the checkout where the ZIP is built. Changes in the app folder add a `-dirty` suffix. A source archive without Git history uses `nogit` in place of the build number.
 
 Ship blueprints, radar and EW sets, point defence, torpedoes and name pools are editable in [data/](data/). The app checks them on load and bundles them into production builds.
 
 ## Release and credits
 
-The Game Off 2026 submission is tagged [game-off-2026](https://github.com/CrazyFizik/DOPPLER-SHIFT/tree/game-off-2026) at commit `2103960765a0c351085c2ea15f7328fb55fa8d60`.
+The Game Off 2026 submission is tagged [game-off-2026](https://github.com/CrazyFizik/DOPPLER-SHIFT/tree/game-off-2026).
 
 Game design and development by CrazyFizik. [MIT licence](LICENSE) · [Credits](CREDITS.md)
 

@@ -55,6 +55,16 @@ test('time marks stay on the clock when the live ship advances between samples',
   expect(marks).toMatchObject([{ x: 90 }, { x: 180 }, { x: 270 }, { x: 360 }, { x: 450 }, { x: 540 }]);
 });
 
+test('a live switch off the whole-second boundary keeps absolute minute marks on the preview', () => {
+  const track = [
+    { tick: 20, pos: vec(0, 100) },
+    { tick: 50, pos: vec(60, 100) },
+    { tick: 80, pos: vec(120, 100) },
+  ];
+  const marks = pathMarks(track, identity, ship, wide, { start: 15, step: 60 });
+  expect(marks.find(mark => mark.label === '00:01')?.x).toBe(119.5);
+});
+
 test('a loop back across earlier positions keeps marks and their labels clear', function () {
   const track: TrackPoint[] = [];
   const positions = [0, 50, 100, 155, 200, 101, 102, 49, 330];

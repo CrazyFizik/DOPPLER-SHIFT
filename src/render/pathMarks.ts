@@ -1,8 +1,8 @@
-import { SIM_DT } from '../sim/clock';
+import { TICKS_PER_SECOND } from '../sim/clock';
 import type { TrackPoint } from '../sim/rollingTrack';
 import type { Vec2 } from '../sim/vec';
 
-const MINUTE_TICKS = Math.round(60 / SIM_DT);
+const MINUTE_TICKS = 60 * TICKS_PER_SECOND;
 const HALF_MINUTE_TICKS = MINUTE_TICKS / 2;
 const MAX_TIME_LABELS = 4;
 
@@ -23,6 +23,13 @@ interface ClockPoint extends Vec2 {
 export interface PathMark extends ClockPoint {
   major: boolean;
   label: string | null;
+}
+
+export interface PathClock {
+  /** Game clock at the first point, in 1/60 s units. */
+  start: number;
+  /** Game-clock units per forecast step. */
+  step: number;
 }
 
 function clockLabel(tick: number): string {
@@ -61,22 +68,38 @@ function byClock(a: PathMark, b: PathMark): number {
   return a.tick - b.tick;
 }
 
-/** Only timed samples of the simulated flight receive marks. All positions are CSS pixels. */
-export function pathMarks(track: TrackPoint[], toScreen: (p: Vec2) => Vec2, shipPx: Vec2, viewport: PlotSize): PathMark[] {
+/** Mark game-clock intervals, interpolating if the new time grid falls between them. */
+export function pathMarks(track: TrackPoint[], toScreen: (p: Vec2) => Vec2, shipPx: Vec2, viewport: PlotSize,
+  clock?: PathClock): PathMark[] {
   const visible: ClockPoint[] = [];
-  for (let i = 1; i < track.length; i++) {
-    const point = track[i];
-    if (point.tick % HALF_MINUTE_TICKS !== 0) {
-      continue;
+  const addVisible = (tick: number, pos: Vec2): void => {
+    const screen = toScreen(pos);
+    if (screen.x < 0 || screen.y < 0 || screen.x >= viewport.widthPx || screen.y >= viewport.heightPx) return;
+    if (Math.hypot(shipPx.x - screen.x, shipPx.y - screen.y) < SHIP_CLEARANCE_PX) return;
+    visible.push({ tick, x: screen.x, y: screen.y });
+  };
+  if (clock && track.length > 1) {
+    const first = track[0].tick;
+    let mark = (Math.floor(clock.start / HALF_MINUTE_TICKS) + 1) * HALF_MINUTE_TICKS;
+    let start = clock.start;
+    for (let i = 1; i < track.length; i++) {
+      const { tick, pos } = track[i];
+      const end = clock.start + (tick - first) * clock.step;
+      const previous = track[i - 1].pos;
+      for (; mark <= end; mark += HALF_MINUTE_TICKS) {
+        const fraction = (mark - start) / (end - start);
+        addVisible(mark, mark === end ? pos : {
+          x: previous.x + (pos.x - previous.x) * fraction,
+          y: previous.y + (pos.y - previous.y) * fraction,
+        });
+      }
+      start = end;
     }
-    const screen = toScreen(point.pos);
-    if (screen.x < 0 || screen.y < 0 || screen.x >= viewport.widthPx || screen.y >= viewport.heightPx) {
-      continue;
+  } else {
+    for (let i = 1; i < track.length; i++) {
+      const point = track[i];
+      if (point.tick % HALF_MINUTE_TICKS === 0) addVisible(point.tick, point.pos);
     }
-    if (Math.hypot(shipPx.x - screen.x, shipPx.y - screen.y) < SHIP_CLEARANCE_PX) {
-      continue;
-    }
-    visible.push({ tick: point.tick, x: screen.x, y: screen.y });
   }
 
   const interval = majorInterval(visible);

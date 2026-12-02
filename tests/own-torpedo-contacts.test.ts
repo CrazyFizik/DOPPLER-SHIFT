@@ -116,6 +116,44 @@ test('echo and vector switches control their own paint while the contact symbol 
   }
 });
 
+test('zoom spreads and softens only the echo halo, clamped outside two zoom steps', () => {
+  const view = { ...ownView(), tracks: [], torpedoes: [], plots: [{ pos: { x: 20, y: 20 }, age: 3 }] };
+  const cam = { center: { x: 0, y: 0 }, widthPx: 400, heightPx: 200, followOffset: null };
+  const paints: { width: number; alpha: number }[] = [];
+  const ctx = { globalAlpha: 1, save() {}, restore() {}, fillRect(_x: number, _y: number, width: number) {
+    paints.push({ width, alpha: this.globalAlpha });
+  } };
+  function echoAt(kmPerPx: number) {
+    paints.length = 0;
+    drawTracks(ctx as unknown as CanvasRenderingContext2D, { ...cam, kmPerPx }, view);
+    const [halo, core] = paints;
+    return { halo, core };
+  }
+  const far = echoAt(8), middle = echoAt(4), near = echoAt(2);
+  expect(echoAt(16)).toEqual(far);
+  expect(echoAt(1)).toEqual(near);
+  expect([far, middle, near].map(({ halo }) => halo.width)).toEqual([10, 12, 14]);
+  expect(far.halo.alpha).toBeGreaterThan(middle.halo.alpha);
+  expect(middle.halo.alpha).toBeGreaterThan(near.halo.alpha);
+  expect(near.core).toEqual(far.core);
+});
+
+test('only the selected ranged contact displays its uncertainty ellipse', () => {
+  const view = { ...ownView(), torpedoes: [], tracks: [
+    { ...track, mode: 'ACQ' as const, errAlong: 100, errCross: 50, pos: { x: 150, y: 50 } },
+    { ...track, number: 3, errAlong: 80, errCross: 70, pos: { x: -150, y: -50 } },
+  ] };
+  const cam = { center: { x: 0, y: 0 }, widthPx: 400, heightPx: 200, kmPerPx: 10, followOffset: null };
+  const ctx = { save() {}, restore() {}, beginPath() {}, stroke() {}, moveTo() {}, rect() {},
+    lineTo() {}, fillText() {}, ellipse: vi.fn() };
+  const canvas = ctx as unknown as CanvasRenderingContext2D;
+  drawTracks(canvas, cam, view);
+  expect(ctx.ellipse).not.toHaveBeenCalled();
+  drawTracks(canvas, cam, view, sensor);
+  expect(ctx.ellipse).toHaveBeenCalledOnce();
+  expect(ctx.ellipse.mock.calls[0].slice(0, 4)).toEqual([215, 95, 20, 10]);
+});
+
 test('selected bearing stays a labelled line across a panned view, with no point symbol or offscreen label', () => {
   const ray = { ...track, pos: null, origin: { x: 0, y: 0 }, bearing: 0, errCross: 0.005 };
   const view = { ...ownView(), torpedoes: [], tracks: [ray] };

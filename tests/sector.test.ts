@@ -1,12 +1,13 @@
 import { expect, test } from 'vitest';
 import { pdsAmmo, stockPds, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import { advanceSectorFrame, createSectorRun, openMission, openMissions, requestService, SECTOR_TUNING, sendSos, servicePoints, tugMark } from '../src/game/sector';
-import { SIM_DT } from '../src/sim/clock';
+import { advanceSectorFrame, createSectorRun as createRun, openMission, openMissions, requestService, SECTOR_TUNING, sendSos, servicePoints, setSectorSimulationRate, tugMark } from '../src/game/sector';
+import { SIM_DT, TICKS_PER_SECOND } from '../src/sim/clock';
 import type { AiCaptain } from '../src/sim/ai/hunter';
 import { RANK_VALUE } from '../src/sim/ship/registry';
 import { combatFeedback } from '../src/game/combatFeedback';
 
 const SECOND = Math.round(1 / SIM_DT);
+const createSectorRun = (flight?: Parameters<typeof createRun>[0], seed?: number) => createRun(flight, seed, TICKS_PER_SECOND);
 const destroy = (ship: { units: { hull: { structure: { condition: unknown } } } }) => {
   ship.units.hull.structure.condition = { status: 'destroyed', health: 0 };
 };
@@ -34,6 +35,30 @@ test('the same seed gives the same sector', () => {
   const b = createSectorRun(undefined, 9);
   for (const run of [a, b]) advanceSectorFrame(run, 2 * SECOND);
   expect(a.duel.encounter.ships.map(ship => ship.helm.s.pos)).toEqual(b.duel.encounter.ships.map(ship => ship.helm.s.pos));
+});
+
+test('a new game advances one game second in one simulation step by default', () => {
+  const run = createRun();
+  advanceSectorFrame(run, 1);
+  expect(run.survived_s).toBe(1);
+  expect(run.duel.player.helm.timeTicks * SIM_DT).toBe(1);
+});
+
+test('switching step in flight keeps elapsed time and still triggers the next director update', () => {
+  const run = createSectorRun(undefined, 9);
+  const { player, encounter } = run.duel;
+  run.nextNeutral_s = 1;
+  advanceSectorFrame(run, SECOND / 2);
+  const state = player.helm.s;
+  setSectorSimulationRate(run, 1);
+  expect(player.helm.s).toBe(state);
+  advanceSectorFrame(run, 1);
+  expect(run.survived_s).toBe(1.5);
+  expect(encounter.ships.filter(ship => ship.identity.side === 'neutral')).toHaveLength(1);
+  setSectorSimulationRate(run, 60);
+  advanceSectorFrame(run, SECOND / 2);
+  expect(run.survived_s).toBe(2);
+  expect(encounter.tick).toBe(61);
 });
 
 test('clearing the lesson ends the round; the next round offers more tasks on rings farther out', () => {

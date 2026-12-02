@@ -1,6 +1,6 @@
 // Route orders, prediction and plotter telemetry for the flight-model ladder.
 import { KESTREL } from '../blueprints';
-import { SIM_DT } from '../clock';
+import { SIM_DT, TICKS_PER_SECOND } from '../clock';
 import { type HullState } from '../flight/hull';
 import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal, type PilotKind } from '../flight/flightPilot';
 import { createRoute, routeGoal, routeGoalForStep, type Route } from '../flight/route';
@@ -35,6 +35,9 @@ export interface FlightState {
   /** Share of the commanded acceleration the hull could not deliver this step. */
   saturation: number;
   tick: number;
+  /** Elapsed game time in 1/60 s units; `tick` counts executed flight steps. */
+  timeTicks: number;
+  dt: number;
   /** Bumped on new orders or integration settings, so forecasts and budgets rebuild. */
   version: number;
   mainEffectiveness: number;
@@ -59,6 +62,8 @@ export function createFlightState(model: FlightModelId = 'm1', pilot: PilotKind 
     accel: 0,
     saturation: 0,
     tick: 0,
+    timeTicks: 0,
+    dt: SIM_DT,
     version: 0,
     mainEffectiveness: 1,
     rcsEffectiveness: 1,
@@ -110,6 +115,22 @@ export function setIntegrationMethod(ship: FlightState, method: IntegrationMetho
   ship.version++;
 }
 
+/** A schedule built on the old time grid cannot be continued on a different step. */
+export function setFlightStep(ship: FlightState, dt: number): void {
+  if (ship.dt === dt) return;
+  ship.dt = dt;
+  if (ship.orderKind === 'stop' && !(ship.flight instanceof VernierFlight) && !ship.route?.finished) {
+    orderStop(ship);
+    return;
+  }
+  if (ship.route && !ship.route.finished) {
+    ship.route.legAccel = null;
+    ship.route.legOrder = undefined;
+    resetPilot(ship);
+  }
+  ship.version++;
+}
+
 /** Click replaces the route with one point and keeps the selected COURSE setting. */
 export function goToPoint(ship: FlightState, p: Vec2): void {
   ship.orderKind = 'goTo';
@@ -129,7 +150,7 @@ export function addRoutePoint(ship: FlightState, p: Vec2): void {
     const course = route.legOrder?.goal ?? ship.flight.pilot.goal;
     const ahead = course?.arrive && dot(sub(course.pos, ship.s.pos), normalize(course.arrive));
     if (!course || ahead === undefined
-        || ahead <= tolerances(ship.flight.view(ship.s), course, SIM_DT).pos) route.index++;
+        || ahead <= tolerances(ship.flight.view(ship.s), course, ship.dt).pos) route.index++;
     route.finished = false;
     route.legAccel = null;
     route.legOrder = undefined;
@@ -145,9 +166,9 @@ function stoppingPoint(ship: FlightState): Vec2 {
   const view = ship.flight.view(ship.s);
   const A = view.accel * (1 - THRUST_MARGIN);
   if (speed === 0 || !(A > 0)) return ship.s.pos;
-  const turn = brakeAlignmentTicks(ship.flight, ship.s, scale(v, -1), SIM_DT);
+  const turn = brakeAlignmentTicks(ship.flight, ship.s, scale(v, -1), ship.dt);
   // Default SIE: equal impulses, velocity-first drift, and complete dark alignment ticks.
-  const distance = rocketBrakingDistance(speed, A, view.exhaustVelocity ?? Infinity, turn, SIM_DT);
+  const distance = rocketBrakingDistance(speed, A, view.exhaustVelocity ?? Infinity, turn, ship.dt);
   return add(ship.s.pos, scale(v, distance / speed));
 }
 
@@ -184,7 +205,8 @@ export function orderCoast(ship: FlightState): void {
 
 const stopsAtEnd = (ship: FlightState): boolean => ship.orderKind === 'stop' || !ship.keepCourse;
 
-export function stepFlightState(ship: FlightState, dt: number): void {
+export function stepFlightState(ship: FlightState, dt = ship.dt): void {
+  if (dt !== ship.dt) setFlightStep(ship, dt);
   const before = ship.s;
   let goal: Goal | null = null;
   if (ship.route) {
@@ -209,6 +231,7 @@ export function stepFlightState(ship: FlightState, dt: number): void {
     ship.angVel = wrapAngle(state.heading - before.heading) / dt;
   }
   ship.tick++;
+  ship.timeTicks += dt * TICKS_PER_SECOND;
 }
 
 function copyShip(ship: FlightState): FlightState {
@@ -227,7 +250,7 @@ function settlingOnVerniers(ship: FlightState): boolean {
 function atFinalStop(ship: FlightState): boolean {
   if (settlingOnVerniers(ship)) return false;
   if (ship.orderKind === 'stop' && ship.flight instanceof VernierFlight) {
-    return ship.flight.stopped(ship.s, SIM_DT);
+    return ship.flight.stopped(ship.s, ship.dt);
   }
   const r = ship.route;
   return r !== null && stopsAtEnd(ship) && r.index === r.points.length - 1 && ship.flight.pilot.arrived;
@@ -237,7 +260,7 @@ export function createFlightForecast(sampleEvery?: number): RollingTrack<FlightS
   return new RollingTrack<FlightState>({
     clone: copyShip,
     position: (ship) => ship.s.pos,
-    step: (ship) => stepFlightState(ship, SIM_DT),
+    step: stepFlightState,
     stopped: (ship) => {
       if (atFinalStop(ship)) return true;
       if (!ship.route || ship.route.finished || !hasFlightPropellant(ship.s)) {
@@ -245,7 +268,7 @@ export function createFlightForecast(sampleEvery?: number): RollingTrack<FlightS
       }
       return false;
     },
-  }, sampleEvery);
+  }, sampleEvery ?? ((ship) => Math.max(1, Math.round(0.25 / ship.dt))));
 }
 
 /** Exact predicted track: the same hull and pilot flown ahead on a copy, tick by tick. */
@@ -316,7 +339,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
       }
       unfunded = needed > available;
     } else {
-      const tolerance = tolerances(ship.flight.view(projected.s), { pos: projected.s.pos }, SIM_DT);
+      const tolerance = tolerances(ship.flight.view(projected.s), { pos: projected.s.pos }, projected.dt);
       unfunded = length(projected.s.vel) - available > tolerance.vel;
     }
     let issue: 'insufficientDeltaV' | 'unverified' | undefined;
@@ -333,7 +356,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
     }
     if (route && !projected.flight.pilot.schedulesArrival && !hasFlightPropellant(projected.s)) {
       const goal = routeGoal(route, routeAcceleration(projected.flight, projected.s), stopsAtEnd(projected), projected.flight.pilot, projected.flight.view(projected.s));
-      if (projected.flight.estimate(projected.s, goal, SIM_DT).deltaV === 0) {
+      if (projected.flight.estimate(projected.s, goal, projected.dt).deltaV === 0) {
         // Certify this ballistic leg only. Later route fuel remains unknown.
         return { current: 'feasible', firstIssue: null, remainingAtEnd: null };
       }
@@ -351,10 +374,10 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
   let state = ship.s;
   // An appended point can turn a stop already flown into an intermediate waypoint. Start
   // from the same leg the pilot will take next without charging for the completed stop again.
-  routeGoalForStep(leg, ship.flight.pilot, ship.flight.propulsion.accelNow(state.propellant), ship.flight.view(state), stopsAtEnd(ship), SIM_DT);
+  routeGoalForStep(leg, ship.flight.pilot, ship.flight.propulsion.accelNow(state.propellant), ship.flight.view(state), stopsAtEnd(ship), ship.dt);
   for (; !leg.finished && leg.index < leg.points.length; leg.index++) {
     const goal = routeGoal(leg, ship.flight.propulsion.accelNow(state.propellant), stopsAtEnd(ship), ship.flight.pilot, ship.flight.view(state));
-    const { deltaV } = ship.flight.estimate(state, goal, SIM_DT);
+    const { deltaV } = ship.flight.estimate(state, goal, ship.dt);
     const fuel = ship.flight.propulsion.burnFuel(ship.flight.propulsion.massOf(state.propellant), deltaV);
     let feasibility: FuelFeasibility = 'feasible';
     if (!(fuel <= state.propellant)) {
@@ -396,7 +419,7 @@ export function flightWorldView(ship: FlightState, budget = routeBudget(ship)): 
   else if (turning) phase = 'rotate';
   return {
     actualVernierThrust: ship.rcsVector,
-    time: ship.tick * SIM_DT,
+    time: ship.timeTicks * SIM_DT,
     propellantCapacity: KESTREL.propellantCapacity,
     own: { ...ship.s, angVel: ship.angVel },
     throttle: ship.thrust,

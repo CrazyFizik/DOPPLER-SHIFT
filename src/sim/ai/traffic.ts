@@ -1,7 +1,7 @@
 // Neutral traffic on the same state machines as the captain (stateMachine/machine.ts). Their
 // transitions are guards: traders keep to their schedule. Legs are flown burn, coast, burn
 // (cruise.ts), so a trader is a plume only at each end of a leg.
-import { SIM_DT } from '../clock';
+import { DecisionClock, SIM_DT } from '../clock';
 import { createRng } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
 import type { Vec2 } from '../vec';
@@ -34,7 +34,7 @@ const FERRY_BERTH_KM = 20;
  */
 export class FerryService implements Controller {
   private next = 1;
-  private tick = 0;
+  private readonly decisions = new DecisionClock(DECIDE_S);
   private dwellUntil = -1;
   private readonly cruise = new Cruise();
   private readonly machine: StateMachine<Step>;
@@ -61,9 +61,9 @@ export class FerryService implements Controller {
     this.machine = new StateMachine(states, 'travel', createRng(1));
   }
 
-  orders(ship: SpaceShip): Order[] {
-    const time = this.tick++ * SIM_DT;
-    if (this.tick % Math.round(DECIDE_S / SIM_DT) !== 1) return [];
+  orders(ship: SpaceShip, dt = SIM_DT): Order[] {
+    const time = this.decisions.advance(dt);
+    if (time === undefined) return [];
     const step: Step = { ship, time, orders: [] };
     this.machine.step(step);
     return step.orders;
@@ -73,7 +73,7 @@ export class FerryService implements Controller {
 /** A trader shuttling along a lane: outbound ⇄ inbound, turning at each end. */
 export class LaneTraffic implements Controller {
   private readonly cruise = new Cruise();
-  private tick = 0;
+  private readonly decisions = new DecisionClock(DECIDE_S);
   private readonly machine: StateMachine<Step>;
 
   /** `arrival_km`: how close to a lane end counts as there. */
@@ -86,8 +86,8 @@ export class LaneTraffic implements Controller {
     this.machine = new StateMachine({ outbound: leg(this.ends[1], 'inbound'), inbound: leg(this.ends[0], 'outbound') }, 'outbound', random);
   }
 
-  orders(ship: SpaceShip): Order[] {
-    if (this.tick++ % Math.round(DECIDE_S / SIM_DT) !== 0) return [];
+  orders(ship: SpaceShip, dt = SIM_DT): Order[] {
+    if (this.decisions.advance(dt) === undefined) return [];
     const step: Step = { ship, time: 0, orders: [] };
     this.machine.step(step);
     return step.orders;

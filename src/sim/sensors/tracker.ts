@@ -93,30 +93,71 @@ export interface Track {
 }
 
 
-export interface Tracker {
-  tracks: Track[];
+export class Tracker {
+  private trackList: Track[] = [];
+  private firstFree = 1;
   /** Numbers not to give a new track: those our rounds in flight still follow (encounter.ts). */
-  reserved: Set<number>;
-  nextNumber: number;
-  nextFalseKey: number;
+  reserved: ReadonlySet<number> = new Set();
+  nextFalseKey = -1;
   /** Game time of the last ageing pass, s. */
-  lastAged: number;
+  lastAged = -Infinity;
   /** The live (not lost) track of each hidden key: a plot finds its track without a search. */
-  byKey: Map<number, Track>;
+  readonly byKey = new Map<number, Track>();
+  readonly byNumber = new Map<number, Track>();
+
+  get tracks(): readonly Track[] {
+    return this.trackList;
+  }
+
+  set tracks(tracks: readonly Track[]) {
+    this.trackList = [];
+    this.firstFree = 1;
+    this.byKey.clear();
+    this.byNumber.clear();
+    for (const track of tracks) this.addTrack(track);
+  }
+
+  /** Lost tracks keep their number while displayed; in-flight rounds can reserve a freed number. */
+  nextFreeNumber(): number {
+    let number = this.firstFree;
+    while (this.byNumber.has(number) || this.reserved.has(number)) number++;
+    return number;
+  }
+
+  addTrack(track: Track): void {
+    this.trackList.push(track);
+    this.byNumber.set(track.number, track);
+    if (track.status !== 'lost') this.byKey.set(track.key, track);
+    while (this.byNumber.has(this.firstFree)) this.firstFree++;
+  }
+
+  retainTracks(keep: (track: Track) => boolean): void {
+    let length = 0;
+    for (const track of this.trackList) {
+      const retained = keep(track);
+      if ((!retained || track.status === 'lost') && this.byKey.get(track.key) === track) this.byKey.delete(track.key);
+      if (retained) {
+        this.trackList[length++] = track;
+      } else {
+        this.byNumber.delete(track.number);
+        this.firstFree = Math.min(this.firstFree, track.number);
+      }
+    }
+    this.trackList.length = length;
+  }
 }
 
 export function createTracker(): Tracker {
-  return { tracks: [], reserved: new Set(), nextNumber: 1, nextFalseKey: -1, lastAged: -Infinity, byKey: new Map() };
+  return new Tracker();
 }
 
 function newTrack(tracker: Tracker, key: number, time: number, origin: Vec2): Track {
   const track: Track = {
-    number: freeNumber(tracker), key, status: 'tentative', sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
+    number: tracker.nextFreeNumber(), key, status: 'tentative', sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
     errAlong: 0, errCross: 0, bearing: 0, origin: { ...origin }, rangePlots: [], bearingPlots: [],
     lastRange: -Infinity, lastBearing: -Infinity, lastUpdate: time, updates: 0, cov: { pp: 0, pv: 0, vv: 0 },
   };
-  tracker.tracks.push(track);
-  tracker.byKey.set(key, track);
+  tracker.addTrack(track);
   return track;
 }
 
@@ -130,22 +171,29 @@ function addSource(track: Track, source: TrackSource, time: number): void {
  * the gap with a time constant: `radarSmoothing_s` while our radar ranges it (no jump at each
  * frame's correction), `displaySmoothing_s` on passive plots alone (sparser, so slower).
  */
-function updateShown(track: Track, time: number): void {
-  const estimate = trackPosition(track, time);
-  if (estimate === null) {
+function updateShown(track: Track, time: number, prev: number, radarKeep: number, passiveKeep: number): void {
+  if (track.pos === null) {
     track.shown = undefined;
     return;
   }
-  const ownRadar = time - (track.sourceSeen.R ?? -Infinity) <= SENSOR_TUNING.tracker.sourceRecent_s.R;
-  if (!track.shown || track.status === 'lost') {
-    track.shown = { pos: estimate, at: time };
+  const { shown, bias, pos, vel, lastRange } = track;
+  const until = track.status === 'lost' ? track.lostAt ?? time : time;
+  const vx = bias ? vel.x + bias.vx : vel.x;
+  const vy = bias ? vel.y + bias.vy : vel.y;
+  const x = (bias ? pos.x + bias.x : pos.x) + vx * (until - lastRange);
+  const y = (bias ? pos.y + bias.y : pos.y) + vy * (until - lastRange);
+  if (!shown || track.status === 'lost') {
+    track.shown = { pos: { x, y }, at: time };
     return;
   }
-  const dt = Math.max(0, time - track.shown.at);
-  const coasted = add(track.shown.pos, scale(trackVelocity(track), dt));
-  const tau = ownRadar ? SENSOR_TUNING.tracker.radarSmoothing_s : SENSOR_TUNING.passive.displaySmoothing_s;
-  const keep = Math.exp(-dt / tau);
-  track.shown = { pos: add(estimate, scale(sub(coasted, estimate), keep)), at: time };
+  const ownRadar = time - (track.sourceSeen.R ?? -Infinity) <= SENSOR_TUNING.tracker.sourceRecent_s.R;
+  const dt = Math.max(0, time - shown.at);
+  const keep = shown.at === prev
+    ? (ownRadar ? radarKeep : passiveKeep)
+    : Math.exp(-dt / (ownRadar ? SENSOR_TUNING.tracker.radarSmoothing_s : SENSOR_TUNING.passive.displaySmoothing_s));
+  shown.pos.x = x + (shown.pos.x + vx * dt - x) * keep;
+  shown.pos.y = y + (shown.pos.y + vy * dt - y) * keep;
+  shown.at = time;
 }
 
 /** The symbol's position now (§4.1): the smoothed one carried forward along the velocity. */
@@ -164,6 +212,12 @@ const PLOT_MEMORY = 2 * SENSOR_TUNING.tracker.clutterConfirmPlots;
 function remember(times: number[], time: number): void {
   times.push(time);
   if (times.length > PLOT_MEMORY) times.splice(0, times.length - PLOT_MEMORY);
+}
+
+function expirePlots(times: number[], time: number, window: number): void {
+  let expired = 0;
+  while (expired < times.length && time - times[expired] > window) expired++;
+  if (expired > 0) times.splice(0, expired);
 }
 
 export type TrackMode = 'ACQ' | 'TRK' | 'PSV' | 'DR' | 'DATUM' | 'BRG' | 'TEN' | 'LOST';
@@ -199,9 +253,16 @@ export function trackDatum(track: Track, time: number): { pos: Vec2; radius: num
 
 /** The sources that fed this track recently, in the order they first did. */
 export function recentSources(track: Track, time: number): TrackSource[] {
-  const recent = SENSOR_TUNING.tracker.sourceRecent_s;
+  return track.sources.filter((source) => sourceRecent(track, source, time));
+}
+
+function sourceRecent(track: Track, source: TrackSource, time: number): boolean {
   // A source with no recorded time (a hand-built track) counts as recent.
-  return track.sources.filter((source) => time - (track.sourceSeen[source] ?? time) <= recent[source]);
+  return time - (track.sourceSeen[source] ?? time) <= SENSOR_TUNING.tracker.sourceRecent_s[source];
+}
+
+export function hasRecentSource(track: Track, source: TrackSource, time: number): boolean {
+  return track.sources.includes(source) && sourceRecent(track, source, time);
 }
 
 /**
@@ -420,12 +481,17 @@ function falseTrackFor(tracker: Tracker, plot: RadarPlot, time: number, origin: 
   let bestDistance = Infinity;
   for (const track of tracker.tracks) {
     if (track.key >= 0 || track.status === 'lost' || track.pos === null) continue;
-    const predicted = trackPosition(track, time)!;
-    const gate = SENSOR_TUNING.tracker.gateSigma * Math.hypot(plot.errAlong, plot.errCross, track.errAlong, track.errCross);
-    const distance = length(sub(plot.pos, predicted));
     const elapsed = time - track.lastRange;
-    const speed = elapsed > 0 ? length(sub(plot.pos, track.pos)) / elapsed : Infinity;
-    if (distance <= gate && distance < bestDistance && speed <= SENSOR_TUNING.tracker.maxSpeed_kms) {
+    if (elapsed <= 0) continue;
+    const dx = plot.pos.x - track.pos.x;
+    const dy = plot.pos.y - track.pos.y;
+    const maxSpeed = SENSOR_TUNING.tracker.maxSpeed_kms;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) / elapsed > maxSpeed) continue;
+    const predicted = trackPosition(track, time)!;
+    const distance = Math.hypot(plot.pos.x - predicted.x, plot.pos.y - predicted.y);
+    if (distance >= bestDistance) continue;
+    const gate = SENSOR_TUNING.tracker.gateSigma * Math.hypot(plot.errAlong, plot.errCross, track.errAlong, track.errCross);
+    if (distance <= gate && Math.hypot(dx, dy) / elapsed <= maxSpeed) {
       best = track;
       bestDistance = distance;
     }
@@ -433,19 +499,6 @@ function falseTrackFor(tracker: Tracker, plot: RadarPlot, time: number, origin: 
   return best ?? newTrack(tracker, tracker.nextFalseKey--, time, origin);
 }
 
-/**
- * The smallest track number no track holds (lost ones included, while shown) and no round in flight
- * follows: numbers stay short (T01–T99) instead of climbing for the whole run.
- */
-function freeNumber(tracker: Tracker): number {
-  const used = new Set(tracker.tracks.map((track) => track.number));
-  let number = 1;
-  while (used.has(number) || tracker.reserved.has(number)) number++;
-  tracker.nextNumber = Math.max(tracker.nextNumber, number + 1);
-  return number;
-}
-
-/** Feed this tick's plots, then age every track: TENTATIVE → CONFIRMED → COASTING → LOST. */
 /** The live track of a hidden key, if any. */
 function liveTrack(tracker: Tracker, key: number): Track | undefined {
   const track = tracker.byKey.get(key);
@@ -474,42 +527,38 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
     applyBearing(track, plot, time);
   }
   if (rangePlots.length === 0 && bearingPlots.length === 0 && time - tracker.lastAged < 1) return false;
+  const prev = tracker.lastAged;
   tracker.lastAged = time;
   const t = SENSOR_TUNING.tracker;
   const rangeWindow = t.confirmFrames * SENSOR_TUNING.radar.scan_s;
   const bearingWindow = t.confirmFrames * SENSOR_TUNING.ir.update_s;
-  tracker.tracks = tracker.tracks.filter((track) => {
+  const dt = Math.max(0, time - prev);
+  const radarKeep = Math.exp(-dt / t.radarSmoothing_s);
+  const passiveKeep = Math.exp(-dt / SENSOR_TUNING.passive.displaySmoothing_s);
+  tracker.retainTracks((track) => {
     const age = time - track.lastUpdate;
-    if (track.status === 'lost') return time - (track.lostAt ?? time) <= t.lostShown_s;
-    track.rangePlots = track.rangePlots.filter((at) => time - at <= rangeWindow);
-    track.bearingPlots = track.bearingPlots.filter((at) => time - at <= bearingWindow);
-    let needed: number = t.confirmPlots;
-    if (track.pos !== null && inClutter(track.pos)) needed = t.clutterConfirmPlots;
-    const established = track.status !== 'tentative'
-      || track.rangePlots.length >= needed || track.bearingPlots.length >= t.confirmPlots;
-    if (!established) return age <= t.tentative_s;
-    // A contact with a position is never dropped for its error: with no sensor left it becomes a
-    // virtual target (DR), dead-reckoned from its last velocity, and the ship forgets it an hour
-    // after its last contact of any kind. A bearing-only contact has no place to remember and is
-    // dropped sooner. COASTING = no plot at all for three frames (DR); bearings alone keep a
-    // ranged contact CONFIRMED (PSV) while they pull it across the line of sight.
-    const lost = track.pos === null ? age > t.bearingLost_s : age > t.lost_s;
-    if (lost) {
-      track.lostAt = time;
-      track.status = 'lost';
-    } else if (age > t.coast_s) {
-      track.status = 'coasting';
-    } else {
-      track.status = 'confirmed';
+    if (track.status === 'lost' && time - (track.lostAt ?? time) > t.lostShown_s) return false;
+    if (track.status !== 'lost') {
+      expirePlots(track.rangePlots, time, rangeWindow);
+      expirePlots(track.bearingPlots, time, bearingWindow);
+      const ranges = track.rangePlots.length;
+      const established = track.status !== 'tentative' || track.bearingPlots.length >= t.confirmPlots
+        || ranges >= t.clutterConfirmPlots
+        || (ranges >= t.confirmPlots && (track.pos === null || !inClutter(track.pos)));
+      // A ranged contact coasts from its last fix and stays in memory longer than a bearing-only
+      // contact. Fresh bearings alone can keep a previously ranged contact confirmed (PSV).
+      if (established) {
+        const lost = track.pos === null ? age > t.bearingLost_s : age > t.lost_s;
+        if (lost) {
+          track.lostAt = time;
+          track.status = 'lost';
+        } else {
+          track.status = age > t.coast_s ? 'coasting' : 'confirmed';
+        }
+      } else if (age > t.tentative_s) return false;
     }
+    updateShown(track, time, prev, radarKeep, passiveKeep);
     return true;
   });
-  tracker.byKey.clear();
-  for (const track of tracker.tracks) {
-    if (track.status !== 'lost') tracker.byKey.set(track.key, track);
-    // The shown symbol moves with the ageing pass (plots arrived, or a game second passed): it
-    // is carried along the velocity in between, so the glide stays smooth at any warp.
-    updateShown(track, time);
-  }
   return true;
 }

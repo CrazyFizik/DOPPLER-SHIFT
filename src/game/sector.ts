@@ -18,7 +18,7 @@
 //                   costs the run a fine.
 //
 // Kestrel restocks slowly while it holds station at the anchorage. Everything here is seeded.
-import { SIM_DT } from '../sim/clock';
+import { crossedInterval, DEFAULT_GAME_RATE, type SimulationRate } from '../sim/clock';
 import { CRUISE_TUNING } from '../sim/ai/cruise';
 import { AiCaptain } from '../sim/ai/hunter';
 import { LaneTraffic } from '../sim/ai/traffic';
@@ -29,14 +29,14 @@ import { roulette } from '../sim/ai/stateMachine/roulette';
 import { NameRegistry, sizeTag } from '../sim/shipNames';
 import { massBudget } from '../sim/blueprints';
 import { createRng } from '../sim/rng';
-import { createDefaultFlight, type FlightState } from '../sim/ship/flightState';
+import { createDefaultFlight, setFlightStep, type FlightState } from '../sim/ship/flightState';
 import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
 import { needsRepair, repairShip } from '../sim/ship/damage';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { fromAngle, add, type Vec2 } from '../sim/vec';
 import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
-import { stepEncounter } from '../sim/ship/encounter';
+import { encounterTime, stepEncounter } from '../sim/ship/encounter';
 import { createOpenDuel, type HunterDuel } from './hunterDuel';
 import { sectorEnvironment } from './sandboxScene';
 
@@ -167,6 +167,7 @@ interface Convoy {
 
 export interface SectorRun {
   duel: HunterDuel;
+  simulationRate: SimulationRate;
   seed: number;
   random: () => number;
   missions: Mission[];
@@ -293,7 +294,7 @@ function mix(a: number, b: number): number {
 }
 
 function time(run: SectorRun): number {
-  return run.duel.encounter.tick * SIM_DT;
+  return encounterTime(run.duel.encounter);
 }
 
 function between(random: () => number, [low, high]: readonly [number, number]): number {
@@ -514,11 +515,11 @@ function spawnNeutral(run: SectorRun): void {
 
 // ── The run ───────────────────────────────────────────────────────────────────────────────────
 
-export function createSectorRun(flight: FlightState = createDefaultFlight(), seed = 1): SectorRun {
+export function createSectorRun(flight: FlightState = createDefaultFlight(), seed = 1, simulationRate: SimulationRate = DEFAULT_GAME_RATE): SectorRun {
   const t = SECTOR_TUNING;
   const duel = createOpenDuel(flight, sectorEnvironment(mix(seed, 7) % 1_000_000));
   const run: SectorRun = {
-    duel, seed, random: createRng(seed ^ 0x5eed), missions: [], nextMissionId: 1, nextShipId: 2, nextRedHull: 20, nextNeutralHull: 40,
+    duel, simulationRate, seed, random: createRng(seed ^ 0x5eed), missions: [], nextMissionId: 1, nextShipId: 2, nextRedHull: 20, nextNeutralHull: 40,
     names: new NameRegistry(createRng(mix(seed, 77))), command: new FleetCommand('red', fromAngle(2 * Math.PI * ((seed % 360) / 360), 70_000), createRng(mix(seed, 99))),
     sosLogged: new Set(), zonesOpened: 0, tier: 0, nextMission_s: Infinity,
     nextNeutral_s: t.neutralFirst_s, nextDivisionAt: t.escalation.divisionFrom, nextStrikeAt: t.escalation.strikeFrom, fleetSent: false,
@@ -529,6 +530,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
+  for (const ship of duel.encounter.ships) setFlightStep(ship.helm, 1 / simulationRate);
   bulletin(run, `${run.duel.player.identity.name} of the ${FACTIONS.blue.name} is on station at New Khiva. Hunting zones are on COMM and marked on the plot. `
     + 'Hold here, slow, to restock.');
   return run;
@@ -994,10 +996,16 @@ export function openMission(run: SectorRun, band: Band, kind?: TaskKind, bearing
   else spawnConvoy(run, band, bearing);
 }
 
-const TICKS_PER_SECOND = Math.round(1 / SIM_DT);
+export function setSectorSimulationRate(run: SectorRun, rate: SimulationRate): void {
+  if (run.simulationRate === rate) return;
+  run.simulationRate = rate;
+  for (const ship of run.duel.encounter.ships) setFlightStep(ship.helm, 1 / rate);
+}
 
 export function stepSectorRun(run: SectorRun): void {
-  stepEncounter(run.duel.encounter, SIM_DT);
+  const encounter = run.duel.encounter;
+  const before = encounter.timeTicks;
+  stepEncounter(encounter, 1 / run.simulationRate);
   if (run.over) return;
   if (run.duel.player.weapons.destroyed) {
     run.over = true;
@@ -1006,7 +1014,7 @@ export function stepSectorRun(run: SectorRun): void {
     bulletin(run, `${run.duel.player.identity.name} was destroyed. The run is over.`);
     return;
   }
-  if (run.duel.encounter.tick % TICKS_PER_SECOND === 0) directorSecond(run);
+  if (crossedInterval(before, encounter.timeTicks, 1)) directorSecond(run);
   run.survived_s = time(run);
 }
 

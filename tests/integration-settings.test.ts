@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { createFlight, type FlightModelId } from '../src/sim/flight/installed';
-import { createFlightState, goToPoint, setIntegrationMethod } from '../src/sim/ship/flightState';
+import { createFlightForecast, createFlightState, goToPoint, setFlightStep, setIntegrationMethod, stepFlightState } from '../src/sim/ship/flightState';
 import { plotComparisonRoute } from '../src/lab/flightComparison';
 import { FlightPlot } from '../src/lab/flightPlot';
 import { DEFAULT_INTEGRATION_METHOD } from '../src/sim/physics/integrator';
@@ -66,4 +66,23 @@ test('Flight Lab serializes the method and switches without replaying the live s
   expect(plot.live.route.state).toEqual(ship.s);
   expect(plot.live.route.goals).toEqual(route.goals);
   expect(plot.live.flight.integrationMethod).toBe('backwardEuler');
+});
+
+test('changing the flight step replans the same route and the preview flies that new grid', () => {
+  const ship = createFlightState('m8', 'bangBang');
+  const destination = { x: 120, y: 30 };
+  goToPoint(ship, destination);
+  for (let i = 0; i < 45; i++) stepFlightState(ship);
+  const state = ship.s;
+  const tick = ship.tick;
+  const forecast = createFlightForecast();
+  const before = forecast.updateWithEnd(ship, ship.version, 40);
+  setFlightStep(ship, 1);
+  expect(ship.s).toBe(state);
+  expect(ship.route?.points).toEqual([destination]);
+  const after = forecast.updateWithEnd(ship, ship.version, 40);
+  expect(after.end.timeTicks).toBe(tick + 40 * 60);
+  expect(after.end.s.pos).not.toEqual(before.end.s.pos);
+  for (let i = 0; i < 40; i++) stepFlightState(ship);
+  expect(ship.s).toEqual(after.end.s);
 });

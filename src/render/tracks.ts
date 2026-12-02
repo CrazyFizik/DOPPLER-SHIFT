@@ -1,8 +1,7 @@
 // Tracks on the plotter: a symbol's shape and colour show observed affiliation; a bearing's colour
 // shows the sensor that gives it (SOURCE_COLORS). The contact table gives Vr. The plot includes
-// an error ellipse, the track number and its sources; bearings as a faint sector; raw radar plots
-// as dots with afterglow. Everything comes from the ShipView: the plot
-// shows no truth.
+// the selected track's uncertainty, bearing sectors and fading radar echo trails. Everything comes
+// from the ShipView: the plot shows no truth.
 import type { ShipView, TrackView } from '../sim/ship/view';
 import type { TrackSource } from '../sim/sensors/tracker';
 import { trackRelation, type Relation } from '../sim/ship/registry';
@@ -14,6 +13,11 @@ import { SENSOR_TUNING } from '../sim/sensors/tuning';
 
 /** A matured track's velocity vector points this far ahead, s (ten game minutes). */
 const VECTOR_LEAD_S = 600;
+const ECHO_STYLE = {
+  core_px: 5, halo_px: 10, nearHalo_px: 14,
+  coreGain: 0.9, haloGain: 0.23, nearHaloGain: 0.17,
+  haloStart_kmPerPx: 8, haloZoomStops: 2,
+} as const;
 
 /**
  * How reliability reads on the plot (instrument-ui §1.1): shape and colour carry affiliation;
@@ -22,7 +26,7 @@ const VECTOR_LEAD_S = 600;
 export const SYMBOLS = {
   /** Half-size of a contact symbol, px. */
   size_px: 9,
-  /** Opacity of a contact a sensor holds only partly (ACQ, PSV) or not at all (DR, DATUM). */
+  /** Opacity of a contact held only by its bearing (PSV) or no longer held (DR, DATUM). */
   dim: 0.55,
   /** History dots behind a DR cross: they span the same time as a TRK vector, so the two compare. */
   historyDots: 3,
@@ -58,7 +62,7 @@ export function bearingColor(track: Pick<TrackView, 'sources'>, relation: Relati
   return CONTACT_COLORS[relation];
 }
 
-export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: ReturnType<typeof trackRelation>, size: number): void {
+function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: Relation, size: number): void {
   ctx.beginPath();
   if (shape === 'friendly') {
     ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
@@ -76,6 +80,10 @@ export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: Return
   } else {
     ctx.rect(p.x - size, p.y - size, 2 * size, 2 * size);
   }
+}
+
+export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: Relation, size: number): void {
+  symbolPath(ctx, p, shape, size);
   ctx.stroke();
 }
 
@@ -217,13 +225,17 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.setLineDash([]);
     ctx.strokeStyle = CONTACT_COLORS[relation];
   }
-  // TRK is the brightest symbol, lit in its own colour; ACQ and PSV are dim and unlit. MIA is dim too.
-  ctx.globalAlpha = firm && track.assessment !== 'MIA' ? 1 : SYMBOLS.dim;
+  const liveRange = (mode === 'ACQ' || firm) && track.assessment !== 'MIA';
+  const brightness = liveRange ? (firm ? 1 : 0.9) : SYMBOLS.dim;
+  symbolPath(ctx, p, relation, SYMBOLS.size_px);
+  if (liveRange) {
+    ctx.globalAlpha = firm ? 0.2 : 0.13;
+    ctx.lineWidth = firm ? 5.5 : 4.5;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = brightness;
   ctx.lineWidth = 2.2;
-  ctx.shadowColor = CONTACT_COLORS[relation];
-  ctx.shadowBlur = firm ? 6 : 0;
-  drawSymbol(ctx, p, relation, SYMBOLS.size_px);
-  ctx.shadowBlur = 0;
+  ctx.stroke();
   // MIA (MIL-STD-2525 "damaged"): one slash across the symbol. A HIT is not marked: the burst
   // shows it, and the contact card says so.
   if (track.assessment === 'MIA') {
@@ -243,11 +255,11 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.lineTo(lead.x, lead.y);
     ctx.stroke();
   }
-  // The error ellipse: at the sensor's accuracy for TRK, large while ACQ converges, growing while
-  // PSV holds only a bearing. It is what tells ACQ and PSV from TRK, so it is always drawn.
-  ctx.globalAlpha = 0.45;
-  drawEllipse(ctx, cam, track, p);
-  ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
+  if (selected) {
+    ctx.globalAlpha = 0.45;
+    drawEllipse(ctx, cam, track, p);
+  }
+  ctx.globalAlpha = brightness;
   label();
   ctx.restore();
 }
@@ -309,17 +321,19 @@ function flushLabels(ctx: CanvasRenderingContext2D): void {
 function drawPlots(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
   if (view.plots.length === 0) return;
   const afterglow = SENSOR_TUNING.radar.afterglow_s;
+  const style = ECHO_STYLE;
+  const zoom = Math.max(0, Math.min(1, Math.log2(style.haloStart_kmPerPx / cam.kmPerPx) / style.haloZoomStops));
+  const halo = style.halo_px + (style.nearHalo_px - style.halo_px) * zoom;
+  const haloGain = style.haloGain + (style.nearHaloGain - style.haloGain) * zoom;
   ctx.save();
   ctx.fillStyle = '#7dff9a';
   for (const plot of view.plots) {
     const p = worldToScreen(cam, plot.pos);
-    // A P7-style echo: a bright core in a faint halo, both fading over the afterglow.
-    // Dimmer than the track symbols, so the symbols read first.
     const glow = 0.65 * Math.max(0, 1 - plot.age / afterglow);
-    ctx.globalAlpha = glow * 0.23;
-    ctx.fillRect(p.x - 4.5, p.y - 4.5, 9, 9);
-    ctx.globalAlpha = glow;
-    ctx.fillRect(p.x - 2.5, p.y - 2.5, 5, 5);
+    ctx.globalAlpha = glow * haloGain;
+    ctx.fillRect(p.x - halo / 2, p.y - halo / 2, halo, halo);
+    ctx.globalAlpha = glow * style.coreGain;
+    ctx.fillRect(p.x - style.core_px / 2, p.y - style.core_px / 2, style.core_px, style.core_px);
   }
   ctx.restore();
 }

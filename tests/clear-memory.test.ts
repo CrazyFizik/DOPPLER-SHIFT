@@ -2,7 +2,7 @@
 // alike, and keeps every contact a sensor still feeds.
 import { expect, test } from 'vitest';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
-import { applyOrder, createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
+import { applyOrder, createSpaceShip, PlayerHelm, rangedTrack } from '../src/sim/ship/spaceShip';
 import { updateTracker } from '../src/sim/sensors/tracker';
 import type { RadarPlot } from '../src/sim/sensors/radar';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
@@ -32,6 +32,8 @@ test('CLEAR erases the contacts no sensor holds and keeps the held ones and the 
   applyOrder(ship, { kind: 'clearMemory' });
   expect(tracker.tracks).toContain(held);
   expect(tracker.tracks).not.toContain(ghost);
+  expect(rangedTrack(ship, held.number)).toBe(held);
+  expect(rangedTrack(ship, ghost.number)).toBeUndefined();
   // A plot of the erased contact starts a new track, not the old one.
   expect(tracker.byKey.has(2)).toBe(false);
 });

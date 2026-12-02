@@ -188,10 +188,13 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   if (radar.on) {
     radar.phase = wrapAngle(radar.phase + swept);
     for (const target of others) {
-      const offset = sub(target.pos, own.pos);
-      const range = length(offset);
-      const bearing = angleOf(offset);
-      if (range < blind || range > radar.range_km || !inArc(bearing, from, swept)) continue;
+      const dx = target.pos.x - own.pos.x;
+      const dy = target.pos.y - own.pos.y;
+      if (Math.abs(dx) > radar.range_km || Math.abs(dy) > radar.range_km) continue;
+      const bearing = Math.atan2(dy, dx);
+      if (!inArc(bearing, from, swept)) continue;
+      const range = Math.hypot(dx, dy);
+      if (range < blind || range > radar.range_km) continue;
       const noise = 1 + jammingTowards(spec, own, jammers, bearing);
       const snr = radarSnr(range, power, crossSection(target, own.pos)) / noise;
       const radial = radialVelocity(own, target);
@@ -210,9 +213,9 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   let fireControlPlot: RadarPlot | undefined;
   if (radar.fireControlOn && lockKey !== null && spec.lockInterval_s > 0) {
     radar.lockPhase += dt;
-    const target = others.find((other) => other.id === lockKey);
     const interval = Math.max(dt, lockInterval(radar));
-    if (target && radar.lockPhase >= interval) {
+    const target = radar.lockPhase >= interval ? others.find((other) => other.id === lockKey) : undefined;
+    if (target) {
       radar.lockPhase = Math.min(radar.lockPhase - interval, interval);
       const offset = sub(target.pos, own.pos);
       const range = length(offset);
@@ -258,12 +261,19 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   }
   // Mutual interference: another radar on our channel throws 4–16 plots a frame along its bearing (§3.5).
   const [fewest, most] = t.interferencePlots;
+  const interferenceRate = (fewest + most) / 2 * perSecond;
+  const interferenceRange = t.interferenceRange_km;
+  const innerSquare = interferenceRange / 2;
   for (const emitter of others) {
     if (!emitter.radar || emitter.radar.channel !== radar.channel || emitter.radar.power <= 0) continue;
-    const offset = sub(emitter.pos, own.pos);
-    if (length(offset) > t.interferenceRange_km) continue;
-    const bearing = angleOf(offset);
-    for (let i = poisson((fewest + most) / 2 * perSecond, random); i > 0; i--) {
+    const dx = emitter.pos.x - own.pos.x;
+    const dy = emitter.pos.y - own.pos.y;
+    const extent = Math.max(Math.abs(dx), Math.abs(dy));
+    if (extent > interferenceRange || (extent > innerSquare && Math.hypot(dx, dy) > interferenceRange)) continue;
+    const count = poisson(interferenceRate, random);
+    if (count === 0) continue;
+    const bearing = Math.atan2(dy, dx);
+    for (let i = count; i > 0; i--) {
       plots.push(falsePlot(spec, own, anyRange(), bearing + spec.beamWidth_deg * DEG * (random() - 0.5), 1.5 * gaussian(random), random));
     }
   }

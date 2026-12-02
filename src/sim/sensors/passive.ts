@@ -9,6 +9,7 @@ import {
   crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, radialVelocity, SNR_REF, thresholdFor,
   type Signature,
 } from './signature';
+import { hasRecentSource, trackPosition, trackUncertainty, type Track } from './tracker';
 import { SENSOR_TUNING } from './tuning';
 
 export type EmitterKind = 'radar' | 'jammer';
@@ -33,12 +34,6 @@ export function bistaticSnr(illuminatorToTarget: number, targetToReceiver: numbe
     * SENSOR_TUNING.passive.bistaticLoss;
 }
 
-/** Where we believe an illuminator is: its position and the one-sigma error of that belief, km. */
-export interface KnownIlluminator {
-  pos: Vec2;
-  err: number;
-}
-
 /**
  * Passive radar: each illuminator's frame lights every target once; we hear the echoes. All the
  * receiver measures is the echo's delay behind the illuminator's direct pulse, Δ = |I−T| + |T−R| −
@@ -51,19 +46,21 @@ export interface KnownIlluminator {
  * heard only as a bearing gives no ranges at all (§4.1).
  */
 export function stepPassiveRadar(own: Signature, others: readonly Signature[], effectiveness: number, dt: number,
-  random: () => number, known: (illuminator: Signature) => KnownIlluminator | null = () => null): RadarPlot[] {
+  random: () => number, tracksByKey: ReadonlyMap<number, Track>, time: number): RadarPlot[] {
   const t = SENSOR_TUNING.radar;
   const threshold = thresholdFor(t.pfa);
   const plots: RadarPlot[] = [];
   for (const illuminator of others) {
     if (!illuminator.radar || illuminator.radar.power <= 0) continue;
-    const belief = known(illuminator);
-    if (belief === null) continue;
+    const charted = illuminator.broadcastRole === 'NAV';
+    const held = charted ? undefined : tracksByKey.get(illuminator.id);
+    if (!charted && (!held || held.pos === null || held.status === 'lost' || !hasRecentSource(held, 'R', time))) continue;
+    const chance = dt / Math.max(illuminator.radar.frame_s, SENSOR_TUNING.passive.integration_s);
+    let belief: { offset: Vec2; distance: number; err: number } | undefined;
     for (const target of others) {
       // Each illuminator lights every target once per its search frame; the receiver needs its
       // integration time to place an echo, so a fast-scanning illuminator does not flood it.
-      const interval = Math.max(illuminator.radar.frame_s, SENSOR_TUNING.passive.integration_s);
-      if (target === illuminator || random() >= dt / interval) continue;
+      if (target === illuminator || random() >= chance) continue;
       const toTarget = length(sub(target.pos, illuminator.pos));
       const offset = sub(target.pos, own.pos);
       const range = length(offset);
@@ -78,8 +75,12 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
       const bearing = wrapAngle(angleOf(offset) + errBearing * gaussian(random));
       // Solved with our belief of where the illuminator is, not where it is.
       const u = fromAngle(bearing, 1);
-      const a = sub(belief.pos, own.pos);
-      const k = delay + length(a);
+      if (!belief) {
+        const offset = sub(held ? trackPosition(held, time)! : illuminator.pos, own.pos);
+        belief = { offset, distance: length(offset), err: held ? trackUncertainty(held, time) : 0 };
+      }
+      const a = belief.offset;
+      const k = delay + belief.distance;
       const denominator = 2 * (k - (a.x * u.x + a.y * u.y));
       if (denominator <= 0) continue;
       const measured = (k * k - (a.x * a.x + a.y * a.y)) / denominator;

@@ -135,7 +135,7 @@ export interface SpaceShip {
 
 /** Who gives a ship its orders. Called once per tick, at the start of the encounter step. */
 export interface Controller {
-  orders(ship: SpaceShip): Order[];
+  orders(ship: SpaceShip, dt: number): Order[];
 }
 
 /** The player's controller: orders from the input wait here for the next tick. */
@@ -290,13 +290,12 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     const tracker = ship.sensors.tracker;
     // ...and every KIA: a wreck seen to blow, nothing to fight.
     const forget = (track: Track) => (track.pos !== null && track.status === 'coasting') || track.assessment === 'KIA';
-    for (const track of tracker.tracks) {
-      if (!forget(track)) continue;
-      if (tracker.byKey.get(track.key) === track) tracker.byKey.delete(track.key);
+    tracker.retainTracks((track) => {
+      if (!forget(track)) return true;
       if (ship.sensors.radar.lock === track.number) setRadarLock(ship.sensors.radar, null);
       if (ship.weapons.salvo?.track === track.number) ship.weapons.salvo = null;
-    }
-    tracker.tracks = tracker.tracks.filter((track) => !forget(track));
+      return false;
+    });
   } else if (order.kind === 'salvo') {
     const track = order.track === null ? undefined : launchTrack(ship, order.track) ?? emitterTrack(ship, order.track);
     ship.weapons.salvo = track ? { track: track.number, nextAt: 0 } : null;
@@ -318,15 +317,15 @@ export function launchTrack(ship: SpaceShip, number: number) {
  * transmitting (ESM) or see burning (IR): the torpedo flies down the bearing on its own seeker.
  */
 export function emitterTrack(ship: SpaceShip, number: number) {
-  return ship.sensors.tracker.tracks.find((item) => item.number === number
-    && item.status === 'confirmed'
-    && (item.pos !== null || item.sources.includes('E') || item.sources.includes('I')));
+  const track = ship.sensors.tracker.byNumber.get(number);
+  return track?.status === 'confirmed' && (track.pos !== null || track.sources.includes('E') || track.sources.includes('I'))
+    ? track : undefined;
 }
 
 export function rangedTrack(ship: SpaceShip, number: number | null) {
   if (number === null) return undefined;
-  return ship.sensors.tracker.tracks.find((track) => track.number === number && track.pos !== null
-    && (track.status === 'confirmed' || track.status === 'coasting'));
+  const track = ship.sensors.tracker.byNumber.get(number);
+  return track && track.pos !== null && (track.status === 'confirmed' || track.status === 'coasting') ? track : undefined;
 }
 
 /** The radar works as well as both its own unit and the shared sensor electronics. */

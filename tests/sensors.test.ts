@@ -11,7 +11,7 @@ import { createEncounter, emptyEnvironment, stepEncounter, type Encounter } from
 import { createFlightState } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm, type Order, type SpaceShip } from '../src/sim/ship/spaceShip';
 import { stepEsm, stepInfrared } from '../src/sim/sensors/passive';
-import { createRadar, stepRadar, lockInterval } from '../src/sim/sensors/radar';
+import { createRadar, stepRadar, lockInterval, type RadarPlot } from '../src/sim/sensors/radar';
 import { detectionProbability, esmSnr, radarSnr, thresholdFor, type Signature } from '../src/sim/sensors/signature';
 import { createTracker, updateTracker } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
@@ -385,7 +385,7 @@ test.each([
     const ctx = { strokeStyle: '', save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, rect() {},
       arc() {}, closePath() {}, setLineDash() {}, fillText() {}, stroke() { strokes.push(this.strokeStyle); } };
     drawTracks(ctx as unknown as CanvasRenderingContext2D, camera, observed);
-    expect(strokes).toEqual([color]);
+    expect(strokes).toEqual([color, color]);
     const [row] = contactRows(observed);
     expect(row.color).toBe(color);
     expect(row.cells[4]).toBe(signed);
@@ -449,4 +449,23 @@ test('track numbers stay short: a new contact takes the smallest free number, ne
   tracker.reserved = new Set([1]);
   updateTracker(tracker, [plot(5)], [], 2, { x: 0, y: 0 });
   expect(tracker.tracks.find((t) => t.key === 5)?.number).toBe(4);
+});
+
+test('a contact recovered before its old LOST entry expires keeps its new number and receives subsequent plots', () => {
+  const tracker = createTracker();
+  const origin = { x: 0, y: 0 };
+  const plot: RadarPlot = {
+    kind: 'radar', objectId: 7, pos: { x: 4_000, y: 0 }, radial: 0, bearing: 0,
+    range: 4_000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
+  };
+  const lostAt = SENSOR_TUNING.tracker.lost_s + 121;
+  for (const time of [0, 60, 120]) updateTracker(tracker, [plot], [], time, origin);
+  updateTracker(tracker, [], [], lostAt, origin);
+  updateTracker(tracker, [plot], [], lostAt + 1, origin);
+  expect(tracker.tracks.map(({ number, status }) => [number, status])).toEqual([[1, 'lost'], [2, 'tentative']]);
+
+  const expiredAt = lostAt + SENSOR_TUNING.tracker.lostShown_s + 1;
+  for (const time of [expiredAt - 120, expiredAt - 60, expiredAt]) updateTracker(tracker, [plot], [], time, origin);
+  updateTracker(tracker, [{ ...plot, objectId: 8 }], [], expiredAt + 1, origin);
+  expect(tracker.tracks.map(({ key, number, status }) => [key, number, status])).toEqual([[7, 2, 'confirmed'], [8, 1, 'tentative']]);
 });

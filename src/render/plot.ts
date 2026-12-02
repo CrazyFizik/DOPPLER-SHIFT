@@ -4,7 +4,7 @@ import { add, fromAngle, length, scale, type Vec2 } from '../sim/vec';
 import type { WorldView } from '../sim/worldView';
 import type { ShipView } from '../sim/ship/view';
 import { worldToScreen, type Camera } from './camera';
-import { pathMarks } from './pathMarks';
+import { pathMarks, type PathClock } from './pathMarks';
 import { drawTracks } from './tracks';
 import type { ContactSelection } from '../game/contactSelection';
 
@@ -76,7 +76,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
 }
 
 /** Predicted track: a faint line plus clock-anchored time marks (see pathMarks). */
-function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[], shipPx: Vec2): void {
+function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[], shipPx: Vec2, clock?: PathClock): void {
   if (path.length < 2) return;
   ctx.strokeStyle = COLORS.path;
   ctx.globalAlpha = 0.6;
@@ -91,7 +91,7 @@ function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[]
 
   ctx.fillStyle = COLORS.path;
   ctx.font = '10px Consolas, monospace';
-  for (const m of pathMarks(path, (p) => worldToScreen(cam, p), shipPx, cam)) {
+  for (const m of pathMarks(path, (p) => worldToScreen(cam, p), shipPx, cam, clock)) {
     ctx.globalAlpha = m.major ? 0.9 : 0.45;
     ctx.beginPath();
     ctx.arc(m.x, m.y, m.major ? 2.5 : 1.2, 0, Math.PI * 2);
@@ -202,6 +202,7 @@ export function drawPlot(
   route: { points: Vec2[]; index: number; finished: boolean } | null = null,
   extension: TrackExtension | null = null,
   selected: ContactSelection = null,
+  pathClock?: PathClock,
 ): void {
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, cam.widthPx, cam.heightPx);
@@ -218,7 +219,7 @@ export function drawPlot(
     showEstimateKey = drawTrackExtension(ctx, cam, end.pos, extension);
     ctx.restore();
   }
-  drawPath(ctx, cam, path, worldToScreen(cam, w.own.pos));
+  drawPath(ctx, cam, path, worldToScreen(cam, w.own.pos), pathClock);
   drawTracks(ctx, cam, w, selected);
   if (target) drawTarget(ctx, cam, target);
   drawShip(ctx, cam, w);

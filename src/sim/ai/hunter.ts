@@ -12,7 +12,7 @@
 //            "wait", weighted by expected damage (weaponChoice.ts), so a good shot is near-certain
 //            and a poor one is sometimes taken, sometimes held for a better track.
 // A contact is hostile once identified: by IFF, by a launch, or by ESM recognising its radar set.
-import { SIM_DT } from '../clock';
+import { DecisionClock, SIM_DT } from '../clock';
 import { createRng } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
 import { trackRelation, type Rank } from '../ship/registry';
@@ -149,8 +149,10 @@ export class AiCaptain implements Controller {
 
   /** Mean time to a fire solution, s (`HUNTER_TUNING.reaction_s`; 0: at once, for trials). */
   private readonly reaction_s: number;
+  private readonly decisions: DecisionClock;
 
-  constructor(private patrol: readonly Vec2[], private tick = 0, seed = 1, options: { patrolSpeed_kms?: number; reaction_s?: number } = {}) {
+  constructor(private patrol: readonly Vec2[], tick = 0, seed = 1, options: { patrolSpeed_kms?: number; reaction_s?: number } = {}) {
+    this.decisions = new DecisionClock(HUNTER_TUNING.decide_s, tick);
     this.patrolSpeed = options.patrolSpeed_kms ?? CRUISE_TUNING.patrol_kms;
     this.reaction_s = options.reaction_s ?? HUNTER_TUNING.reaction_s;
     this.random = createRng(seed);
@@ -158,9 +160,9 @@ export class AiCaptain implements Controller {
     this.weapons = new StateMachine(this.weaponStates(), 'hold', this.random);
   }
 
-  orders(ship: SpaceShip): Order[] {
-    const time = this.tick++ * SIM_DT;
-    if (this.tick % Math.round(HUNTER_TUNING.decide_s / SIM_DT) !== 1) return [];
+  orders(ship: SpaceShip, dt = SIM_DT): Order[] {
+    const time = this.decisions.advance(dt);
+    if (time === undefined) return [];
     const view = shipView(ship, null, time);
     const tracks = view.tracks.filter(t => t.status === 'confirmed' || t.status === 'coasting');
     const hostile = tracks.filter(t => t.broadcastRole !== 'NAV' && trackRelation(view.identity.side, t) === 'hostile');
