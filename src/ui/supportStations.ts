@@ -1,3 +1,4 @@
+import { DAMAGE_TUNING } from '../sim/ship/damage';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import type { SubSystem } from '../sim/ship/subsystem';
 import { allUnits, type ShipUnits } from '../sim/ship/units';
@@ -34,7 +35,14 @@ function setText(node: HTMLElement, value: string): void {
   if (node.textContent !== value) node.textContent = value;
 }
 
-export function createSupportStations(engineering: HTMLElement) {
+/** The ENG board's unit power switches (for trials), wired to the simulation by the caller. */
+export interface UnitSwitches {
+  toggle(unit: SubSystem): void;
+  switchable(unit: SubSystem): boolean;
+  isOff(unit: SubSystem): boolean;
+}
+
+export function createSupportStations(engineering: HTMLElement, switches?: UnitSwitches) {
   const grid = document.createElement('div');
   grid.className = 'console';
   const left = document.createElement('div');
@@ -93,6 +101,11 @@ export function createSupportStations(engineering: HTMLElement) {
   const register = document.createElement('div');
   systems.append(register);
   let installed: ShipUnits | undefined;
+  const powerButtons = new Map<SubSystem, HTMLButtonElement>();
+  const deckFrames = new Map<SubSystem['spec']['section'], { row: HTMLElement; state: HTMLElement; bar: HTMLElement }>();
+  const onToggle = switches && ((unit: SubSystem) => switches.toggle(unit));
+  const canToggle = switches && ((unit: SubSystem) => switches.switchable(unit));
+  const isOff = switches && ((unit: SubSystem) => switches.isOff(unit));
   let entries: { unit: SubSystem; value: HTMLElement }[] = [];
 
   return {
@@ -101,7 +114,7 @@ export function createSupportStations(engineering: HTMLElement) {
       let report = 'None';
       if (damage) {
         const name = damage.unit === units.flight.mainEngine.spec.name ? `Main engine · ${damage.unit}` : damage.unit;
-        report = `${damage.section.toUpperCase()} · ${name} · ${damage.status.toUpperCase()}`;
+        report = `${damage.section.toUpperCase()} · ${name.toUpperCase()} · ${damage.status.toUpperCase()}`;
       }
       setText(lastHit, report);
       lastHit.classList.toggle('warn', damage !== null);
@@ -113,19 +126,22 @@ export function createSupportStations(engineering: HTMLElement) {
         const total = unitList.reduce((sum, unit) => sum + unit.installedMass(), 0);
         const order: SubSystem['spec']['section'][] = ['bow', 'fwd', 'mid', 'aft', 'stern'];
         unitCells = [];
-        decks.replaceChildren(...order.filter(section => unitList.some(unit => unit.spec.section === section)).map(section => {
+        const structure = units.hull.structure;
+        // The hull's frame is not one unit: each section shows its own share as its STRUCTURE row.
+        const fitted = unitList.filter(unit => unit !== structure);
+        decks.replaceChildren(...order.filter(section => fitted.some(unit => unit.spec.section === section)).map(section => {
           const deck = document.createElement('section');
           deck.className = 'deck';
           const name = document.createElement('h3');
           name.textContent = section.toUpperCase();
           const body = document.createElement('div');
           body.className = 'deck-units';
-          for (const unit of unitList.filter(candidate => candidate.spec.section === section)) {
+          for (const unit of fitted.filter(candidate => candidate.spec.section === section).sort((a, b) => a.spec.slot - b.spec.slot)) {
             const row = document.createElement('div');
             row.className = 'unit';
             const label = document.createElement('span');
             label.className = 'unit-name';
-            label.textContent = `${unit.spec.name} · ${tonnes.format(unit.installedMass())} t`;
+            label.textContent = `${unit.spec.name.toUpperCase()} · ${tonnes.format(unit.installedMass())} t`;
             const state = document.createElement('span');
             state.className = 'unit-state';
             const bar = document.createElement('i');
@@ -133,14 +149,59 @@ export function createSupportStations(engineering: HTMLElement) {
             track.className = 'unit-bar';
             track.append(bar);
             row.append(label, state, track);
+            // A power switch per unit (for trials): off is OFFLINE, on restores its condition.
+            if (onToggle && canToggle?.(unit)) {
+              const power = document.createElement('button');
+              power.type = 'button';
+              power.className = 'unit-power';
+              power.title = 'Switch this unit off or back on (for trials)';
+              power.addEventListener('click', () => onToggle(unit));
+              row.append(power);
+              powerButtons.set(unit, power);
+            }
             body.append(row);
             unitCells.push({ unit, row, state, bar });
+          }
+          // The section's STRUCTURE: its share of the frame. It is the section's state: a breached
+          // frame (0 %) exposes every unit in the section to every hit.
+          const share = DAMAGE_TUNING.sectionShare[section] ?? 0;
+          if (share > 0) {
+            const row = document.createElement('div');
+            row.className = 'unit';
+            const label = document.createElement('span');
+            label.className = 'unit-name';
+            label.textContent = `STRUCTURE · ${tonnes.format(structure.installedMass() * share)} t`;
+            const state = document.createElement('span');
+            state.className = 'unit-state';
+            const bar = document.createElement('i');
+            const track = document.createElement('span');
+            track.className = 'unit-bar';
+            track.append(bar);
+            row.append(label, state, track);
+            // First in its section: the frame that carries everything else in it.
+            body.prepend(row);
+            deckFrames.set(section, { row, state, bar });
           }
           deck.style.flexGrow = String(body.childElementCount);
           deck.append(name, body);
           return deck;
         }));
         setText(dryMass, `${tonnes.format(total)} t`);
+      }
+      const structure = units.hull.structure;
+      for (const [section, { row, state, bar }] of deckFrames) {
+        const max = structure.spec.maxPoints * (DAMAGE_TUNING.sectionShare[section] ?? 0);
+        const left = max > 0 ? Math.max(0, (structure.sections[section] ?? max) / max) : 1;
+        const status = left === 0 ? 'destroyed' : left < 1 ? 'damaged' : 'normal';
+        if (row.dataset.status !== status) row.dataset.status = status;
+        setText(state, `${left === 0 ? 'BREACHED' : status.toUpperCase()} ${Math.ceil(100 * left)}%`);
+        const width = `${Math.ceil(100 * left)}%`;
+        if (bar.style.width !== width) bar.style.width = width;
+      }
+      for (const [unit, power] of powerButtons) {
+        const off = isOff?.(unit) ?? false;
+        if (power.textContent !== (off ? 'OFF' : 'ON')) power.textContent = off ? 'OFF' : 'ON';
+        power.setAttribute('aria-pressed', String(!off));
       }
       for (const { unit, row, state, bar } of unitCells) {
         if (row.dataset.status !== unit.status) row.dataset.status = unit.status;

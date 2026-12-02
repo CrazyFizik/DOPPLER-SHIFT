@@ -15,6 +15,8 @@ export interface UnitSpec {
   mass_t: number;
   section: Section;
   station: Station;
+  /** Its place in the section, bow side first: the order of the ENG ship schematic. */
+  slot: number;
 }
 
 /** The unit's own condition: plain numbers, copied for forecasts. */
@@ -22,6 +24,11 @@ export interface UnitCondition {
   status: UnitStatus;
   /** 0–1. */
   health: number;
+  /**
+   * While OFFLINE after a hit or a fault: the game time the crew brings it back, s. Absent: it
+   * stays off (switched off from the ENG board) until switched on.
+   */
+  until?: number;
 }
 
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {

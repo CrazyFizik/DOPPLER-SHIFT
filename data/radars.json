@@ -1,7 +1,12 @@
 {
   "corvette": {
-    "name": "Search and fire-control array",
-    "mass_t": 6,
+    "name": "Search radar",
+    "mass_t": 4,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 2,
+      "range_km": 20000
+    },
     "power": 1,
     "sensitivity": 0.4,
     "minRange_km": 15,
@@ -18,8 +23,13 @@
     "lockGain": 10
   },
   "patrol": {
-    "name": "Patrol array",
-    "mass_t": 6,
+    "name": "Patrol search radar",
+    "mass_t": 4,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 2,
+      "range_km": 20000
+    },
     "power": 1.2,
     "sensitivity": 0.4,
     "minRange_km": 15,
@@ -37,7 +47,12 @@
   },
   "boat": {
     "name": "Boat search set",
-    "mass_t": 2,
+    "mass_t": 1.5,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 0.5,
+      "range_km": 10000
+    },
     "power": 0.5,
     "sensitivity": 0.4,
     "minRange_km": 5,
@@ -54,8 +69,13 @@
     "lockGain": 8
   },
   "frigate": {
-    "name": "Long-watch array",
-    "mass_t": 10,
+    "name": "Long-watch search array",
+    "mass_t": 6.5,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 3.5,
+      "range_km": 20000
+    },
     "power": 1,
     "sensitivity": 1,
     "minRange_km": 15,
@@ -72,8 +92,13 @@
     "lockGain": 10
   },
   "destroyer": {
-    "name": "Screen fire-control array",
-    "mass_t": 10,
+    "name": "Screen search array",
+    "mass_t": 6.5,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 3.5,
+      "range_km": 20000
+    },
     "power": 1.5,
     "sensitivity": 0.5,
     "minRange_km": 15,
@@ -90,8 +115,13 @@
     "lockGain": 15
   },
   "cruiser": {
-    "name": "Long-range array",
-    "mass_t": 20,
+    "name": "Long-range search array",
+    "mass_t": 13.5,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 6.5,
+      "range_km": 25000
+    },
     "power": 3,
     "sensitivity": 0.6,
     "minRange_km": 20,
@@ -108,8 +138,13 @@
     "lockGain": 15
   },
   "battlecruiser": {
-    "name": "Fleet array",
-    "mass_t": 40,
+    "name": "Fleet search array",
+    "mass_t": 26.5,
+    "fireControl": {
+      "name": "Fire-control radar",
+      "mass_t": 13.5,
+      "range_km": 35000
+    },
     "power": 5,
     "sensitivity": 0.8,
     "minRange_km": 20,
@@ -128,6 +163,11 @@
   "merchant": {
     "name": "Navigation radar",
     "mass_t": 2,
+    "fireControl": {
+      "name": "None",
+      "mass_t": 0,
+      "range_km": 0
+    },
     "power": 0.3,
     "sensitivity": 0.4,
     "minRange_km": 3,

@@ -221,12 +221,40 @@ test('a repair tender takes longer than a supply run and restores the hull and e
   expect(run.services.supply?.waiting).toBe(false);
 });
 
-test('an SOS from Kestrel gives her position to the Royal Fleet', () => {
+test('an SOS beacon gives Kestrel away and brings a tug that catches her drift and fills her tanks', () => {
+  const t = SECTOR_TUNING;
   const run = createSectorRun(undefined, 4);
   const { player } = run.duel;
+  // Out of propellant, drifting away from the base.
   player.helm.s.pos = { x: 2_000, y: -3_000 };
+  player.helm.s.vel = { x: 0.5, y: 0 };
+  player.helm.s.propellant = 0;
+  player.transponder.on = false;
   sendSos(run);
-  expect(run.bulletins.at(-1)!.text).toMatch(/^SOS sent/);
+  expect(run.bulletins.at(-1)!.text).toMatch(/^SOS beacon on/);
+  expect(player.transponder.on).toBe(true);
+  // A second press does nothing while the beacon is on.
+  const sos = run.sos!;
+  sendSos(run);
+  expect(run.sos).toBe(sos);
+  // The tug covers the distance in Kestrel's drifting frame at the tender speed.
+  expect(sos.due_s - now(run)).toBeCloseTo(Math.hypot(2_000, 3_000) / t.service.tenderSpeed_kms, 6);
   advanceSectorFrame(run, SECOND);
-  expect(run.command.lastReport?.pos).toEqual({ x: 2_000, y: -3_000 });
+  expect(run.command.lastReport?.pos.x).toBeCloseTo(2_000, 0);
+  expect(servicePoints(run).at(-1)!.label).toMatch(/^TUG · \d+ MIN$/);
+  // The beacon repeats her position; the transponder stays on even if switched off.
+  player.transponder.on = false;
+  sos.lastCall_s -= t.service.beacon_s;
+  advanceSectorFrame(run, SECOND);
+  expect(player.transponder.on).toBe(true);
+  // Fleet Command reads the call on its next step.
+  advanceSectorFrame(run, SECOND);
+  expect(run.command.lastReport?.pos.x).toBeGreaterThan(2_000);
+  // The tug arrives wherever she has drifted: tanks full, beacon off, transponder as it was.
+  sos.due_s = now(run);
+  advanceSectorFrame(run, SECOND);
+  expect(run.sos).toBeNull();
+  expect(player.helm.s.propellant).toBeCloseTo(run.propellantCapacity, 0);
+  expect(player.transponder.on).toBe(false);
+  expect(run.bulletins.at(-1)!.text).toMatch(/^Tug alongside/);
 });

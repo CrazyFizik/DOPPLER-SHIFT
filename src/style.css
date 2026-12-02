@@ -267,11 +267,11 @@ button kbd::after { content: ']'; }
   margin-left: auto;
 }
 
-#hud-phase.alarm, #hud-prop.alarm {
+#hud-phase.alarm, #hud-prop.alarm, #hud-dv.alarm {
   color: var(--alarm);
 }
 
-#hud-phase.warn, #hud-route-fuel.warn, #hud-saturation.warn {
+#hud-phase.warn, #hud-route-fuel.warn, #hud-saturation.warn, #hud-dv.warn {
   color: var(--warn);
 }
 

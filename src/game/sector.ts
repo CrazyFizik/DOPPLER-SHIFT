@@ -33,6 +33,7 @@ import { createDefaultFlight, type FlightState } from '../sim/ship/flightState';
 import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
 import { repairShip } from '../sim/ship/damage';
+import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { fromAngle, add, type Vec2 } from '../sim/vec';
 import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import { stepEncounter } from '../sim/ship/encounter';
@@ -60,6 +61,13 @@ export const SECTOR_TUNING = {
     repair: { prep_s: 3_600 },
     tenderSpeed_kms: 1,
     meet_km: 1_000,
+    /**
+     * SOS: the beacon keeps the transponder on and repeats Kestrel's position on the open channel
+     * every `beacon_s` (the tracker's coasting time, so every listener's track of her stays held)
+     * until a tug reaches her. The tug stands by at the anchorage (no loading time), matches her
+     * drift and closes at the tender speed: the one way home for a ship with no propellant.
+     */
+    beacon_s: SENSOR_TUNING.tracker.coast_s,
   },
   /**
    * Hunting zones: how many at the start, how far out (km), their radius, the boats in each, and
@@ -195,6 +203,8 @@ export interface SectorRun {
   bulletins: { time: number; text: string }[];
   /** Tenders Fleet Command has sent on request, by service. */
   services: Partial<Record<ServiceKind, Service>>;
+  /** The SOS beacon and the tug it called, while they last. */
+  sos: Sos | null;
   /** Non-hostile ships struck by our torpedo bursts. */
   collateralHits: number;
   /** The last combat report of ours the director has read. */
@@ -214,6 +224,21 @@ export interface Service {
   /** When the tender reaches the rendezvous. */
   due_s: number;
   waiting: boolean;
+}
+
+/**
+ * An SOS: the beacon is on, and a tug that left the anchorage at `launched_s` reaches the ship at
+ * `due_s`. It flies in the ship's drifting frame, so in that frame it covers `offset` (anchorage
+ * minus ship, at launch) at the tender speed.
+ */
+export interface Sos {
+  sent_s: number;
+  lastCall_s: number;
+  launched_s: number;
+  due_s: number;
+  offset: Vec2;
+  /** The transponder setting before the beacon forced it on. */
+  transponder: boolean;
 }
 
 export interface Letter {
@@ -474,7 +499,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
     wreckedAt: new Map(), convoys: [],
     torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
     docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
-    collateralHits: 0, lastReportId: 0, letters: [], services: {},
+    collateralHits: 0, lastReportId: 0, letters: [], services: {}, sos: null,
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
@@ -646,6 +671,7 @@ function directorSecond(run: SectorRun): void {
   cull(run);
   resupply(run);
   serve(run);
+  stepSos(run);
 }
 
 const SERVICE_NAMES: Record<ServiceKind, string> = { supply: 'supply tender', repair: 'repair tender' };
@@ -677,15 +703,58 @@ export function nearBase(run: SectorRun): boolean {
   return distance(playerPos(run), SECTOR_TUNING.anchorage) <= SECTOR_TUNING.service.meet_km;
 }
 
-/** Call for help on an open channel (COMM): every ship hears where Kestrel is, the Royal Fleet too. */
+/**
+ * Call for help (COMM): the SOS beacon switches the transponder on and gives Kestrel's position to
+ * every ship, the Royal Fleet too, until the tug Fleet Command sends reaches her and refuels her.
+ */
 export function sendSos(run: SectorRun): void {
-  if (run.over) return;
+  if (run.over || run.sos) return;
+  const t = SECTOR_TUNING;
   const { player } = run.duel;
-  const pos = { ...playerPos(run) };
+  const now = time(run);
+  const offset = { x: t.anchorage.x - playerPos(run).x, y: t.anchorage.y - playerPos(run).y };
+  run.sos = {
+    sent_s: now, lastCall_s: now, launched_s: now, due_s: now + Math.hypot(offset.x, offset.y) / t.service.tenderSpeed_kms,
+    offset, transponder: player.transponder.on,
+  };
+  player.transponder.on = true;
+  callSos(run);
+  bulletin(run, `SOS beacon on: transponder answering, position on the open channel. A tug is on its way, `
+    + `${Math.ceil((run.sos.due_s - now) / 60)} min. Royal hunters will hear it too.`);
+}
+
+/** The beacon's call: Kestrel's position to everyone listening, the Royal Fleet Command included. */
+function callSos(run: SectorRun): void {
+  const { player } = run.duel;
   run.command.intercepts.push({
-    kind: 'contact', from: player.id, time: time(run), pos, uncertainty: 0, track: 0, rank: player.identity.rank ?? undefined,
+    kind: 'contact', from: player.id, time: time(run), pos: { ...playerPos(run) }, uncertainty: 0, track: 0, rank: player.identity.rank ?? undefined,
   });
-  bulletin(run, `SOS sent on the open channel from ${where(pos)} km. Every ship in the sector heard it; Royal hunters will come.`);
+}
+
+/** Where the tug is now: closing on Kestrel in her drifting frame. */
+export function tugPosition(run: SectorRun): Vec2 | null {
+  const sos = run.sos;
+  if (!sos) return null;
+  const left = Math.max(0, Math.min(1, (sos.due_s - time(run)) / Math.max(1, sos.due_s - sos.launched_s)));
+  return add(playerPos(run), { x: sos.offset.x * left, y: sos.offset.y * left });
+}
+
+/** The beacon repeats; the tug comes alongside, refuels Kestrel and the beacon goes off. */
+function stepSos(run: SectorRun): void {
+  const sos = run.sos;
+  if (!sos) return;
+  const { player } = run.duel;
+  const now = time(run);
+  player.transponder.on = true;
+  if (now - sos.lastCall_s >= SECTOR_TUNING.service.beacon_s) {
+    sos.lastCall_s = now;
+    callSos(run);
+  }
+  if (now < sos.due_s) return;
+  player.helm.s.propellant = Math.max(player.helm.s.propellant, run.propellantCapacity);
+  player.transponder.on = sos.transponder;
+  run.sos = null;
+  bulletin(run, 'Tug alongside: tanks full. SOS beacon off.');
 }
 
 /** Tenders arrive at their rendezvous and serve Kestrel there. */
@@ -738,6 +807,8 @@ export function servicePoints(run: SectorRun): { pos: Vec2; radius_km: number; l
       label: service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - now) / 60)} MIN`,
     });
   }
+  const tug = tugPosition(run);
+  if (tug && run.sos) points.push({ pos: tug, radius_km: 0, label: `TUG · ${Math.ceil((run.sos.due_s - now) / 60)} MIN` });
   return points;
 }
 

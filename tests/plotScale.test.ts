@@ -7,9 +7,14 @@ import { shipView } from '../src/sim/ship/view';
 
 const camera: Camera = { center: { x: 0, y: 0 }, kmPerPx: 1, widthPx: 800, heightPx: 600, followOffset: null };
 
-test('the sparse grid uses 1–2–5 steps from close-up through the widest view', () => {
-  for (const [kmPerPx, expected] of [[0.001, 0.2], [0.002, 0.5], [0.004, 1], [1, 200], [1000, 200000]]) {
-    expect(gridSpacingKm({ ...camera, kmPerPx })).toBe(expected);
+test('the grid uses 1–2–5 steps with four to ten squares across the shorter side, close-up through the widest view', () => {
+  for (const kmPerPx of [0.001, 0.002, 0.004, 0.03, 1, 7, 1000]) {
+    const step = gridSpacingKm({ ...camera, kmPerPx });
+    const mantissa = step / 10 ** Math.floor(Math.log10(step) + 1e-9);
+    expect([1, 2, 5].some((m) => Math.abs(mantissa - m) < 1e-6)).toBe(true);
+    const squares = Math.min(camera.widthPx, camera.heightPx) * kmPerPx / step;
+    expect(squares).toBeGreaterThanOrEqual(4);
+    expect(squares).toBeLessThan(10 + 1e-9);
   }
 });
 
@@ -28,5 +33,9 @@ test('the grid is fixed to the sector: a distant panned view labels sector coord
     fillText(label: string) { labels.push(label); },
   };
   drawPlot(ctx as unknown as CanvasRenderingContext2D, { ...camera, center: { x: 100000, y: 0 } }, shipView(createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm())), [], null);
-  expect(labels).toEqual(['99,600', '99,800', '100,000', '100,200', '100,400', '200', '0', '-200']);
+  // Labels sit on sector multiples of the grid step, the sector origin included.
+  const step = gridSpacingKm(camera);
+  expect(labels).toContain('100,000');
+  expect(labels).toContain('0');
+  for (const label of labels) expect(Math.abs(Number(label.replace(/,/g, '')) % step)).toBe(0);
 });

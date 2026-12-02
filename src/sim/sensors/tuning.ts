@@ -19,17 +19,20 @@ export const SENSOR_TUNING = {
     cells: 2000,
     /** Instrumented range: false plots fall anywhere inside it. The NAV plot shows no farther. */
     maxRange_km: 60_000,
+    /**
+     * The radar's own display keeps its raw plots as echo trails this long (§8, ARPA trails): ten
+     * frames. It needs no CMS: with the tracker down the echoes still show.
+     */
+    afterglow_s: 600,
     /** Speed of light, km/s: a pulse's round trip to range R takes 2R/c. */
     lightSpeed_kms: 299_792.458,
-    /** Fire-control radar's display range: the WEAPON scope shows no farther (plus a margin). */
-    fireControlRange_km: 20_000,
     /** Margin of a display beyond its radar's range. */
     displayMargin: 0.1,
     /** Channels A–D (§3.5). (Each set's resolution and accuracy are in its blueprint, radarBlueprints.ts.) */
     channels: 4,
-    /** A radar on our channel inside this range throws 3–8 false plots per frame along its bearing. */
+    /** A radar on our channel inside this range throws 4–16 false plots per frame along its bearing. */
     interferenceRange_km: 90_000,
-    interferencePlots: [3, 8] as const,
+    interferencePlots: [4, 16] as const,
     /** MTI notch: plots within this radial speed of the clutter are rejected (§3.4). */
     notch_kms: 0.15,
   },
@@ -161,8 +164,6 @@ export const SENSOR_TUNING = {
     tentative_s: 180,
     /** A LOST track stays at its last position, greyed, this long (IEC 62288: a lost target keeps its place). */
     lostShown_s: 900,
-    /** Raw radar plots stay as echo trails this long (§8, ARPA trails): ten frames. */
-    afterglow_s: 600,
     /** A track shows its velocity vector after this many range plots (ARPA: a vector after about a minute). */
     matureUpdates: 3,
     /** A plot with no hidden object joins a false track within this many sigma... */

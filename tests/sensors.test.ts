@@ -351,8 +351,8 @@ test('raw radar plots glow for two game minutes', () => {
   const { player, step, order } = duel();
   order({ kind: 'radar', on: true });
   step(200);
-  for (const plot of player.sensors.tracker.plots) expect(200 - plot.time).toBeLessThanOrEqual(SENSOR_TUNING.tracker.afterglow_s + SIM_DT);
-  expect(player.sensors.tracker.plots.some((plot) => 200 - plot.time > 100)).toBe(true);
+  for (const plot of player.sensors.radar.afterglow) expect(200 - plot.time).toBeLessThanOrEqual(SENSOR_TUNING.radar.afterglow_s + SIM_DT);
+  expect(player.sensors.radar.afterglow.some((plot) => 200 - plot.time > 100)).toBe(true);
 });
 
 test('the same seed gives the same tracks', () => {

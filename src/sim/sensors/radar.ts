@@ -31,10 +31,21 @@ export interface RadarState {
   /** Public number of the track being held. A newly acquired contact needs a new lock. */
   lock: number | null;
   lockPhase: number;
+  /** The radar's own display: its raw plots within the afterglow, true and false alike, oldest first. */
+  afterglow: { pos: Vec2; time: number }[];
 }
 
 export function createRadar(channel = 0, spec: RadarBlueprint = RADARS.corvette): RadarState {
-  return { spec, range_km: spec.maxRange_km, on: false, fireControlOn: false, channel, mti: false, phase: 0, lock: null, lockPhase: 0 };
+  return { spec, range_km: spec.maxRange_km, on: false, fireControlOn: false, channel, mti: false, phase: 0, lock: null, lockPhase: 0, afterglow: [] };
+}
+
+/** Put this tick's radar plots on the radar's own display and let the expired ones fade. */
+export function recordAfterglow(radar: RadarState, plots: readonly RadarPlot[], time: number): void {
+  for (const plot of plots) if (plot.kind === 'radar') radar.afterglow.push({ pos: { ...plot.pos }, time });
+  // Plots arrive in time order: drop the expired head instead of rebuilding the list.
+  let expired = 0;
+  while (expired < radar.afterglow.length && time - radar.afterglow[expired].time > SENSOR_TUNING.radar.afterglow_s) expired++;
+  if (expired > 0) radar.afterglow.splice(0, expired);
 }
 
 /** The shortest instrumented range RANGE can set, km. */
@@ -235,7 +246,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       plots.push(falsePlot(spec, own, length(offset), angleOf(offset), clutterSpeed + 0.03 * gaussian(random), random));
     }
   }
-  // Mutual interference: another radar on our channel throws 3–8 plots a frame along its bearing (§3.5).
+  // Mutual interference: another radar on our channel throws 4–16 plots a frame along its bearing (§3.5).
   const [fewest, most] = t.interferencePlots;
   for (const emitter of others) {
     if (!emitter.radar || emitter.radar.channel !== radar.channel || emitter.radar.power <= 0) continue;

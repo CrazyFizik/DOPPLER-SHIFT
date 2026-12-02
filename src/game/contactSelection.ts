@@ -86,9 +86,12 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
 
 /** Fire control follows the selected ranged track independently of the navigation radar. */
 export function selectedRadarTrack(view: ShipView, selected: ContactSelection): number | null {
-  if (!view.radar.available || !view.radar.fireControlOn || selected?.kind !== 'track') return null;
+  if (!view.radar.fireControlAvailable || !view.radar.fireControlOn || selected?.kind !== 'track') return null;
   const track = view.tracks.find(t => t.number === selected.number);
-  return track?.pos && (track.status === 'confirmed' || track.status === 'coasting') ? track.number : null;
+  if (!track?.pos || (track.status !== 'confirmed' && track.status !== 'coasting')) return null;
+  // The fire-control radar locks nothing beyond its own range.
+  const own = view.own.pos;
+  return Math.hypot(track.pos.x - own.x, track.pos.y - own.y) <= view.radar.fireControlRange_km ? track.number : null;
 }
 
 /**

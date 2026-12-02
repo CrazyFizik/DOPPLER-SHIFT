@@ -58,7 +58,13 @@ export function zoomAt(c: Camera, screenPt: Vec2, factor: number): Camera {
   };
 }
 
-/** One map zoom step, anchored at the plot centre unless the pointer supplies an anchor. */
+/**
+ * One map zoom step: the plot width halves or doubles, rounded to whole kilometres (to metres below
+ * one kilometre) so WIDTH reads cleanly. Anchored at the plot centre unless the pointer supplies one.
+ */
 export function zoomStep(c: Camera, direction: ZoomDirection, screenPt = vec(c.widthPx / 2, c.heightPx / 2)): Camera {
-  return zoomAt(c, screenPt, direction === 'in' ? 0.8 : 1.25);
+  const widthKm = Math.max(1, c.widthPx) * c.kmPerPx;
+  const raw = direction === 'in' ? widthKm / 2 : widthKm * 2;
+  const next = raw >= 1 ? Math.round(raw) : Math.round(raw * 1000) / 1000;
+  return zoomAt(c, screenPt, next / widthKm);
 }

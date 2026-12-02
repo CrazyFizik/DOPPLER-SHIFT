@@ -29,14 +29,14 @@ export function formatPlotDistance(km: number): string {
   return km < 1 ? `${distanceNumber.format(km * 1000)} m` : `${distanceNumber.format(km)} km`;
 }
 
-/** Grid interval: about four squares across the shorter side, rounded up to a 1–2–5 step. */
+/** Grid interval: at least four squares across the shorter side, rounded down to a 1–2–5 step. */
 export function gridSpacingKm(cam: Camera): number {
   const wantedKm = (Math.max(1, Math.min(cam.widthPx, cam.heightPx)) * cam.kmPerPx) / 4;
+  // Rounded down, so the shorter side holds at least four squares (at most ten).
   const decade = 10 ** Math.floor(Math.log10(wantedKm));
-  if (wantedKm <= decade) return decade;
-  if (wantedKm <= 2 * decade) return 2 * decade;
-  if (wantedKm <= 5 * decade) return 5 * decade;
-  return 10 * decade;
+  if (wantedKm >= 5 * decade) return 5 * decade;
+  if (wantedKm >= 2 * decade) return 2 * decade;
+  return decade;
 }
 
 /**

@@ -11,6 +11,12 @@ export interface RadarBlueprint {
   name: string;
   /** Installed mass, t (carved out of the blueprint's sensors mass). */
   mass_t: number;
+  /**
+   * The separate fire-control radar (a ship component of its own): its name, mass (also carved
+   * out of the sensors mass) and range, km: it locks and illuminates nothing farther. A set with
+   * range 0 has none (a merchant).
+   */
+  fireControl: { name: string; mass_t: number; range_km: number };
 
   // Transmitter and receiver.
   /**

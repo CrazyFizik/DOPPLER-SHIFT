@@ -68,16 +68,9 @@ export interface Track {
   lostAt?: number;
 }
 
-/** A raw radar plot as the display shows it: no id, no truth, only where and when. */
-export interface RawPlot {
-  pos: Vec2;
-  time: number;
-}
 
 export interface Tracker {
   tracks: Track[];
-  /** Raw radar plots within the afterglow, true and false alike. */
-  plots: RawPlot[];
   nextNumber: number;
   nextFalseKey: number;
   /** Game time of the last ageing pass, s. */
@@ -87,7 +80,7 @@ export interface Tracker {
 }
 
 export function createTracker(): Tracker {
-  return { tracks: [], plots: [], nextNumber: 1, nextFalseKey: -1, lastAged: -Infinity, byKey: new Map() };
+  return { tracks: [], nextNumber: 1, nextFalseKey: -1, lastAged: -Infinity, byKey: new Map() };
 }
 
 function newTrack(tracker: Tracker, key: number, time: number, origin: Vec2): Track {
@@ -434,7 +427,6 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
       track = falseTrackFor(tracker, plot, time, origin);
     }
     applyRange(track, plot, time, origin, ownVel);
-    if (plot.kind === 'radar') tracker.plots.push({ pos: { ...plot.pos }, time });
   }
   for (const plot of bearingPlots) {
     const track = liveTrack(tracker, plot.objectId) ?? newTrack(tracker, plot.objectId, time, plot.origin);
@@ -443,10 +435,6 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
   if (rangePlots.length === 0 && bearingPlots.length === 0 && time - tracker.lastAged < 1) return false;
   tracker.lastAged = time;
   const t = SENSOR_TUNING.tracker;
-  // Raw plots arrive in time order: drop the expired head instead of rebuilding the list.
-  let expired = 0;
-  while (expired < tracker.plots.length && time - tracker.plots[expired].time > t.afterglow_s) expired++;
-  if (expired > 0) tracker.plots.splice(0, expired);
   const rangeWindow = t.confirmFrames * SENSOR_TUNING.radar.scan_s;
   const bearingWindow = t.confirmFrames * SENSOR_TUNING.ir.update_s;
   tracker.tracks = tracker.tracks.filter((track) => {

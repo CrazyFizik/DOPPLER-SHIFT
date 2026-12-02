@@ -87,7 +87,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
           <div class="comm-requests">
             <button type="button" id="comm-supply" title="Ask for a supply tender: torpedoes, decoys, PDS rounds and propellant. It meets you on the way to the anchorage; the farther out, the longer the wait.">SUPPLY</button>
             <button type="button" id="comm-repair" title="Ask for a repair tender: hull and every system restored. It takes longer than a supply run.">REPAIR</button>
-            <button type="button" id="comm-sos" title="Distress call on the open channel: every ship hears where you are, the Royal Fleet too. Press twice to send.">SOS</button>
+            <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too, until a tug reaches you and fills your tanks. The way home with no propellant. Press twice to send.">SOS</button>
           </div>
         </section>
         <section class="instrument comm-inbox-box" aria-labelledby="inbox-title">
@@ -155,7 +155,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       id: 'brief', lamp: 'BRIEF', title: 'Orders from Fleet Command', reward: '',
       body: [
         `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
-        'NAV is the plot and helm. COURSE [C] then a click (or a right-click) sets a destination; PLOT [T] lays waypoints click by click; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
+        'NAV is the plot and helm. RMB, or COURSE [C] then a click, sets a destination; SHIFT+RMB, or PLOT [T] then a click per point, lays waypoints; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
         'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. FAST rides your LOCK; ARM homes on a radar or jammer.',
         'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
         first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
@@ -220,9 +220,9 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       button.disabled = run.over || !!service || home;
     }
     const armed = performance.now() - sosArmedAt <= SOS_CONFIRM_MS;
-    relabel(sosButton, armed ? 'SOS · CONFIRM' : 'SOS');
-    sosButton.dataset.armed = String(armed);
-    sosButton.disabled = run.over;
+    relabel(sosButton, run.sos ? `TUG · ${Math.ceil((run.sos.due_s - time) / 60)} MIN` : armed ? 'SOS · CONFIRM' : 'SOS');
+    sosButton.dataset.armed = String(armed && !run.sos);
+    sosButton.disabled = run.over || !!run.sos;
   }
 
   function updateRun(run: SectorRun, time: number): void {

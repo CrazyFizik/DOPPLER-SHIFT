@@ -7,7 +7,10 @@ import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
 import type { ContactSelection } from '../game/contactSelection';
 
 const FULL_CIRCLE = 2 * Math.PI;
-const RIM_MARGIN = 20;
+/** The receiver warning sits this far down the scope canvas: below the header that floats over it, px. */
+const WARNING_TOP_PX = 36;
+/** Room outside the rim for the bearing labels, px. */
+const RIM_MARGIN = 16;
 
 function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, rangeKm: number): void {
   ctx.save();
@@ -55,11 +58,13 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
   ctx.fillStyle = '#b4cdb8';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const label = radius + 11;
-  ctx.fillText('N', 0, -label);
-  ctx.fillText('E', label, 0);
-  ctx.fillText('S', 0, label);
-  ctx.fillText('W', -label, 0);
+  // True bearings every 30°, clockwise from north (000 at the top), instead of compass letters.
+  ctx.font = '10px Consolas, monospace';
+  const label = radius + 9;
+  for (let bearing = 0; bearing < 360; bearing += 30) {
+    const angle = bearing * Math.PI / 180;
+    ctx.fillText(String(bearing).padStart(3, '0'), label * Math.sin(angle), -label * Math.cos(angle));
+  }
   ctx.restore();
 }
 
@@ -131,6 +136,31 @@ export function createWeaponScope(
     });
   }
 
+  /** A range step clicks (audio/combatSounds.ts). */
+  function announceRange(): void {
+    globalThis.document?.dispatchEvent(new CustomEvent('scope-range'));
+  }
+
+  /**
+   * RANGE offers the 1-2-5 series up to the fire-control radar's range, which is always the last step
+   * (a series step within a quarter of it is dropped as too close). Rebuilt when that range changes;
+   * the selection keeps the nearest range not beyond it.
+   */
+  function syncRangeOptions(maxKm: number): void {
+    if (range.dataset.max === String(maxKm)) return;
+    const previous = Number(range.value);
+    const steps: number[] = [];
+    for (let decade = 100; decade < maxKm; decade *= 10) {
+      for (const step of [decade, 2 * decade, 5 * decade]) if (step >= 500 && step < 0.75 * maxKm) steps.push(step);
+    }
+    steps.push(maxKm);
+    range.replaceChildren(...steps.map((km) => new Option(`${km.toLocaleString('en-US')} km`, String(km))));
+    const keep = steps.filter((km) => km <= previous).at(-1) ?? steps[0];
+    range.value = String(keep);
+    range.dataset.max = String(maxKm);
+    syncZoomButtons();
+  }
+
   function syncZoomButtons(): void {
     zoomIn.disabled = range.selectedIndex <= 0;
     zoomOut.disabled = range.selectedIndex >= range.options.length - 1;
@@ -140,10 +170,14 @@ export function createWeaponScope(
     if (next < 0 || next >= range.options.length) return;
     range.selectedIndex = next;
     syncZoomButtons();
+    announceRange();
   }
   zoomIn.addEventListener('click', () => zoom('in'));
   zoomOut.addEventListener('click', () => zoom('out'));
-  range.addEventListener('change', syncZoomButtons);
+  range.addEventListener('change', () => {
+    syncZoomButtons();
+    announceRange();
+  });
   syncZoomButtons();
 
   canvas.addEventListener('wheel', (event) => {
@@ -194,6 +228,8 @@ export function createWeaponScope(
       ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
+      // WPN is the fire-control radar's display: its widest RANGE is that radar's range.
+      syncRangeOptions(view.radar.fireControlRange_km > 0 ? view.radar.fireControlRange_km : view.radar.maxRange_km);
       const rangeKm = Number(range.value);
       camera = { center: { ...view.own.pos }, kmPerPx: rangeKm / radius, widthPx: width, heightPx: height,
         followOffset: { x: 0, y: 0 } };
@@ -218,7 +254,8 @@ export function createWeaponScope(
       ctx.lineTo(19, 0);
       ctx.stroke();
       ctx.restore();
-      drawReceiverWarning(ctx, view);
+      // Top right, clear of the RADAR / ECHOES / VECTORS keys and below the floating header.
+      drawReceiverWarning(ctx, view, width, WARNING_TOP_PX);
     },
   };
 }

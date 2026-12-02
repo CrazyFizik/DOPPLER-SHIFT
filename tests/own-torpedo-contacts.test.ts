@@ -142,7 +142,9 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(selectedRadarTrack(view, sensor)).toBe(track.number);
   expect(selectedRadarTrack({ ...view, tracks: [{ ...track, status: 'coasting' }] }, sensor)).toBe(track.number);
   expect(selectedRadarTrack({ ...view, tracks: [{ ...track, status: 'lost' }] }, sensor)).toBeNull();
-  expect(selectedRadarTrack({ ...view, radar: { ...view.radar, available: false } }, sensor)).toBeNull();
+  expect(selectedRadarTrack({ ...view, radar: { ...view.radar, fireControlAvailable: false } }, sensor)).toBeNull();
+  // The fire-control radar locks nothing beyond its own range.
+  expect(selectedRadarTrack({ ...view, radar: { ...view.radar, fireControlRange_km: 10 } }, sensor)).toBeNull();
   expect(weaponControls({ ...view, weapons: { ...view.weapons, bayEffectiveness: 0 } }, sensor).fireReason).toBe('Weapon bay offline');
   expect(weaponControls({ ...view, tracks: [{ ...track, pos: null }] }, sensor).fireReason).toMatch(/^No range/);
   expect(weaponControls({ ...view, tracks: [{ ...track, status: 'lost' }] }, sensor).fireReason).toBe('Track lost');

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, stepEncounter, type Encounter } from '../src/sim/ship/encounter';
 import { createFlightState } from '../src/sim/ship/flightState';
-import { createSpaceShip, PlayerHelm, type Order, type SpaceShip, pdsAmmo, stockPds } from '../src/sim/ship/spaceShip';
+import { applyOrder, createSpaceShip, fireControlEffectiveness, PlayerHelm, type Order, type SpaceShip, pdsAmmo, stockPds } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { lockInterval } from '../src/sim/sensors/radar';
@@ -704,5 +704,52 @@ test('past its estimate with nothing in its seeker, a round seeks back or coasts
     }
   } finally {
     guidanceTuning.pastEstimate = saved;
+  }
+});
+
+test('the fire-control radar is a unit of its own: it locks nothing beyond its range, and fails without the search radar', () => {
+  const { player, raider, step, order } = duel();
+  order({ kind: 'radar', on: true });
+  order({ kind: 'fireControl', on: true });
+  step(4 * SENSOR_TUNING.radar.scan_s);
+  const number = raiderTrack(player, raider);
+  const track = player.sensors.tracker.tracks.find((t) => t.number === number)!;
+  const range = player.units.avionics.fireControl.spec.range_km;
+  expect(range).toBeGreaterThan(0);
+  expect(range).toBeLessThan(player.sensors.radar.spec.maxRange_km);
+  // Within range it locks; the same track moved past the fire-control range does not.
+  applyOrder(player, { kind: 'lock', track: number });
+  expect(player.sensors.radar.lock).toBe(number);
+  const own = player.helm.s.pos;
+  track.pos = { x: own.x + range * 1.1, y: own.y };
+  applyOrder(player, { kind: 'lock', track: number });
+  expect(player.sensors.radar.lock).toBeNull();
+  // Each radar fails alone.
+  player.units.avionics.radar.condition = { status: 'offline', health: 0 };
+  expect(fireControlEffectiveness(player)).toBeGreaterThan(0);
+});
+
+test('each passive receiver is a unit of its own, and the CMS turns their returns into tracks', () => {
+  // IRST offline: no infrared bearings, while ESM still hears the raider's radar.
+  {
+    const { player, raider, step } = duel();
+    raider.sensors.radar.on = true;
+    player.units.avionics.irst.condition = { status: 'offline', health: 0 };
+    step(4 * SENSOR_TUNING.radar.scan_s);
+    const sources = player.sensors.tracker.tracks.filter((t) => t.key === raider.id).flatMap((t) => t.sources);
+    expect(sources).toContain('E');
+    expect(sources).not.toContain('I');
+  }
+  // CMS offline: no track forms, but our radar's own display still shows its echoes and the
+  // ESM's radar warning receiver still hears the raider's radar.
+  {
+    const { player, raider, step, order } = duel();
+    raider.sensors.radar.on = true;
+    order({ kind: 'radar', on: true });
+    player.units.avionics.cms.condition = { status: 'offline', health: 0 };
+    step(4 * SENSOR_TUNING.radar.scan_s);
+    expect(player.sensors.tracker.tracks.filter((t) => t.status !== 'lost')).toHaveLength(0);
+    expect(player.sensors.radar.afterglow.length).toBeGreaterThan(0);
+    expect(player.rwr.radarSignal).toBe(true);
   }
 });

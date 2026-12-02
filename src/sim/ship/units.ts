@@ -1,3 +1,4 @@
+import { SENSOR_UNITS, type SensorUnitKey } from '../sensors/sensorSuite';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { PdsBlueprint } from '../weapons/pdsBlueprints';
 import type { RadarBlueprint } from '../sensors/radarBlueprints';
@@ -61,6 +62,15 @@ export class Radar extends SubSystem<UnitSpec & { set: RadarBlueprint }> {
   }
 }
 
+/** The installed fire-control radar: a separate unit from the search radar, with its own range. */
+export class FireControlRadar extends SubSystem<UnitSpec & { range_km: number }> {
+  copy(): FireControlRadar {
+    const unit = new FireControlRadar(this.spec);
+    unit.condition = { ...this.condition };
+    return unit;
+  }
+}
+
 /** The installed EW suite: noise jammer, DRFM and decoy dispensers (sensor-model §6). */
 export class EwSuite extends SubSystem<UnitSpec & { set: EwBlueprint }> {
   copy(): EwSuite {
@@ -70,10 +80,13 @@ export class EwSuite extends SubSystem<UnitSpec & { set: EwBlueprint }> {
   }
 }
 
-/** ESM, IR watch and the shared sensor electronics until stage D gives each its own unit. */
-export class Sensors extends SubSystem {
-  copy(): Sensors {
-    const unit = new Sensors(this.spec);
+/**
+ * One unit of the sensor suite (sensors/sensorSuite.ts): a passive receiver with its own
+ * processing (ESM, IRST, PCL), or the combat management system that fuses their returns into tracks.
+ */
+export class SensorUnit extends SubSystem {
+  copy(): SensorUnit {
+    const unit = new SensorUnit(this.spec);
     unit.condition = { ...this.condition };
     return unit;
   }
@@ -97,8 +110,14 @@ export class MissionBay extends SubSystem {
   }
 }
 
-/** The hull: its hit points are the ship's full-load mass in tonnes (a bigger ship takes more). */
+/**
+ * The hull: its hit points are the ship's full-load mass in tonnes (a bigger ship takes more). The
+ * frame is split among the sections (damage.ts DAMAGE_TUNING.sectionShare): `sections` holds what
+ * each section's frame has left, and a section at 0 is breached.
+ */
 export class Structure extends SubSystem<UnitSpec & { maxPoints: number }> {
+  sections: Partial<Record<Section, number>> = {};
+
   get hitPoints(): number {
     return this.health * this.spec.maxPoints;
   }
@@ -111,6 +130,7 @@ export class Structure extends SubSystem<UnitSpec & { maxPoints: number }> {
   copy(): Structure {
     const unit = new Structure(this.spec);
     unit.condition = { ...this.condition };
+    unit.sections = { ...this.sections };
     return unit;
   }
 }
@@ -125,28 +145,45 @@ export class Habitat extends SubSystem<UnitSpec & { crew: number }> {
 }
 
 /** Where each unit sits and which station runs it (kestrel-layout.md, ship-systems.md "The groups"). */
-const PLACEMENT: Record<string, { section: Section; station: Station }> = {
-  mainEngine: { section: 'stern', station: 'HELM' },
-  rcs: { section: 'mid', station: 'HELM' },
-  tank: { section: 'mid', station: 'HELM' },
-  computer: { section: 'bow', station: 'HELM' },
-  reactor: { section: 'fwd', station: 'ENG' },
-  sensors: { section: 'bow', station: 'SENS' },
-  radar: { section: 'bow', station: 'SENS' },
-  ew: { section: 'bow', station: 'SENS' },
-  bay: { section: 'fwd', station: 'WEAP' },
-  pds: { section: 'mid', station: 'WEAP' },
-  structure: { section: 'mid', station: 'ENG' },
-  habitat: { section: 'fwd', station: 'CMD' },
+const PLACEMENT: Record<string, { section: Section; station: Station; slot: number }> = {
+  // Bow: the sensor mast.
+  esm: { section: 'bow', station: 'SENS', slot: 1 },
+  irst: { section: 'bow', station: 'SENS', slot: 2 },
+  pcl: { section: 'bow', station: 'SENS', slot: 3 },
+  radar: { section: 'bow', station: 'SENS', slot: 4 },
+  fireControl: { section: 'bow', station: 'WEAP', slot: 5 },
+  ew: { section: 'bow', station: 'SENS', slot: 6 },
+  // Forward: the computers, the bay and the crew.
+  computer: { section: 'fwd', station: 'HELM', slot: 1 },
+  cms: { section: 'fwd', station: 'CMD', slot: 2 },
+  bay: { section: 'fwd', station: 'WEAP', slot: 3 },
+  habitat: { section: 'fwd', station: 'CMD', slot: 4 },
+  // Mid: the tank section, with the systems reactor and the structure along it.
+  pds: { section: 'mid', station: 'WEAP', slot: 1 },
+  rcs: { section: 'mid', station: 'HELM', slot: 2 },
+  tank: { section: 'mid', station: 'HELM', slot: 3 },
+  reactor: { section: 'mid', station: 'ENG', slot: 4 },
+  structure: { section: 'mid', station: 'ENG', slot: 5 },
+  // Stern: the drive.
+  mainEngine: { section: 'stern', station: 'HELM', slot: 1 },
 };
 
 export interface ShipUnits {
   flight: { mainEngine: MainEngine; rcs: Rcs; tank: PropellantTank; computer: FlightComputer };
   energy: { reactor: Reactor };
-  avionics: { sensors: Sensors; radar: Radar; ew: EwSuite };
+  avionics: {
+    cms: SensorUnit; esm: SensorUnit; irst: SensorUnit; pcl: SensorUnit;
+    radar: Radar; fireControl: FireControlRadar; ew: EwSuite;
+  };
   weapons: { bay: MissionBay; pds: PointDefence };
   hull: { structure: Structure };
   crew: { habitat: Habitat };
+}
+
+/** The sensor suite's units, sharing the sensors mass left after both radars and the EW suite. */
+function sensorUnits(mass_t: number): Record<SensorUnitKey, SensorUnit> {
+  const unit = (key: SensorUnitKey) => new SensorUnit({ name: SENSOR_UNITS[key].name, mass_t: mass_t * SENSOR_UNITS[key].share, ...PLACEMENT[key] });
+  return { cms: unit('cms'), esm: unit('esm'), irst: unit('irst'), pcl: unit('pcl') };
 }
 
 /** Split a blueprint into its units. Their masses add up to the blueprint's dry mass. */
@@ -156,7 +193,7 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
     flight: {
       mainEngine: new MainEngine({ name: t.engine.name, mass_t: t.engine.mass_t, ...PLACEMENT.mainEngine,
         thrust_kN: t.engine.thrust_kN, exhaustVelocity_kms: t.engine.exhaustVelocity_kms }),
-      rcs: new Rcs({ name: 'RCS and verniers', mass_t: t.rcs.mass_t, ...PLACEMENT.rcs,
+      rcs: new Rcs({ name: 'Reaction control system', mass_t: t.rcs.mass_t, ...PLACEMENT.rcs,
         translationThrust_kN: t.rcs.translationThrust_kN, angularAccel_degs2: t.rcs.angularAccel_degs2 }),
       tank: new PropellantTank({ name: `${bp.propellant.kind} tank`, mass_t: t.tanks_t, ...PLACEMENT.tank,
         capacity_t: bp.propellant.capacity_t }),
@@ -167,8 +204,10 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
         electric_MW: bp.powerPlant.electric_MW }),
     },
     avionics: {
-      sensors: new Sensors({ name: 'Sensors', mass_t: bp.payload.sensors_t - bp.radar.mass_t - bp.ew.mass_t, ...PLACEMENT.sensors }),
+      ...sensorUnits(bp.payload.sensors_t - bp.radar.mass_t - bp.radar.fireControl.mass_t - bp.ew.mass_t),
       radar: new Radar({ name: bp.radar.name, mass_t: bp.radar.mass_t, ...PLACEMENT.radar, set: bp.radar }),
+      fireControl: new FireControlRadar({ name: bp.radar.fireControl.name, mass_t: bp.radar.fireControl.mass_t, ...PLACEMENT.fireControl,
+        range_km: bp.radar.fireControl.range_km }),
       ew: new EwSuite({ name: bp.ew.name, mass_t: bp.ew.mass_t, ...PLACEMENT.ew, set: bp.ew }),
     },
     weapons: {
@@ -195,7 +234,10 @@ export function copyUnits(units: ShipUnits): ShipUnits {
   return {
     flight: { mainEngine: f.mainEngine.copy(), rcs: f.rcs.copy(), tank: f.tank.copy(), computer: f.computer.copy() },
     energy: { reactor: units.energy.reactor.copy() },
-    avionics: { sensors: units.avionics.sensors.copy(), radar: units.avionics.radar.copy(), ew: units.avionics.ew.copy() },
+    avionics: {
+      cms: units.avionics.cms.copy(), esm: units.avionics.esm.copy(), irst: units.avionics.irst.copy(), pcl: units.avionics.pcl.copy(),
+      radar: units.avionics.radar.copy(), fireControl: units.avionics.fireControl.copy(), ew: units.avionics.ew.copy(),
+    },
     weapons: { bay: units.weapons.bay.copy(), pds: units.weapons.pds.copy() },
     hull: { structure: units.hull.structure.copy() },
     crew: { habitat: units.crew.habitat.copy() },

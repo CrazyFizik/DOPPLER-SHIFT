@@ -26,11 +26,14 @@ test('zoomAt keeps the point under the cursor fixed', () => {
 
 test('keyboard and button zoom hold the plot centre and preserve the tracking offset', () => {
   const initial = { ...cam, followOffset: vec(20, -10) };
+  // 800 px at 2 km/px is 1,600 km across: each step halves or doubles it, in whole kilometres.
   const closer = zoomStep(initial, 'in');
-  expect(closer.kmPerPx).toBeCloseTo(1.6);
+  expect(closer.kmPerPx * closer.widthPx).toBeCloseTo(800);
   expect(closer.center).toEqual(initial.center);
   expect(closer.followOffset).toEqual(initial.followOffset);
-  expect(zoomStep(closer, 'out')).toEqual(initial);
+  expect(zoomStep(closer, 'out').kmPerPx * closer.widthPx).toBeCloseTo(1_600);
+  const odd = zoomStep({ ...initial, kmPerPx: 1.2345 }, 'in');
+  expect(odd.kmPerPx * odd.widthPx).toBeCloseTo(494, 9);
 });
 
 test('off-centre zoom preserves the anchor and the ship keeps its new screen position as it moves', () => {

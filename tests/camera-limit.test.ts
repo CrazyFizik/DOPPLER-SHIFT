@@ -12,6 +12,7 @@ test('the plot cannot zoom out past its radar span', () => {
   expect(cam.kmPerPx).toBe(maxKmPerPx(cam));
 });
 
-test('the grid is sparse: about four squares across the shorter side', () => {
-  expect(gridSpacingKm(camera)).toBe(2_000);
+test('the grid holds four to ten squares across the shorter side', () => {
+  // 600 px at 10 km/px is 6,000 km: 1,000 km squares, six of them.
+  expect(gridSpacingKm(camera)).toBe(1_000);
 });

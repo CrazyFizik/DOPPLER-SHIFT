@@ -27,7 +27,7 @@ import { createEventLog } from './ui/eventLog';
 import { combatFeedback } from './game/combatFeedback';
 import { createCombatSounds } from './audio/combatSounds';
 import type { Order } from './sim/ship/spaceShip';
-import { syncFlightUnits } from './sim/ship/damage';
+import { isSwitchedOff, switchable, syncFlightUnits, toggleUnit } from './sim/ship/damage';
 import { shipView } from './sim/ship/view';
 import { createDuelControls } from './ui/duelControls';
 import { SENSOR_TUNING } from './sim/sensors/tuning';
@@ -193,7 +193,9 @@ const controls: InputHandlers = {
   },
   endSalvo() {},
   setWarp: (w) => (clock.warp = w),
-  recenter: () => (cam = recenterOnShip(cam, ownPosition())),
+  // CENTER SHIP toggles following: on, the plot centres on the ship and follows it; off, it stays put.
+  recenter: () => (cam = cam.followOffset !== null ? { ...cam, followOffset: null } : recenterOnShip(cam, ownPosition())),
+  fireTube: (tube) => fireTube(tube),
   zoom(direction) {
     if (stations.active === 'station-weapon') scope.zoom(direction);
     else if (stations.active === 'station-navigation') cam = zoomStep(cam, direction);
@@ -234,7 +236,12 @@ const updateMission = createDuelControls(topbar, document.getElementById('statio
   sos: () => sendSos(run),
 });
 const playHitSounds = createCombatSounds(document.querySelector<HTMLButtonElement>('#combat-sound')!);
-const support = createSupportStations(document.getElementById('station-engineering')!);
+// ENG unit power switches: trials of a ship with any unit out.
+const support = createSupportStations(document.getElementById('station-engineering')!, {
+  toggle: (unit) => toggleUnit(player, unit),
+  switchable: (unit) => switchable(player, unit),
+  isOff: (unit) => isSwitchedOff(unit),
+});
 const scopeRange = document.querySelector<HTMLSelectElement>('#scope-range')!;
 const scope = createWeaponScope(document.querySelector<HTMLCanvasElement>('#weapon-scope')!, {
   range: document.querySelector<HTMLSelectElement>('#scope-range')!,

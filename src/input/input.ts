@@ -1,5 +1,5 @@
 import { screenToWorld, zoomStep, type Camera, type ZoomDirection } from '../render/camera';
-import { WARP_LEVELS, type Warp } from '../sim/clock';
+import type { Warp } from '../sim/clock';
 import { vec, type Vec2 } from '../sim/vec';
 
 export interface InputHandlers {
@@ -39,6 +39,8 @@ export interface InputHandlers {
   setWarp(w: Warp): void;
   recenter(): void;
   zoom(direction: ZoomDirection): void;
+  /** 1–9: fire that torpedo tube. */
+  fireTube(index: number): void;
   /** O: MARKS — guide lines from our ship to the task marks and the base. */
   toggleGuides(): void;
 }
@@ -67,7 +69,8 @@ const CLICK_SLOP_PX = 4;
 
 /** Physical positions and alternate glyphs for the shortcuts printed on the HUD. */
 const SHORTCUT_ALIASES = new Map([
-  ['Digit1', '1'], ['Digit2', '2'],
+  ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
+  ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
   ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
@@ -103,9 +106,8 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['+', () => h.zoom('in')],
     ['-', () => h.zoom('out')],
   ]);
-  for (const [index, level] of WARP_LEVELS.entries()) {
-    commands.set(String(index + 1), function () { h.setWarp(level); });
-  }
+  // The digits fire torpedo tubes; warp has its buttons in the header (and follows the station).
+  for (let tube = 0; tube < 9; tube++) commands.set(String(tube + 1), () => h.fireTube(tube));
   // Any other key or button ends a plot tool; the view keys do not, so the chart can move while plotting.
   for (const [key, command] of commands) {
     if (TOOL_KEEPERS.has(key)) continue;

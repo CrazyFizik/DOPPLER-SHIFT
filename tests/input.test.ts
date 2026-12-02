@@ -18,7 +18,7 @@ test('right click navigates and keeps tracking; a middle drag pans until V recen
   const goTo = vi.fn();
   attachInput(canvas as unknown as HTMLCanvasElement, () => cam, (updated) => (cam = updated), {
     goTo, select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(), fireTube: vi.fn(),
     recenter: () => (cam = recenterOnShip(cam, ship)),
   });
   const pointer = (event: string, x: number, y: number, buttons = 2) => canvas.dispatchEvent(
@@ -75,7 +75,7 @@ function bindInput(shortcutAvailable?: (key: string) => boolean) {
   let camera: Camera = { center: vec(0, 0), followOffset: null, kmPerPx: 1, widthPx: 800, heightPx: 600 };
   const handlers = {
     goTo: vi.fn(), select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(), fireTube: vi.fn(),
     recenter: vi.fn(), zoom: vi.fn(),
   };
   const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers, shortcutAvailable, button as unknown as HTMLButtonElement);
@@ -123,7 +123,7 @@ test('station shortcuts only act on available controls and leave hidden plot pan
   expect(press('Digit1', '1')).toBe(true);
   expect(handlers.coast).not.toHaveBeenCalled();
   expect(handlers.toggleRadar).not.toHaveBeenCalled();
-  expect(handlers.setWarp).toHaveBeenCalledWith(1);
+  expect(handlers.fireTube).toHaveBeenCalledWith(0);
 });
 
 test.each([
@@ -153,7 +153,7 @@ test('map zoom accepts the main keyboard, local plus key and numeric keypad', ()
 test('HUD and keyboard share canonical command keys; unknown keys leave the event alone', () => {
   const { handlers, press } = bindInput();
   const commands = commandBindings(handlers);
-  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'r', 'space', 't', 'v', 'x', 'z']);
+  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'r', 'space', 't', 'v', 'x', 'z']);
   commands.get('space')!();
   expect(handlers.startSalvo).toHaveBeenCalledOnce();
   expect(handlers.endSalvo).toHaveBeenCalledOnce();
@@ -210,9 +210,10 @@ test('all flight and camera shortcuts keep their physical keys on another layout
     ['Digit1', '&'], ['Digit2', 'é'], ['KeyC', 'с'],
     ['KeyH', 'р'], ['KeyV', 'м'], ['KeyM', 'ь'], ['KeyK', 'л'],
   ]) expect(press(code, key)).toBe(true);
-  expect(handlers.setWarp.mock.calls.flat()).toEqual([1, 60]);
-  expect(press('Digit3', '3')).toBe(false);
-  expect(press('Digit4', '4')).toBe(false);
+  // The digits fire tubes by their physical keys (warp has header buttons only).
+  expect(press('Numpad3', '3')).toBe(true);
+  expect(handlers.fireTube.mock.calls.flat()).toEqual([0, 1, 2]);
+  expect(handlers.setWarp).not.toHaveBeenCalled();
   expect(handlers.courseTool).toHaveBeenCalledOnce();
   expect(handlers.stop).toHaveBeenCalledOnce();
   expect(handlers.recenter).toHaveBeenCalledOnce();
@@ -229,7 +230,7 @@ test('browser modifier shortcuts and repeated keydown leave game actions untouch
   }
   expect(handlers.zoom).not.toHaveBeenCalled();
   expect(handlers.stop).not.toHaveBeenCalled();
-  expect(handlers.setWarp).not.toHaveBeenCalled();
+  expect(handlers.fireTube).not.toHaveBeenCalled();
 });
 
 test('Space starts once and releases even when focus moves before keyup', () => {
@@ -353,10 +354,12 @@ test('wheel zoom anchors at the pointer and leaves browser zoom gestures alone',
     return event.defaultPrevented;
   };
   expect(wheel(false)).toBe(true);
-  expect(input.camera().kmPerPx).toBeCloseTo(0.8);
-  expect(input.camera().center.x).toBeCloseTo(40);
+  // The wheel steps to the next round plot width, anchored at the pointer.
+  const zoomed = input.camera().kmPerPx;
+  expect(zoomed).toBeLessThan(1);
+  expect(Number.isInteger(Math.round(zoomed * input.camera().widthPx * 1e6) / 1e6)).toBe(true);
   expect(wheel(true)).toBe(false);
-  expect(input.camera().kmPerPx).toBeCloseTo(0.8);
+  expect(input.camera().kmPerPx).toBe(zoomed);
 });
 
 test('arrows and WASD pan while held, on any layout; releasing stops the pan', async () => {

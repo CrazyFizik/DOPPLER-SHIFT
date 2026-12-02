@@ -20,6 +20,26 @@ export function createCombatSounds(button: HTMLButtonElement) {
     if (enabled) unlock();
   });
 
+  /** A short dry click, as a range switch on an old console (the scope's range steps). */
+  function click(): void {
+    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    const start = audio.currentTime;
+    const end = start + 0.03;
+    const tone = audio.createOscillator();
+    const gain = audio.createGain();
+    tone.type = 'square';
+    tone.frequency.setValueAtTime(1_400, start);
+    tone.frequency.exponentialRampToValueAtTime(500, end);
+    gain.gain.setValueAtTime(0.05, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, end);
+    tone.connect(gain);
+    gain.connect(audio.destination);
+    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+    tone.start(start);
+    tone.stop(end);
+  }
+  document.addEventListener('scope-range', click);
+
   return (entries: readonly CombatFeedbackEntry[]): void => {
     const latest = entries[entries.length - 1];
     if (!latest || latest.id === lastId) return;

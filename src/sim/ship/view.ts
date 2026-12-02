@@ -1,4 +1,4 @@
-import { ewEffectiveness, radarEffectiveness } from './spaceShip';
+import { ewEffectiveness, fireControlEffectiveness, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
 // ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
 // its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
@@ -81,9 +81,18 @@ export interface ShipView extends WorldView {
   transponderOn: boolean;
   radar: { on: boolean; fireControlOn: boolean; available: boolean; channel: number; mti: boolean;
     /** Instrumented range set by RANGE, km, and the search frame it gives, s (§3.7). */
-    range_km: number; frame_s: number };
+    range_km: number; frame_s: number;
+    /** The search radar's longest instrumented range, km. */
+    maxRange_km: number;
+    /** The fire-control radar works (a separate unit from the search radar). */
+    fireControlAvailable: boolean;
+    /** The fire-control radar's range, km: no LOCK farther, and the WPN scope's widest RANGE. */
+    fireControlRange_km: number };
   /** ESM, IR and passive radar work (the shared sensor electronics). */
-  sensorsAvailable: boolean;
+  /** ESM and its radar warning receiver work. */
+  esmAvailable: boolean;
+  /** The combat management system works: without it no return becomes a track. */
+  cmsAvailable: boolean;
   ew: { available: boolean; jammer: boolean; drfmActive: boolean; drfmReadyIn: number; chaff: number };
   /** Charted debris fields. */
   fields: readonly { center: Vec2; radius: number }[];
@@ -143,6 +152,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
   }
   const radar = ship.sensors.radar;
   const radarAvailable = radarEffectiveness(ship) > 0;
+  const fireControlAvailable = fireControlEffectiveness(ship) > 0;
   const drfm = ship.ew.drfm;
   const tubeReadyIn = ship.weapons.tubes.map(tube => tube.loaded ? Math.max(0, tube.readyAt - time) : 0);
   const reloading = tubeReadyIn.filter(seconds => seconds > 0);
@@ -150,14 +160,16 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
   return {
     ...own, identity: ship.identity, transponderOn: ship.transponder.on,
     lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
-    radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && radarAvailable,
-      available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar) },
-    sensorsAvailable: !ship.weapons.destroyed && ship.units.avionics.sensors.effectiveness() > 0,
+    radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
+      available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
+      fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km },
+    esmAvailable: sensorEffectiveness(ship, 'esm') > 0,
+    cmsAvailable: sensorEffectiveness(ship, 'cms') > 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,
       drfmReadyIn: Math.max(0, drfm.ready - time), chaff: ship.ew.chaff },
     fields: (environment?.fields ?? []).map((field) => ({ center: { ...field.center }, radius: field.radius_km })),
     tracks,
-    plots: ship.sensors.tracker.plots.map((plot) => ({ pos: { ...plot.pos }, age: time - plot.time })),
+    plots: ship.sensors.radar.afterglow.map((plot) => ({ pos: { ...plot.pos }, age: time - plot.time })),
     weapons: {
       tubesReady: ship.weapons.destroyed || ship.units.weapons.bay.effectiveness() === 0 ? 0 : loadedReady,
       tubeReadyIn, tubeLoads: ship.weapons.tubes.map(tube => tube.loaded), salvo: ship.weapons.salvo !== null, nextTubeReadyIn: reloading.length ? Math.min(...reloading) : 0,
@@ -173,7 +185,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
       }, hull: ship.weapons.hull, destroyed: ship.weapons.destroyed,
     },
     rwr: { ...ship.rwr },
-    lock: radar.fireControlOn && radarAvailable ? radar.lock : null,
+    lock: radar.fireControlOn && fireControlAvailable ? radar.lock : null,
     torpedoes: torpedoes.filter((t) => t.ownerId === ship.id).map((t) => ({
       launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, mode: t.mode, law: guidanceLaw(t), armed: t.armed === true,
       flightTime: time - t.launched,

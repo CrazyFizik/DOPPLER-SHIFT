@@ -121,7 +121,8 @@ test('a verified coast can reach its waypoint after more than one simulated day'
   expect(result.status).toBe('arrived');
   expect(result.elapsedSeconds).toBe(seconds);
   expect(result.deltaV).toBe(0);
-}, 20_000);
+  // About 10 s alone; with four test workers and the game running beside it, 20 s was not enough.
+}, 120_000);
 
 test('an empty ship passes a moving waypoint at the relative closest approach', function () {
   const ship = createFlightState('m2');

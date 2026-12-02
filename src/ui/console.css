@@ -35,6 +35,8 @@
 #app #panel, #app #sensor-station, #station-navigation #sensor-station, #app #weapon-systems, #app #weapon-instruments,
 #weapon-instruments #sensor-station { display: contents; }
 #plot-station, .scope-instrument { grid-column: 1; grid-row: 1; border-right: 1px solid var(--rule); min-width: 0; min-height: 0; }
+/* The NAV chart sits in a frame on every side, like an instrument. */
+#app #plot-station { border: 1px solid var(--rule); margin: 8px 0 8px 8px; box-sizing: border-box; }
 .console-col, .console > .rail {
   grid-row: 1;
   display: flex;
@@ -182,10 +184,11 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .scope-tools > * { pointer-events: auto; }
 #weapon-scope {
   grid-row: 1;
-  width: min(100cqw - 24px, 100cqh - 48px);
+  /* Centred in its box with an even gap above and below: the header floats over the corners. */
+  width: min(100cqw - 24px, 100cqh - 24px);
   height: auto;
   aspect-ratio: 1;
-  margin: 24px 0 0;
+  margin: 0;
 }
 
 /* ---- ENGINEERING and COMMUNICATIONS ---- */
@@ -200,7 +203,9 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .deck { display: grid; grid-template-columns: 7ch minmax(0, 1fr); border: 1px solid var(--box-edge); background: var(--panel); }
 .deck > h3 { margin: 0; padding: 6px; border-right: 1px solid var(--box-edge); background: var(--box-head); color: var(--label); font: inherit; font-size: 11px; letter-spacing: .15em; }
 .deck-units { display: grid; gap: 4px; padding: 6px 8px; align-content: space-evenly; }
-.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch; align-items: center; gap: 2px 8px; --unit-color: var(--phosphor); }
+.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch 6ch; align-items: center; gap: 2px 8px; --unit-color: var(--phosphor); }
+.unit-power { grid-column: 3; grid-row: 1; padding: 1px 4px; font-size: 11px; }
+.unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
 .unit[data-status="damaged"] { --unit-color: var(--warn); }
 .unit[data-status="offline"] { --unit-color: #ff9a88; }
 .unit[data-status="destroyed"] { --unit-color: var(--alarm); }

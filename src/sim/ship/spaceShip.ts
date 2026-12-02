@@ -224,7 +224,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     }
     ship.sensors.radar.on = on;
   } else if (order.kind === 'fireControl') {
-    ship.sensors.radar.fireControlOn = order.on && radarEffectiveness(ship) > 0;
+    ship.sensors.radar.fireControlOn = order.on && fireControlEffectiveness(ship) > 0;
     if (!ship.sensors.radar.fireControlOn) setRadarLock(ship.sensors.radar, null);
   } else if (order.kind === 'channel') ship.sensors.radar.channel = order.channel;
   else if (order.kind === 'mti') ship.sensors.radar.mti = order.on;
@@ -237,7 +237,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     ship.ew.pendingDrops++;
   } else if (order.kind === 'lock') {
     const radar = ship.sensors.radar;
-    const valid = radar.fireControlOn && radarEffectiveness(ship) > 0 && rangedTrack(ship, order.track);
+    const valid = radar.fireControlOn && fireControlTrack(ship, order.track);
     setRadarLock(radar, valid ? order.track : null);
   } else if (order.kind === 'tubeLoad') {
     // A tube's loader changes type: a torpedo of another type in that tube goes back to the
@@ -299,7 +299,30 @@ export function rangedTrack(ship: SpaceShip, number: number | null) {
 /** The radar works as well as both its own unit and the shared sensor electronics. */
 export function radarEffectiveness(ship: SpaceShip): number {
   if (ship.weapons.destroyed) return 0;
-  return Math.min(ship.units.avionics.sensors.effectiveness(), ship.units.avionics.radar.effectiveness());
+  return ship.units.avionics.radar.effectiveness();
+}
+
+/** One sensor-suite unit (CMS, ESM, IRST, PCL): 0 on a destroyed ship. */
+export function sensorEffectiveness(ship: SpaceShip, key: 'cms' | 'esm' | 'irst' | 'pcl'): number {
+  return ship.weapons.destroyed ? 0 : ship.units.avionics[key].effectiveness();
+}
+
+/**
+ * The fire-control radar works as well as its own unit and the CMS that hands it the track (0 if
+ * fitted with none).
+ */
+export function fireControlEffectiveness(ship: SpaceShip): number {
+  const unit = ship.units.avionics.fireControl;
+  if (ship.weapons.destroyed || unit.spec.range_km <= 0) return 0;
+  return Math.min(ship.units.avionics.cms.effectiveness(), unit.effectiveness());
+}
+
+/** A ranged track the fire-control radar can hold: working, and the contact within its range. */
+export function fireControlTrack(ship: SpaceShip, number: number | null) {
+  const track = rangedTrack(ship, number);
+  if (!track || fireControlEffectiveness(ship) <= 0) return undefined;
+  const own = ship.helm.s.pos;
+  return Math.hypot(track.pos!.x - own.x, track.pos!.y - own.y) <= ship.units.avionics.fireControl.spec.range_km ? track : undefined;
 }
 
 /** Point defence ammunition aboard, s of fire: loaded in the mounts plus the reserve. */

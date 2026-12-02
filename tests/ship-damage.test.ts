@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
-import { applyShipDamage, operationalUnits, syncFlightUnits } from '../src/sim/ship/damage';
+import { applyShipDamage, applyUnitConsequences, DAMAGE_TUNING, damageUnit, isSwitchedOff, operationalUnits, repairTime, sectionHealth, stepUnitRepairs, switchable, syncFlightUnits, toggleUnit } from '../src/sim/ship/damage';
+import { createRng } from '../src/sim/rng';
 import type { SubSystem } from '../src/sim/ship/subsystem';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight, createFlightState, predictFlightTrack, stepFlightState } from '../src/sim/ship/flightState';
@@ -17,13 +18,20 @@ function ship() {
   return createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
 }
 
-/** Choose a module (a roll, or the unit itself) and then the severity of an otherwise ordinary hit. */
+/**
+ * A hit of 60 % of the hull on a chosen unit (by a roll over the working units, or the unit itself):
+ * severity under 0.4 puts it out, otherwise it loses half its health. These tests check what a
+ * casualty does to the ship, not the dice that pick it (those are tested below).
+ */
 function hit(target: ReturnType<typeof ship>, module: number | SubSystem, severity: number) {
   const units = operationalUnits(target);
-  const roll = typeof module === 'number' ? module : (units.indexOf(module) + 0.5) / units.length;
-  const rolls = [roll, severity];
-  // 60 % of the hull's hit points.
-  applyShipDamage(target, 0.6 * target.units.hull.structure.spec.maxPoints, () => rolls.shift()!);
+  const unit = typeof module === 'number' ? units[Math.min(units.length - 1, Math.floor(module * units.length))] : module;
+  target.units.hull.structure.hitPoints -= 0.6 * target.units.hull.structure.spec.maxPoints;
+  if (!target.weapons.destroyed) {
+    unit.condition = severity < 0.4 ? { status: 'offline', health: 0 } : { status: 'damaged', health: Math.max(0, unit.health - 0.5) };
+    target.lastHit = { unit: unit.spec.name, section: unit.spec.section, status: unit.status };
+  }
+  applyUnitConsequences(target);
 }
 
 test('a hit updates the installed structure and one subsystem; destruction uses the same hull health', () => {
@@ -117,6 +125,9 @@ test('offline sensors receive no plots and an offline PDS cannot fire', () => {
   applyOrder(target, { kind: 'radar', on: true });
   applyOrder(target, { kind: 'fireControl', on: true });
   hit(target, target.units.avionics.radar, 0);
+  // The search radar fails alone: the fire-control radar is a separate unit.
+  expect(target.sensors.radar).toMatchObject({ on: false, fireControlOn: true });
+  hit(target, target.units.avionics.fireControl, 0);
   expect(target.sensors.radar).toMatchObject({ on: false, fireControlOn: false, lock: null });
   hit(other, other.units.weapons.pds, 0);
   applyOrder(target, { kind: 'radar', on: true });
@@ -164,18 +175,18 @@ test('an impaired bay reloads more slowly while an offline bay keeps its magazin
 
 test.each(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as FlightModelId[])(
   '%s remains finite with an offline drive or RCS throughout a route and its forecast', (model) => {
-    for (const module of [0.0, 0.3]) {
+    for (const module of ['mainEngine', 'rcs'] as const) {
       const target = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createFlightState(model, 'bangBang'), new PlayerHelm());
       target.helm.s = { ...target.helm.s, vel: { x: 0.1, y: 0.2 } };
-      hit(target, module, 0);
+      hit(target, target.units.flight[module], 0);
       applyOrder(target, { kind: 'goTo', point: { x: 0, y: 50 } });
       const forecast = predictFlightTrack(target.helm, 30);
       const end = forecast[forecast.length - 1];
       for (let i = 0; i < 30; i++) stepFlightState(target.helm, SIM_DT);
       expect(Number.isFinite(end.pos.x) && Number.isFinite(end.pos.y)).toBe(true);
       expect(target.helm.s.pos).toEqual(end.pos);
-      if (module === 0) expect(target.helm.thrust).toBe(0);
-      if (module === 0.3) expect(target.helm.rcsTorque).toBe(0);
+      if (module === 'mainEngine') expect(target.helm.thrust).toBe(0);
+      if (module === 'rcs') expect(target.helm.rcsTorque).toBe(0);
     }
   });
 
@@ -195,15 +206,18 @@ test('the EW suite is a unit of its own: offline it stops jammer, DRFM and decoy
   expect(shipView(target).radar.on).toBe(true);
 });
 
-test('offline sensor electronics leave the EW suite jamming', () => {
+test('an offline CMS takes down fire control, not the search radar, the ESM or the EW suite', () => {
   const target = ship();
   applyOrder(target, { kind: 'jammer', on: true });
-  target.units.avionics.sensors.condition = { status: 'offline', health: 0 };
+  target.units.avionics.cms.condition = { status: 'offline', health: 0 };
   hit(target, 0.99, 0.9);
-  expect(shipView(target).radar.available).toBe(false);
-  expect(shipView(target).sensorsAvailable).toBe(false);
+  const view = shipView(target);
+  expect(view.cmsAvailable).toBe(false);
+  expect(view.radar.fireControlAvailable).toBe(false);
+  expect(view.radar.available).toBe(true);
+  expect(view.esmAvailable).toBe(true);
   expect(target.ew.jammer).toBe(true);
-  expect(shipView(target).ew.available).toBe(true);
+  expect(view.ew.available).toBe(true);
 });
 
 test('a merchant fit has decoys but nothing that transmits', () => {
@@ -214,5 +228,99 @@ test('a merchant fit has decoys but nothing that transmits', () => {
   expect(trader.ew.drfm.requested).toBe(false);
   expect(trader.ew.chaff).toBe(EW_SUITES.merchant.decoyKits);
   const units = trader.units.avionics;
-  expect(units.sensors.spec.mass_t + units.radar.spec.mass_t + units.ew.spec.mass_t).toBe(TRADER_BLUEPRINT.payload.sensors_t);
+  // The sensor suite, both radars and the EW suite share the sensors mass exactly.
+  const sensorMass = units.cms.spec.mass_t + units.esm.spec.mass_t + units.irst.spec.mass_t + units.pcl.spec.mass_t;
+  expect(sensorMass + units.radar.spec.mass_t + units.fireControl.spec.mass_t + units.ew.spec.mass_t).toBeCloseTo(TRADER_BLUEPRINT.payload.sensors_t, 9);
+});
+
+test('an ENG power switch takes a unit offline with every consequence, and back to the condition it had', () => {
+  const target = ship();
+  applyOrder(target, { kind: 'radar', on: true });
+  const radar = target.units.avionics.radar;
+  radar.condition = { status: 'damaged', health: 0.5 };
+  toggleUnit(target, radar);
+  expect(isSwitchedOff(radar)).toBe(true);
+  expect(radar.status).toBe('offline');
+  expect(target.sensors.radar.on).toBe(false);
+  toggleUnit(target, radar);
+  expect(isSwitchedOff(radar)).toBe(false);
+  expect(radar.condition).toEqual({ status: 'damaged', health: 0.5 });
+  // The hull structure has no switch.
+  expect(switchable(target, target.units.hull.structure)).toBe(false);
+  toggleUnit(target, target.units.hull.structure);
+  expect(target.units.hull.structure.status).toBe('normal');
+});
+
+test('a burst strikes the section it comes from: ahead mostly the bow, astern mostly the drive', () => {
+  const struck = (from: { x: number; y: number }) => {
+    const counts: Record<string, number> = {};
+    const random = createRng(7);
+    for (let i = 0; i < 400; i++) {
+      const target = ship();
+      // Heading 0: the bow points along +x.
+      target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
+      applyShipDamage(target, 1, random, from);
+      counts[target.lastHit!.section] = (counts[target.lastHit!.section] ?? 0) + 1;
+    }
+    return counts;
+  };
+  const ahead = struck({ x: 10, y: 0 });
+  expect(ahead.bow).toBeGreaterThan(ahead.stern ?? 0);
+  expect(ahead.bow + ahead.fwd).toBeGreaterThan(200);
+  const astern = struck({ x: -10, y: 0 });
+  expect(astern.stern).toBeGreaterThan(astern.bow ?? 0);
+  const abeam = struck({ x: 0, y: 10 });
+  expect(abeam.mid).toBeGreaterThan(abeam.bow ?? 0);
+  expect(abeam.mid).toBeGreaterThan(abeam.stern ?? 0);
+});
+
+test('the frame of the struck section takes the points; a breached section hits every unit in it', () => {
+  const target = ship();
+  target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
+  const max = target.units.hull.structure.spec.maxPoints;
+  const bowFrame = max * DAMAGE_TUNING.sectionShare.bow!;
+  // A small burst dead ahead: the bow's frame takes it.
+  applyShipDamage(target, bowFrame / 2, () => 0, { x: 10, y: 0 });
+  expect(sectionHealth(target, 'bow')).toBeCloseTo(0.5, 9);
+  // Enough to breach it: every bow unit is hit, and what the frame could not hold goes on inward.
+  applyShipDamage(target, bowFrame, () => 0, { x: 10, y: 0 });
+  expect(sectionHealth(target, 'bow')).toBe(0);
+  expect(sectionHealth(target, 'fwd')).toBeLessThan(1);
+  const bow = [target.units.avionics.esm, target.units.avionics.irst, target.units.avionics.radar, target.units.avionics.ew];
+  for (const unit of bow) expect(unit.status).not.toBe('normal');
+  // The hull total took every point.
+  expect(target.units.hull.structure.hitPoints).toBeCloseTo(max - 1.5 * bowFrame, 6);
+});
+
+test('a hit unit drops offline more often and for longer the worse its health; it comes back, and faults when damaged', () => {
+  // Offline chance (1 − h)²: rare on a light hit, likely on a heavy one.
+  const offline = (loss: number) => {
+    const random = createRng(3);
+    let out = 0;
+    for (let i = 0; i < 2000; i++) {
+      const target = ship();
+      damageUnit(target.units.avionics.radar, loss, random, 0);
+      if (target.units.avionics.radar.status === 'offline') out++;
+    }
+    return out / 2000;
+  };
+  expect(offline(0.2)).toBeCloseTo(0.04, 1);
+  expect(offline(0.7)).toBeCloseTo(0.49, 1);
+  expect(repairTime(0.5)).toBe(DAMAGE_TUNING.repair_s);
+  expect(repairTime(0.25)).toBeGreaterThan(repairTime(0.5));
+  // An offline unit comes back, damaged, when its repair time is up.
+  const target = ship();
+  const radar = target.units.avionics.radar;
+  radar.condition = { status: 'offline', health: 0.5, until: 100 };
+  stepUnitRepairs(target, 99, 1, () => 1);
+  expect(radar.status).toBe('offline');
+  stepUnitRepairs(target, 100, 1, () => 1);
+  expect(radar.condition).toEqual({ status: 'damaged', health: 0.5 });
+  // A damaged unit faults on its own; a sound one never does.
+  stepUnitRepairs(target, 101, 1, () => 0);
+  expect(radar.status).toBe('offline');
+  expect(target.units.avionics.esm.status).toBe('normal');
+  // Losing all its health destroys a unit.
+  damageUnit(target.units.avionics.ew, 1, () => 1, 0);
+  expect(target.units.avionics.ew.status).toBe('destroyed');
 });

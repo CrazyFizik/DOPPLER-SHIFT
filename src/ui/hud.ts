@@ -272,6 +272,9 @@ function tubeControls(panel: WeaponPanel, i: number): { key: HTMLButtonElement; 
     const key = document.createElement('button');
     key.type = 'button';
     key.className = 'tube-key';
+    // Tube keys answer the digit keys: 1 fires tube 1, and so on.
+    key.dataset.key = String(i + 1);
+    key.title = `Fire tube ${i + 1} at the selected contact. Key: ${i + 1}`;
     key.append(document.createElement('span'), document.createElement('b'));
     key.addEventListener('click', () => document.dispatchEvent(new CustomEvent('tube-fire', { detail: i })));
     if (!panel.rows) {
@@ -370,8 +373,7 @@ export function createHud(
     </div>`;
   plotTools.innerHTML = `
     <div class="tool-group">
-      ${button('v', 'CENTER SHIP', 'Center the plot on your ship and follow it')}
-      <span id="hud-camera" aria-label="Camera mode" role="status"></span>
+      ${button('v', 'CENTER SHIP', 'Lit: the plot follows your ship. Press to center on the ship and follow it; press again, or pan, to stop following.', 'id="hud-center"')}
     </div>
     <div class="tool-group" role="group" aria-label="Zoom">
       <span class="tool-label">ZOOM</span>
@@ -379,16 +381,14 @@ export function createHud(
       ${button('+', '', 'Zoom in', 'id="hud-zoom-in"')}
     </div>
     <div class="tool-group">
-      ${button('o', 'MARKS', 'Guide lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
+      ${button('o', 'OBJ', 'Objective lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
     </div>
     <div class="tool-group">
-      ${button('e', 'CLEAR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}
+      ${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}
     </div>
     <div class="plot-scale">
       <span>WIDTH <b id="hud-width"></b></span>
       <span>GRID <b id="hud-rings"></b></span>
-      <span title="Search radar range (set by the zoom) and its frame time: every direction is revisited once per frame">RADAR <b id="hud-radar-range"></b></span>
-      <span class="orientation">NORTH UP</span>
     </div>`;
   panel.innerHTML = `
     <section class="instrument" data-box="nav" aria-labelledby="hud-nav-title">
@@ -463,8 +463,8 @@ export function createHud(
     </section>
     <section class="instrument" data-box="sensors" aria-labelledby="hud-sensors-title">
       <h2 class="section" id="hud-sensors-title">SENSORS</h2>
-      <div class="row" data-weapon-only hidden title="Passive radar, ESM and infrared listen without transmitting"><span>PASSIVE</span><span id="hud-passive"></span></div>
-      <div class="row" data-weapon-only hidden title="Own drive plume and radio emissions"><span>SIG</span><span id="hud-sig"></span></div>
+      <div class="row" data-weapon-only hidden title="Search radar range (set by the plot zoom or the scope range) and its frame time: every direction is revisited once per frame"><span>RNG/PPI</span><span id="hud-passive"></span></div>
+      <div class="row" data-weapon-only hidden title="Our infrared signature: the drive plume, in percent of a full burn"><span>SIG</span><span id="hud-sig"></span></div>
       <ol id="hud-rwr-list" class="rwr-list" aria-label="Radar warning receiver: threats by bearing"></ol>
       <div class="buttons" id="hud-sensor-buttons">
         ${button('l', 'FC RADAR <b id="hud-fc"></b>', 'Toggle fire-control radar. It tracks a selected contact with a range solution and warns the target while illuminating it.', 'id="hud-fc-button"')}
@@ -511,7 +511,7 @@ export function createHud(
 
   // CLEAR also sits on the WPN radar, beside its own plot controls.
   const scopeTools = document.querySelector<HTMLElement>('.scope-tools');
-  scopeTools?.querySelector('#scope-zoom-out')?.insertAdjacentHTML('beforebegin', `${button('e', 'CLEAR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}`);
+  scopeTools?.querySelector('#scope-zoom-out')?.insertAdjacentHTML('beforebegin', `${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}`);
   for (const container of [top, plotTools, panel, station, ...(scopeTools ? [scopeTools] : [])]) {
     bindButtons(container, commands);
   }
@@ -536,10 +536,9 @@ export function createHud(
   const phase = el('hud-phase');
   const routeFuel = el('hud-route-fuel');
   const saturation = el('hud-saturation');
-  const cameraMode = el('hud-camera');
+  const centerButton = plotTools.querySelector<HTMLButtonElement>('#hud-center')!;
   const plotWidth = el('hud-width');
   const rings = el('hud-rings');
-  const radarRange = el('hud-radar-range');
   const zoomIn = el('hud-zoom-in');
   const zoomOut = el('hud-zoom-out');
   const acc = el('hud-acc');
@@ -654,7 +653,8 @@ export function createHud(
       courseToolButton.disabled = controlsClosed || nav < 1;
       stopButton.disabled = controlsClosed || nav === 0;
       courseButton.toggleAttribute('disabled', controlsClosed || nav < 1);
-      for (const button of sensorButtons) button.disabled = controlsClosed || sensorsOffline;
+      const fcOffline = !w.radar.fireControlAvailable;
+      for (const button of sensorButtons) button.disabled = controlsClosed || (button.id === 'hud-fc-button' ? fcOffline : sensorsOffline);
       xpdrButton.disabled = controlsClosed;
       jamButton.disabled = controlsClosed || ewOffline;
       chaffButton.disabled = controlsClosed || ewOffline || w.ew.chaff === 0;
@@ -665,7 +665,7 @@ export function createHud(
       setText(el('hud-callsign'), identityLabel(w.identity).toUpperCase());
       const searchState = sensorsOffline ? 'OFFLINE' : w.radar.on ? 'SEARCH' : 'OFF';
       let fireControlState = 'OFF';
-      if (sensorsOffline) fireControlState = 'OFFLINE';
+      if (fcOffline) fireControlState = 'OFFLINE';
       else if (w.radar.fireControlOn) fireControlState = w.lock === null ? 'STBY' : `LOCK T${String(w.lock).padStart(2, '0')}`;
       let radarState = searchState;
       if (onNav && !sensorsOffline) {
@@ -677,8 +677,9 @@ export function createHud(
       setText(el('hud-fc'), fireControlState);
       setText(el('hud-channel'), CHANNEL_NAMES[w.radar.channel]);
       setText(el('hud-mti-state'), w.radar.mti ? 'ON' : 'OFF');
-      setText(el('hud-passive'), w.sensorsAvailable ? 'P · E · I' : 'OFFLINE');
-      setText(el('hud-sig'), `IR ${Math.round(100 * w.throttle)} % · RF ${w.radar.on || w.lock !== null || w.ew.jammer ? 'ON' : 'SILENT'}`);
+      const frame = w.radar.frame_s < 10 ? w.radar.frame_s.toFixed(1) : Math.round(w.radar.frame_s).toString();
+      setText(el('hud-passive'), !w.radar.available ? 'OFFLINE' : w.radar.on ? `${kmNumber.format(w.radar.range_km)} km · ${frame} s` : 'OFF');
+      setText(el('hud-sig'), `${Math.round(100 * w.throttle)} %`);
       setText(el('hud-xpdr'), w.transponderOn ? 'ON' : 'OFF');
       setText(el('hud-jam'), ewOffline ? 'OFFLINE' : w.ew.jammer ? 'ON' : 'OFF');
       let drfm = 'READY';
@@ -688,12 +689,12 @@ export function createHud(
       setText(el('hud-decoys'), `×${w.ew.chaff}`);
       const mixedRadars = onNav && !sensorsOffline && w.radar.on !== w.radar.fireControlOn;
       setPressed(el('hud-radar-button'), mixedRadars ? 'mixed' : !sensorsOffline && w.radar.on);
-      setPressed(el('hud-fc-button'), !sensorsOffline && w.radar.fireControlOn);
+      setPressed(el('hud-fc-button'), !fcOffline && w.radar.fireControlOn);
       setPressed(el('hud-mti'), w.radar.mti);
       setPressed(el('hud-xpdr-button'), w.transponderOn);
       setPressed(el('hud-jam-button'), w.ew.jammer);
       setPressed(drfmButton, !ewOffline && w.ew.drfmActive);
-      updateRwr(w, !w.sensorsAvailable);
+      updateRwr(w, !w.esmAvailable);
       const sensorLamp: Lamp = sensorsOffline ? 'fail' : null;
       for (const button of sensorButtons) {
         if (button.id !== 'hud-radar-button' && button.id !== 'hud-fc-button') setLamp(button, sensorLamp);
@@ -701,7 +702,7 @@ export function createHud(
       setLamp(jamButton, ewOffline ? 'fail' : null);
       setLamp(chaffButton, ewOffline ? 'fail' : null);
       setLamp(el('hud-radar-button'), sensorsOffline ? 'fail' : mixedRadars ? 'busy' : null);
-      setLamp(el('hud-fc-button'), sensorsOffline ? 'fail' : w.radar.fireControlOn && w.lock === null ? 'busy' : null);
+      setLamp(el('hud-fc-button'), fcOffline ? 'fail' : w.radar.fireControlOn && w.lock === null ? 'busy' : null);
       setLamp(drfmButton, ewOffline ? 'fail' : !w.ew.drfmActive && w.ew.drfmReadyIn > 0 ? 'busy' : null);
       const helmLamp: Lamp = !controlsClosed && nav === 0 ? 'fail' : null;
       setLamp(stopButton, helmLamp);
@@ -734,11 +735,9 @@ export function createHud(
           targetHtml = target;
         }
       }
-      setText(cameraMode, cam.followOffset !== null ? 'FOLLOW' : 'FREE');
+      setPressed(centerButton, cam.followOffset !== null);
       setText(plotWidth, formatPlotDistance(cam.widthPx * cam.kmPerPx));
       setText(rings, formatPlotDistance(gridSpacingKm(cam)));
-      const frame = w.radar.frame_s < 10 ? w.radar.frame_s.toFixed(1) : Math.round(w.radar.frame_s).toString();
-      setText(radarRange, w.radar.on ? `${kmNumber.format(w.radar.range_km)} km · ${frame} s` : 'OFF');
       zoomIn.toggleAttribute('disabled', cam.kmPerPx <= MIN_KM_PER_PX);
       zoomOut.toggleAttribute('disabled', cam.kmPerPx >= maxKmPerPx(cam) * 0.999);
       const speed = length(w.own.vel);
@@ -752,6 +751,9 @@ export function createHud(
       setText(dv, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} km/s`);
       const verniers = model.verniers;
       const percent = 100 * w.own.propellant / w.propellantCapacity;
+      // Under half the tank: Δv shows yellow; empty: red (the way home is an SOS).
+      dv.classList.toggle('warn', percent > 0 && percent < 50);
+      dv.classList.toggle('alarm', percent === 0);
       let fill = percent.toFixed(1) + ' %';
       rcs.hidden = verniers === undefined;
       if (verniers) {

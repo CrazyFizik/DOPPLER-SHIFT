@@ -267,7 +267,7 @@ function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
 /** Raw radar plots, true and false alike, fading over the afterglow. */
 function drawPlots(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
   if (view.plots.length === 0) return;
-  const afterglow = SENSOR_TUNING.tracker.afterglow_s;
+  const afterglow = SENSOR_TUNING.radar.afterglow_s;
   ctx.save();
   ctx.fillStyle = '#7dff9a';
   for (const plot of view.plots) {

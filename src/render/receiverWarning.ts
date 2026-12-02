@@ -9,8 +9,11 @@ export function receiverWarningColor({ rwr }: Pick<ShipView, 'rwr'>): string {
   return rwr.seeker ? RWR_COLORS.seeker : RWR_COLORS.lock;
 }
 
-/** Keep receiver warnings in sight even when the player pans away from their ship. */
-export function drawReceiverWarning(ctx: CanvasRenderingContext2D, view: ShipView): void {
+/**
+ * Keep receiver warnings in sight even when the player pans away from their ship. NAV shows the
+ * box top left; the WPN scope top right, under its range keys (`right` gives the canvas width).
+ */
+export function drawReceiverWarning(ctx: CanvasRenderingContext2D, view: ShipView, right?: number, top = 7): void {
   const text = warningText(view);
   if (!text) return;
   ctx.save();
@@ -18,10 +21,11 @@ export function drawReceiverWarning(ctx: CanvasRenderingContext2D, view: ShipVie
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const boxWidth = ctx.measureText(text).width + 16;
+  const left = right === undefined ? 7 : right - 7 - boxWidth;
   ctx.fillStyle = '#0b100e';
-  ctx.fillRect(7, 7, boxWidth, 22);
+  ctx.fillRect(left, top, boxWidth, 22);
   ctx.fillStyle = receiverWarningColor(view);
-  ctx.fillText(text, 15, 18);
+  ctx.fillText(text, left + 8, top + 11);
   ctx.restore();
 }
 
