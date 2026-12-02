@@ -148,6 +148,18 @@ export const SENSOR_TUNING = {
    * slower keeps a burst on the kit near the ship.
    */
   decoyEject_kms: 0.1,
+  /**
+   * Chaff as a cloud of dipoles that spreads at `bloom_kms` up to `maxRadius_km`. A seeker measures
+   * its miss to the cloud's edge; a round within the fuse distance of the kit's core bursts, one
+   * elsewhere inside the cloud trips its fuse on a dipole with a chance per km
+   * of path of fuseDensity / (π·r²), r no less than the fuse distance: a central pass through a
+   * fresh cloud (r 5 km) bursts 94 % of the time, through one 20 km wide 50 %, 30 km wide 37 %.
+   * TODO(tune): at 0.05 km/s the cloud is only 6–12 km wide 2–4 minutes after the drop, and an A/B
+   * against point chaff (02.12, 12 shots per row) moved the outcome within the noise. To make it
+   * matter try bloom_kms 0.1–0.2, then re-tune chaff.rcsMax down (the edge-distance miss makes a
+   * kit stronger) and fuseDensity (10–40) for how often a round flies through. countermeasures.md.
+   */
+  chaffCloud: { on: true, bloom_kms: 0.05, maxRadius_km: 30, fuseDensity: 22 },
   /** A navigation beacon's transmitter power, relative to a warship radar. */
   beaconPower: 0.02,
   /** Radar cross-section by aspect: nose 1×, beam 3× (§2). */

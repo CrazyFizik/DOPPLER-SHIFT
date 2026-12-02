@@ -20,8 +20,15 @@ import { SENSOR_TUNING } from '../sensors/tuning';
 import { add, angleOf, fromAngle, sub, wrapAngle, type Vec2 } from '../vec';
 
 /** Every consumer of randomness gets its own stream, so a new one never shifts anyone else's noise. */
-export type StreamPurpose = 'radar' | 'passive' | 'esm' | 'ir' | 'tracker' | 'ai' | 'ew' | 'weapons' | 'damage' | 'faults';
-const PURPOSES: readonly StreamPurpose[] = ['radar', 'passive', 'esm', 'ir', 'tracker', 'ai', 'ew', 'weapons', 'damage', 'faults'];
+export type StreamPurpose = 'radar' | 'passive' | 'esm' | 'ir' | 'tracker' | 'ai' | 'ew' | 'weapons' | 'damage' | 'faults' | 'fuse';
+const PURPOSES: readonly StreamPurpose[] = ['radar', 'passive', 'esm', 'ir', 'tracker', 'ai', 'ew', 'weapons', 'damage', 'faults', 'fuse'];
+
+/** A chaff cloud's radius at `time`, km (0: a point reflector, the cloud model off). */
+function chaffRadius(object: { kind: string; born?: number }, time: number): number {
+  const cloud = SENSOR_TUNING.chaffCloud;
+  if (!cloud.on || object.kind !== 'chaff' || object.born === undefined) return 0;
+  return Math.min(cloud.maxRadius_km, cloud.bloom_kms * Math.max(0, time - object.born));
+}
 
 export interface Encounter {
   seed: number;
@@ -202,7 +209,7 @@ function stepSpace(encounter: Encounter, time: number, dt: number): void {
       const eject = fromAngle(2 * Math.PI * random(), decoyEject_kms);
       const release = () => ({ id: environment.nextId++, pos: { ...ship.helm.s.pos }, vel: add(ship.helm.s.vel, eject) });
       environment.objects.push(
-        { ...release(), kind: 'chaff', rcs: chaff.rcsMin + (chaff.rcsMax - chaff.rcsMin) * random(), ir: 0 },
+        { ...release(), kind: 'chaff', rcs: chaff.rcsMin + (chaff.rcsMax - chaff.rcsMin) * random(), ir: 0, born: time },
         { ...release(), kind: 'flare', rcs: 0, ir: flare.ir, initial: flare.ir, born: time, expires: time + flare.life_s },
       );
     }
@@ -424,7 +431,7 @@ function launchAim(ship: SpaceShip, track: NonNullable<ReturnType<typeof emitter
 }
 
 /** What one seeker mode finds around `center`, or null (torpedoBlueprints.ts). */
-function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, center: Vec2): number | null {
+function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, center: Vec2, time: number): number | null {
   const seeker = TORPEDOES[torpedo.type].seeker;
   if (mode === 'infrared') {
     // The hottest source near the line to the aim point, inside the IR gate: a drive that burns,
@@ -481,7 +488,7 @@ function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, cente
   for (const object of encounter.snapshot) {
     if (object.id === torpedo.ownerId || object.kind === 'torpedo' || !inBasket(object)) continue;
     if (lit && object !== lit && object.kind !== 'chaff') continue;
-    const miss = Math.hypot(object.pos.x - center.x, object.pos.y - center.y);
+    const miss = Math.max(0, Math.hypot(object.pos.x - center.x, object.pos.y - center.y) - chaffRadius(object, time));
     // The strongest echo (chaff can win): a ship's by its aspect to the round. The 50 km weighs
     // position against strength: lower (20 km) narrows a decoy's window, the held target sticks;
     // higher (100 km) lets a separated kit keep winning (countermeasures.md §3).
@@ -501,14 +508,14 @@ function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, cente
  * owner's LOCK lights the target, then its own radar; an anti-radiation seeker loses a target
  * that stops transmitting and flies on its last estimate until something transmits again.
  */
-function updateSeeker(encounter: Encounter, torpedo: Torpedo, aim: AimPoint): void {
+function updateSeeker(encounter: Encounter, torpedo: Torpedo, aim: AimPoint, time: number): void {
   const seeker = TORPEDOES[torpedo.type].seeker;
   if (!torpedo.seekerOn) {
     if (Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y) >= seeker.range_km) return;
     torpedo.seekerOn = true;
   }
   for (const mode of seeker.modes) {
-    const target = acquire(encounter, torpedo, mode, aim.pos);
+    const target = acquire(encounter, torpedo, mode, aim.pos, time);
     torpedo.mode = mode;
     torpedo.homing = target;
     if (target !== null) return;
@@ -576,7 +583,7 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
     const spec = TORPEDOES[torpedo.type];
     const aim = aimFor(encounter, torpedo, time);
     const toAim = Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y);
-    updateSeeker(encounter, torpedo, aim);
+    updateSeeker(encounter, torpedo, aim, time);
     const before = { ...torpedo.pos };
     // Past its estimate with nothing in its seeker, a round either keeps seeking or coasts on.
     if (torpedo.homing !== null) torpedo.passed = false;
@@ -602,12 +609,26 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
       if (ship.weapons.destroyed) obstacle = Math.min(obstacle, shipPass(ship));
       else nearest = Math.min(nearest, shipPass(ship));
     }
-    for (const object of encounter.environment.objects) obstacle = Math.min(obstacle, passOf(object.pos, object.vel));
     const launcher = owner?.helm.s.pos;
     torpedo.armed ||= !launcher || Math.hypot(torpedo.pos.x - launcher.x, torpedo.pos.y - launcher.y)
       >= spec.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin;
     const armed = torpedo.armed;
-    const fused = armed && (Math.min(nearest, obstacle) <= spec.fuse.proximity_km
+    // A chaff cloud trips the fuse by chance: the thinner the cloud, the likelier a clean pass.
+    let dipole = false;
+    const cloud = SENSOR_TUNING.chaffCloud;
+    for (const object of encounter.environment.objects) {
+      const pass = passOf(object.pos, object.vel);
+      // Any body, and a kit's dense core, within the fuse distance: a certain burst.
+      if (!cloud.on || object.kind !== 'chaff' || pass <= spec.fuse.proximity_km) {
+        obstacle = Math.min(obstacle, pass);
+        continue;
+      }
+      const r = Math.max(chaffRadius(object, time), spec.fuse.proximity_km);
+      if (!armed || dipole || pass > r) continue;
+      const path = Math.hypot(torpedo.pos.x - before.x, torpedo.pos.y - before.y);
+      if (streamFor(encounter, torpedo.ownerId, 'fuse')() < 1 - Math.exp(-cloud.fuseDensity * path / (Math.PI * r * r))) dipole = true;
+    }
+    const fused = armed && (dipole || Math.min(nearest, obstacle) <= spec.fuse.proximity_km
       || (torpedo.closest !== null && nearest > torpedo.closest && torpedo.closest <= spec.warhead.fragmentRadius_km));
     // The near-miss memory starts once the fuse is armed: a pass before then is not a miss.
     torpedo.closest = armed ? nearest : null;
