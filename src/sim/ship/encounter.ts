@@ -209,7 +209,10 @@ function stepSpace(encounter: Encounter, time: number, dt: number): void {
       const eject = fromAngle(2 * Math.PI * random(), decoyEject_kms);
       const release = () => ({ id: environment.nextId++, pos: { ...ship.helm.s.pos }, vel: add(ship.helm.s.vel, eject) });
       environment.objects.push(
-        { ...release(), kind: 'chaff', rcs: chaff.rcsMin + (chaff.rcsMax - chaff.rcsMin) * random(), ir: 0, born: time },
+        (() => {
+          const rcs = chaff.rcsMin + (chaff.rcsMax - chaff.rcsMin) * random();
+          return { ...release(), kind: 'chaff' as const, rcs, ir: 0, initial: rcs, born: time, expires: time + chaff.life_s };
+        })(),
         { ...release(), kind: 'flare', rcs: 0, ir: flare.ir, initial: flare.ir, born: time, expires: time + flare.life_s },
       );
     }
@@ -626,7 +629,8 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
       const r = Math.max(chaffRadius(object, time), spec.fuse.proximity_km);
       if (!armed || dipole || pass > r) continue;
       const path = Math.hypot(torpedo.pos.x - before.x, torpedo.pos.y - before.y);
-      if (streamFor(encounter, torpedo.ownerId, 'fuse')() < 1 - Math.exp(-cloud.fuseDensity * path / (Math.PI * r * r))) dipole = true;
+      const thinning = object.initial ? object.rcs / object.initial : 1;
+      if (streamFor(encounter, torpedo.ownerId, 'fuse')() < 1 - Math.exp(-cloud.fuseDensity * thinning * path / (Math.PI * r * r))) dipole = true;
     }
     const fused = armed && (dipole || Math.min(nearest, obstacle) <= spec.fuse.proximity_km
       || (torpedo.closest !== null && nearest > torpedo.closest && torpedo.closest <= spec.warhead.fragmentRadius_km));

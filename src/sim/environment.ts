@@ -25,9 +25,9 @@ export interface SpaceObject {
   channel?: number;
   /** A jammer's power, 0–1. */
   jamming?: number;
-  /** Game time the flare disappears, s. */
+  /** Game time a decoy (flare or chaff) disappears, s. */
   expires?: number;
-  /** The flare's infrared strength at release. */
+  /** A decoy's strength at release: a flare's infrared, chaff's radar cross-section. */
   initial?: number;
   born?: number;
 }
@@ -47,8 +47,10 @@ export function stepEnvironment(environment: Environment, time: number, dt: numb
   for (const object of environment.objects) {
     object.pos = add(object.pos, scale(object.vel, dt));
     if (object.expires !== undefined && object.born !== undefined && object.initial !== undefined) {
+      // A decoy fades from release: a flare's heat, chaff's radar return.
       const left = (object.expires - time) / (object.expires - object.born);
-      object.ir = object.initial * left;
+      if (object.kind === 'chaff') object.rcs = object.initial * left;
+      else object.ir = object.initial * left;
     }
   }
 }

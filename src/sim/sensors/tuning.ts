@@ -138,8 +138,16 @@ export const SENSOR_TUNING = {
    * tail-on Kestrel, over 1.0 it beats a beam-on one). rcsMin sets the luck, 0–0.2 (higher: more
    * predictable).
    */
-  chaff: { rcsMin: 0.05, rcsMax: 0.6 },
-  flare: { ir: 0.6, life_s: 120 },
+  chaff: { rcsMin: 0.05, rcsMax: 0.6, life_s: 3_600 },
+  /**
+   * Lifetimes (02.12), sized to a fight: a FAST flies 570 s from 3,000 km and about 1,200 s from
+   * a captain's 7,000 km standoff, an ARM 1,150–1,500 s, of which its infrared homing is the last
+   * 600–1,000 s; a captain fires two rounds, then waits 600 s. A flare (900 s) covers an ARM's
+   * infrared phase or a salvo pair; chaff (3,600 s, a game hour, 4× the flare) clutters the whole
+   * fight and lingers, fading, into the next round's (missions reopen 1,800 s after a task closes). Both fade linearly from
+   * release (a flare's heat, chaff's RCS and its cloud's fuse density) and vanish at life_s.
+   */
+  flare: { ir: 0.6, life_s: 900 },
   /**
    * A decoy kit is one mixed load, chaff and a flare, ejected together at this speed relative to
    * the ship in a random direction, km/s: about 6 km a minute, so a kit dropped two minutes before
@@ -149,17 +157,20 @@ export const SENSOR_TUNING = {
    */
   decoyEject_kms: 0.1,
   /**
-   * Chaff as a cloud of dipoles that spreads at `bloom_kms` up to `maxRadius_km`. A seeker measures
-   * its miss to the cloud's edge; a round within the fuse distance of the kit's core bursts, one
-   * elsewhere inside the cloud trips its fuse on a dipole with a chance per km
-   * of path of fuseDensity / (π·r²), r no less than the fuse distance: a central pass through a
-   * fresh cloud (r 5 km) bursts 94 % of the time, through one 20 km wide 50 %, 30 km wide 37 %.
-   * TODO(tune): at 0.05 km/s the cloud is only 6–12 km wide 2–4 minutes after the drop, and an A/B
+   * Chaff as a cloud of dipoles: its radius grows at `bloom_kms` up to `maxRadius_km` around the
+   * kit's core, which drifts at the eject speed. A seeker measures its miss to the cloud's edge.
+   * Fuse: a round that passes within the fuse distance (5 km) of the core always bursts. One that
+   * crosses the cloud farther out rolls each tick: the chance a dipole trips its fuse on a path of
+   * L km is 1 − exp(−fuseDensity·L / (π·r²)), r the radius (dense young clouds trip it often,
+   * thin old ones rarely), scaled down as the kit fades. A whole crossing of a fresh cloud 7 km
+   * off the core of a 10 km cloud bursts about 63 % of the time, 10 km off a 20 km cloud 45 %.
+   * Growth 0.03 km/s: 10 km about 5.5 minutes after the drop, the 20 km cap at 11.
+   * TODO(tune): at 0.05 km/s (now 0.03) the radius was only 6–12 km 2–4 minutes after the drop; an A/B
    * against point chaff (02.12, 12 shots per row) moved the outcome within the noise. To make it
    * matter try bloom_kms 0.1–0.2, then re-tune chaff.rcsMax down (the edge-distance miss makes a
    * kit stronger) and fuseDensity (10–40) for how often a round flies through. countermeasures.md.
    */
-  chaffCloud: { on: true, bloom_kms: 0.05, maxRadius_km: 30, fuseDensity: 22 },
+  chaffCloud: { on: true, bloom_kms: 0.03, maxRadius_km: 20, fuseDensity: 22 },
   /** A navigation beacon's transmitter power, relative to a warship radar. */
   beaconPower: 0.02,
   /** Radar cross-section by aspect: nose 1×, beam 3× (§2). */

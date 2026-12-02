@@ -297,7 +297,7 @@ test('each CHAFF kit releases one reflector and one flare; an empty dispenser re
   expect(encounter.environment.objects).toHaveLength(2 * kits);
 });
 
-test('the IR flare fades over 120 seconds; the reflector keeps its strength and drifts past the old expiry', () => {
+test('a kit fades from release: the flare over its life, the chaff over its longer one, both drifting', () => {
   const { encounter, player, step, order } = duel();
   player.helm.s.vel = { x: 0.18, y: -0.26 };
   order({ kind: 'chaff' });
@@ -318,19 +318,22 @@ test('the IR flare fades over 120 seconds; the reflector keeps its strength and 
   expect(kitRcs).toBeGreaterThanOrEqual(SENSOR_TUNING.chaff.rcsMin);
   expect(kitRcs).toBeLessThanOrEqual(SENSOR_TUNING.chaff.rcsMax);
   expect(flare.ir).toBe(SENSOR_TUNING.flare.ir);
-  step(60);
-  expect(flare.ir).toBeCloseTo(SENSOR_TUNING.flare.ir / 2, 10);
+  const flareLife = SENSOR_TUNING.flare.life_s;
+  const chaffLife = SENSOR_TUNING.chaff.life_s;
+  step(flareLife / 2);
+  expect(flare.ir).toBeCloseTo(SENSOR_TUNING.flare.ir / 2, 6);
+  expect(reflector.rcs).toBeCloseTo(kitRcs * (1 - flareLife / 2 / chaffLife), 6);
   expect(flare.vel).toEqual(flareVelocity);
-  expect(flare.pos.x).toBeCloseTo(release.x + flareVelocity.x * 60, 8);
-  expect(flare.pos.y).toBeCloseTo(release.y + flareVelocity.y * 60, 8);
-  step(60);
+  expect(flare.pos.x).toBeCloseTo(release.x + flareVelocity.x * flareLife / 2, 6);
+  expect(flare.pos.y).toBeCloseTo(release.y + flareVelocity.y * flareLife / 2, 6);
+  step(flareLife / 2);
   expect(objects()).not.toContain(flare);
-  step(240);
+  // The chaff outlives the flare, fading, still drifting with the kit.
   expect(objects()).toContain(reflector);
-  expect(reflector.rcs).toBe(kitRcs);
   expect(reflector.vel).toEqual(velocity);
-  expect(reflector.pos.x).toBeCloseTo(release.x + velocity.x * 360, 8);
-  expect(reflector.pos.y).toBeCloseTo(release.y + velocity.y * 360, 8);
+  expect(reflector.pos.x).toBeCloseTo(release.x + velocity.x * flareLife, 6);
+  step(chaffLife - flareLife + 1);
+  expect(objects()).not.toContain(reflector);
 });
 
 test('a bearing-only track turns smoothly: its bearing error shrinks with the smoothing time', () => {

@@ -172,8 +172,9 @@ test('a damaged captain releases one paired kit for a sustained alarm', () => {
     stepEncounter(encounter, SIM_DT);
     if (i === 0) expect(encounter.environment.objects.map(object => object.kind)).toEqual(['chaff', 'flare']);
   }
+  // One kit for the whole alarm: its chaff and flare both still drift (a flare lasts 900 s).
   expect(ship.ew.chaff).toBe(initial - 1);
-  expect(encounter.environment.objects.map(object => object.kind)).toEqual(['chaff']);
+  expect(encounter.environment.objects.map(object => object.kind)).toEqual(['chaff', 'flare']);
 });
 
 test('a friendly signed track moving quickly past a silent patrol leaves its orders intact', () => {
