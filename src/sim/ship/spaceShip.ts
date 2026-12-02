@@ -3,7 +3,7 @@
 // FlightState holds what the ship needs to fly: route, order, autopilot and body. A forecast copies
 // only the FlightState, never the other units or any random stream.
 import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
-import { allUnits, powerAvailable, unitsFromBlueprint, type ShipUnits } from './units';
+import { allUnits, powerAvailable, unitsFromBlueprint, type PowerState, type ShipUnits } from './units';
 import type { Vec2 } from '../vec';
 import { addRoutePoint, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity, type Side } from './registry';
@@ -125,6 +125,8 @@ export interface SpaceShip {
   sosBeacon: boolean;
   /** The drive's reactor went up with the ship: its main engine was destroyed (damage.ts). */
   reactorLost: boolean;
+  /** The power state last reported to the bridge's log (encounter.ts): ON, SCRAM or DOWN. */
+  power: PowerState;
   units: ShipUnits;
   /** What the ship needs to fly: route, order, autopilot and body. A forecast copies only this. */
   helm: FlightState;
@@ -189,7 +191,7 @@ export function createSpaceShip(id: number, registration: ShipRegistration, helm
   };
   const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
     weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
-    sosBeacon: false, reactorLost: false,
+    sosBeacon: false, reactorLost: false, power: 'on',
     units, helm, controller, lastHit: null };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;

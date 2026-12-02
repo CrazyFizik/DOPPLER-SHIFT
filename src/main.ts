@@ -18,6 +18,7 @@ import { drawReceiverWarning, drawRwrBearings } from './render/receiverWarning';
 import { drawDistress } from './render/distress';
 import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
 import { drawPlot } from './render/plot';
+import { drawPowerLoss } from './render/powerLoss';
 import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
@@ -344,23 +345,27 @@ function frame(now: number): void {
   if (stations.active === 'station-navigation') {
     let target = route && !route.finished ? route.points[route.index] : null;
     if (!route && point.orderKind === 'stop' && forecast.stopped) target = forecast.end.s.pos;
-    drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact);
-    drawMissionMarks(ctx, cam, openMissions(run));
-    drawServicePoints(ctx, cam, servicePoints(run));
-    drawTug(ctx, cam, tugMark(run));
-    if (guides) {
-      drawGuideLines(ctx, cam, player.helm.s.pos, [
-        ...openMissions(run).filter((mission) => mission.point || mission.route?.length)
-          .map((mission) => ({ pos: (mission.point ?? mission.route![0]), label: mission.marker ?? mission.title, color: MISSION_COLOR })),
-        ...[...servicePoints(run), ...(tugMark(run) ? [tugMark(run)!] : [])].map((point) => ({ pos: point.pos, label: point.label, color: CONTACT_COLORS.friendly })),
-      ]);
+    // No power, no plot: the chart goes dark until the reactor restarts or the plant is back.
+    if (view.power === 'scram' || view.power === 'down') drawPowerLoss(ctx, cam.widthPx, cam.heightPx, view.power);
+    else {
+      drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact);
+      drawMissionMarks(ctx, cam, openMissions(run));
+      drawServicePoints(ctx, cam, servicePoints(run));
+      drawTug(ctx, cam, tugMark(run));
+      if (guides) {
+        drawGuideLines(ctx, cam, player.helm.s.pos, [
+          ...openMissions(run).filter((mission) => mission.point || mission.route?.length)
+            .map((mission) => ({ pos: (mission.point ?? mission.route![0]), label: mission.marker ?? mission.title, color: MISSION_COLOR })),
+          ...[...servicePoints(run), ...(tugMark(run) ? [tugMark(run)!] : [])].map((point) => ({ pos: point.pos, label: point.label, color: CONTACT_COLORS.friendly })),
+        ]);
+      }
+      effects.drawBursts(ctx, cam, now);
+      drawDistress(ctx, cam, view.own.pos, view.rwr.distress, now);
+      // Radar warning lines last, over every mark and line: a threat is never hidden.
+      drawRwrBearings(ctx, worldToScreen(cam, view.own.pos), view, Math.hypot(cam.widthPx, cam.heightPx) * 2);
+      // The warning box last of all, top left under the plot keys (they wrap on a narrow plot).
+      drawReceiverWarning(ctx, view, undefined, plotToolsElement.offsetHeight + 7);
     }
-    effects.drawBursts(ctx, cam, now);
-    drawDistress(ctx, cam, view.own.pos, view.rwr.distress, now);
-    // Radar warning lines last, over every mark and line: a threat is never hidden.
-    drawRwrBearings(ctx, worldToScreen(cam, view.own.pos), view, Math.hypot(cam.widthPx, cam.heightPx) * 2);
-    // The warning box last of all, top left under the plot keys (they wrap on a narrow plot).
-    drawReceiverWarning(ctx, view, undefined, plotToolsElement.offsetHeight + 7);
   } else if (stations.active === 'station-weapon') {
     scope.draw(view, selectedContact, route && !route.finished ? route.points[route.index] : null);
   }

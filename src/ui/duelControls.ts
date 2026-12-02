@@ -30,7 +30,13 @@ const signals = {
   'launch-warning': { label: 'LAUNCH WARNING', priority: 1 },
   blast: { label: 'REACTOR FLASH', priority: 2 },
   'seeker-warning': { label: 'SEEKER WARNING', priority: 1 },
+  power: { label: 'POWER', priority: 3 },
 } satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
+
+/** The alert banner names a power change itself (REACTOR SCRAM, REACTOR RESTARTED, POWER DOWN...). */
+function reportLabel(entry: CombatFeedbackEntry): string {
+  return entry.kind === 'power' ? entry.text.split(':')[0].toUpperCase() : signals[entry.kind].label;
+}
 
 /** Hold a report in real time, even if several minutes of ship time pass between glances. */
 export function createBridgeReport() {
@@ -346,7 +352,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       alert.hidden = false;
       alert.dataset.kind = current.kind;
       const weapon = current.weapon === undefined ? '' : `W${String(current.weapon).padStart(2, '0')} · `;
-      alert.textContent = weapon + (current.kind === 'intercepted' ? 'INTERCEPTED' : signals[current.kind].label);
+      alert.textContent = weapon + (current.kind === 'intercepted' ? 'INTERCEPTED' : reportLabel(current));
       alert.title = current.text;
       alertUntil = now + 6000;
     }

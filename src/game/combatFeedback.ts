@@ -12,6 +12,13 @@ export interface CombatFeedbackEntry {
 const empty: readonly CombatFeedbackEntry[] = [];
 const formatted = new WeakMap<readonly CombatReport[], readonly CombatFeedbackEntry[]>();
 const DISARM_REASONS = { fuel: 'fuel spent', lost: 'target lost', unfound: 'no target found' } as const;
+/** What the log says when a power loss begins, and when it ends. */
+const POWER_MESSAGES = {
+  on: ['', ''],
+  scram: ['REACTOR SCRAM: the drive reactor is down. No thrust, no power until the crew restarts it.',
+    'Reactor restarted: thrust and power restored.'],
+  down: ['POWER DOWN: the power plant is out. No power.', 'Power plant back on line: power restored.'],
+} as const;
 const serial = (number: number): string => String(number).padStart(2, '0');
 
 function describe(report: CombatReport): string {
@@ -25,10 +32,9 @@ function describe(report: CombatReport): string {
     case 'damage': {
       const unit = report.casualty;
       const casualty = unit ? ` ${unit.unit} ${unit.status} (${unit.section}).` : '';
-      const power = report.power === 'scram' ? ' REACTOR SCRAM: no thrust, no power.'
-        : report.power === 'out' ? ' POWER PLANT OUT: no power.' : '';
-      return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}${power}`;
+      return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}`;
     }
+    case 'power': return POWER_MESSAGES[report.state === 'on' ? report.from : report.state][report.state === 'on' ? 1 : 0];
     case 'defence': return 'Point defence intercepted a hostile torpedo.';
     case 'lock-warning': return 'The radar warning receiver detected a lock.';
     case 'blast': return `Reactor flash on bearing ${String(Math.round((450 - report.bearing * 180 / Math.PI) % 360)).padStart(3, '0')}°: a ship has gone up.`;

@@ -86,7 +86,7 @@ export interface ShipView extends WorldView {
   identity: ShipIdentity;
   readonly lastHit: Readonly<NonNullable<SpaceShip['lastHit']>> | null;
   navigationEffectiveness: number;
-  /** ON, SCRAM (the drive reactor shut down: no thrust, no power) or OUT (the power plant lost). */
+  /** ON, SCRAM (the drive reactor shut down: no thrust, no power) or DOWN (the power plant lost). */
   power: PowerState;
   transponderOn: boolean;
   radar: { on: boolean; fireControlOn: boolean; available: boolean; channel: number; mti: boolean;

@@ -5,6 +5,7 @@ import { formatPlotDistance } from './plot';
 import { drawTracks } from './tracks';
 import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
 import type { ContactSelection } from '../game/contactSelection';
+import { drawPowerLoss } from './powerLoss';
 
 const FULL_CIRCLE = 2 * Math.PI;
 /** The receiver warning sits this far down the scope canvas: below the header that floats over it, px. */
@@ -229,6 +230,12 @@ export function createWeaponScope(
       if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
       ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
       ctx.clearRect(0, 0, width, height);
+      // No power, no scope: the screen goes dark until the power is back.
+      if (view.power === 'scram' || view.power === 'down') {
+        drawPowerLoss(ctx, width, height, view.power);
+        camera = null;
+        return;
+      }
 
       // WPN is the fire-control radar's display: its widest RANGE is that radar's range.
       syncRangeOptions(view.radar.fireControlRange_km > 0 ? view.radar.fireControlRange_km : view.radar.maxRange_km);

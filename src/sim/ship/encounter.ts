@@ -658,7 +658,6 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
         if (ship.reactorLost) recordBlast(encounter, ship, time);
         reportCombat(encounter.combatReports, ship.id, time, {
           kind: 'damage', hull: ship.weapons.hull, casualty: ship.lastHit && { ...ship.lastHit },
-          power: ship.weapons.destroyed ? undefined : powerState(ship.units),
         });
         // A neutral or an ally struck: the owner's log says so (the sector fines it).
         if (ship.id !== torpedo.ownerId && relationTo(ship.identity.side, sideOf(torpedo.ownerId)) !== 'hostile') {
@@ -767,7 +766,16 @@ function runCrew(_encounter: Encounter): void {}
 export function stepEncounter(encounter: Encounter, dt: number): void {
   const time = (encounter.tick + 1) * dt;
   // Repairs and faults first: this tick's orders and flight see the units as they now are.
-  for (const ship of encounter.ships) stepUnitRepairs(ship, time, dt, streamFor(encounter, ship.id, 'faults'));
+  for (const ship of encounter.ships) {
+    stepUnitRepairs(ship, time, dt, streamFor(encounter, ship.id, 'faults'));
+    // Every change of power goes to the bridge's log: a SCRAM or POWER DOWN when it begins (after a
+    // hit, a fault or an ENG switch), and the restart when the crew brings it back.
+    const power = ship.weapons.destroyed ? ship.power : powerState(ship.units);
+    if (power !== ship.power) {
+      reportCombat(encounter.combatReports, ship.id, time, { kind: 'power', state: power, from: ship.power });
+      ship.power = power;
+    }
+  }
   issueOrders(encounter);
   fly(encounter, dt);
   stepSpace(encounter, time, dt);

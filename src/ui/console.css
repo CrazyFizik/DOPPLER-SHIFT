@@ -355,7 +355,7 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 /* An SOS intercept: international orange, the distress colour (DISTRESS_COLOR). */
 .event-lines li[data-kind="sos"], .task-bulletins li[data-kind="sos"] { color: #ff6a00; font-weight: 700; }
 .event-lines li[data-kind="hit"], .event-lines li[data-kind="defence"] { color: var(--phosphor); }
-.event-lines li[data-kind="damage"], .event-lines li[data-kind="seeker-warning"] { color: #ff9a88; }
+.event-lines li[data-kind="damage"], .event-lines li[data-kind="seeker-warning"], .event-lines li[data-kind="power"] { color: #ff9a88; }
 .event-lines li[data-kind="lock-warning"], .event-lines li[data-kind="miss"], .event-lines li[data-kind="intercepted"] { color: #ffd36a; }
 /* HELM: the order readout over the keys. */
 [data-box="helm"] #hud-order { margin-bottom: 2px; }

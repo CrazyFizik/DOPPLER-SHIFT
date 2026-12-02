@@ -285,15 +285,15 @@ export function allUnits(units: ShipUnits): SubSystem[] {
 
 /**
  * The ship's power: ON; SCRAM, the drive reactor shut down (its unit OFFLINE after a hit or a
- * fault), so the power plant on it has no heat and there is no thrust either; OUT, the power plant
+ * fault), so the power plant on it has no heat and there is no thrust either; DOWN, the power plant
  * itself OFFLINE or DESTROYED. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
  */
-export type PowerState = 'on' | 'scram' | 'out';
+export type PowerState = 'on' | 'scram' | 'down';
 
 export function powerState(units: ShipUnits): PowerState {
   if (units.flight.mainEngine.status === 'offline') return 'scram';
   const plant = units.energy.powerPlant;
-  return plant.status === 'offline' || plant.status === 'destroyed' ? 'out' : 'on';
+  return plant.status === 'offline' || plant.status === 'destroyed' ? 'down' : 'on';
 }
 
 /** Whether the ship has power: without it every unit but the frame is dark (the SOS beacon has its own battery). */

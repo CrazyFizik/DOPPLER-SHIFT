@@ -245,7 +245,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         setText(torque, `${Math.round(100 * verniers.torque)} / ${limit} %`);
       }
       const power = powerState(units);
-      setText(reactor, `${units.energy.powerPlant.spec.electric_MW} MW${power === 'scram' ? ' · REACTOR SCRAM' : power === 'out' ? ' · OUT, NO POWER' : ''}`);
+      setText(reactor, `${units.energy.powerPlant.spec.electric_MW} MW${power === 'scram' ? ' · REACTOR SCRAM' : power === 'down' ? ' · POWER DOWN' : ''}`);
       reactor.classList.toggle('warn', power !== 'on');
     },
   };

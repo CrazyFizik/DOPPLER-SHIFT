@@ -11,6 +11,7 @@ import { shipView } from '../src/sim/ship/view';
 import { updateTracker } from '../src/sim/sensors/tracker';
 import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
 import { pickContact } from '../src/game/contactSelection';
+import { combatFeedback } from '../src/game/combatFeedback';
 import { TRADER_BLUEPRINT } from '../src/sim/blueprints';
 import { EW_SUITES } from '../src/sim/sensors/ewBlueprints';
 
@@ -313,7 +314,26 @@ test('a drive reactor knocked offline is a SCRAM: no thrust and no power until t
   expect(target.units.flight.mainEngine.effectiveness()).toBeCloseTo(0.4, 9);
   target.units.energy.powerPlant.condition = { status: 'destroyed', health: 0 };
   applyUnitConsequences(target);
-  expect(shipView(target).power).toBe('out');
+  expect(shipView(target).power).toBe('down');
+});
+
+test('the log reports a SCRAM when it begins and the restart when the reactor is back', () => {
+  const target = ship();
+  const encounter = createEncounter(3, [target]);
+  stepEncounter(encounter, SIM_DT);
+  target.units.flight.mainEngine.condition = { status: 'offline', health: 0.6, until: 10 };
+  applyUnitConsequences(target);
+  for (let i = 0; i < 60; i++) stepEncounter(encounter, SIM_DT);
+  const lines = () => combatFeedback(encounter, target.id).filter((entry) => entry.kind === 'power').map((entry) => entry.text);
+  expect(lines()).toHaveLength(1);
+  expect(lines()[0]).toMatch(/^REACTOR SCRAM/);
+  for (let i = 0; i < 12 * 60; i++) stepEncounter(encounter, SIM_DT);
+  expect(lines()).toHaveLength(2);
+  expect(lines()[1]).toMatch(/^Reactor restarted/);
+  target.units.energy.powerPlant.condition = { status: 'offline', health: 0.5, until: 1e9 };
+  applyUnitConsequences(target);
+  stepEncounter(encounter, SIM_DT);
+  expect(lines()[2]).toMatch(/^POWER DOWN/);
 });
 
 test('a burst strikes the section it comes from: ahead mostly the bow, astern mostly the drive', () => {

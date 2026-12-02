@@ -11,7 +11,9 @@ export type CombatDetail =
   | { kind: 'expired'; weapon: number; reason: DisarmReason }
   /** Our burst struck a ship that is not hostile to us (a neutral, an ally): named for the log. */
   | { kind: 'collateral'; weapon: number; ship: string }
-  | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null; power?: PowerState }
+  | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null }
+  /** Our power changed: a SCRAM or POWER DOWN begins, or the reactor restarts and power returns. */
+  | { kind: 'power'; state: PowerState; from: PowerState }
   | { kind: 'defence' | 'lock-warning' | 'launch-warning' | 'seeker-warning' }
   /** Our IRST saw a reactor flash: a ship went up on this world bearing, radians. */
   | { kind: 'blast'; bearing: number };

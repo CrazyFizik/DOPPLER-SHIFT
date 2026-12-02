@@ -673,10 +673,12 @@ export function createHud(
       drfmButton.disabled = controlsClosed || ewOffline || w.ew.drfmActive || w.ew.drfmReadyIn > 0;
       const navLimit = controlsClosed ? 'Bridge orders closed'
         : w.power === 'scram' ? 'REACTOR SCRAM · no thrust, no power · SOS on COMM'
-        : w.power === 'out' ? 'POWER PLANT OUT · no power · SOS on COMM'
+        : w.power === 'down' ? 'POWER DOWN · no power · SOS on COMM'
         : nav === 0 ? 'Flight computer offline · coast only'
         : nav < 1 ? 'Flight computer damaged · stop or coast only' : '';
       setText(el('hud-nav-limit'), navLimit);
+      // A SCRAM or POWER DOWN burns in alarm red until the reactor restarts or the plant is back.
+      el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power !== 'on');
       setText(el('hud-callsign'), identityLabel(w.identity).toUpperCase());
       const searchState = sensorsOffline ? 'OFFLINE' : w.radar.on ? 'SEARCH' : 'OFF';
       let fireControlState = 'OFF';
