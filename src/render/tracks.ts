@@ -320,9 +320,10 @@ function drawTorpedoes(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipVie
     const heading = Math.atan2(torpedo.vel.y, torpedo.vel.x);
     ctx.globalAlpha = torpedo.seekerOn ? 1 : 0.7;
     ctx.beginPath();
-    ctx.moveTo(p.x + 7 * Math.cos(heading), p.y - 7 * Math.sin(heading));
-    ctx.lineTo(p.x + 4 * Math.cos(heading + 2.5), p.y - 4 * Math.sin(heading + 2.5));
-    ctx.lineTo(p.x + 4 * Math.cos(heading - 2.5), p.y - 4 * Math.sin(heading - 2.5));
+    // Our torpedoes: an arrowhead about the size of a contact symbol, so a salvo reads at a glance.
+    ctx.moveTo(p.x + 11 * Math.cos(heading), p.y - 11 * Math.sin(heading));
+    ctx.lineTo(p.x + 6.5 * Math.cos(heading + 2.5), p.y - 6.5 * Math.sin(heading + 2.5));
+    ctx.lineTo(p.x + 6.5 * Math.cos(heading - 2.5), p.y - 6.5 * Math.sin(heading - 2.5));
     ctx.closePath();
     ctx.fill();
     if (selected?.kind === 'ownTorpedo' && selected.number === torpedo.launchNumber) {

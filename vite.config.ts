@@ -16,7 +16,10 @@ export default defineConfig(function ({ mode }) {
       // Flight replays are CPU-bound. Leave room for Vitest to receive worker
       // results even when the host advertises many logical processors.
       maxWorkers: 4,
-      testTimeout: 30_000,
+      // The simulation tests are deterministic: a time limit only guards against a hang. Heavy
+      // flight and duel replays take 3-10 s alone but slowed past 30 s on a loaded machine (the
+      // game running beside four workers), failing now and then without a fault.
+      testTimeout: 120_000,
     },
   };
 });

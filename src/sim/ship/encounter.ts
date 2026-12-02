@@ -571,15 +571,25 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
     const previousLock = ship.rwr.lock;
     const previousSeeker = ship.rwr.seeker;
     const own = ship.helm.s.pos;
+    const previousLaunch = ship.rwr.launch;
     const lockers = listening ? encounter.ships.filter((other) => other !== ship && !other.weapons.destroyed &&
-      other.sensors.radar.fireControlOn && rangedTrack(other, other.sensors.radar.lock)?.key === ship.id) : [];
-    // Only an active seeker is heard; semi-active and anti-radiation torpedoes arrive unannounced.
+      other.sensors.radar.fireControlOn && fireControlTrack(other, other.sensors.radar.lock)?.key === ship.id) : [];
+    // A locker illuminates once its own semi-active round homes on us in the terminal phase: the
+    // radar changes from LOCK looks to continuous illumination, and the receiver hears the change.
+    const illuminating = (other: SpaceShip) => encounter.torpedoes.some((torpedo) => torpedo.ownerId === other.id
+      && torpedo.seekerOn && torpedo.mode === 'semiActive' && torpedo.homing === ship.id);
+    const launchers = lockers.filter(illuminating);
+    const holding = lockers.filter((other) => !illuminating(other));
+    // An active seeker is heard by its own radar; anti-radiation and infrared seekers arrive unannounced.
     const seekers = listening ? encounter.torpedoes.filter((torpedo) => torpedo.mode === 'active' && torpedo.homing === ship.id) : [];
     ship.rwr.lock = lockers.length > 0;
+    ship.rwr.launch = launchers.length > 0;
     ship.rwr.seeker = seekers.length > 0;
-    ship.rwr.lockBearings = lockers.map((other) => angleOf(sub(other.helm.s.pos, own)));
+    ship.rwr.lockBearings = holding.map((other) => angleOf(sub(other.helm.s.pos, own)));
+    ship.rwr.launchBearings = launchers.map((other) => angleOf(sub(other.helm.s.pos, own)));
     ship.rwr.seekerBearings = seekers.map((torpedo) => angleOf(sub(torpedo.pos, own)));
     if (ship.rwr.lock && !previousLock) reportCombat(encounter.combatReports, ship.id, time, { kind: 'lock-warning' });
+    if (ship.rwr.launch && !previousLaunch) reportCombat(encounter.combatReports, ship.id, time, { kind: 'launch-warning' });
     if (ship.rwr.seeker && !previousSeeker) reportCombat(encounter.combatReports, ship.id, time, { kind: 'seeker-warning' });
   }
 }

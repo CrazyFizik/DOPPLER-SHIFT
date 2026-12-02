@@ -29,6 +29,7 @@ function describe(report: CombatReport): string {
     }
     case 'defence': return 'Point defence intercepted a hostile torpedo.';
     case 'lock-warning': return 'The radar warning receiver detected a lock.';
+    case 'launch-warning': return 'An enemy radar is illuminating us: a semi-active torpedo is homing.';
     case 'seeker-warning': return 'A torpedo seeker has locked onto us.';
   }
 }

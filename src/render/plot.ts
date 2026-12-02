@@ -6,7 +6,7 @@ import type { ShipView } from '../sim/ship/view';
 import { worldToScreen, type Camera } from './camera';
 import { pathMarks } from './pathMarks';
 import { drawTracks } from './tracks';
-import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
+import { drawReceiverWarning } from './receiverWarning';
 import type { ContactSelection } from '../game/contactSelection';
 
 const COLORS = {
@@ -222,7 +222,6 @@ export function drawPlot(
   drawPath(ctx, cam, path, worldToScreen(cam, w.own.pos));
   drawTracks(ctx, cam, w, selected);
   if (target) drawTarget(ctx, cam, target);
-  drawRwrBearings(ctx, worldToScreen(cam, w.own.pos), w, Math.hypot(cam.widthPx, cam.heightPx) * 2);
   drawShip(ctx, cam, w);
   if (showEstimateKey) drawEstimateKey(ctx, cam.heightPx);
   drawReceiverWarning(ctx, w);

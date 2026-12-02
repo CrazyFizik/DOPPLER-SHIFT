@@ -76,10 +76,17 @@ export interface Rwr {
   radarSignal: boolean;
   /** An enemy radar holds a LOCK on us. */
   lock: boolean;
-  /** A torpedo seeker is homing on us. */
+  /**
+   * An enemy fire-control radar has gone from LOCK to illumination: it lights us for its
+   * semi-active torpedo in the terminal phase. A round is on its way.
+   */
+  launch: boolean;
+  /** A torpedo's own radar seeker is homing on us. */
   seeker: boolean;
-  /** World bearings (radians) from us to each radar holding a LOCK on us: the receiver hears its direction. */
+  /** World bearings (radians) from us to each radar holding a LOCK on us without illuminating: the receiver hears its direction. */
   lockBearings: number[];
+  /** World bearings (radians) from us to each radar illuminating us for a semi-active torpedo. */
+  launchBearings: number[];
   /** World bearings (radians) from us to each torpedo seeker homing on us. */
   seekerBearings: number[];
 }
@@ -170,7 +177,7 @@ export function createSpaceShip(id: number, registration: ShipRegistration, helm
     get destroyed() { return units.hull.structure.status === 'destroyed'; },
   };
   const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
-    weapons, rwr: { radarSignal: false, lock: false, seeker: false, lockBearings: [], seekerBearings: [] },
+    weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [] },
     units, helm, controller, lastHit: null };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;

@@ -40,7 +40,36 @@ export function createCombatSounds(button: HTMLButtonElement) {
   }
   document.addEventListener('scope-range', click);
 
-  return (entries: readonly CombatFeedbackEntry[]): void => {
+  /** Real seconds between the seeker warning's double beeps while a radar seeker homes on us. */
+  const SEEKER_REPEAT_S = 1.2;
+  let nextSeekerBeep = 0;
+  /**
+   * The SEEKER warning: a high double beep, repeated while a torpedo's own radar homes on us.
+   * Semi-active, anti-radiation and infrared seekers are silent, so they give none.
+   */
+  function seeker(active: boolean): void {
+    if (!active || !enabled || document.hidden || audio?.state !== 'running') return;
+    if (audio.currentTime < nextSeekerBeep) return;
+    nextSeekerBeep = audio.currentTime + SEEKER_REPEAT_S;
+    for (const offset of [0, 0.16]) {
+      const start = audio.currentTime + offset;
+      const end = start + 0.1;
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.type = 'square';
+      tone.frequency.setValueAtTime(1_250, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.06, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, end);
+      tone.connect(gain);
+      gain.connect(audio.destination);
+      tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+      tone.start(start);
+      tone.stop(end);
+    }
+  }
+
+  const play = (entries: readonly CombatFeedbackEntry[]): void => {
     const latest = entries[entries.length - 1];
     if (!latest || latest.id === lastId) return;
     let hit = false;
@@ -67,4 +96,5 @@ export function createCombatSounds(button: HTMLButtonElement) {
     tone.start(start);
     tone.stop(end);
   };
+  return Object.assign(play, { seeker });
 }

@@ -77,7 +77,7 @@ function lockAndRefine({ player, raider, encounter, step, order }: ReturnType<ty
   return number;
 }
 
-test('a fast torpedo rides our LOCK in silence: the target hears the LOCK, never a seeker, and is hit', () => {
+test('a fast torpedo rides our LOCK: the target hears the LOCK turn to illumination (LAUNCH), never a seeker, and is hit', () => {
   const run = duel();
   const { player, raider, encounter, step, order } = run;
   stockPds(raider, 0);
@@ -88,15 +88,22 @@ test('a fast torpedo rides our LOCK in silence: the target hears the LOCK, never
   expect(encounter.torpedoes).toMatchObject([{ type: 'fast' }]);
   expect(player.weapons.stores.fast).toBe(fast - 1);
   let seekerSeen = false;
+  let launchSeen = false;
+  let illuminated = false;
   let modes = new Set<string | null>();
   for (let s = 0; s < 1_500 && raider.weapons.hull === WEAPON_TUNING.hull.points; s++) {
     step(1);
     seekerSeen ||= raider.rwr.seeker;
+    launchSeen ||= raider.rwr.launch;
+    illuminated ||= shipView(player, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes).radar.illuminating;
     for (const torpedo of encounter.torpedoes) modes.add(torpedo.mode);
   }
   expect(modes).toContain('semiActive');
   expect(modes).not.toContain('active');
   expect(seekerSeen).toBe(false);
+  // The terminal phase: our radar illuminates (ILLUM) and the target hears it as LAUNCH.
+  expect(launchSeen).toBe(true);
+  expect(illuminated).toBe(true);
   expect(raider.weapons.hull).toBeCloseTo(hullAfter(raider, TORPEDOES.fast.warhead.damage), 6);
   expect(encounter.torpedoes).toHaveLength(0);
   const ownShot = combatFeedback(encounter, player.id).filter((event) => event.weapon === 1);
@@ -104,6 +111,7 @@ test('a fast torpedo rides our LOCK in silence: the target hears the LOCK, never
   expect(ownShot[0].text).toContain('T' + String(number).padStart(2, '0'));
   const received = combatFeedback(encounter, raider.id);
   expect(received.filter((event) => event.kind === 'lock-warning')).toHaveLength(1);
+  expect(received.filter((event) => event.kind === 'launch-warning')).toHaveLength(1);
   expect(received.filter((event) => event.kind === 'seeker-warning')).toHaveLength(0);
   expect(received.find((event) => event.kind === 'damage')?.text).toContain(raider.lastHit!.unit);
   expect(received.find((event) => event.kind === 'damage')?.text).toContain(`${Math.round(hullAfter(raider, TORPEDOES.fast.warhead.damage))}%`);

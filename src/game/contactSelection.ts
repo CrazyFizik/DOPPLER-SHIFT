@@ -62,7 +62,7 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
   if (nearest) return nearest;
   // A radar warning bearing (a LOCK or a torpedo seeker on us) is a warning, not a contact: a click
   // on it selects the contact we hold on that bearing, the emitter (ESM) first.
-  for (const bearing of [...view.rwr.lockBearings, ...view.rwr.seekerBearings]) {
+  for (const bearing of [...view.rwr.lockBearings, ...view.rwr.launchBearings, ...view.rwr.seekerBearings]) {
     if (offLine(bearing) >= radiusKm / 2) continue;
     return emitterOnBearing(view, bearing);
   }

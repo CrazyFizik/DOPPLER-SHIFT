@@ -6,7 +6,7 @@ import type { Vec2 } from '../sim/vec';
 import type { Torpedo } from '../sim/weapons/torpedo';
 
 const FLASH_KINDS: Partial<Record<CombatFeedbackEntry['kind'], string>> = {
-  hit: 'hit', damage: 'damage', defence: 'defence', 'seeker-warning': 'warning',
+  hit: 'hit', damage: 'damage', defence: 'defence', 'launch-warning': 'warning', 'seeker-warning': 'warning',
 };
 
 interface Burst { pos: Vec2; born: number; hostile: boolean }

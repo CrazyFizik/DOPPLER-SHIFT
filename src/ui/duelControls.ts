@@ -27,6 +27,7 @@ const signals = {
   expired: { label: 'DISARMED', priority: 2 },
   collateral: { label: 'NON-HOSTILE HIT', priority: 3 },
   'lock-warning': { label: 'RADAR LOCK', priority: 1 },
+  'launch-warning': { label: 'LAUNCH WARNING', priority: 1 },
   'seeker-warning': { label: 'SEEKER WARNING', priority: 1 },
 } satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
 
@@ -41,7 +42,7 @@ export function createBridgeReport() {
     if (last && last.id > lastId) {
       for (const entry of entries) {
         if (entry.id <= lastId) continue;
-        if (entry.kind === 'launch' || entry.kind === 'lock-warning' || entry.kind === 'seeker-warning') continue;
+        if (entry.kind === 'launch' || entry.kind === 'lock-warning' || entry.kind === 'launch-warning' || entry.kind === 'seeker-warning') continue;
         if (!pending || signals[entry.kind].priority >= signals[pending.kind].priority) pending = entry;
       }
       lastId = last.id;

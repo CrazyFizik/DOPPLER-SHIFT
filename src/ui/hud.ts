@@ -613,11 +613,11 @@ export function createHud(
   // The RWR annunciators: three fixed lamps, as on a warning panel. SIGNAL lights when a radar is
   // heard, LOCK (yellow) and SEEKER (red) light with the bearing of each threat; red when offline.
   const rwrList = el('hud-rwr-list');
-  const rwrLamps = (['signal', 'lock', 'seeker'] as const).map(kind => {
+  const rwrLamps = (['signal', 'lock', 'launch', 'seeker'] as const).map(kind => {
     const item = document.createElement('li');
     item.dataset.kind = kind;
     const name = document.createElement('b');
-    name.textContent = { signal: 'SIGNAL', lock: 'LOCK', seeker: 'SEEKER' }[kind];
+    name.textContent = { signal: 'SIGNAL', lock: 'LOCK', launch: 'LAUNCH', seeker: 'SEEKER' }[kind];
     const detail = document.createElement('span');
     item.append(name, detail);
     rwrList.append(item);
@@ -628,6 +628,7 @@ export function createHud(
     const states: [boolean, string][] = [
       [w.rwr.radarSignal, w.rwr.radarSignal ? 'HEARD' : ''],
       [w.rwr.lock, bearings(w.rwr.lockBearings)],
+      [w.rwr.launch, bearings(w.rwr.launchBearings)],
       [w.rwr.seeker, bearings(w.rwr.seekerBearings)],
     ];
     states.forEach(([lit, detail], i) => {
@@ -666,7 +667,8 @@ export function createHud(
       const searchState = sensorsOffline ? 'OFFLINE' : w.radar.on ? 'SEARCH' : 'OFF';
       let fireControlState = 'OFF';
       if (fcOffline) fireControlState = 'OFFLINE';
-      else if (w.radar.fireControlOn) fireControlState = w.lock === null ? 'STBY' : `LOCK T${String(w.lock).padStart(2, '0')}`;
+      // The key shows the mode only: the locked track's number is on the TARGET card.
+      else if (w.radar.fireControlOn) fireControlState = w.lock === null ? 'STBY' : w.radar.illuminating ? 'ILLUM' : 'LOCK';
       let radarState = searchState;
       if (onNav && !sensorsOffline) {
         if (w.radar.fireControlOn && w.lock !== null) radarState = fireControlState;

@@ -13,7 +13,8 @@ import {
 import { TORPEDO_TYPES, type TorpedoType } from './sim/weapons/torpedoBlueprints';
 import { attachInput, commandBindings, panDirection, type InputHandlers } from './input/input';
 import { radarSwitchOrders } from './input/bridgeRadar';
-import { followShip, maxKmPerPx, recenterOnShip, zoomStep, type Camera } from './render/camera';
+import { followShip, maxKmPerPx, recenterOnShip, worldToScreen, zoomStep, type Camera } from './render/camera';
+import { drawRwrBearings } from './render/receiverWarning';
 import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
 import { drawPlot } from './render/plot';
 import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
@@ -352,6 +353,8 @@ function frame(now: number): void {
       ]);
     }
     effects.drawBursts(ctx, cam, now);
+    // Radar warning lines last, over every mark and line: a threat is never hidden.
+    drawRwrBearings(ctx, worldToScreen(cam, view.own.pos), view, Math.hypot(cam.widthPx, cam.heightPx) * 2);
   } else if (stations.active === 'station-weapon') {
     scope.draw(view, selectedContact, route && !route.finished ? route.points[route.index] : null);
   }
@@ -385,6 +388,7 @@ function frame(now: number): void {
   updateLog(feedback, run.bulletins);
   showRunOver(run);
   playHitSounds(feedback);
+  playHitSounds.seeker(view.rwr.seeker || view.rwr.launch);
   effects.feedback(feedback);
   effects.torpedoes(encounter.torpedoes, player.id, now, encounter.disarmed);
   hud.update(view, clock.warp, cam, instruments);

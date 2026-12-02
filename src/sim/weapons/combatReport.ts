@@ -11,7 +11,7 @@ export type CombatDetail =
   /** Our burst struck a ship that is not hostile to us (a neutral, an ally): named for the log. */
   | { kind: 'collateral'; weapon: number; ship: string }
   | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null }
-  | { kind: 'defence' | 'lock-warning' | 'seeker-warning' };
+  | { kind: 'defence' | 'lock-warning' | 'launch-warning' | 'seeker-warning' };
 
 export type CombatReport = CombatDetail & { id: number; time: number };
 

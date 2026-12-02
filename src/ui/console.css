@@ -382,17 +382,17 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 }
 
 /* ---- RWR annunciators in EW & COUNTERMEASURES: SIGNAL, LOCK (yellow), SEEKER (red) ---- */
-.rwr-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.rwr-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .rwr-list li {
   --rwr: var(--label);
   display: flex; flex-direction: column; justify-content: center; align-items: center;
   height: 38px; padding: 0 4px; border: 1px solid var(--lamp-off); color: var(--dim);
   font-size: 11px; line-height: 1.2; text-align: center; overflow: hidden; white-space: nowrap;
 }
-.rwr-list li b { font-weight: 700; letter-spacing: .12em; }
+.rwr-list li b { font-weight: 700; letter-spacing: .06em; }
 .rwr-list li span { font-size: 11px; font-weight: 700; }
 .rwr-list li[data-kind="lock"] { --rwr: var(--lamp-busy); }
-.rwr-list li[data-kind="seeker"] { --rwr: var(--lamp-fail); }
+.rwr-list li[data-kind="seeker"], .rwr-list li[data-kind="launch"] { --rwr: var(--lamp-fail); }
 .rwr-list li[data-state="on"] { border-color: var(--rwr); background: var(--rwr); color: var(--bg); }
 .rwr-list li[data-state="fail"] { border-color: var(--lamp-fail); color: var(--lamp-fail); }
 

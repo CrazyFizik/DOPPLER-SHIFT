@@ -51,8 +51,12 @@ export const WEAPON_TUNING = {
    * the launcher is gone), and stays armed: its own burst cannot reach the ship that fired it.
    */
   fuse: { armMargin: 1 },
-  /** Torpedo tubes (how many: the ship blueprint): loading one takes `reload_s`; a salvo fires the ready tubes `salvoInterval_s` apart. */
-  tubes: { reload_s: 600, salvoInterval_s: 5, declaration_s: 120 },
+  /**
+   * Torpedo tubes (how many: the ship blueprint): loading one takes `reload_s`; a salvo fires the
+   * ready tubes `salvoInterval_s` apart: half a game minute (half a second at x60), so the rounds
+   * string out along the track and the target's point defence meets them one at a time.
+   */
+  tubes: { reload_s: 600, salvoInterval_s: 30, declaration_s: 120 },
   /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */
   hull: { points: 100 },
 } as const;

@@ -87,7 +87,9 @@ export interface ShipView extends WorldView {
     /** The fire-control radar works (a separate unit from the search radar). */
     fireControlAvailable: boolean;
     /** The fire-control radar's range, km: no LOCK farther, and the WPN scope's widest RANGE. */
-    fireControlRange_km: number };
+    fireControlRange_km: number;
+    /** It illuminates the locked contact for our semi-active torpedo in the terminal phase (ILLUM). */
+    illuminating: boolean };
   /** ESM, IR and passive radar work (the shared sensor electronics). */
   /** ESM and its radar warning receiver work. */
   esmAvailable: boolean;
@@ -162,7 +164,10 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
     radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
       available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
-      fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km },
+      fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
+      illuminating: fireControlAvailable && radar.fireControlOn && radar.lock !== null && torpedoes.some((t) => t.ownerId === ship.id
+        && t.seekerOn && t.mode === 'semiActive' && t.homing !== null
+        && t.homing === ship.sensors.tracker.tracks.find((track) => track.number === radar.lock)?.key) },
     esmAvailable: sensorEffectiveness(ship, 'esm') > 0,
     cmsAvailable: sensorEffectiveness(ship, 'cms') > 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,

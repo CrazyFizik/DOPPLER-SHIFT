@@ -138,7 +138,8 @@ export class AiCaptain implements Controller {
   // ── HELM ────────────────────────────────────────────────────────────────────────────────────
 
   private helmStates(): Record<string, State<Decision>> {
-    const seeker = (d: Decision) => d.view.rwr.seeker;
+    // A seeker of its own or an illuminating radar: a round is homing either way.
+    const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch;
     return {
       patrol: {
         next: (d) => [
@@ -288,7 +289,7 @@ export class AiCaptain implements Controller {
     const hit = this.lastHull !== null && hull < this.lastHull;
     this.lastHull = hull;
     if (hit) this.outbox.push({ kind: 'damage', ...base, pos: { ...d.own }, hull });
-    if (hit || (d.view.rwr.seeker && this.helm.state !== 'evade')) this.outbox.push({ kind: 'sos', ...base, pos: { ...d.own } });
+    if (hit || ((d.view.rwr.seeker || d.view.rwr.launch) && this.helm.state !== 'evade')) this.outbox.push({ kind: 'sos', ...base, pos: { ...d.own } });
     const held = new Set<number>();
     for (const track of d.hostile) {
       if (!track.pos || track.mode === 'DR' || track.mode === 'DATUM') continue;
