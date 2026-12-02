@@ -13,7 +13,7 @@ const REFINED_KM = 60;
 import { WEAPON_TUNING, type PastEstimate } from '../src/sim/weapons/tuning';
 import { PDS_SETS } from '../src/sim/weapons/pdsBlueprints';
 import { KESTREL_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../src/sim/blueprints';
-import { fragmentDamage, TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
+import { fragmentDamage, irPickupRange, TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { combatFeedback } from '../src/game/combatFeedback';
 import { guidance, guidanceLaw, type Torpedo } from '../src/sim/weapons/torpedo';
 import { warningText } from '../src/game/bridgeWarnings';
@@ -911,4 +911,13 @@ test('a destroyed ship breaks into a few large fragments that drift with it and 
   const ids = new Set(debris.map((piece) => piece.id));
   const tracked = player.sensors.tracker.tracks.filter((track) => ids.has(track.key) && track.status !== 'lost');
   expect(tracked.length).toBeGreaterThan(0);
+});
+
+test('an infrared seeker picks a plume up as far as its brightness allows: the range grows with its square root', () => {
+  // Full Kestrel plume: the rated range; a quarter of it: half the range; a coasting drive: nothing.
+  expect(irPickupRange('fast', 1)).toBe(TORPEDOES.fast.seeker.irRange_km);
+  expect(irPickupRange('fast', 0.25)).toBeCloseTo(TORPEDOES.fast.seeker.irRange_km / 2, 9);
+  expect(irPickupRange('fast', 0)).toBe(0);
+  // ARM's eye reaches four times as far as FAST's: the round for a quiet, blind search.
+  expect(irPickupRange('arm', 1)).toBe(4 * irPickupRange('fast', 1));
 });

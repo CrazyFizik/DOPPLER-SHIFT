@@ -45,7 +45,7 @@
       "basket_km": 0,
       "gate_deg": 5,
       "irGate_deg": 5,
-      "irRange_km": 3000,
+      "irRange_km": 6000,
       "activePower": 0,
       "activeChannel": 0
     },

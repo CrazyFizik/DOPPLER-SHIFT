@@ -12,7 +12,7 @@ import { stepEsm, stepInfrared, stepPassiveRadar, type BearingPlot } from '../se
 import { DEG, gaussian, type Signature } from '../sensors/signature';
 import { recentSources, trackPosition, trackUncertainty, trackVelocity, updateTracker } from '../sensors/tracker';
 import { guidance, missDistance, stepTorpedo, type AimPoint, type Torpedo } from '../weapons/torpedo';
-import { fragmentDamage, TORPEDOES, type SeekerMode, bearingEngageable } from '../weapons/torpedoBlueprints';
+import { fragmentDamage, irPickupRange, TORPEDOES, type SeekerMode, bearingEngageable } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { reportCombat, type BridgeReports } from '../weapons/combatReport';
 import { applyShipDamage, stepUnitRepairs, syncFlightUnits } from './damage';
@@ -438,7 +438,7 @@ function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, cente
       const off = Math.abs(wrapAngle(angleOf(sub(object.pos, torpedo.pos)) - line));
       if (off > seeker.irGate_deg * DEG) continue;
       const range = Math.max(1, Math.hypot(object.pos.x - torpedo.pos.x, object.pos.y - torpedo.pos.y));
-      if (range > seeker.irRange_km) continue;
+      if (range > irPickupRange(torpedo.type, object.ir)) continue;
       const heat = object.ir / (range * range);
       if (heat > bestHeat) {
         best = object.id;

@@ -45,8 +45,12 @@ export interface TorpedoBlueprint {
      */
     irGate_deg: number;
     /**
-     * Infrared: the farthest a plume is picked up, km. FAST carries a small, weaker infrared eye
-     * (2°, 1,500 km) than ARM's (5°, 3,000 km): blind, by a bearing, ARM is the better round.
+     * Infrared: the farthest a full Kestrel plume is picked up, km. A plume's flux falls as 1/R²,
+     * so a source of brightness b (1: Kestrel at full thrust) is picked up at irRange·√b
+     * (irPickupRange): a quarter-throttle drive at half the range, a coasting one not at all.
+     * FAST carries a small, weak eye (2°, 1,500 km); ARM a wide, sensitive one (5°, 6,000 km,
+     * sixteen times FAST's sensitivity): fired blind down a bearing it finds a burning drive
+     * four times as far, the round for a quiet search.
      */
     irRange_km: number;
     /** An active seeker's transmitter power (it is heard as a radar). */
@@ -110,4 +114,9 @@ export function fragmentDamage(spec: TorpedoBlueprint, d: number): number {
   if (d > fragmentRadius_km) return 0;
   if (d <= proximity_km) return damage;
   return damage * (proximity_km / d) ** 2;
+}
+
+/** How far a seeker of this type picks up an infrared source of brightness `heat` (1: a full Kestrel plume), km. */
+export function irPickupRange(type: TorpedoType, heat: number): number {
+  return TORPEDOES[type].seeker.irRange_km * Math.sqrt(Math.max(0, heat));
 }
