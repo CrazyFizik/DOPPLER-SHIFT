@@ -89,7 +89,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
           <div class="comm-requests">
             <button type="button" id="comm-supply" title="Ask for a supply tender: torpedoes, decoys, PDS rounds and propellant. It meets you on the way to the anchorage; the farther out, the longer the wait.">SUPPLY</button>
             <button type="button" id="comm-repair" title="Ask for a repair tender: hull and every system restored. It takes longer than a supply run.">REPAIR</button>
-            <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too, until a tug reaches you and fills your tanks. The way home with no propellant. Press twice to send.">SOS</button>
+            <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too, until a tug reaches you and fills your tanks. The way home with no propellant or no power.">SOS</button>
           </div>
         </section>
         <section class="instrument comm-inbox-box" aria-labelledby="inbox-title">
@@ -199,18 +199,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const sosButton = communication.querySelector<HTMLButtonElement>('#comm-sos')!;
   supplyButton.addEventListener('click', () => requests?.request('supply'));
   repairButton.addEventListener('click', () => requests?.request('repair'));
-  // SOS gives our position away: the first press arms it, a second within a few seconds sends it.
-  const SOS_CONFIRM_MS = 4_000;
-  let sosArmedAt = -Infinity;
-  sosButton.addEventListener('click', () => {
-    const now = performance.now();
-    if (now - sosArmedAt <= SOS_CONFIRM_MS) {
-      sosArmedAt = -Infinity;
-      requests?.sos();
-    } else {
-      sosArmedAt = now;
-    }
-  });
+  // One press sends the SOS (players took the old press-twice guard for a dead button).
+  sosButton.addEventListener('click', () => requests?.sos());
 
   const relabel = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
@@ -221,12 +211,10 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       relabel(button, home ? `${name} · AT BASE` : !service ? name : service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - time) / 60)} MIN`);
       button.disabled = run.over || !!service || home;
     }
-    const armed = performance.now() - sosArmedAt <= SOS_CONFIRM_MS;
     // The tug repairing alongside holds the key too; once it heads home, a new SOS calls another.
     const repairing = run.tug?.phase === 'alongside' ? run.tug : null;
     relabel(sosButton, run.sos ? `TUG · ${Math.ceil((run.sos.due_s - time) / 60)} MIN`
-      : repairing ? `TUG · REPAIR ${Math.ceil((repairing.until_s - time) / 60)} MIN` : armed ? 'SOS · CONFIRM' : 'SOS');
-    sosButton.dataset.armed = String(armed && !run.sos && !repairing);
+      : repairing ? `TUG · REPAIR ${Math.ceil((repairing.until_s - time) / 60)} MIN` : 'SOS');
     sosButton.disabled = run.over || !!run.sos || !!repairing;
   }
 
