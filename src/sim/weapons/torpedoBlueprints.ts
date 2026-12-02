@@ -48,9 +48,10 @@ export interface TorpedoBlueprint {
      * Infrared: the farthest a full Kestrel plume is picked up, km. A plume's flux falls as 1/R²,
      * so a source of brightness b (1: Kestrel at full thrust) is picked up at irRange·√b
      * (irPickupRange): a quarter-throttle drive at half the range, a coasting one not at all.
-     * FAST carries a small, weak eye (2°, 1,500 km); ARM a wide, sensitive one (5°, 6,000 km,
-     * sixteen times FAST's sensitivity): fired blind down a bearing it finds a burning drive
-     * four times as far, the round for a quiet search.
+     * FAST carries a weak eye (a 60° cone, ±30°, 1,500 km); ARM a wide, sensitive one (a 120°
+     * cone, ±60°, 6,000 km, sixteen times FAST's sensitivity): fired blind down a bearing it finds
+     * a burning drive four times as far, the round for a quiet search. The cones are wide because
+     * a round sent down a bearing flies to a fixed line while its target crosses it.
      */
     irRange_km: number;
     /** An active seeker's transmitter power (it is heard as a radar). */

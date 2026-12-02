@@ -29,10 +29,12 @@ export const WEAPON_TUNING = {
     fuelOut_s: 120,
     /**
      * The steering law of each seeker mode; the midcourse flies proportional navigation. The
-     * infrared seeker measures a bearing only, so it flies pure pursuit: it turns its own velocity
-     * onto the line of sight and ignores where the target is going.
+     * infrared seeker measures a bearing only, but the rate of that bearing is all proportional
+     * navigation needs: pure pursuit (turn the velocity onto the line of sight) lagged every
+     * crossing target and missed it after the lock, so infrared flies PN too. Pursuit stays a
+     * law a mode can be given here.
      */
-    laws: { semiActive: 'proportional', active: 'proportional', antiRadiation: 'proportional', infrared: 'pursuit' } as Readonly<Record<SeekerMode, GuidanceLaw>>,
+    laws: { semiActive: 'proportional', active: 'proportional', antiRadiation: 'proportional', infrared: 'proportional' } as Readonly<Record<SeekerMode, GuidanceLaw>>,
     /** Pure pursuit turns the velocity across the line of sight away with this time constant, s. */
     pursuitTime_s: 5,
     /** A round past its estimate with no target in its seeker (PastEstimate). */

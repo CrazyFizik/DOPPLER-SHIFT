@@ -474,7 +474,7 @@ test('the AI hunter hears our radar, searches, locks and fires, from its own tra
   expect(fired).toBe(true);
 });
 
-test('an infrared seeker flies pure pursuit: it turns its own velocity onto the line of sight', () => {
+test('an infrared seeker leads a crossing target by proportional navigation; pure pursuit would lag it', () => {
   const round = (mode: 'infrared' | 'active'): Torpedo => ({
     id: 1, ownerId: 1, launchNumber: 1, trackNumber: 1, type: 'fast', mode, closest: null,
     pos: { x: 0, y: 0 }, vel: { x: 3, y: 1 }, deltaVLeft: TORPEDOES.fast.motor.deltaV_kms, homing: 2, seekerOn: true,
@@ -482,10 +482,19 @@ test('an infrared seeker flies pure pursuit: it turns its own velocity onto the 
   });
   // The target crosses the line of sight to +y, the torpedo drifts across it to +y too.
   const target = { pos: { x: 1_000, y: 0 }, vel: { x: 0, y: 5 } };
-  const pursuit = round('infrared');
-  expect(guidanceLaw(pursuit)).toBe('pursuit');
+  const infrared = round('infrared');
+  expect(guidanceLaw(infrared)).toBe('proportional');
+  expect(guidance(infrared, target, true).y).toBeGreaterThan(0);
   // Pure pursuit ignores the target's motion and damps its own drift: it steers to -y.
-  expect(guidance(pursuit, target, true).y).toBeLessThan(0);
+  const pursuit = { ...infrared };
+  const laws = WEAPON_TUNING.guidance.laws as Record<string, string>;
+  laws.infrared = 'pursuit';
+  try {
+    expect(guidanceLaw(pursuit)).toBe('pursuit');
+    expect(guidance(pursuit, target, true).y).toBeLessThan(0);
+  } finally {
+    laws.infrared = 'proportional';
+  }
   // Proportional navigation leads the crossing target: it steers to +y.
   const proportional = round('active');
   expect(guidanceLaw(proportional)).toBe('proportional');
@@ -494,7 +503,7 @@ test('an infrared seeker flies pure pursuit: it turns its own velocity onto the 
   expect(guidanceLaw({ ...pursuit, seekerOn: false })).toBe('proportional');
 });
 
-test('an anti-radiation round falls back to infrared, chases a fleeing burning ship in pure pursuit and hits', () => {
+test('an anti-radiation round falls back to infrared, chases a fleeing burning ship and hits', () => {
   const { player, raider, encounter, step } = duel();
   stockPds(raider, 0);
   // The raider runs away down the torpedo's line with its drive lit; its radar is off. Pure
@@ -518,7 +527,7 @@ test('an anti-radiation round falls back to infrared, chases a fleeing burning s
     homed ||= encounter.torpedoes.some((torpedo) => torpedo.homing === raider.id);
   }
   expect(homed).toBe(true);
-  expect(laws).toContain('infrared:pursuit');
+  expect(laws).toContain('infrared:proportional');
   // One hit; a burst from astern on the drive may blow its reactor too (a flash in our log).
   const kinds = combatFeedback(encounter, player.id).map((event) => event.kind);
   expect(kinds.filter((kind) => kind === 'hit')).toHaveLength(1);
@@ -565,7 +574,13 @@ test('a torpedo that burns its last Δv keeps flying until the coast runs out, t
   // pursuit spends its last 0.1 km/s damping the drift.
   const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 0.1);
   Object.assign(round, { seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
-  step(10);
+  const laws = WEAPON_TUNING.guidance.laws as Record<string, string>;
+  laws.infrared = 'pursuit';
+  try {
+    step(10);
+  } finally {
+    laws.infrared = 'proportional';
+  }
   expect(round.deltaVLeft).toBe(0);
   const dryAt = round.dryAt!;
   step(WEAPON_TUNING.guidance.fuelOut_s - 1 - (encounter.tick * SIM_DT - dryAt));

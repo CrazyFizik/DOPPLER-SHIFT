@@ -211,11 +211,11 @@ test('an own torpedo card shows its steering law and fuse state; another ship\'s
   const view = (armed: boolean) => shipView(ship, null, 42, undefined, [{ ...ours, armed }, { ...munition(8, 2, 1), armed: true }]);
   const safe = view(false);
   expect(safe.torpedoes).toHaveLength(1);
-  expect(safe.torpedoes[0]).toMatchObject({ launchNumber: 2, law: 'pursuit', armed: false });
+  expect(safe.torpedoes[0]).toMatchObject({ launchNumber: 2, law: 'proportional', armed: false });
   const field = (v: ReturnType<typeof view>, label: string) =>
     navContactDetails(v, { kind: 'ownTorpedo', number: 2 })?.fields.find((f) => f.label === label)?.value;
   expect(field(safe, 'FUSE')).toBe('Safe');
-  expect(field(safe, 'PHASE')).toBe('Terminal · infrared · PP');
+  expect(field(safe, 'PHASE')).toBe('Terminal · infrared · PN');
   expect(field(view(true), 'FUSE')).toBe('Armed');
   // The enemy round (owner 2, launch 1) is not ours: no card for it.
   expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();
