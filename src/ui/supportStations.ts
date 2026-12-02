@@ -1,6 +1,6 @@
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import type { SubSystem } from '../sim/ship/subsystem';
-import { allUnits, type ShipUnits } from '../sim/ship/units';
+import { allUnits, powerState, type ShipUnits } from '../sim/ship/units';
 import type { ShipView } from '../sim/ship/view';
 import { length } from '../sim/vec';
 import { turnRateText, type HudModel } from './hud';
@@ -91,7 +91,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
   propulsion.append(rcs);
 
   const electrical = instrument(left, 'ELECTRICAL POWER');
-  const reactor = readout(electrical, 'Reactor rating');
+  const reactor = readout(electrical, 'Power plant rating');
   readout(electrical, 'Ship load').textContent = 'Not metered';
 
   const systems = instrument(left, 'INSTALLED SYSTEMS');
@@ -204,18 +204,23 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         power.setAttribute('aria-pressed', String(!off));
       }
       for (const { unit, row, state, bar } of unitCells) {
-        if (row.dataset.status !== unit.status) row.dataset.status = unit.status;
-        setText(state, `${unit.status.toUpperCase()} ${Math.round(unit.health * 100)}%`);
+        // An unpowered unit shows grey, as OFFLINE, and says why.
+        const status = unit.powered ? unit.status : 'offline';
+        if (row.dataset.status !== status) row.dataset.status = status;
+        // The drive reactor shut down is a SCRAM: it says so where OFFLINE would.
+        const word = unit === units.flight.mainEngine && unit.status === 'offline' ? 'SCRAM'
+          : unit.powered ? unit.status.toUpperCase() : 'NO POWER';
+        setText(state, `${word} ${Math.round(unit.health * 100)}%`);
         const width = `${Math.round(unit.health * 100)}%`;
         if (bar.style.width !== width) bar.style.width = width;
       }
       for (const { unit, value } of entries) {
-        let status = unit.status.toUpperCase();
+        let status = unit.powered ? unit.status.toUpperCase() : 'NO POWER';
         if (unit === units.flight.computer && unit.status !== 'online') {
           status += unit.effectiveness() === 0 ? ' · COAST ONLY' : ' · STOP / COAST ONLY';
         }
         setText(value, `${tonnes.format(unit.installedMass())} t · ${status} · ${Math.round(unit.health * 100)}%`);
-        value.classList.toggle('warn', unit.status !== 'online');
+        value.classList.toggle('warn', unit.status !== 'online' || !unit.powered);
       }
 
       setText(speed, `${length(view.own.vel).toFixed(3)} km/s`);
@@ -239,7 +244,9 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         setText(translation, `${Math.round(100 * verniers.translation)} / ${limit} %`);
         setText(torque, `${Math.round(100 * verniers.torque)} / ${limit} %`);
       }
-      setText(reactor, `${units.energy.reactor.spec.electric_MW} MW`);
+      const power = powerState(units);
+      setText(reactor, `${units.energy.powerPlant.spec.electric_MW} MW${power === 'scram' ? ' · REACTOR SCRAM' : power === 'out' ? ' · OUT, NO POWER' : ''}`);
+      reactor.classList.toggle('warn', power !== 'on');
     },
   };
 }

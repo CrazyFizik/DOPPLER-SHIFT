@@ -7,7 +7,7 @@
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
 import type { Section, SubSystem, UnitCondition } from './subsystem';
-import { allUnits } from './units';
+import { allUnits, powerAvailable } from './units';
 import type { Vec2 } from '../vec';
 
 export const DAMAGE_TUNING = {
@@ -249,6 +249,14 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
 export function applyUnitConsequences(ship: SpaceShip): void {
   const { avionics } = ship.units;
   const lost = ship.weapons.destroyed;
+  // The power plant on the drive reactor feeds every other unit: while either is out (a SCRAM or a
+  // lost plant), nothing works. The frame needs no power, and the distress beacon has its own
+  // battery, so an SOS still answers.
+  const powered = powerAvailable(ship.units);
+  for (const unit of allUnits(ship.units)) {
+    unit.powered = powered || unit === ship.units.energy.powerPlant || unit === ship.units.hull.structure;
+  }
+  if (!powered && !ship.sosBeacon) ship.transponder.on = false;
   // The search and fire-control radars are separate units: each failure takes down only its own.
   // The fire-control radar also needs the CMS, which hands it the track.
   if (lost || avionics.radar.effectiveness() === 0) ship.sensors.radar.on = false;

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
-import { applyShipDamage, applyUnitConsequences, DAMAGE_TUNING, damageUnit, isSwitchedOff, operationalUnits, repairTime, sectionHealth, stepUnitRepairs, switchable, syncFlightUnits, toggleUnit } from '../src/sim/ship/damage';
+import { applyShipDamage, applyUnitConsequences, DAMAGE_TUNING, damageUnit, repairShip, isSwitchedOff, operationalUnits, repairTime, sectionHealth, stepUnitRepairs, switchable, syncFlightUnits, toggleUnit } from '../src/sim/ship/damage';
 import { createRng } from '../src/sim/rng';
 import type { SubSystem } from '../src/sim/ship/subsystem';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
@@ -249,6 +249,71 @@ test('an ENG power switch takes a unit offline with every consequence, and back 
   expect(switchable(target, target.units.hull.structure)).toBe(false);
   toggleUnit(target, target.units.hull.structure);
   expect(target.units.hull.structure.status).toBe('online');
+});
+
+test('the power plant sits in the stern on the drive; out, it leaves the ship dark but for the SOS beacon', () => {
+  const target = ship();
+  const plant = target.units.energy.powerPlant;
+  expect(plant.spec).toMatchObject({ systemType: 'Power plant', section: 'stern' });
+  expect(plant.spec.slot).toBeLessThan(target.units.flight.mainEngine.spec.slot);
+  for (const order of [{ kind: 'radar', on: true }, { kind: 'fireControl', on: true }, { kind: 'jammer', on: true }, { kind: 'transponder', on: true }] as const) {
+    applyOrder(target, order);
+  }
+  plant.condition = { status: 'offline', health: 0.5, until: 600 };
+  applyUnitConsequences(target);
+  const view = shipView(target);
+  expect(target.sensors.radar.on).toBe(false);
+  expect(target.sensors.radar.fireControlOn).toBe(false);
+  expect(target.ew.jammer).toBe(false);
+  expect(target.transponder.on).toBe(false);
+  expect(view.esmAvailable).toBe(false);
+  expect(view.ew.available).toBe(false);
+  expect(target.units.flight.mainEngine.effectiveness()).toBe(0);
+  expect(target.units.weapons.pds.effectiveness()).toBe(0);
+  expect(target.units.weapons.bay.effectiveness()).toBe(0);
+  expect(target.helm.orderKind).toBe('coast');
+  // Units keep their own condition: they are dark, not damaged.
+  expect(target.units.avionics.radar.status).toBe('online');
+  // Orders find nothing to switch on, but the SOS beacon answers on its own battery.
+  const kits = target.ew.chaff;
+  for (const order of [{ kind: 'radar', on: true }, { kind: 'jammer', on: true }, { kind: 'chaff' }, { kind: 'transponder', on: true }] as const) {
+    applyOrder(target, order);
+  }
+  expect(target.sensors.radar.on).toBe(false);
+  expect(target.ew.chaff).toBe(kits);
+  expect(target.transponder.on).toBe(false);
+  applyOrder(target, { kind: 'sos' });
+  applyOrder(target, { kind: 'transponder', on: true });
+  expect(target.sosBeacon).toBe(true);
+  expect(target.transponder.on).toBe(true);
+  // A crew restart (or a tug's repair) brings the power back.
+  stepUnitRepairs(target, 600, SIM_DT, () => 1);
+  expect(target.units.avionics.radar.effectiveness()).toBe(1);
+  plant.condition = { status: 'destroyed', health: 0 };
+  applyUnitConsequences(target);
+  expect(target.units.flight.rcs.effectiveness()).toBe(0);
+  repairShip(target);
+  expect(target.units.flight.rcs.effectiveness()).toBe(1);
+  applyOrder(target, { kind: 'radar', on: true });
+  expect(target.sensors.radar.on).toBe(true);
+});
+
+test('a drive reactor knocked offline is a SCRAM: no thrust and no power until the crew restarts it', () => {
+  const target = ship();
+  applyOrder(target, { kind: 'radar', on: true });
+  expect(shipView(target).power).toBe('on');
+  target.units.flight.mainEngine.condition = { status: 'offline', health: 0.4, until: 900 };
+  applyUnitConsequences(target);
+  expect(shipView(target).power).toBe('scram');
+  expect(target.sensors.radar.on).toBe(false);
+  expect(target.units.weapons.pds.effectiveness()).toBe(0);
+  expect(target.weapons.destroyed).toBe(false);
+  stepUnitRepairs(target, 900, SIM_DT, () => 1);
+  expect(shipView(target).power).toBe('on');
+  expect(target.units.flight.mainEngine.effectiveness()).toBeCloseTo(0.4, 9);
+  target.units.energy.powerPlant.condition = { status: 'destroyed', health: 0 };
+  applyUnitConsequences(target);
+  expect(shipView(target).power).toBe('out');
 });
 
 test('a burst strikes the section it comes from: ahead mostly the bow, astern mostly the drive', () => {

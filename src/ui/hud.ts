@@ -671,7 +671,10 @@ export function createHud(
       jamButton.disabled = controlsClosed || ewOffline;
       chaffButton.disabled = controlsClosed || ewOffline || w.ew.chaff === 0;
       drfmButton.disabled = controlsClosed || ewOffline || w.ew.drfmActive || w.ew.drfmReadyIn > 0;
-      const navLimit = controlsClosed ? 'Bridge orders closed' : nav === 0 ? 'Flight computer offline · coast only'
+      const navLimit = controlsClosed ? 'Bridge orders closed'
+        : w.power === 'scram' ? 'REACTOR SCRAM · no thrust, no power · SOS on COMM'
+        : w.power === 'out' ? 'POWER PLANT OUT · no power · SOS on COMM'
+        : nav === 0 ? 'Flight computer offline · coast only'
         : nav < 1 ? 'Flight computer damaged · stop or coast only' : '';
       setText(el('hud-nav-limit'), navLimit);
       setText(el('hud-callsign'), identityLabel(w.identity).toUpperCase());

@@ -10,7 +10,7 @@ import { SubSystem, type Section, type Station, type UnitSpec } from './subsyste
 // The installed units of a ship, one per line of the blueprint's mass budget (ship_design.md §3,
 // kestrel-layout.md "Where the registered mass is carried"). They are stubs: they hold their spec
 // and report their mass. Behaviour arrives with its stage (ROADMAP.md): Sensors splits into
-// radar, ESM and IR watch in D, MissionBay into tubes and point defence in W, Reactor gets its
+// radar, ESM and IR watch in D, MissionBay into tubes and point defence in W, PowerPlant gets its
 // modes in H. The flight code itself still lives in the FlightComputer's FlightState.
 
 export class MainEngine extends SubSystem<UnitSpec & { thrust_kN: number; exhaustVelocity_kms: number }> {
@@ -47,9 +47,15 @@ export class FlightComputer extends SubSystem {
   }
 }
 
-export class Reactor extends SubSystem<UnitSpec & { electric_MW: number }> {
-  copy(): Reactor {
-    const unit = new Reactor(this.spec);
+/**
+ * The power plant: a Brayton turbo-alternator on the drive reactor (a bimodal NTR), feeding the
+ * whole ship. While it is out, every other unit is unpowered and does nothing; only the distress
+ * beacon, on its own battery, still calls. The crew restarts it after a hit like any unit; a
+ * destroyed plant waits for a tug or a repair tender.
+ */
+export class PowerPlant extends SubSystem<UnitSpec & { electric_MW: number }> {
+  copy(): PowerPlant {
+    const unit = new PowerPlant(this.spec);
     unit.condition = { ...this.condition };
     return unit;
   }
@@ -169,19 +175,19 @@ const PLACEMENT: Record<string, { section: Section; station: Station; slot: numb
   cms: { section: 'fwd', station: 'CMD', slot: 2 },
   bay: { section: 'fwd', station: 'WEAP', slot: 3 },
   habitat: { section: 'fwd', station: 'CMD', slot: 4 },
-  // Mid: the tank section, with the systems reactor and the structure along it.
+  // Mid: the tank section, with the structure along it.
   pds: { section: 'mid', station: 'WEAP', slot: 1 },
   rcs: { section: 'mid', station: 'HELM', slot: 2 },
   tank: { section: 'mid', station: 'HELM', slot: 3 },
-  reactor: { section: 'mid', station: 'ENG', slot: 4 },
   structure: { section: 'mid', station: 'ENG', slot: 5 },
-  // Stern: the drive.
-  mainEngine: { section: 'stern', station: 'HELM', slot: 1 },
+  // Stern: the power plant on the drive reactor, then the drive.
+  powerPlant: { section: 'stern', station: 'ENG', slot: 1 },
+  mainEngine: { section: 'stern', station: 'HELM', slot: 2 },
 };
 
 export interface ShipUnits {
   flight: { mainEngine: MainEngine; rcs: Rcs; tank: PropellantTank; computer: FlightComputer };
-  energy: { reactor: Reactor };
+  energy: { powerPlant: PowerPlant };
   avionics: {
     cms: SensorUnit; esm: SensorUnit; irst: SensorUnit; pcl: SensorUnit;
     radar: Radar; fireControl: FireControlRadar; ew: EwSuite;
@@ -203,7 +209,7 @@ function sensorUnits(mass_t: number): Record<SensorUnitKey, SensorUnit> {
  * both radars, the EW suite and the PDS take theirs from their own data; the sensors from
  * sensors.json. The bay's and habitat's names take the tube count and the berths.
  */
-const MODEL_KEYS = ['structure', 'rcs', 'tank', 'computer', 'reactor', 'bay', 'habitat'] as const;
+const MODEL_KEYS = ['structure', 'rcs', 'tank', 'computer', 'powerPlant', 'bay', 'habitat'] as const;
 for (const key of MODEL_KEYS) {
   if (typeof (unitModels as Record<string, unknown>)[key] !== 'string') dataError('unitModels.json', key, 'expected a model name');
 }
@@ -249,7 +255,7 @@ function fittedUnits(bp: ShipBlueprint): Omit<ShipUnits, 'hull'> {
       computer: new FlightComputer({ systemType: 'Flight computer', model: UNIT_MODELS.computer, mass_t: bp.payload.command_t, ...PLACEMENT.computer }),
     },
     energy: {
-      reactor: new Reactor({ systemType: 'Systems reactor', model: UNIT_MODELS.reactor, mass_t: bp.powerPlant.mass_t, ...PLACEMENT.reactor,
+      powerPlant: new PowerPlant({ systemType: 'Power plant', model: UNIT_MODELS.powerPlant, mass_t: bp.powerPlant.mass_t, ...PLACEMENT.powerPlant,
         electric_MW: bp.powerPlant.electric_MW }),
     },
     avionics: {
@@ -277,11 +283,29 @@ export function allUnits(units: ShipUnits): SubSystem[] {
   return out;
 }
 
+/**
+ * The ship's power: ON; SCRAM, the drive reactor shut down (its unit OFFLINE after a hit or a
+ * fault), so the power plant on it has no heat and there is no thrust either; OUT, the power plant
+ * itself OFFLINE or DESTROYED. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
+ */
+export type PowerState = 'on' | 'scram' | 'out';
+
+export function powerState(units: ShipUnits): PowerState {
+  if (units.flight.mainEngine.status === 'offline') return 'scram';
+  const plant = units.energy.powerPlant;
+  return plant.status === 'offline' || plant.status === 'destroyed' ? 'out' : 'on';
+}
+
+/** Whether the ship has power: without it every unit but the frame is dark (the SOS beacon has its own battery). */
+export function powerAvailable(units: ShipUnits): boolean {
+  return powerState(units) === 'on';
+}
+
 export function copyUnits(units: ShipUnits): ShipUnits {
   const f = units.flight;
-  return {
+  const copy: ShipUnits = {
     flight: { mainEngine: f.mainEngine.copy(), rcs: f.rcs.copy(), tank: f.tank.copy(), computer: f.computer.copy() },
-    energy: { reactor: units.energy.reactor.copy() },
+    energy: { powerPlant: units.energy.powerPlant.copy() },
     avionics: {
       cms: units.avionics.cms.copy(), esm: units.avionics.esm.copy(), irst: units.avionics.irst.copy(), pcl: units.avionics.pcl.copy(),
       radar: units.avionics.radar.copy(), fireControl: units.avionics.fireControl.copy(), ew: units.avionics.ew.copy(),
@@ -290,4 +314,8 @@ export function copyUnits(units: ShipUnits): ShipUnits {
     hull: { structure: units.hull.structure.copy() },
     crew: { habitat: units.crew.habitat.copy() },
   };
+  // The power state is the ship's, set on each unit: carry it over.
+  const from = allUnits(units);
+  allUnits(copy).forEach((unit, i) => { unit.powered = from[i].powered; });
+  return copy;
 }

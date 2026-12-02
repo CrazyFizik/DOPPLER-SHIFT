@@ -36,6 +36,8 @@ export interface UnitCondition {
 
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
   condition: UnitCondition = { status: 'online', health: 1 };
+  /** False while the ship's power plant is out: an unpowered unit does nothing (set by the ship). */
+  powered = true;
 
   constructor(readonly spec: Readonly<Spec>) {}
 
@@ -52,8 +54,9 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
     return this.spec.mass_t;
   }
 
-  /** 1 when normal, the health when damaged, 0 when offline or destroyed. */
+  /** 1 when normal, the health when damaged, 0 when offline, destroyed or unpowered. */
   effectiveness(): number {
+    if (!this.powered) return 0;
     const { status, health } = this.condition;
     if (status === 'online') return 1;
     if (status === 'damaged') return health;

@@ -16,6 +16,7 @@ import { fragmentDamage, irPickupRange, TORPEDOES, type SeekerMode, bearingEngag
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { reportCombat, type BridgeReports } from '../weapons/combatReport';
 import { applyShipDamage, stepUnitRepairs, syncFlightUnits } from './damage';
+import { powerState } from './units';
 import { SENSOR_TUNING } from '../sensors/tuning';
 import { add, angleOf, fromAngle, sub, wrapAngle, type Vec2 } from '../vec';
 
@@ -657,6 +658,7 @@ function resolveWeapons(encounter: Encounter, time: number, dt: number): void {
         if (ship.reactorLost) recordBlast(encounter, ship, time);
         reportCombat(encounter.combatReports, ship.id, time, {
           kind: 'damage', hull: ship.weapons.hull, casualty: ship.lastHit && { ...ship.lastHit },
+          power: ship.weapons.destroyed ? undefined : powerState(ship.units),
         });
         // A neutral or an ally struck: the owner's log says so (the sector fines it).
         if (ship.id !== torpedo.ownerId && relationTo(ship.identity.side, sideOf(torpedo.ownerId)) !== 'hostile') {

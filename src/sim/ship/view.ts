@@ -1,5 +1,6 @@
 import { ewEffectiveness, fireControlEffectiveness, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
+import { powerState, type PowerState } from './units';
 // ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
 // its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
 // plotter and (later) sound read only this, never another ship's state: the bridge knows its own
@@ -85,6 +86,8 @@ export interface ShipView extends WorldView {
   identity: ShipIdentity;
   readonly lastHit: Readonly<NonNullable<SpaceShip['lastHit']>> | null;
   navigationEffectiveness: number;
+  /** ON, SCRAM (the drive reactor shut down: no thrust, no power) or OUT (the power plant lost). */
+  power: PowerState;
   transponderOn: boolean;
   radar: { on: boolean; fireControlOn: boolean; available: boolean; channel: number; mti: boolean;
     /** Instrumented range set by RANGE, km, and the search frame it gives, s (§3.7). */
@@ -169,6 +172,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
   return {
     ...own, identity: ship.identity, transponderOn: ship.transponder.on,
     lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
+    power: powerState(ship.units),
     radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
       available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,

@@ -3,7 +3,7 @@
 // FlightState holds what the ship needs to fly: route, order, autopilot and body. A forecast copies
 // only the FlightState, never the other units or any random stream.
 import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
-import { allUnits, unitsFromBlueprint, type ShipUnits } from './units';
+import { allUnits, powerAvailable, unitsFromBlueprint, type ShipUnits } from './units';
 import type { Vec2 } from '../vec';
 import { addRoutePoint, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity, type Side } from './registry';
@@ -256,7 +256,8 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
   } else if (order.kind === 'channel') ship.sensors.radar.channel = order.channel;
   else if (order.kind === 'mti') ship.sensors.radar.mti = order.on;
   else if (order.kind === 'radarRange') setRadarRange(ship.sensors.radar, order.km);
-  else if (order.kind === 'transponder') ship.transponder.on = order.on;
+  // The transponder needs the power plant; the SOS beacon keeps it answering on its own battery.
+  else if (order.kind === 'transponder') ship.transponder.on = order.on && (powerAvailable(ship.units) || ship.sosBeacon);
   else if (order.kind === 'jammer') ship.ew.jammer = order.on && ewEffectiveness(ship) > 0 && ewSuite(ship).jammerPower > 0;
   else if (order.kind === 'drfm') ship.ew.drfm.requested = ewEffectiveness(ship) > 0 && ewSuite(ship).drfmGhosts > 0;
   else if (order.kind === 'chaff' && ship.ew.chaff > 0 && ewEffectiveness(ship) > 0) {

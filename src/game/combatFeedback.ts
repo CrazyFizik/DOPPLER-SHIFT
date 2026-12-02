@@ -25,7 +25,9 @@ function describe(report: CombatReport): string {
     case 'damage': {
       const unit = report.casualty;
       const casualty = unit ? ` ${unit.unit} ${unit.status} (${unit.section}).` : '';
-      return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}`;
+      const power = report.power === 'scram' ? ' REACTOR SCRAM: no thrust, no power.'
+        : report.power === 'out' ? ' POWER PLANT OUT: no power.' : '';
+      return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}${power}`;
     }
     case 'defence': return 'Point defence intercepted a hostile torpedo.';
     case 'lock-warning': return 'The radar warning receiver detected a lock.';
