@@ -7,6 +7,7 @@
   --ui-scale: 1;
   --col-inner: 300px;
   --col-outer: 290px;
+  --col-eng: 440px;
   --box-head: #0b1811;
   --box-edge: #2c4d39;
   --glow: 0 0 5px rgb(184 255 106 / 30%);
@@ -15,8 +16,8 @@
 
 /* ---- the station frame ---- */
 #station-weapon, #station-engineering, #station-communication { padding: 0; overflow: hidden; container-type: normal; }
-/* ENG: the readouts take both side columns in one, so no value wraps under its label. */
-#station-engineering .console { grid-template-columns: minmax(0, 1fr) calc((var(--col-inner) + var(--col-outer)) * var(--ui-scale)); }
+/* ENG: the readouts take one wide column (no value wraps under its label); the schematic gets the rest. */
+#station-engineering .console { grid-template-columns: minmax(0, 1fr) calc(var(--col-eng) * var(--ui-scale)); }
 #station-engineering .rail-right { display: none; }
 #station-engineering .rail-left { overflow-y: auto; }
 #station-navigation, .weapon-layout, .console {
@@ -193,28 +194,30 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 
 /* ---- ENGINEERING and COMMUNICATIONS ---- */
 .rail .instrument { flex: none; }
-.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; height: 100%; max-width: 900px; margin: 0 auto; }
+/* The schematic's type and spacing follow --ui-scale like the columns, never below a readable floor. */
+.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; height: 100%; max-width: calc(880px * var(--eng-s)); margin: 0 auto; --eng-s: max(.85, var(--ui-scale)); }
 /* Each deck's height follows its unit count, so every unit row gets the same room. */
-.decks { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.decks { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
 .deck { flex-basis: 0; min-height: min-content; }
-.unit-name { font-size: 14px; }
+.unit-name { font-size: calc(16px * var(--eng-s)); }
 .unit-bar { height: 6px; }
-.schematic-title { display: flex; justify-content: space-between; color: var(--phosphor); font-size: 12px; letter-spacing: .2em; }
-.deck { display: grid; grid-template-columns: 7ch minmax(0, 1fr); border: 1px solid var(--box-edge); background: var(--panel); }
-.deck > h3 { margin: 0; padding: 6px; border-right: 1px solid var(--box-edge); background: var(--box-head); color: var(--label); font: inherit; font-size: 11px; letter-spacing: .15em; }
-.deck-units { display: grid; gap: 4px; padding: 6px 8px; align-content: space-evenly; }
-.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch 6ch; align-items: center; gap: 2px 8px; --unit-color: var(--phosphor); }
-.unit-power { grid-column: 3; grid-row: 1; padding: 1px 4px; font-size: 11px; }
+.schematic-title { display: flex; justify-content: space-between; color: var(--phosphor); font-size: calc(13px * var(--eng-s)); letter-spacing: .2em; }
+/* The deck label column is measured in the label's own font, so STERN fits at any scale. */
+.deck { display: grid; grid-template-columns: calc(7ch + 12px) minmax(0, 1fr); font-size: calc(12px * var(--eng-s)); border: 1px solid var(--box-edge); background: var(--panel); }
+.deck > h3 { margin: 0; padding: 6px; border-right: 1px solid var(--box-edge); background: var(--box-head); color: var(--label); font: inherit; font-size: calc(12px * var(--eng-s)); letter-spacing: .15em; }
+.deck-units { display: grid; gap: 2px; padding: 3px calc(8px * var(--eng-s)); align-content: space-evenly; }
+.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch 6ch; align-items: center; gap: 1px 8px; font-size: calc(13px * var(--eng-s)); --unit-color: var(--phosphor); }
+.unit-power { grid-column: 3; grid-row: 1; padding: 0 4px; font-size: calc(12px * var(--eng-s)); line-height: 1.3; min-height: 0; }
 .unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
 .unit[data-status="damaged"] { --unit-color: var(--warn); }
 .unit[data-status="offline"] { --unit-color: #8f9a92; }
 .unit[data-status="destroyed"] { --unit-color: var(--alarm); }
 .unit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unit-state { color: var(--unit-color); text-align: right; font-size: 11px; }
-.unit-bar { grid-column: 1 / -1; height: 4px; background: #0f1d15; }
+.unit-state { color: var(--unit-color); text-align: right; white-space: nowrap; }
+.unit-bar { grid-column: 1 / -1; height: calc(5px * var(--eng-s)); background: #0f1d15; }
 .unit-bar > i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--unit-color) 0 6px, transparent 6px 8px); }
 .unit[data-status="destroyed"] .unit-name { color: var(--dim); text-decoration: line-through; }
-.deck-engine { text-align: center; color: var(--dim); font-size: 11px; letter-spacing: .3em; }
+.deck-engine { text-align: center; color: var(--dim); font-size: calc(11px * var(--eng-s)); letter-spacing: .3em; }
 
 #station-communication .console-main { display: flex; flex-direction: column; gap: 8px; }
 #station-communication #hunter-combat-log, #station-communication .rail-right .instrument { flex: 1 1 0; min-height: 10em; }
