@@ -9,7 +9,7 @@ import { KESTREL_BLUEPRINT, massBudget } from '../blueprints';
 import { ENVIRONMENT_IDS, stepEnvironment, type Environment } from '../environment';
 import { radarFrame, recordAfterglow, setRadarLock, stepRadar, type RadarPlot } from '../sensors/radar';
 import { stepEsm, stepInfrared, stepPassiveRadar, type BearingPlot } from '../sensors/passive';
-import { DEG, gaussian, type Signature } from '../sensors/signature';
+import { crossSection, DEG, gaussian, type Signature } from '../sensors/signature';
 import { recentSources, trackPosition, trackUncertainty, trackVelocity, updateTracker } from '../sensors/tracker';
 import { guidance, missDistance, stepTorpedo, type AimPoint, type Torpedo } from '../weapons/torpedo';
 import { fragmentDamage, irPickupRange, TORPEDOES, type SeekerMode, bearingEngageable } from '../weapons/torpedoBlueprints';
@@ -197,14 +197,13 @@ function stepSpace(encounter: Encounter, time: number, dt: number): void {
     const random = streamFor(encounter, ship.id, 'ew');
     while (ship.ew.pendingDrops > 0) {
       ship.ew.pendingDrops--;
-      const { chaff, flare } = SENSOR_TUNING;
-      const release = (spread: number) => ({
-        id: environment.nextId++, pos: { ...ship.helm.s.pos },
-        vel: add(ship.helm.s.vel, { x: spread * gaussian(random), y: spread * gaussian(random) }),
-      });
+      const { chaff, flare, decoyEject_kms } = SENSOR_TUNING;
+      // One mixed kit: the chaff and the flare leave together, in one random direction.
+      const eject = fromAngle(2 * Math.PI * random(), decoyEject_kms);
+      const release = () => ({ id: environment.nextId++, pos: { ...ship.helm.s.pos }, vel: add(ship.helm.s.vel, eject) });
       environment.objects.push(
-        { ...release(chaff.spread_kms), kind: 'chaff', rcs: chaff.rcs, ir: 0 },
-        { ...release(flare.spread_kms), kind: 'flare', rcs: 0, ir: flare.ir, initial: flare.ir, born: time, expires: time + flare.life_s },
+        { ...release(), kind: 'chaff', rcs: chaff.rcsMin + (chaff.rcsMax - chaff.rcsMin) * random(), ir: 0 },
+        { ...release(), kind: 'flare', rcs: 0, ir: flare.ir, initial: flare.ir, born: time, expires: time + flare.life_s },
       );
     }
     const drfm = ship.ew.drfm;
@@ -466,21 +465,27 @@ function acquire(encounter: Encounter, torpedo: Torpedo, mode: SeekerMode, cente
   }
   const basket = seeker.basket_km;
   const inBasket = (object: Signature) => Math.hypot(object.pos.x - center.x, object.pos.y - center.y) <= basket;
+  let lit: Signature | undefined;
   if (mode === 'semiActive') {
     // The reflection of the owner's LOCK: only while it is held on an object in the basket.
     const owner = encounter.ships.find((ship) => ship.id === torpedo.ownerId);
     if (!owner || !owner.sensors.radar.fireControlOn) return null;
     const key = fireControlTrack(owner, owner.sensors.radar.lock)?.key;
-    const lit = key === undefined ? undefined : encounter.snapshot.find((object) => object.id === key);
-    return lit && inBasket(lit) ? lit.id : null;
+    lit = key === undefined ? undefined : encounter.snapshot.find((object) => object.id === key);
+    if (!lit || !inBasket(lit)) return null;
   }
+  // Active: the strongest echo. Semi-active: the lit target or chaff in the basket, which the
+  // LOCK's beam lights as well (a decoy kit's dipoles jam both radar channels).
   let best: number | null = null;
   let bestScore = 0;
   for (const object of encounter.snapshot) {
     if (object.id === torpedo.ownerId || object.kind === 'torpedo' || !inBasket(object)) continue;
+    if (lit && object !== lit && object.kind !== 'chaff') continue;
     const miss = Math.hypot(object.pos.x - center.x, object.pos.y - center.y);
-    // Active: the strongest echo (chaff can win).
-    const strength = object.rcs;
+    // The strongest echo (chaff can win): a ship's by its aspect to the round. The 50 km weighs
+    // position against strength: lower (20 km) narrows a decoy's window, the held target sticks;
+    // higher (100 km) lets a separated kit keep winning (countermeasures.md §3).
+    const strength = crossSection(object, torpedo.pos);
     const score = strength / (miss + 50);
     if (score > bestScore) {
       best = object.id;

@@ -311,8 +311,12 @@ test('the IR flare fades over 120 seconds; the reflector keeps its strength and 
   expect(reflector.pos).toEqual(player.helm.s.pos);
   expect(velocity).not.toEqual(player.helm.s.vel);
   expect(flare.pos).toEqual(reflector.pos);
-  expect(flareVelocity).not.toEqual(velocity);
-  expect(reflector.rcs).toBe(SENSOR_TUNING.chaff.rcs);
+  // One mixed kit: the flare and the chaff leave together at the eject speed relative to the ship.
+  expect(flareVelocity).toEqual(velocity);
+  expect(Math.hypot(velocity.x - player.helm.s.vel.x, velocity.y - player.helm.s.vel.y)).toBeCloseTo(SENSOR_TUNING.decoyEject_kms, 9);
+  const kitRcs = reflector.rcs;
+  expect(kitRcs).toBeGreaterThanOrEqual(SENSOR_TUNING.chaff.rcsMin);
+  expect(kitRcs).toBeLessThanOrEqual(SENSOR_TUNING.chaff.rcsMax);
   expect(flare.ir).toBe(SENSOR_TUNING.flare.ir);
   step(60);
   expect(flare.ir).toBeCloseTo(SENSOR_TUNING.flare.ir / 2, 10);
@@ -323,7 +327,7 @@ test('the IR flare fades over 120 seconds; the reflector keeps its strength and 
   expect(objects()).not.toContain(flare);
   step(240);
   expect(objects()).toContain(reflector);
-  expect(reflector.rcs).toBe(SENSOR_TUNING.chaff.rcs);
+  expect(reflector.rcs).toBe(kitRcs);
   expect(reflector.vel).toEqual(velocity);
   expect(reflector.pos.x).toBeCloseTo(release.x + velocity.x * 360, 8);
   expect(reflector.pos.y).toBeCloseTo(release.y + velocity.y * 360, 8);

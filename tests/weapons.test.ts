@@ -373,6 +373,8 @@ test('a chaff cloud in the seeker basket, stronger than the ship, takes the torp
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [{ kind: 'chaff' }];
   step(SIM_DT);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [];
+  // A kit's bloom is drawn per kit; this one blooms stronger than the ship at any aspect.
+  for (const object of encounter.environment.objects) if (object.kind === 'chaff') object.rcs = 2;
   for (let s = 0; s < 1_500 && !encounter.torpedoes.some((t) => t.seekerOn); s++) step(1);
   const torpedo = encounter.torpedoes.find((t) => t.seekerOn);
   const chaff = encounter.environment.objects.filter((o) => o.kind === 'chaff').map((o) => o.id);

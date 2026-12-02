@@ -128,8 +128,26 @@ export const SENSOR_TUNING = {
     bearingSpread_deg: 3,
   },
   /** A chaff reflector's radar return and drift; the kits carried are the EW suite's. */
-  chaff: { rcs: 2, spread_kms: 0.02 },
-  flare: { ir: 0.6, life_s: 120, spread_kms: 0.05 },
+  /**
+   * A chaff load's radar cross-section, drawn evenly between these for each kit (how well its
+   * dipoles bloom), relative to Kestrel's beam-on profile. A seeker weighs it against the ship's
+   * aspect cross-section (nose 1/3, beam 1): a ship tail-on to the round hides behind most kits,
+   * one beam-on outshines most of them.
+   * Tuning (docs/_doppler_shift/design/countermeasures.md §3): rcsMax is the main strength lever,
+   * 0.4–0.8 (tail-on, each +0.1 seduces about 15–20 % more rounds; under 0.33 a kit never beats a
+   * tail-on Kestrel, over 1.0 it beats a beam-on one). rcsMin sets the luck, 0–0.2 (higher: more
+   * predictable).
+   */
+  chaff: { rcsMin: 0.05, rcsMax: 0.6 },
+  flare: { ir: 0.6, life_s: 120 },
+  /**
+   * A decoy kit is one mixed load, chaff and a flare, ejected together at this speed relative to
+   * the ship in a random direction, km/s: about 6 km a minute, so a kit dropped two minutes before
+   * impact and a ship that burns away leave the round's burst on the kit outside the fragment field.
+   * Tuning, 0.05–0.2: faster separates kit and ship sooner (a late drop pays, the window narrows);
+   * slower keeps a burst on the kit near the ship.
+   */
+  decoyEject_kms: 0.1,
   /** A navigation beacon's transmitter power, relative to a warship radar. */
   beaconPower: 0.02,
   /** Radar cross-section by aspect: nose 1×, beam 3× (§2). */
