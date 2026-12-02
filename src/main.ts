@@ -202,7 +202,10 @@ const controls: InputHandlers = {
     issueOrder({ kind: 'salvo', track: selectedContact.number });
   },
   endSalvo() {},
-  setWarp: (w) => (clock.warp = w),
+  setWarp(w) {
+    navTool = null;
+    clock.warp = w;
+  },
   // CENTER SHIP toggles following: on, the plot centres on the ship and follows it; off, it stays put.
   recenter: () => (cam = cam.followOffset !== null ? { ...cam, followOffset: null } : recenterOnShip(cam, ownPosition())),
   fireTube: (tube) => fireTube(tube),
@@ -240,6 +243,7 @@ const hud = createHud(
   plotToolsElement,
   document.getElementById('panel')!,
   commands,
+  controls.setWarp,
   selectContact,
 );
 const settings = new SandboxSettings(document.getElementById('bridge-settings')!, commands, () => cancelPlotGesture());

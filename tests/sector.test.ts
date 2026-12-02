@@ -19,6 +19,9 @@ test('the run opens with a lesson: one task, the nearest zone, one patrol boat, 
   const zone = open[0];
   expect(zone.kind).toBe('hunt');
   expect(zone.marker).toMatch(/^ZONE /);
+  const radius = SECTOR_TUNING.zones.radius_km;
+  expect(zone.radius_km).toBe(radius);
+  expect(zone.detail).toContain(`within a ${radius.toLocaleString('en-US')} km radius`);
   const ships = run.duel.encounter.ships;
   expect(ships.filter(ship => ship.identity.side !== 'blue')).toHaveLength(1);
   const boat = ships.find(ship => ship.id === zone.targetIds![0])!;

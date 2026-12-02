@@ -381,8 +381,8 @@ function openZone(run: SectorRun, center: Vec2): void {
   const group = formation(run, classes, route, 'patrol', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.patrol_kms });
   post(run, {
     kind: 'hunt', title: `Hunting zone ${name}`, marker: `ZONE ${name.toUpperCase()}`,
-    detail: `Royal patrol boats work the area around ${where(center)} km, ${t.zones.radius_km.toLocaleString('en-US')} km across its centre: `
-      + `${group.map(label).join(', ')}. Destroy them.`,
+    detail: `Royal patrols operate within a ${t.zones.radius_km.toLocaleString('en-US')} km radius of (${where(center)}) km. `
+      + `Destroy ${group.map(label).join(', ')}.`,
     reward: t.rewards.zone, targetIds: group.map((ship) => ship.id), point: { ...center }, radius_km: t.zones.radius_km,
   });
 }

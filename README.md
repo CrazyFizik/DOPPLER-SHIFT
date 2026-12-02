@@ -6,7 +6,7 @@ The jam release uses the ship’s former name, *Kestrel*.
 
 ## Your first patrol
 
-1. **Read the briefing on COMM.** You start at rest at New Khiva with both radars and the transponder off. Time runs at ×1 while you read. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle shows the search area. The boat moves inside it.
+1. **Read the briefing on COMM.** You start at rest at New Khiva with both radars and the transponder off. Time starts at ×1. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle has a radius of 1,500 km.
 2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. To add waypoints, use Shift + right-click or activate **PLOT [T]** and click each point. Press **T** again to leave PLOT. **KEEP [K]** starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or use **STOP [H]** to brake now. Opening NAV sets time to ×60.
 3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Bearing colour shows the sensor: magenta for ESM, violet for IR. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
 4. **Choose a target on NAV or WPN.** Fire control follows an eligible selected ranged track within its own range. FAST uses ranged track updates in flight and can home on fire-control illumination near the target. An ESM-only bearing needs ARM. Both torpedoes can launch on an IR bearing and use their infrared seekers. A yellow tube key means its loaded weapon has no firing channel to that contact. SALVO fires eligible ready tubes. WPN lets you choose a loader for each tube. Point defence engages incoming torpedoes automatically while it has ammunition.
@@ -39,10 +39,11 @@ NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WP
 | O | **OBJ** toggles lines to task markers and New Khiva, with bearing and range. |
 | Space | Fire a salvo at the selected contact. |
 | 1 / 2 | Fire tube 1 or 2 at the selected contact when the tube is ready and can engage it. |
+| ×1 / ×60 buttons | Set the speed of game time from the bridge header. |
 | M / B / P / I | Open the dynamics, mass law, pilot or integrator list in SETTINGS. |
 | U | Open **SIMULATION STEP** in SETTINGS and choose 1 s (default) or 1/60 s (fine). The current run and elapsed time carry over. |
 
-Changing stations sets time to ×1 on COMM and ×60 on NAV, WPN and ENG. A hidden browser tab freezes the simulation. **Known control issue.** The ×1 and ×60 buttons in the header currently share the tube bindings. Use station changes to control time.
+Changing stations sets time to ×1 on COMM and ×60 on NAV, WPN and ENG. Use the header buttons to change that rate until the next station change. A hidden browser tab freezes the simulation.
 
 ## Build and run
 

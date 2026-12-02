@@ -369,6 +369,7 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
 
 export function createHud(
   top: HTMLElement, plotTools: HTMLElement, panel: HTMLElement, commands: ReadonlyMap<string, () => void>,
+  setWarp: (level: Warp) => void,
   selectContact: (contact: NonNullable<ContactSelection>) => void = () => {},
 ): Hud {
   top.innerHTML = `
@@ -378,8 +379,8 @@ export function createHud(
         <span id="hud-time"></span>
         <span id="hud-rwr" class="warn" role="status" aria-live="polite" aria-atomic="true"></span>
       </div>
-      <div class="warp" role="group" aria-label="Time warp"><span class="warp-caption">WARP</span> ${WARP_LEVELS.map((level, index) =>
-        button(String(index + 1), `×${level}`, `Set time warp to ×${level}`, `data-warp="${level}"`)).join('')}</div>
+      <div class="warp" role="group" aria-label="Time warp"><span class="warp-caption">WARP</span> ${WARP_LEVELS.map(level =>
+        `<button type="button" data-warp="${level}" title="Set time warp to ×${level}">×${level}</button>`).join('')}</div>
     </div>`;
   plotTools.innerHTML = `
     <div class="tool-group">
@@ -522,7 +523,7 @@ export function createHud(
   // CLEAR also sits on the WPN radar, beside its own plot controls.
   const scopeTools = document.querySelector<HTMLElement>('.scope-tools');
   scopeTools?.querySelector('#scope-zoom-out')?.insertAdjacentHTML('beforebegin', `${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds (DR, DATUM) and every KIA wreck', 'data-role="clear"')}`);
-  for (const container of [top, plotTools, panel, station, ...(scopeTools ? [scopeTools] : [])]) {
+  for (const container of [plotTools, panel, station, ...(scopeTools ? [scopeTools] : [])]) {
     bindButtons(container, commands);
   }
   const clearButtons = [...document.querySelectorAll<HTMLButtonElement>('button[data-role="clear"]')];
@@ -554,7 +555,11 @@ export function createHud(
   const zoomOut = el('hud-zoom-out');
   const acc = el('hud-acc');
   const courseButton = el('hud-course');
-  const warpButtons = [...top.querySelectorAll<HTMLButtonElement>('button[data-warp]')];
+  const warpButtons = WARP_LEVELS.map(level => {
+    const button = top.querySelector<HTMLButtonElement>(`button[data-warp="${level}"]`)!;
+    button.addEventListener('click', () => setWarp(level));
+    return { button, level };
+  });
   const sensorButtons = [...station.querySelectorAll<HTMLButtonElement>('[data-key="r"],[data-key="l"],[data-key="f"],[data-key="n"]')];
   const jamButton = station.querySelector<HTMLButtonElement>('#hud-jam-button')!;
   const xpdrButton = station.querySelector<HTMLButtonElement>('#hud-xpdr-button')!;
@@ -800,8 +805,8 @@ export function createHud(
       // The autopilot asked for more than the hull can deliver: a planning error, shown, not hidden.
       saturation.hidden = !(w.saturation > 0);
       if (w.saturation > 0) setText(saturation, `THRUST LIMIT · ${Math.ceil(100 * w.saturation)} % SHORT`);
-      warpButtons.forEach((b) => {
-        setPressed(b, Number(b.dataset.warp) === warp);
+      warpButtons.forEach(({ button, level }) => {
+        setPressed(button, level === warp);
       });
     },
   };
