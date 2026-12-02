@@ -43,7 +43,7 @@
       ],
       "range_km": 0,
       "basket_km": 0,
-      "gate_deg": 5,
+      "gate_deg": 15,
       "irGate_deg": 60,
       "irRange_km": 6000,
       "activePower": 0,
