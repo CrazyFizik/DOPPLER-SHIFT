@@ -79,8 +79,8 @@ export function relationTo(observer: Side, observed?: Side): Relation {
 }
 
 /** Only evidence recorded on this particular track is available on the bridge. */
-export function trackRelation(observer: Side, track: { iff?: IffReply | null; lastIff?: IffReply; declaredSide?: Side }): Relation {
-  return relationTo(observer, (track.iff ?? track.lastIff)?.side ?? track.declaredSide);
+export function trackRelation(observer: Side, track: { iff?: IffReply | null; lastIff?: IffReply; declaredSide?: Side; idSide?: Side }): Relation {
+  return relationTo(observer, (track.iff ?? track.lastIff)?.side ?? track.declaredSide ?? track.idSide);
 }
 
 export interface ShipIdentity {

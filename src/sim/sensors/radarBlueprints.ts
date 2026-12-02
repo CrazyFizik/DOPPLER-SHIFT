@@ -3,7 +3,24 @@
 // data, one entry per set, so balance changes stay in one place.
 
 import radars from '../../../data/radars.json';
-import { checkShape, withIds } from '../data';
+import fireControl from '../../../data/fireControl.json';
+import { checkOneOf, checkShape, withIds } from '../data';
+
+/**
+ * A fire-control radar, a ship unit of its own (data/fireControl.json): it locks and illuminates
+ * nothing beyond its range. Three marks: Mk I 15,000 km, Mk II 20,000 km, Mk III 30,000 km; "none"
+ * for a set without one (a merchant).
+ */
+export interface FireControlBlueprint {
+  id: string;
+  name: string;
+  mass_t: number;
+  range_km: number;
+}
+
+export type FireControlMark = keyof typeof fireControl;
+export const FIRE_CONTROL: Readonly<Record<FireControlMark, FireControlBlueprint>> = withIds(fireControl);
+checkShape('fireControl.json', fireControl, fireControl.mk2);
 
 export interface RadarBlueprint {
   id: string;
@@ -12,11 +29,10 @@ export interface RadarBlueprint {
   /** Installed mass, t (carved out of the blueprint's sensors mass). */
   mass_t: number;
   /**
-   * The separate fire-control radar (a ship component of its own): its name, mass (also carved
-   * out of the sensors mass) and range, km: it locks and illuminates nothing farther. A set with
-   * range 0 has none (a merchant).
+   * The set's fire-control radar, a separate unit: its mark (data/fireControl.json), resolved on
+   * load. Its mass is also carved out of the sensors mass.
    */
-  fireControl: { name: string; mass_t: number; range_km: number };
+  fireControl: FireControlBlueprint;
 
   // Transmitter and receiver.
   /**
@@ -72,5 +88,7 @@ export interface RadarBlueprint {
 }
 
 /** The sets as built: data/radars.json, one entry per set; its key is its id (edit there). */
-export const RADARS: Readonly<Record<keyof typeof radars, RadarBlueprint>> = withIds(radars);
 checkShape('radars.json', radars, radars.corvette);
+const marks = Object.keys(FIRE_CONTROL) as FireControlMark[];
+export const RADARS: Readonly<Record<keyof typeof radars, RadarBlueprint>> = Object.fromEntries(Object.entries(withIds(radars))
+  .map(([id, set]) => [id, { ...set, fireControl: FIRE_CONTROL[checkOneOf('radars.json', `${id}.fireControl`, set.fireControl, marks)] }])) as Record<keyof typeof radars, RadarBlueprint>;

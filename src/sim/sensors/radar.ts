@@ -39,9 +39,19 @@ export function createRadar(channel = 0, spec: RadarBlueprint = RADARS.corvette)
   return { spec, range_km: spec.maxRange_km, on: false, fireControlOn: false, channel, mti: false, phase: 0, lock: null, lockPhase: 0, afterglow: [] };
 }
 
-/** Put this tick's radar plots on the radar's own display and let the expired ones fade. */
-export function recordAfterglow(radar: RadarState, plots: readonly RadarPlot[], time: number): void {
-  for (const plot of plots) if (plot.kind === 'radar') radar.afterglow.push({ pos: { ...plot.pos }, time });
+/**
+ * Put this tick's radar plots on the radar's own display and let the expired ones fade. `error`
+ * gives a plot the error its track's estimate still carries (the first-estimate offset, sensor-
+ * model 7.2.1), so the echoes gather where the symbol is and close in on the contact with it,
+ * instead of showing its true place.
+ */
+export function recordAfterglow(radar: RadarState, plots: readonly RadarPlot[], time: number,
+  error: (plot: RadarPlot) => Vec2 = () => ({ x: 0, y: 0 })): void {
+  for (const plot of plots) {
+    if (plot.kind !== 'radar') continue;
+    const offset = error(plot);
+    radar.afterglow.push({ pos: { x: plot.pos.x + offset.x, y: plot.pos.y + offset.y }, time });
+  }
   // Plots arrive in time order: drop the expired head instead of rebuilding the list.
   let expired = 0;
   while (expired < radar.afterglow.length && time - radar.afterglow[expired].time > SENSOR_TUNING.radar.afterglow_s) expired++;

@@ -426,3 +426,20 @@ test('a bearing takes the colour of the sensor that gives it, never an affiliati
   for (const colour of Object.values(SOURCE_COLORS)) expect(taken.has(colour)).toBe(false);
   expect(new Set(Object.values(SOURCE_COLORS)).size).toBe(2);
 });
+
+test('track numbers stay short: a new contact takes the smallest free number, never one a round in flight follows', () => {
+  const tracker = createTracker();
+  const plot = (objectId: number) => ({ kind: 'radar' as const, objectId, pos: { x: 100 * objectId, y: 0 }, radial: 0, bearing: 0,
+    range: 100 * objectId, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02 });
+  updateTracker(tracker, [plot(1), plot(2), plot(3)], [], 0, { x: 0, y: 0 });
+  expect(tracker.tracks.map((t) => t.number)).toEqual([1, 2, 3]);
+  // Track 2 is gone: the next contact takes its number.
+  tracker.tracks = tracker.tracks.filter((t) => t.number !== 2);
+  updateTracker(tracker, [plot(4)], [], 1, { x: 0, y: 0 });
+  expect(tracker.tracks.find((t) => t.key === 4)?.number).toBe(2);
+  // A number our torpedo still follows is skipped.
+  tracker.tracks = tracker.tracks.filter((t) => t.number !== 1);
+  tracker.reserved = new Set([1]);
+  updateTracker(tracker, [plot(5)], [], 2, { x: 0, y: 0 });
+  expect(tracker.tracks.find((t) => t.key === 5)?.number).toBe(4);
+});

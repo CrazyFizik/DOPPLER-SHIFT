@@ -17,7 +17,7 @@ export interface Signature {
   /** Public game label carried by an active radio transmission. Silent objects reveal no label. */
   broadcastRole?: 'NAV' | 'SHIP';
   id: number;
-  kind: 'ship' | 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare' | 'torpedo';
+  kind: 'ship' | 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare' | 'torpedo' | 'debris';
   pos: Vec2;
   vel: Vec2;
   heading: number;

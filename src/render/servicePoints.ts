@@ -3,7 +3,7 @@
 // side's colour: these are places, not sensor contacts.
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
-import { CONTACT_COLORS } from './tracks';
+import { CONTACT_COLORS, drawSymbol, SYMBOLS } from './tracks';
 
 export interface ServicePoint {
   pos: Vec2;
@@ -42,5 +42,22 @@ export function drawServicePoints(ctx: CanvasRenderingContext2D, cam: Camera, po
     ctx.stroke();
     ctx.fillText(point.label, c.x - ctx.measureText(point.label).width / 2, c.y - r - 6 - 14 * line);
   }
+  ctx.restore();
+}
+
+/**
+ * The tug: a ship of ours, so it carries the friendly ship symbol (not a station mark), with what
+ * it is doing beside it. Fleet Command reports where it is; no sensor of ours needs to hold it.
+ */
+export function drawTug(ctx: CanvasRenderingContext2D, cam: Camera, tug: { pos: Vec2; label: string } | null): void {
+  if (!tug) return;
+  const c = worldToScreen(cam, tug.pos);
+  ctx.save();
+  ctx.strokeStyle = CONTACT_COLORS.friendly;
+  ctx.fillStyle = CONTACT_COLORS.friendly;
+  ctx.lineWidth = 1.5;
+  ctx.font = 'bold 11px monospace';
+  drawSymbol(ctx, c, 'friendly', SYMBOLS.size_px);
+  ctx.fillText(tug.label, c.x + SYMBOLS.size_px + 4, c.y - SYMBOLS.size_px);
   ctx.restore();
 }

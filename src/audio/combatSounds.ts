@@ -1,6 +1,6 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 
-/** A rising confirmation for an outgoing hit and a low falling alarm for hull damage. */
+/** An echo ping for an outgoing hit and a low falling alarm for hull damage. */
 export function createCombatSounds(button: HTMLButtonElement) {
   let audio: AudioContext | undefined;
   let enabled = true;
@@ -69,6 +69,37 @@ export function createCombatSounds(button: HTMLButtonElement) {
     }
   }
 
+  /** Morse timing of the SOS call, s: dot, dash, the gap inside a letter and between letters. */
+  const MORSE = { dot: 0.08, dash: 0.24, gap: 0.08, letter: 0.24 };
+  const heard = new Set<number>();
+  /** A newly heard SOS beacon: a quiet ··· ––– ··· in Morse, once per caller. */
+  function distress(ids: readonly number[]): void {
+    const fresh = ids.filter((id) => !heard.has(id));
+    for (const id of fresh) heard.add(id);
+    if (fresh.length === 0 || !enabled || document.hidden || audio?.state !== 'running') return;
+    let at = audio.currentTime + 0.05;
+    for (const letter of [['dot', 'dot', 'dot'], ['dash', 'dash', 'dash'], ['dot', 'dot', 'dot']] as const) {
+      for (const mark of letter) {
+        const end = at + MORSE[mark];
+        const tone = audio.createOscillator();
+        const gain = audio.createGain();
+        tone.type = 'sine';
+        tone.frequency.setValueAtTime(700, at);
+        gain.gain.setValueAtTime(0.001, at);
+        gain.gain.exponentialRampToValueAtTime(0.035, at + 0.01);
+        gain.gain.setValueAtTime(0.035, end - 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, end);
+        tone.connect(gain);
+        gain.connect(audio.destination);
+        tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+        tone.start(at);
+        tone.stop(end);
+        at = end + MORSE.gap;
+      }
+      at += MORSE.letter - MORSE.gap;
+    }
+  }
+
   const play = (entries: readonly CombatFeedbackEntry[]): void => {
     const latest = entries[entries.length - 1];
     if (!latest || latest.id === lastId) return;
@@ -81,20 +112,34 @@ export function createCombatSounds(button: HTMLButtonElement) {
     lastId = latest.id;
     if ((!hit && !damage) || !enabled || document.hidden || audio?.state !== 'running') return;
     const start = audio.currentTime;
-    const end = start + (damage ? 0.42 : 0.26);
-    const tone = audio.createOscillator();
-    const gain = audio.createGain();
-    tone.type = damage ? 'triangle' : 'sine';
-    tone.frequency.setValueAtTime(damage ? 240 : 520, start);
-    tone.frequency.exponentialRampToValueAtTime(damage ? 90 : 810, end);
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.exponentialRampToValueAtTime(0.09, start + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, end);
-    tone.connect(gain);
-    gain.connect(audio.destination);
-    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
-    tone.start(start);
-    tone.stop(end);
+    if (damage) {
+      // Hull damage: a low falling alarm.
+      tone('triangle', 240, 90, start, 0.42, 0.09);
+      return;
+    }
+    // Our hit: an echo ping. A short ping whose pitch drops like a receding Doppler echo, and a
+    // quieter, lower echo a quarter second later.
+    tone('sine', 1_400, 1_050, start, 0.18, 0.08);
+    tone('sine', 1_250, 940, start + 0.25, 0.22, 0.028);
   };
-  return Object.assign(play, { seeker });
+
+  /** One enveloped oscillator note: a pitch glide from `from` to `to` Hz over `length` s. */
+  function tone(type: OscillatorType, from: number, to: number, start: number, length: number, peak: number): void {
+    if (!audio) return;
+    const end = start + length;
+    const note = audio.createOscillator();
+    const gain = audio.createGain();
+    note.type = type;
+    note.frequency.setValueAtTime(from, start);
+    note.frequency.exponentialRampToValueAtTime(to, end);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(peak, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, end);
+    note.connect(gain);
+    gain.connect(audio.destination);
+    note.onended = () => { note.disconnect(); gain.disconnect(); };
+    note.start(start);
+    note.stop(end);
+  }
+  return Object.assign(play, { seeker, distress });
 }

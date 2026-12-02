@@ -1,3 +1,4 @@
+import { HIT_EFFECT_NAMES, HIT_EFFECTS, setHitEffect } from './hitEffects';
 import { AUTOPILOT_TIER, pilotLabel, PILOT_KINDS, type FlightModelId } from '../sim/flight/installed';
 import { createParameterDialog } from './parameterTable';
 import type { PilotKind } from '../sim/flight/flightPilot';
@@ -66,6 +67,22 @@ export class SandboxSettings {
     this.integrationButton = group.querySelector('#hud-integration-button')!;
     bindButtons(group, commands);
     this.dialog.append(group);
+    // HIT EFFECTS: each part of a torpedo burst on the plot can be switched off.
+    const effects = document.createElement('fieldset');
+    effects.className = 'hit-effects';
+    effects.innerHTML = '<legend>HIT EFFECTS</legend>';
+    for (const key of Object.keys(HIT_EFFECT_NAMES) as (keyof typeof HIT_EFFECT_NAMES)[]) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = HIT_EFFECT_NAMES[key];
+      toggle.setAttribute('aria-pressed', String(HIT_EFFECTS[key]));
+      toggle.addEventListener('click', () => {
+        setHitEffect(key, !HIT_EFFECTS[key]);
+        toggle.setAttribute('aria-pressed', String(HIT_EFFECTS[key]));
+      });
+      effects.append(toggle);
+    }
+    this.dialog.append(effects);
     // The balance table: every key number the game runs with, read from its data file.
     const parameters = createParameterDialog();
     const parametersButton = document.createElement('button');

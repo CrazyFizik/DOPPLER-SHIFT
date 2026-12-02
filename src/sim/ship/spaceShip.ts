@@ -43,7 +43,9 @@ export type Order =
   /** A tube's loader feeds this type from now on; a tube holding another type unloads and reloads. */
   | { kind: 'tubeLoad'; tube: number; type: TorpedoType }
   /** CLEAR: forget every contact no sensor holds (DR and DATUM), instrument-ui §1.1. */
-  | { kind: 'clearMemory' };
+  | { kind: 'clearMemory' }
+  /** Switch the SOS beacon on: a distress call with our position, repeated until we are saved or lost. */
+  | { kind: 'sos' };
 
 /** Torpedo tubes, point defence and the hull. */
 export interface ShipWeapons {
@@ -89,6 +91,11 @@ export interface Rwr {
   launchBearings: number[];
   /** World bearings (radians) from us to each torpedo seeker homing on us. */
   seekerBearings: number[];
+  /**
+   * SOS beacons heard on the open channel: the caller's broadcast position and its class prefix and
+   * pennant. A beacon is heard by ESM at any range and falls silent when its ship is lost.
+   */
+  distress: { id: number; pos: Vec2; label: string }[];
 }
 
 /** Electronic warfare aboard: the noise jammer, DRFM and paired chaff/flare kits. */
@@ -114,6 +121,10 @@ export interface SpaceShip {
   weapons: ShipWeapons;
   lastHit: { unit: string; section: Section; status: UnitStatus } | null;
   rwr: Rwr;
+  /** The SOS beacon transmits: our position goes out on the open channel (sector.ts, hunter.ts). */
+  sosBeacon: boolean;
+  /** The drive's reactor went up with the ship: its main engine was destroyed (damage.ts). */
+  reactorLost: boolean;
   units: ShipUnits;
   /** What the ship needs to fly: route, order, autopilot and body. A forecast copies only this. */
   helm: FlightState;
@@ -177,7 +188,8 @@ export function createSpaceShip(id: number, registration: ShipRegistration, helm
     get destroyed() { return units.hull.structure.status === 'destroyed'; },
   };
   const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
-    weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [] },
+    weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
+    sosBeacon: false, reactorLost: false,
     units, helm, controller, lastHit: null };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;
@@ -190,20 +202,28 @@ export function createSpaceShip(id: number, registration: ShipRegistration, helm
 export function stockTorpedoes(ship: SpaceShip, counts: Partial<Record<TorpedoType, number>>): void {
   const w = ship.weapons;
   for (const type of TORPEDO_TYPES) w.stores[type] = counts[type] ?? 0;
-  const first = TORPEDO_TYPES.find((type) => w.stores[type] > 0) ?? TORPEDO_TYPES[0];
-  for (const tube of w.tubes) {
-    tube.load = first;
-    const loaded = w.stores[first] > 0 ? first : null;
+  // The tubes take the types aboard in turn: tube 1 FAST, tube 2 ARM, and so on, so a ship sails
+  // with one round of each kind ready; each tube's loader keeps its type.
+  const aboard = TORPEDO_TYPES.filter((type) => w.stores[type] > 0);
+  for (const [index, tube] of w.tubes.entries()) {
+    const type = aboard.length > 0 ? aboard[index % aboard.length] : TORPEDO_TYPES[0];
+    tube.load = type;
+    const loaded = w.stores[type] > 0 ? type : null;
     if (loaded) w.stores[loaded]--;
     tube.loaded = loaded;
     tube.readyAt = 0;
   }
 }
 
-/** The transponder's answer to an IFF interrogation, or silence. */
-export function interrogate(ship: SpaceShip): IffReply | null {
-  if (ship.weapons.destroyed || !ship.transponder.on) return null;
-  return iffReply(ship.identity);
+/**
+ * The reply to an interrogation from a ship of side `by`: a navy's secure IFF answers its own
+ * side only (whatever the open transponder); an open transponder (XPDR) broadcasts the identity
+ * to anyone. An enemy warship running dark never answers.
+ */
+export function interrogate(ship: SpaceShip, by?: Side): IffReply | null {
+  if (ship.weapons.destroyed) return null;
+  if (ship.transponder.on || (by !== undefined && by === ship.identity.side)) return iffReply(ship.identity);
+  return null;
 }
 
 /** Dry mass of every installed unit plus the propellant aboard, t. */
@@ -260,10 +280,13 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
   } else if (order.kind === 'launch') {
     const track = launchTrack(ship, order.track) ?? emitterTrack(ship, order.track);
     if (track) ship.weapons.launches.push({ track: track.number, tube: order.tube ?? null });
+  } else if (order.kind === 'sos') {
+    ship.sosBeacon = !ship.weapons.destroyed;
   } else if (order.kind === 'clearMemory') {
     // A contact no sensor holds is a remembered position coasting with no plot (DR, DATUM).
     const tracker = ship.sensors.tracker;
-    const forget = (track: Track) => track.pos !== null && track.status === 'coasting';
+    // ...and every KIA: a wreck seen to blow, nothing to fight.
+    const forget = (track: Track) => (track.pos !== null && track.status === 'coasting') || track.assessment === 'KIA';
     for (const track of tracker.tracks) {
       if (!forget(track)) continue;
       if (tracker.byKey.get(track.key) === track) tracker.byKey.delete(track.key);

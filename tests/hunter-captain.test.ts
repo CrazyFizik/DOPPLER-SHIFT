@@ -1,7 +1,7 @@
 import { KESTREL_BLUEPRINT } from '../src/sim/blueprints';
 import { expect, test } from 'vitest';
 import { sandboxEnvironment } from '../src/game/sandboxScene';
-import { AiCaptain, legToward } from '../src/sim/ai/hunter';
+import { AiCaptain, HUNTER_TUNING, legToward } from '../src/sim/ai/hunter';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
@@ -11,12 +11,22 @@ import { weaponControls } from '../src/game/contactSelection';
 import type { Track } from '../src/sim/sensors/tracker';
 import { REFERENCE_BLUEPRINT } from './fixtures/radar';
 
-function fixture() {
+/** `reaction_s: 0`: the crew has its fire solution at once, for trials of what it fires. */
+function fixture(options: { reaction_s?: number; seed?: number } = {}) {
   const patrol = [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 0, y: 750 }];
-  const captain = new AiCaptain(patrol);
+  const captain = new AiCaptain(patrol, 0, options.seed ?? 1, options);
   // Loader and salvo rules are tested on a four-tube corvette, whatever the current design carries.
   const ship = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } } },
     createDefaultFlight(), captain);
+  // FAST in every tube to start, the magazine adjusted (a ship sails with the types in turn).
+  for (const tube of ship.weapons.tubes) {
+    if (tube.loaded === 'arm') {
+      ship.weapons.stores.arm++;
+      ship.weapons.stores.fast--;
+    }
+    tube.load = 'fast';
+    tube.loaded = 'fast';
+  }
   return { patrol, ship, captain };
 }
 
@@ -32,6 +42,24 @@ function onWatchDuel() {
 }
 
 const stepHunterDuel = (duel: ReturnType<typeof onWatchDuel>) => stepEncounter(duel.encounter, SIM_DT);
+
+/** Ticks between two of the captain's decisions. */
+const DECIDE_TICKS = Math.round(HUNTER_TUNING.decide_s / SIM_DT);
+
+/**
+ * Every order of the captain's next `count` decisions. Each takes a whole decision period: the
+ * decision call, then the quiet ticks up to the next, so calls stay aligned from a fresh captain.
+ */
+function decisions(captain: AiCaptain, ship: Parameters<AiCaptain['orders']>[0], count: number, apply = false): Order[] {
+  const orders: Order[] = [];
+  for (let i = 0; i < count * DECIDE_TICKS; i++) {
+    for (const order of captain.orders(ship)) {
+      orders.push(order);
+      if (apply) applyOrder(ship, order);
+    }
+  }
+  return orders;
+}
 
 function contact(number: number, changes: Partial<Track>): Track {
   return {
@@ -85,7 +113,7 @@ test('IFF outranks closer anonymous returns; loss clears the contact order and r
   expect(ship.helm.route?.points).toEqual([patrol[1]]);
 });
 
-test('an anonymous IR bearing leaves the patrol moving', () => {
+test('an anonymous IR bearing leaves the patrol moving and turns the search radar on to range and identify it', () => {
   const { ship, captain } = fixture();
   for (const order of captain.orders(ship)) applyOrder(ship, order);
   ship.sensors.tracker.tracks = [contact(3, { sources: ['I'], pos: null })];
@@ -93,7 +121,7 @@ test('an anonymous IR bearing leaves the patrol moving', () => {
     for (const order of captain.orders(ship)) applyOrder(ship, order);
   }
   expect(ship.helm.orderKind).toBe('goTo');
-  expect(ship.sensors.radar.on).toBe(false);
+  expect(ship.sensors.radar.on).toBe(true);
 });
 
 test('a seeker warning takes one scripted escape leg and the EW suite even without a ranged contact', () => {
@@ -113,7 +141,8 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
   expect(orders.some(o => o.kind === 'drfm')).toBe(true);
   expect(ship.ew.jammer).toBe(true);
   ship.rwr.seeker = false;
-  for (let i = 0; i < 5 / SIM_DT; ++i) {
+  // The escape stands `dwell_s` before the captain weighs it again.
+  for (let i = 0; i < (HUNTER_TUNING.dwell_s + 5) / SIM_DT; ++i) {
     for (const order of captain.orders(ship)) applyOrder(ship, order);
   }
   expect(ship.ew.jammer).toBe(false);
@@ -121,11 +150,12 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
 });
 
 test('under a seeker warning the captain escapes but holds its lock and answers a good hostile track', () => {
-  const { ship, captain, patrol } = fixture();
+  const { ship, captain, patrol } = fixture({ reaction_s: 0 });
   ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 },
     iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pennant: 'F11', side: 'blue' } })];
   ship.rwr.seeker = true;
-  const orders = captain.orders(ship);
+  // First decision: evade, and the solution is ready (aim); the second fires.
+  const orders = decisions(captain, ship, 2);
   expect(orders).toContainEqual({ kind: 'goTo', point: legToward(ship.helm.s.pos, patrol[1]) });
   expect(orders).toContainEqual({ kind: 'jammer', on: true });
   expect(orders).toContainEqual({ kind: 'lock', track: 17 });
@@ -173,8 +203,9 @@ test.each([true, false])('a SHIP emission alone cannot substitute for observed e
   const launches = duel.encounter.torpedoes.filter(round => round.ownerId === duel.raider.id);
   if (!xpdr) {
     expect(launches).toHaveLength(0);
-    // Still on patrol: under way to a waypoint or coasting between them.
-    expect(['goTo', 'coast']).toContain(duel.raider.helm.orderKind);
+    // No reply to its interrogation: whatever it knows of her comes from its own looks at her echo.
+    const opponent = duel.raider.sensors.tracker.tracks.find(track => track.key === duel.player.id);
+    expect(opponent?.iff ?? null).toBeNull();
     return;
   }
   expect(launches.length).toBeGreaterThan(0);
@@ -212,7 +243,8 @@ test('a public launch declaration identifies the firing faction only on an indep
   const seen = duel.raider.sensors.tracker.tracks.find(t => t.key === duel.player.id && t.status === 'confirmed')!;
   expect(seen.declaredSide).toBe('blue');
   expect(seen.iff).toBeNull();
-  expect(seen.lastIff).toBeUndefined();
+  // No IFF reply: a name, if it has one by now, came from its own looks at her echo.
+  expect(seen.lastIff === undefined || seen.recognised === true).toBe(true);
   expect(duel.player.transponder.on).toBe(false);
   expect(duel.encounter.torpedoes.some(t => t.ownerId === duel.raider.id && t.trackNumber === seen.number)).toBe(true);
 });
@@ -250,10 +282,10 @@ const KESTREL_IFF = { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pen
 
 test('the captain fires an ARM at a hostile radar or jammer heard only on ESM, from the tube that holds it', () => {
   for (const emitter of ['radar', 'jammer'] as const) {
-    const { ship, captain } = fixture();
+    const { ship, captain } = fixture({ reaction_s: 0 });
     ship.weapons.tubes[3] = { load: 'arm', loaded: 'arm', readyAt: 0 };
     ship.sensors.tracker.tracks = [contact(9, { pos: null, sources: ['E'], emitter, errCross: 0.2 * Math.PI / 180, iff: KESTREL_IFF })];
-    const launches = captain.orders(ship).filter(order => order.kind === 'launch');
+    const launches = decisions(captain, ship, 2).filter(order => order.kind === 'launch');
     expect(launches).toEqual([{ kind: 'launch', track: 9, tube: 3 }]);
   }
 });
@@ -285,11 +317,78 @@ test('the roulette fires a lone shot with the chance its seeker finds the target
   const runs = 400;
   for (let seed = 1; seed <= runs; seed++) {
     const ship = createSpaceShip(2, { side: 'red', hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
-    const captain = new AiCaptain([{ x: 0, y: 0 }], 0, seed);
+    const captain = new AiCaptain([{ x: 0, y: 0 }], 0, seed, { reaction_s: 0 });
     const basket = 400;
     ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, cov: { pp: basket ** 2 / 2, pv: 0, vv: 0 }, iff: KESTREL_IFF })];
-    if (captain.orders(ship).some(order => order.kind === 'launch')) fired++;
+    // The first decision readies the solution; the second is the one roulette spin measured.
+    if (decisions(captain, ship, 2).some(order => order.kind === 'launch')) fired++;
   }
   expect(fired / runs).toBeGreaterThan(chance - 0.08);
   expect(fired / runs).toBeLessThan(chance + 0.08);
+});
+
+test('a crew needs time for a fire solution: the first salvo comes after a scattered delay, not at once', () => {
+  const first: number[] = [];
+  for (let seed = 1; seed <= 60; seed++) {
+    const { ship, captain } = fixture({ seed });
+    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
+    for (let decision = 0; decision < 4 * HUNTER_TUNING.reaction_s / HUNTER_TUNING.decide_s; decision++) {
+      if (decisions(captain, ship, 1).some(order => order.kind === 'launch')) {
+        first.push(decision * HUNTER_TUNING.decide_s);
+        break;
+      }
+    }
+  }
+  // Nearly every crew fires within four mean reaction times, but hardly any at the first decisions.
+  expect(first.length).toBeGreaterThan(50);
+  expect(first.filter(t => t <= 2 * HUNTER_TUNING.decide_s).length).toBeLessThan(5);
+  const mean = first.reduce((a, b) => a + b, 0) / first.length;
+  expect(mean).toBeGreaterThan(0.5 * HUNTER_TUNING.reaction_s);
+  expect(mean).toBeLessThan(1.5 * HUNTER_TUNING.reaction_s);
+});
+
+test('a seeker on a captain in contact: it evades or fights on by chance, and the choice stands a while', () => {
+  let evaded = 0;
+  const runs = 200;
+  for (let seed = 1; seed <= runs; seed++) {
+    const { ship, captain } = fixture({ seed });
+    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
+    decisions(captain, ship, 1, true);
+    // In contact long enough for a new choice; then the seeker.
+    decisions(captain, ship, HUNTER_TUNING.dwell_s / HUNTER_TUNING.decide_s + 1, true);
+    ship.rwr.seeker = true;
+    const answer = decisions(captain, ship, 1, true);
+    const evading = answer.some(order => order.kind === 'jammer' && order.on);
+    if (evading) evaded++;
+    // A captain that fights on keeps its LOCK and does not reconsider before `dwell_s`.
+    if (!evading) {
+      const next = decisions(captain, ship, HUNTER_TUNING.dwell_s / HUNTER_TUNING.decide_s - 1, true);
+      expect(next.some(order => order.kind === 'jammer' && order.on)).toBe(false);
+    }
+  }
+  expect(evaded / runs).toBeGreaterThan(HUNTER_TUNING.evade - 0.1);
+  expect(evaded / runs).toBeLessThan(HUNTER_TUNING.evade + 0.1);
+});
+
+test('a ship sailing with its transponder on (a convoy) switches it off at the first sign of a threat', () => {
+  const { ship, captain } = fixture();
+  ship.transponder.on = true;
+  decisions(captain, ship, 1, true);
+  expect(ship.transponder.on).toBe(true);
+  // An unidentified contact appears: off it goes.
+  ship.sensors.tracker.tracks = [contact(5, { pos: { x: 8_000, y: 0 } })];
+  decisions(captain, ship, 1, true);
+  expect(ship.transponder.on).toBe(false);
+});
+
+test('a captain lights an unidentified contact in fire-control range with its LOCK, sooner or later', () => {
+  let locked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const { ship, captain } = fixture({ seed });
+    ship.sensors.tracker.tracks = [contact(5, { pos: { x: 5_000, y: 0 } })];
+    if (decisions(captain, ship, 2 * HUNTER_TUNING.probe_s / HUNTER_TUNING.decide_s, true).some(order => order.kind === 'lock' && order.track === 5)) locked++;
+  }
+  // Within two mean probe times: about 1 - e^-2 = 86 % of the captains.
+  expect(locked).toBeGreaterThan(28);
+  expect(locked).toBeLessThan(40);
 });

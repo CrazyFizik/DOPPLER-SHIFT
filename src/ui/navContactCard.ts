@@ -65,10 +65,14 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
   // track number is the card's badge; its error and the full source names are on WPN.
   const fields: Readout[] = [
     // A previous IFF reply (the contact no longer answers) is shown dimmed.
-    { label: 'NAME', wide: true, stale: !!reply && !track.iff,
+    { label: 'NAME', wide: true, stale: !!reply && !track.iff && !track.recognised,
       value: reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'No reply' : 'Unknown' },
     // Class and rank (I–IV): what the ship is and what it is worth.
-    { label: 'CLS', wide: true, value: reply ? `${FLEET_CLASSES[reply.fleetClass].name}${reply.rank ? ` · ${reply.rank}` : ''}` : 'Unknown' },
+    // Learned piece by piece: an IFF reply or a recognised hull gives all; else the class (from
+    // the echo or the radar's pulses) with its rank if known, else the rank alone, else nothing yet.
+    { label: 'CLS', wide: true, value: reply ? `${FLEET_CLASSES[reply.fleetClass].name}${reply.rank ? ` · ${reply.rank}` : ''}`
+      : track.classGuess ? `${track.classGuess}?${track.rankGuess ? ` · ${track.rankGuess}?` : ''}`
+      : track.rankGuess ? `Rank ${track.rankGuess}?` : 'Unknown' },
     { label: 'BRG', wide: true, value: bearing(offset ? angleOf(offset) : track.bearing) },
     { label: 'RNG', wide: true, value: offset ? kilometres.format(length(offset)) + ' km' : '—' },
   ];
@@ -88,6 +92,10 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
   let lcd: string = mode;
   if (mode === 'PSV') lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
   else if (mode === 'DR' || mode === 'DATUM' || mode === 'LOST') lcd = `${mode} ${clock(track.age)}`;
+  // Battle damage assessment in the same fixed row: HIT beside the mode; MIA (silent and cold
+  // since the hit) and KIA (seen to blow) in its place.
+  if (track.assessment === 'HIT') lcd = `${mode} · HIT`;
+  else if (track.assessment) lcd = track.assessment;
   fields.push({ label: 'LCD', wide: true, value: lcd });
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.
   fields.push({ label: 'SRC', wide: true, value: SOURCES.join(' '), lamps: SOURCES.map((letter) => ({ letter, on: track.sources.includes(letter) })) });

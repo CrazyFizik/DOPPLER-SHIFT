@@ -4,14 +4,17 @@ import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import { worldToScreen, type Camera } from '../render/camera';
 import type { Vec2 } from '../sim/vec';
 import type { Torpedo } from '../sim/weapons/torpedo';
+import { HIT_EFFECTS } from './hitEffects';
 
 const FLASH_KINDS: Partial<Record<CombatFeedbackEntry['kind'], string>> = {
   hit: 'hit', damage: 'damage', defence: 'defence', 'launch-warning': 'warning', 'seeker-warning': 'warning',
 };
 
-interface Burst { pos: Vec2; born: number; hostile: boolean }
+interface Burst { pos: Vec2; born: number; hostile: boolean; blast?: boolean }
 
 const BURST_MS = 1_600;
+/** A reactor blast lasts longer and grows far wider than a warhead's burst. */
+const BLAST_MS = 4_000;
 
 export function createBridgeEffects(app: HTMLElement) {
   const flash = document.createElement('div');
@@ -20,6 +23,7 @@ export function createBridgeEffects(app: HTMLElement) {
   app.append(flash);
   let lastId = -1;
   let known = new Map<number, Torpedo>();
+  const blastsSeen = new Set<number>();
   const bursts: Burst[] = [];
 
   function trigger(kind: string): void {
@@ -56,33 +60,95 @@ export function createBridgeEffects(app: HTMLElement) {
         if (ours || round.homing === ownId) bursts.push({ pos: { ...round.pos }, born: now, hostile: !ours });
       }
       known = new Map([...next].map(([id, round]) => [id, { ...round, pos: { ...round.pos } }]));
-      while (bursts.length > 0 && now - bursts[0].born > BURST_MS) bursts.shift();
+      while (bursts.length > 0 && now - bursts[0].born > (bursts[0].blast ? BLAST_MS : BURST_MS)) bursts.shift();
+    },
+    /** A drive reactor going up: a big white-hot burst where it was, if our IRST saw the flash (or it was us). */
+    blasts(list: readonly { shipId: number; pos: Vec2 }[], ownId: number, seen: boolean, now: number): void {
+      for (const blast of list) {
+        if (blastsSeen.has(blast.shipId)) continue;
+        blastsSeen.add(blast.shipId);
+        if (seen || blast.shipId === ownId) bursts.push({ pos: { ...blast.pos }, born: now, hostile: false, blast: true });
+      }
     },
     /** Expanding phosphor rings over the navigation plot. */
     drawBursts(ctx: CanvasRenderingContext2D, cam: Camera, now: number): void {
       if (bursts.length === 0) return;
       ctx.save();
       for (const burst of bursts) {
-        const age = (now - burst.born) / BURST_MS;
+        const age = (now - burst.born) / (burst.blast ? BLAST_MS : BURST_MS);
         if (age < 0 || age > 1) continue;
         const at = worldToScreen(cam, burst.pos);
-        const color = burst.hostile ? '255, 110, 90' : '184, 255, 106';
-        ctx.globalAlpha = 1 - age;
-        ctx.strokeStyle = `rgb(${color})`;
-        ctx.shadowColor = `rgb(${color})`;
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 2;
-        for (const scale of [1, 0.55]) {
-          ctx.beginPath();
-          ctx.arc(at.x, at.y, 6 + 34 * age * scale, 0, 2 * Math.PI);
-          ctx.stroke();
+        if (burst.blast) {
+          // A reactor: a white core, then an orange shell racing outward.
+          ctx.globalAlpha = 1 - age;
+          ctx.shadowColor = 'rgb(255, 200, 140)';
+          ctx.shadowBlur = 24;
+          ctx.strokeStyle = 'rgb(255, 170, 90)';
+          ctx.lineWidth = 3;
+          for (const scale of [1, 0.7, 0.4]) {
+            ctx.beginPath();
+            ctx.arc(at.x, at.y, 10 + 140 * age * scale, 0, 2 * Math.PI);
+            ctx.stroke();
+          }
+          if (age < 0.4) {
+            ctx.fillStyle = 'rgb(255, 250, 235)';
+            ctx.globalAlpha = 1 - age * 2.5;
+            ctx.beginPath();
+            ctx.arc(at.x, at.y, 14 * (1 - age), 0, 2 * Math.PI);
+            ctx.fill();
+          }
+          continue;
         }
-        if (age < 0.25) {
-          ctx.fillStyle = `rgb(${color})`;
-          ctx.globalAlpha = 1 - age * 4;
+        const color = burst.hostile ? '255, 110, 90' : '184, 255, 106';
+        const ms = now - burst.born;
+        ctx.strokeStyle = `rgb(${color})`;
+        ctx.fillStyle = `rgb(${color})`;
+        ctx.shadowColor = `rgb(${color})`;
+        // Shockwave: two rings racing out and fading.
+        if (HIT_EFFECTS.shockwave) {
+          ctx.globalAlpha = 1 - age;
+          ctx.shadowBlur = 12;
+          ctx.lineWidth = 2;
+          for (const scale of [1, 0.55]) {
+            ctx.beginPath();
+            ctx.arc(at.x, at.y, 6 + 34 * age * scale, 0, 2 * Math.PI);
+            ctx.stroke();
+          }
+        }
+        // Debris: six to ten sparks on fixed headings (from the burst's place), flying out and fading.
+        if (HIT_EFFECTS.debris) {
+          ctx.shadowBlur = 4;
+          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = 1 - age;
+          const seed = Math.abs(Math.sin(burst.pos.x * 12.9898 + burst.pos.y * 78.233) * 43758.5453);
+          const sparks = 6 + Math.floor((seed % 1) * 5);
+          for (let i = 0; i < sparks; i++) {
+            const heading = 2 * Math.PI * (i + ((seed * (i + 1)) % 1) * 0.6) / sparks;
+            const reach = 8 + 30 * age * (0.7 + ((seed * (i + 7)) % 1) * 0.6);
+            const x = at.x + reach * Math.cos(heading);
+            const y = at.y + reach * Math.sin(heading);
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + 4 * Math.cos(heading), y + 4 * Math.sin(heading));
+            ctx.stroke();
+          }
+        }
+        // Flash: a white disc for the first 0.2 s.
+        if (HIT_EFFECTS.flash && ms < 200) {
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = 'rgb(255, 255, 240)';
+          ctx.globalAlpha = 1 - ms / 200;
           ctx.beginPath();
-          ctx.arc(at.x, at.y, 5, 0, 2 * Math.PI);
+          ctx.arc(at.x, at.y, 9, 0, 2 * Math.PI);
           ctx.fill();
+          ctx.fillStyle = `rgb(${color})`;
+        }
+        // Target blink: the struck place flashes a bracket on and off for a second.
+        if (HIT_EFFECTS.blink && ms < 1_000 && Math.floor(ms / 125) % 2 === 0) {
+          ctx.shadowBlur = 0;
+          ctx.globalAlpha = 0.9;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(at.x - 11, at.y - 11, 22, 22);
         }
       }
       ctx.restore();

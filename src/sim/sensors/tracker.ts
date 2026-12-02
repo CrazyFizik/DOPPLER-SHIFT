@@ -5,13 +5,15 @@
 // inside its gate or starts a tentative one, so a dense clutter field can grow false tracks.
 // Every time is in game seconds.
 import { add, fromAngle, length, scale, sub, wrapAngle, type Vec2 } from '../vec';
-import type { IffReply, Side } from '../ship/registry';
+import type { IffReply, Rank, Side } from '../ship/registry';
 import type { BearingPlot, EmitterKind } from './passive';
 import type { RadarPlot } from './radar';
 import type { Signature } from './signature';
 import { SENSOR_TUNING } from './tuning';
 
 export type TrackStatus = 'tentative' | 'confirmed' | 'coasting' | 'lost';
+/** Battle damage assessment: struck, missing in action (silent and cold since), killed in action (seen to blow). */
+export type Assessment = 'HIT' | 'MIA' | 'KIA';
 export type TrackSource = 'R' | 'P' | 'E' | 'I';
 
 export interface Track {
@@ -48,6 +50,28 @@ export interface Track {
   iff?: IffReply | null;
   /** Last signed reply during this track's lifetime. */
   lastIff?: IffReply;
+  /**
+   * Battle damage assessment, from what this ship observed (sensor-model §7.5): HIT, one of our
+   * rounds struck it; MIA, since then no drive plume and no transmission for a while; KIA, our IRST
+   * saw its reactor go up. Unset: no evidence.
+   */
+  assessment?: Assessment;
+  /** When our round struck it, s (for MIA). */
+  hitAt?: number;
+  /** When it was judged MIA, s: a plume or a transmission heard after that brings it back to HIT. */
+  miaAt?: number;
+  /** Radar looks at its echo so far, each worth min(1, SNR / lookSnr) (identification, 7.6). */
+  looks?: number;
+  /** The rank its echo gives, before its class or name. */
+  rankGuess?: Rank;
+  /** Its class: from the echo, or the likely class from its search radar's pulse pattern (ESM). */
+  classGuess?: string;
+  /** When ESM first heard it, s (for `classGuess`). */
+  esmSince?: number;
+  /** Its navy, known with its class (each navy builds its own hulls and radar sets). */
+  idSide?: Side;
+  /** Its name came from its echo, not from an IFF reply (`lastIff` then holds the identity). */
+  recognised?: boolean;
   /** Public faction declaration received alongside an independent observation of this contact. */
   declaredSide?: Side;
   /** Range plots so far: the velocity vector is shown once the track has matured. */
@@ -71,6 +95,8 @@ export interface Track {
 
 export interface Tracker {
   tracks: Track[];
+  /** Numbers not to give a new track: those our rounds in flight still follow (encounter.ts). */
+  reserved: Set<number>;
   nextNumber: number;
   nextFalseKey: number;
   /** Game time of the last ageing pass, s. */
@@ -80,12 +106,12 @@ export interface Tracker {
 }
 
 export function createTracker(): Tracker {
-  return { tracks: [], nextNumber: 1, nextFalseKey: -1, lastAged: -Infinity, byKey: new Map() };
+  return { tracks: [], reserved: new Set(), nextNumber: 1, nextFalseKey: -1, lastAged: -Infinity, byKey: new Map() };
 }
 
 function newTrack(tracker: Tracker, key: number, time: number, origin: Vec2): Track {
   const track: Track = {
-    number: tracker.nextNumber++, key, status: 'tentative', sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
+    number: freeNumber(tracker), key, status: 'tentative', sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
     errAlong: 0, errCross: 0, bearing: 0, origin: { ...origin }, rangePlots: [], bearingPlots: [],
     lastRange: -Infinity, lastBearing: -Infinity, lastUpdate: time, updates: 0, cov: { pp: 0, pv: 0, vv: 0 },
   };
@@ -100,9 +126,9 @@ function addSource(track: Track, source: TrackSource, time: number): void {
 }
 
 /**
- * Move the shown symbol (§4.1). While our radar ranges the contact the symbol is the estimate.
- * On passive plots alone it glides toward the estimate along the track's velocity, closing the gap
- * with time constant `displaySmoothing_s`: no jump at each sparse plot, at the cost of some lag.
+ * Move the shown symbol (§4.1). It glides toward the estimate along the track's velocity, closing
+ * the gap with a time constant: `radarSmoothing_s` while our radar ranges it (no jump at each
+ * frame's correction), `displaySmoothing_s` on passive plots alone (sparser, so slower).
  */
 function updateShown(track: Track, time: number): void {
   const estimate = trackPosition(track, time);
@@ -111,13 +137,14 @@ function updateShown(track: Track, time: number): void {
     return;
   }
   const ownRadar = time - (track.sourceSeen.R ?? -Infinity) <= SENSOR_TUNING.tracker.sourceRecent_s.R;
-  if (!track.shown || ownRadar || track.status === 'lost') {
+  if (!track.shown || track.status === 'lost') {
     track.shown = { pos: estimate, at: time };
     return;
   }
   const dt = Math.max(0, time - track.shown.at);
   const coasted = add(track.shown.pos, scale(trackVelocity(track), dt));
-  const keep = Math.exp(-dt / SENSOR_TUNING.passive.displaySmoothing_s);
+  const tau = ownRadar ? SENSOR_TUNING.tracker.radarSmoothing_s : SENSOR_TUNING.passive.displaySmoothing_s;
+  const keep = Math.exp(-dt / tau);
   track.shown = { pos: add(estimate, scale(sub(coasted, estimate), keep)), at: time };
 }
 
@@ -307,6 +334,8 @@ function applyRange(track: Track, plot: RadarPlot, time: number, origin: Vec2, o
   track.lastUpdate = time;
   remember(track.rangePlots, time);
   track.updates++;
+  // Our own radar's echo is a look at the hull; a passive (PCL) plot resolves too little of it.
+  if (plot.kind === 'radar') track.looks = (track.looks ?? 0) + Math.min(1, plot.snr / SENSOR_TUNING.radar.identify.lookSnr);
   addSource(track, plot.kind === 'radar' ? 'R' : 'P', time);
 }
 
@@ -402,6 +431,18 @@ function falseTrackFor(tracker: Tracker, plot: RadarPlot, time: number, origin: 
     }
   }
   return best ?? newTrack(tracker, tracker.nextFalseKey--, time, origin);
+}
+
+/**
+ * The smallest track number no track holds (lost ones included, while shown) and no round in flight
+ * follows: numbers stay short (T01–T99) instead of climbing for the whole run.
+ */
+function freeNumber(tracker: Tracker): number {
+  const used = new Set(tracker.tracks.map((track) => track.number));
+  let number = 1;
+  while (used.has(number) || tracker.reserved.has(number)) number++;
+  tracker.nextNumber = Math.max(tracker.nextNumber, number + 1);
+  return number;
 }
 
 /** Feed this tick's plots, then age every track: TENTATIVE → CONFIRMED → COASTING → LOST. */

@@ -22,3 +22,9 @@
   grid-column: 1 / -1;
   white-space: normal;
 }
+
+/* HIT EFFECTS: four toggles, lit while on. */
+.hit-effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; padding: 8px; border: 1px solid var(--rule); }
+.hit-effects legend { padding: 0 4px; color: var(--label); letter-spacing: .12em; font-size: 11px; }
+.hit-effects button { padding: 6px; font: inherit; }
+.hit-effects button[aria-pressed="true"] { background: var(--phosphor); color: var(--bg); }

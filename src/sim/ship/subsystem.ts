@@ -6,11 +6,14 @@
 export type Station = 'CMD' | 'HELM' | 'SENS' | 'WEAP' | 'ENG';
 /** Along the hull from the nozzle: stern 0–15 m, mid (tank) 15–145 m, fwd (D04–D02), bow (D01, mast). */
 export type Section = 'stern' | 'aft' | 'mid' | 'fwd' | 'bow';
-export type UnitStatus = 'normal' | 'damaged' | 'offline' | 'destroyed';
+/** Every unit's state, one enum for all: ONLINE (green), OFFLINE (grey), DAMAGED (yellow), DESTROYED (red). */
+export type UnitStatus = 'online' | 'damaged' | 'offline' | 'destroyed';
 
 export interface UnitSpec {
-  /** Name on the damage board. */
-  name: string;
+  /** System type: the unit's role, the same on every hull (MAIN ENGINE, SEARCH RADAR); the damage board's name. */
+  systemType: string;
+  /** Model name: the make fitted (Open-cycle gas-core NTR, Mk II), shown beside the name on ENG. */
+  model: string;
   /** Installed dry mass, t. */
   mass_t: number;
   section: Section;
@@ -32,7 +35,7 @@ export interface UnitCondition {
 }
 
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
-  condition: UnitCondition = { status: 'normal', health: 1 };
+  condition: UnitCondition = { status: 'online', health: 1 };
 
   constructor(readonly spec: Readonly<Spec>) {}
 
@@ -52,7 +55,7 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
   /** 1 when normal, the health when damaged, 0 when offline or destroyed. */
   effectiveness(): number {
     const { status, health } = this.condition;
-    if (status === 'normal') return 1;
+    if (status === 'online') return 1;
     if (status === 'damaged') return health;
     return 0;
   }

@@ -107,3 +107,17 @@ test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () 
   expect(flight.flight.pilot.kind).toBe('bangBang');
   expect(AUTOPILOT_TIER).toEqual({ reactive: 'I', bangBang: 'II', zem: 'III' });
 });
+
+test('a ship sails with the types aboard in its tubes in turn: Burevestnik has FAST in tube 1 and ARM in tube 2', () => {
+  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  expect(ship.weapons.tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['fast', 'fast'], ['arm', 'arm']]);
+  expect(ship.weapons.stores).toEqual({ fast: (ship.blueprint.loadout.fast ?? 0) - 1, arm: (ship.blueprint.loadout.arm ?? 0) - 1 });
+});
+
+test('IFF: an open transponder answers anyone; dark, a navy answers only its own side', () => {
+  const ship = createSpaceShip(1, { side: 'red', hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
+  expect(interrogate(ship, 'blue')?.name).toBe(ship.identity.name);
+  ship.transponder.on = false;
+  expect(interrogate(ship, 'blue')).toBeNull();
+  expect(interrogate(ship, 'red')?.name).toBe(ship.identity.name);
+});

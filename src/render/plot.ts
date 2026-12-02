@@ -6,7 +6,6 @@ import type { ShipView } from '../sim/ship/view';
 import { worldToScreen, type Camera } from './camera';
 import { pathMarks } from './pathMarks';
 import { drawTracks } from './tracks';
-import { drawReceiverWarning } from './receiverWarning';
 import type { ContactSelection } from '../game/contactSelection';
 
 const COLORS = {
@@ -224,7 +223,6 @@ export function drawPlot(
   if (target) drawTarget(ctx, cam, target);
   drawShip(ctx, cam, w);
   if (showEstimateKey) drawEstimateKey(ctx, cam.heightPx);
-  drawReceiverWarning(ctx, w);
 }
 
 function drawEstimateKey(ctx: CanvasRenderingContext2D, height: number): void {

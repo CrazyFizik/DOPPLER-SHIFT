@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { pdsAmmo, stockPds, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import { advanceSectorFrame, createSectorRun, openMission, openMissions, requestService, SECTOR_TUNING, sendSos, servicePoints } from '../src/game/sector';
+import { advanceSectorFrame, createSectorRun, openMission, openMissions, requestService, SECTOR_TUNING, sendSos, servicePoints, tugMark } from '../src/game/sector';
 import { SIM_DT } from '../src/sim/clock';
 import type { AiCaptain } from '../src/sim/ai/hunter';
 import { RANK_VALUE } from '../src/sim/ship/registry';
@@ -53,19 +53,32 @@ test('clearing the lesson ends the round; the next round offers more tasks on ri
   expect(openMissions(run).filter(mission => ['hunt', 'destroy', 'convoy'].includes(mission.kind))).toHaveLength(2);
 });
 
-test('a Royal ship under fire calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
+test('a Royal ship in distress calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
   const run = createSectorRun(undefined, 5);
   const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === 'boat')!;
   openMission(run, SECTOR_TUNING.missions.rings_km[0], 'searcher');
   advanceSectorFrame(run, SECOND);
-  boat.units.hull.structure.condition = { status: 'damaged', health: 0.5 };
+  // A hit that leaves it at a quarter of its hull: critical damage, a distress.
+  boat.units.hull.structure.condition = { status: 'damaged', health: 0.25 };
   advanceSectorFrame(run, 10 * SECOND);
   expect(run.command.lastReport?.pos).toBeDefined();
   expect(Math.hypot(run.command.lastReport!.pos.x - boat.helm.s.pos.x, run.command.lastReport!.pos.y - boat.helm.s.pos.y)).toBeLessThan(50);
   const searchers = run.command.groups.filter(group => group.role === 'hunter').map(group => run.duel.encounter.ships.find(ship => ship.id === group.leader)!);
   expect(searchers.length).toBeGreaterThan(0);
   expect(searchers.every(ship => (ship.controller as AiCaptain).currentOrder === 'recon')).toBe(true);
-  expect(run.bulletins.some(entry => entry.text.startsWith('Radio intercept: SOS'))).toBe(true);
+  expect(run.bulletins.some(entry => entry.text.startsWith('Radio intercept: SOS') && entry.kind === 'sos')).toBe(true);
+  // The SOS beacon stays on: Kestrel's ESM hears it with the caller's position and pennant.
+  expect(boat.sosBeacon).toBe(true);
+  const { player } = run.duel;
+  expect(player.rwr.distress).toEqual([{ id: boat.id, pos: boat.helm.s.pos, label: `PB ${boat.identity.pennant}` }]);
+  // Without the ESM receiver nothing is heard; a lost ship's beacon falls silent.
+  player.units.avionics.esm.condition = { status: 'offline', health: 0 };
+  advanceSectorFrame(run, SECOND);
+  expect(player.rwr.distress).toHaveLength(0);
+  player.units.avionics.esm.condition = { status: 'online', health: 1 };
+  boat.units.hull.structure.condition = { status: 'destroyed', health: 0 };
+  advanceSectorFrame(run, SECOND);
+  expect(player.rwr.distress).toHaveLength(0);
 });
 
 test('kills bring escalation: a destroyer division is sent to the last fight', () => {
@@ -216,7 +229,7 @@ test('a repair tender takes longer than a supply run and restores the hull and e
   advanceSectorFrame(run, SECOND);
   expect(run.services.repair).toBeUndefined();
   expect(player.weapons.hull).toBe(100);
-  expect(player.units.avionics.radar.status).toBe('normal');
+  expect(player.units.avionics.radar.status).toBe('online');
   // The supply tender is still on its way.
   expect(run.services.supply?.waiting).toBe(false);
 });
@@ -241,7 +254,13 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
   expect(sos.due_s - now(run)).toBeCloseTo(Math.hypot(2_000, 3_000) / t.service.tenderSpeed_kms, 6);
   advanceSectorFrame(run, SECOND);
   expect(run.command.lastReport?.pos.x).toBeCloseTo(2_000, 0);
-  expect(servicePoints(run).at(-1)!.label).toMatch(/^TUG · \d+ MIN$/);
+  // The tug is a ship on NAV, not a service point: a ship of ours in the encounter, transponder on.
+  expect(tugMark(run)!.label).toMatch(/^TUG · \d+ MIN$/);
+  const tugShip = run.duel.encounter.ships.find((ship) => ship.id === run.tugShipId)!;
+  expect(tugShip.identity.side).toBe('blue');
+  expect(tugShip.transponder.on).toBe(true);
+  expect(tugShip.helm.s.pos.x).toBeCloseTo(tugMark(run)!.pos.x, 3);
+  expect(servicePoints(run).some((point) => point.label.startsWith('TUG'))).toBe(false);
   // The beacon repeats her position; the transponder stays on even if switched off.
   player.transponder.on = false;
   sos.lastCall_s -= t.service.beacon_s;
@@ -251,10 +270,45 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
   advanceSectorFrame(run, SECOND);
   expect(run.command.lastReport?.pos.x).toBeGreaterThan(2_000);
   // The tug arrives wherever she has drifted: tanks full, beacon off, transponder as it was.
+  const drive = player.units.flight.mainEngine;
+  drive.condition = { status: 'damaged', health: 0.4 };
   sos.due_s = now(run);
   advanceSectorFrame(run, SECOND);
   expect(run.sos).toBeNull();
   expect(player.helm.s.propellant).toBeCloseTo(run.propellantCapacity, 0);
   expect(player.transponder.on).toBe(false);
   expect(run.bulletins.at(-1)!.text).toMatch(/^Tug alongside/);
+  // She is damaged: the tug stays alongside and repairs her on its timer.
+  expect(run.tug?.phase).toBe('alongside');
+  expect(tugMark(run)!.label).toMatch(/^TUG · REPAIR \d+ MIN$/);
+  expect(tugMark(run)!.pos).toEqual(player.helm.s.pos);
+  expect(drive.health).toBe(0.4);
+  run.tug!.until_s = now(run);
+  advanceSectorFrame(run, SECOND);
+  expect(drive.condition).toEqual({ status: 'online', health: 1 });
+  expect(run.bulletins.at(-1)!.text).toMatch(/^Tug: repairs done/);
+  // Then it heads home to New Khiva, and is gone when it gets there.
+  expect(run.tug?.phase).toBe('returning');
+  expect(tugMark(run)!.label).toBe('TUG · RTB');
+  const before = Math.hypot(tugMark(run)!.pos.x - t.anchorage.x, tugMark(run)!.pos.y - t.anchorage.y);
+  advanceSectorFrame(run, 60 * SECOND);
+  expect(Math.hypot(tugMark(run)!.pos.x - t.anchorage.x, tugMark(run)!.pos.y - t.anchorage.y)).toBeLessThan(before);
+  run.tug!.until_s = now(run);
+  advanceSectorFrame(run, SECOND);
+  expect(run.tug).toBeNull();
+  expect(tugMark(run)).toBeNull();
+  // Home: the tug ship leaves the encounter.
+  expect(run.tugShipId).toBeNull();
+  expect(run.duel.encounter.ships.some((ship) => ship.identity.name === 'Tug Bogatyr')).toBe(false);
+});
+
+test('a Royal ship that is only hit, not in distress, reports on the closed channel and sends no SOS', () => {
+  const run = createSectorRun(undefined, 5);
+  const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === 'boat')!;
+  advanceSectorFrame(run, SECOND);
+  boat.units.hull.structure.condition = { status: 'damaged', health: 0.6 };
+  advanceSectorFrame(run, 10 * SECOND);
+  expect(boat.sosBeacon).toBe(false);
+  expect(run.duel.player.rwr.distress).toHaveLength(0);
+  expect(run.bulletins.some(entry => entry.kind === 'sos')).toBe(false);
 });

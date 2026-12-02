@@ -32,7 +32,7 @@ import { createRng } from '../sim/rng';
 import { createDefaultFlight, type FlightState } from '../sim/ship/flightState';
 import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
-import { repairShip } from '../sim/ship/damage';
+import { needsRepair, repairShip } from '../sim/ship/damage';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { fromAngle, add, type Vec2 } from '../sim/vec';
 import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
@@ -68,6 +68,12 @@ export const SECTOR_TUNING = {
      * drift and closes at the tender speed: the one way home for a ship with no propellant.
      */
     beacon_s: SENSOR_TUNING.tracker.coast_s,
+    /**
+     * Alongside, the tug's crew patches Kestrel up: half an hour, half the repair tender's hour of
+     * preparation (the tug brings no yard, only hands and spares). Then it heads home at the
+     * tender speed.
+     */
+    tugRepair_s: 1_800,
   },
   /**
    * Hunting zones: how many at the start, how far out (km), their radius, the boats in each, and
@@ -200,11 +206,15 @@ export interface SectorRun {
   over: boolean;
   survived_s: number;
   /** Things the director said, for COMM: newest last. */
-  bulletins: { time: number; text: string }[];
+  bulletins: { time: number; text: string; kind?: 'sos' }[];
   /** Tenders Fleet Command has sent on request, by service. */
   services: Partial<Record<ServiceKind, Service>>;
   /** The SOS beacon and the tug it called, while they last. */
   sos: Sos | null;
+  /** The tug after it reached Kestrel: repairing alongside, then heading home. */
+  tug: Tug | null;
+  /** The tug as a ship in the encounter (sensors track it, IFF answers), while it is out. */
+  tugShipId: number | null;
   /** Non-hostile ships struck by our torpedo bursts. */
   collateralHits: number;
   /** The last combat report of ours the director has read. */
@@ -239,6 +249,17 @@ export interface Sos {
   offset: Vec2;
   /** The transponder setting before the beacon forced it on. */
   transponder: boolean;
+}
+
+/**
+ * The tug once it has reached Kestrel: alongside until `until_s` (repairs), then returning from
+ * `from` to the anchorage, arriving at `until_s`.
+ */
+export interface Tug {
+  phase: 'alongside' | 'returning';
+  started_s: number;
+  until_s: number;
+  from: Vec2;
 }
 
 export interface Letter {
@@ -295,8 +316,8 @@ function post(run: SectorRun, mission: Omit<Mission, 'id' | 'status' | 'posted_s
   return posted;
 }
 
-function bulletin(run: SectorRun, text: string): void {
-  run.bulletins.push({ time: time(run), text });
+function bulletin(run: SectorRun, text: string, kind?: 'sos'): void {
+  run.bulletins.push({ time: time(run), text, ...(kind ? { kind } : {}) });
   if (run.bulletins.length > 40) run.bulletins.shift();
 }
 
@@ -312,6 +333,10 @@ function royalShip(run: SectorRun, fleetClass: FleetClass, pos: Vec2, controller
   const flight = createDefaultFlight();
   flight.s.pos = { ...pos };
   const ship = createSpaceShip(id, { side: 'red', hullNumber: run.nextRedHull++, name, blueprint: ROYAL_FLEET[fleetClass] }, flight, controller(id));
+  // EMCON: the Royal Fleet sails with open transponders off. Its secure IFF answers its own ships
+  // only, so Kestrel must identify each one piece by piece (sensor-model 7.6). Convoys are the
+  // exception: they sail as traffic, transponders on, until they sense a threat (goDark).
+  ship.transponder.on = false;
   run.duel.encounter.ships.push(ship);
   return ship;
 }
@@ -461,6 +486,7 @@ function spawnConvoy(run: SectorRun, band: Band, bearing?: number): void {
     reward: SECTOR_TUNING.rewards.convoy, targetIds: colliers.map((ship) => ship.id), route: [start, end], point: pass,
     deadline_s: time(run) + transit_s * 1.5,
   });
+  for (const ship of [...colliers, ...escorts]) ship.transponder.on = true;
   run.convoys.push({ mission: mission.id, colliers: colliers.map((ship) => ship.id), escorts: escorts.map((ship) => ship.id), end });
   bulletin(run, `Intercepted signal: a Royal convoy is crossing the sector. Route on COMM and on the plot.`);
 }
@@ -499,7 +525,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
     wreckedAt: new Map(), convoys: [],
     torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
     docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
-    collateralHits: 0, lastReportId: 0, letters: [], services: {}, sos: null,
+    collateralHits: 0, lastReportId: 0, letters: [], services: {}, sos: null, tug: null, tugShipId: null,
   };
   // The lesson: the nearest zone, one boat, one bearing to follow.
   openZone(run, placed(run, t.anchorage, t.zones.lesson_km));
@@ -619,6 +645,17 @@ function judge(run: SectorRun): void {
   }
 }
 
+/**
+ * A convoy goes dark together: once any of its ships has switched its transponder off (an escort
+ * that sensed a threat), the colliers and the other escorts follow on the convoy net.
+ */
+function goDark(run: SectorRun): void {
+  for (const convoy of run.convoys) {
+    const ships = [...convoy.colliers, ...convoy.escorts].map((id) => run.duel.encounter.ships.find((s) => s.id === id)).filter((s) => s && live(s)) as SpaceShip[];
+    if (ships.some((ship) => !ship.transponder.on)) for (const ship of ships) ship.transponder.on = false;
+  }
+}
+
 /** Convoys that reach the end of their route leave the sector; so do ships far away, and old wrecks. */
 function cull(run: SectorRun): void {
   const now = time(run);
@@ -634,7 +671,7 @@ function cull(run: SectorRun): void {
   }
   const tasked = new Set(run.missions.filter((m) => m.status === 'open').flatMap((m) => [...(m.targetIds ?? []), ...(m.targetId ? [m.targetId] : [])]));
   for (const ship of run.duel.encounter.ships) {
-    if (ship === run.duel.player) continue;
+    if (ship === run.duel.player || ship.id === run.tugShipId) continue;
     const wreck = run.wreckedAt.get(ship.id);
     if (wreck !== undefined && now - wreck > SECTOR_TUNING.wreck_s) gone.add(ship.id);
     if (!tasked.has(ship.id) && distance(ship.helm.s.pos, here) > SECTOR_TUNING.cull_km) gone.add(ship.id);
@@ -655,7 +692,7 @@ function directorSecond(run: SectorRun): void {
     const ship = run.duel.encounter.ships.find((s) => s.id === sos.from);
     if (!ship || run.sosLogged.has(ship.id)) continue;
     run.sosLogged.add(ship.id);
-    bulletin(run, `Radio intercept: SOS from ${label(ship)} near ${where(sos.pos)} km. Royal ships will answer it.`);
+    bulletin(run, `Radio intercept: SOS from ${label(ship)} near ${where(sos.pos)} km. Royal ships will answer it.`, 'sos');
   }
   judge(run);
   if (now >= run.nextMission_s) {
@@ -668,10 +705,13 @@ function directorSecond(run: SectorRun): void {
     if (neutrals.length < t.neutralsMax) spawnNeutral(run);
   }
   escalate(run);
+  goDark(run);
   cull(run);
   resupply(run);
   serve(run);
   stepSos(run);
+  stepTug(run);
+  moveTugShip(run);
 }
 
 const SERVICE_NAMES: Record<ServiceKind, string> = { supply: 'supply tender', repair: 'repair tender' };
@@ -718,6 +758,8 @@ export function sendSos(run: SectorRun): void {
     offset, transponder: player.transponder.on,
   };
   player.transponder.on = true;
+  player.sosBeacon = true;
+  launchTug(run);
   callSos(run);
   bulletin(run, `SOS beacon on: transponder answering, position on the open channel. A tug is on its way, `
     + `${Math.ceil((run.sos.due_s - now) / 60)} min. Royal hunters will hear it too.`);
@@ -731,12 +773,91 @@ function callSos(run: SectorRun): void {
   });
 }
 
-/** Where the tug is now: closing on Kestrel in her drifting frame. */
+/** Share of a leg still to go, 0–1, from its start and end times. */
+function legLeft(now: number, start: number, end: number): number {
+  return Math.max(0, Math.min(1, (end - now) / Math.max(1, end - start)));
+}
+
+/** Where the tug is now: closing on Kestrel in her drifting frame, alongside her, or heading home. */
 export function tugPosition(run: SectorRun): Vec2 | null {
+  const now = time(run);
   const sos = run.sos;
-  if (!sos) return null;
-  const left = Math.max(0, Math.min(1, (sos.due_s - time(run)) / Math.max(1, sos.due_s - sos.launched_s)));
-  return add(playerPos(run), { x: sos.offset.x * left, y: sos.offset.y * left });
+  if (sos) {
+    const left = legLeft(now, sos.launched_s, sos.due_s);
+    return add(playerPos(run), { x: sos.offset.x * left, y: sos.offset.y * left });
+  }
+  const tug = run.tug;
+  if (!tug) return null;
+  if (tug.phase === 'alongside') return { ...playerPos(run) };
+  const left = legLeft(now, tug.started_s, tug.until_s);
+  const home = SECTOR_TUNING.anchorage;
+  return { x: home.x + (tug.from.x - home.x) * left, y: home.y + (tug.from.y - home.y) * left };
+}
+
+/**
+ * The tug puts out from New Khiva as a ship of ours: transponder on and its navigation radar
+ * lit (a tug announces itself), so sensors track it, IFF names it, and it can be selected. It
+ * flies its scheduled path (tugPosition); Royal ships may see it, and shoot it.
+ */
+function launchTug(run: SectorRun): void {
+  const flight = createDefaultFlight();
+  flight.s.pos = { ...SECTOR_TUNING.anchorage };
+  // Hull 12: the next Imperial hull after Burevestnik's 11.
+  const ship = createSpaceShip(run.nextShipId++, { side: 'blue', hullNumber: 12, name: 'Tug Bogatyr', blueprint: TRADER_BLUEPRINT },
+    flight, { orders: () => [] });
+  ship.sensors.radar.on = true;
+  run.duel.encounter.ships.push(ship);
+  run.tugShipId = ship.id;
+}
+
+/** The tug's velocity now, km/s: the rate of its scheduled path. */
+function tugVelocity(run: SectorRun): Vec2 {
+  const player = run.duel.player.helm.s.vel;
+  if (run.sos) {
+    const span = Math.max(1, run.sos.due_s - run.sos.launched_s);
+    return { x: player.x - run.sos.offset.x / span, y: player.y - run.sos.offset.y / span };
+  }
+  const tug = run.tug;
+  if (!tug || tug.phase === 'alongside') return { ...player };
+  const span = Math.max(1, tug.until_s - tug.started_s);
+  const home = SECTOR_TUNING.anchorage;
+  return { x: (home.x - tug.from.x) / span, y: (home.y - tug.from.y) / span };
+}
+
+/** Each second the tug ship takes its place on the schedule; it leaves when the tug is home. */
+function moveTugShip(run: SectorRun): void {
+  if (run.tugShipId === null) return;
+  const ship = run.duel.encounter.ships.find((s) => s.id === run.tugShipId);
+  const pos = tugPosition(run);
+  if (ship && ship.weapons.destroyed) {
+    // Lost on the way: the call is void; Kestrel may call again.
+    if (run.sos) {
+      run.duel.player.transponder.on = run.sos.transponder;
+      run.duel.player.sosBeacon = false;
+    }
+    run.sos = null;
+    run.tug = null;
+    run.tugShipId = null;
+    bulletin(run, 'Fleet Command: the tug is lost. Call again if you still need help.', 'sos');
+    return;
+  }
+  if (!ship || !pos) {
+    run.duel.encounter.ships = run.duel.encounter.ships.filter((s) => s.id !== run.tugShipId);
+    run.tugShipId = null;
+    return;
+  }
+  ship.helm.s.pos = pos;
+  ship.helm.s.vel = tugVelocity(run);
+}
+
+/** The tug as a ship on NAV: where it is and what it is doing. */
+export function tugMark(run: SectorRun): { pos: Vec2; label: string } | null {
+  const pos = tugPosition(run);
+  if (!pos) return null;
+  const minutes = (until: number) => Math.ceil((until - time(run)) / 60);
+  if (run.sos) return { pos, label: `TUG · ${minutes(run.sos.due_s)} MIN` };
+  if (run.tug?.phase === 'alongside') return { pos, label: `TUG · REPAIR ${minutes(run.tug.until_s)} MIN` };
+  return { pos, label: 'TUG · RTB' };
 }
 
 /** The beacon repeats; the tug comes alongside, refuels Kestrel and the beacon goes off. */
@@ -753,8 +874,36 @@ function stepSos(run: SectorRun): void {
   if (now < sos.due_s) return;
   player.helm.s.propellant = Math.max(player.helm.s.propellant, run.propellantCapacity);
   player.transponder.on = sos.transponder;
+  player.sosBeacon = false;
   run.sos = null;
-  bulletin(run, 'Tug alongside: tanks full. SOS beacon off.');
+  // With something to mend, the crew stays alongside to repair her; otherwise the tug heads home.
+  if (needsRepair(player)) {
+    run.tug = { phase: 'alongside', started_s: now, until_s: now + SECTOR_TUNING.service.tugRepair_s, from: { ...playerPos(run) } };
+    bulletin(run, `Tug alongside: tanks full. SOS beacon off. Repairs under way, ${Math.ceil(SECTOR_TUNING.service.tugRepair_s / 60)} min.`);
+  } else {
+    tugHome(run, now);
+    bulletin(run, 'Tug alongside: tanks full. SOS beacon off. The tug returns to New Khiva.');
+  }
+}
+
+/** The tug leaves Kestrel for the anchorage at the tender speed. */
+function tugHome(run: SectorRun, now: number): void {
+  const from = { ...playerPos(run) };
+  run.tug = { phase: 'returning', started_s: now, until_s: now + distance(from, SECTOR_TUNING.anchorage) / SECTOR_TUNING.service.tenderSpeed_kms, from };
+}
+
+/** Alongside, the tug's repairs finish on their timer; then it heads home and is gone on arrival. */
+function stepTug(run: SectorRun): void {
+  const tug = run.tug;
+  const now = time(run);
+  if (!tug || now < tug.until_s) return;
+  if (tug.phase === 'returning') {
+    run.tug = null;
+    return;
+  }
+  repairShip(run.duel.player);
+  tugHome(run, now);
+  bulletin(run, 'Tug: repairs done, hull and every system restored. The tug returns to New Khiva.');
 }
 
 /** Tenders arrive at their rendezvous and serve Kestrel there. */
@@ -807,8 +956,6 @@ export function servicePoints(run: SectorRun): { pos: Vec2; radius_km: number; l
       label: service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - now) / 60)} MIN`,
     });
   }
-  const tug = tugPosition(run);
-  if (tug && run.sos) points.push({ pos: tug, radius_km: 0, label: `TUG · ${Math.ceil((run.sos.due_s - now) / 60)} MIN` });
   return points;
 }
 

@@ -7,9 +7,12 @@ import type { Order, SpaceShip } from '../ship/spaceShip';
 import type { Vec2 } from '../vec';
 
 export const CRUISE_TUNING = {
-  /** Cruise speeds by purpose, km/s. */
-  patrol_kms: 0.25,
-  approach_kms: 0.6,
+  /**
+   * Cruise speeds by purpose, km/s: a zone patrol crosses its 3,000 km zone in about two hours,
+   * a hunter closes faster.
+   */
+  patrol_kms: 0.4,
+  approach_kms: 0.8,
   evade_kms: 1,
   trade_kms: 0.8,
   /** The braking distance is taken this much longer, plus `turn_s` of travel to flip the ship. */

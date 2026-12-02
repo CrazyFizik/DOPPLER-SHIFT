@@ -29,7 +29,7 @@ function hit(target: ReturnType<typeof ship>, module: number | SubSystem, severi
   target.units.hull.structure.hitPoints -= 0.6 * target.units.hull.structure.spec.maxPoints;
   if (!target.weapons.destroyed) {
     unit.condition = severity < 0.4 ? { status: 'offline', health: 0 } : { status: 'damaged', health: Math.max(0, unit.health - 0.5) };
-    target.lastHit = { unit: unit.spec.name, section: unit.spec.section, status: unit.status };
+    target.lastHit = { unit: unit.spec.systemType, section: unit.spec.section, status: unit.status };
   }
   applyUnitConsequences(target);
 }
@@ -41,7 +41,7 @@ test('a hit updates the installed structure and one subsystem; destruction uses 
   expect(target.units.hull.structure.condition).toEqual({ status: 'damaged', health: 0.4 });
   expect(target.units.weapons.bay.status).toBe('offline');
   expect(shipView(target).weapons.tubesReady).toBe(0);
-  expect(target.lastHit?.unit).toBe(target.units.weapons.bay.spec.name);
+  expect(target.lastHit?.unit).toBe(target.units.weapons.bay.spec.systemType);
   hit(target, 0.01, 0.9);
   expect(target.units.hull.structure.status).toBe('destroyed');
   expect(shipView(target).weapons.destroyed).toBe(true);
@@ -248,7 +248,7 @@ test('an ENG power switch takes a unit offline with every consequence, and back 
   // The hull structure has no switch.
   expect(switchable(target, target.units.hull.structure)).toBe(false);
   toggleUnit(target, target.units.hull.structure);
-  expect(target.units.hull.structure.status).toBe('normal');
+  expect(target.units.hull.structure.status).toBe('online');
 });
 
 test('a burst strikes the section it comes from: ahead mostly the bow, astern mostly the drive', () => {
@@ -278,7 +278,7 @@ test('the frame of the struck section takes the points; a breached section hits 
   const target = ship();
   target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
   const max = target.units.hull.structure.spec.maxPoints;
-  const bowFrame = max * DAMAGE_TUNING.sectionShare.bow!;
+  const bowFrame = max * target.units.hull.structure.spec.sectionShare.bow!;
   // A small burst dead ahead: the bow's frame takes it.
   applyShipDamage(target, bowFrame / 2, () => 0, { x: 10, y: 0 });
   expect(sectionHealth(target, 'bow')).toBeCloseTo(0.5, 9);
@@ -287,7 +287,7 @@ test('the frame of the struck section takes the points; a breached section hits 
   expect(sectionHealth(target, 'bow')).toBe(0);
   expect(sectionHealth(target, 'fwd')).toBeLessThan(1);
   const bow = [target.units.avionics.esm, target.units.avionics.irst, target.units.avionics.radar, target.units.avionics.ew];
-  for (const unit of bow) expect(unit.status).not.toBe('normal');
+  for (const unit of bow) expect(unit.status).not.toBe('online');
   // The hull total took every point.
   expect(target.units.hull.structure.hitPoints).toBeCloseTo(max - 1.5 * bowFrame, 6);
 });
@@ -319,8 +319,27 @@ test('a hit unit drops offline more often and for longer the worse its health; i
   // A damaged unit faults on its own; a sound one never does.
   stepUnitRepairs(target, 101, 1, () => 0);
   expect(radar.status).toBe('offline');
-  expect(target.units.avionics.esm.status).toBe('normal');
+  expect(target.units.avionics.esm.status).toBe('online');
   // Losing all its health destroys a unit.
   damageUnit(target.units.avionics.ew, 1, () => 1, 0);
   expect(target.units.avionics.ew.status).toBe('destroyed');
+});
+
+test('the drive is a reactor: destroyed, it goes up and takes the ship with it; switched off, it does not', () => {
+  const target = ship();
+  target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
+  const drive = target.units.flight.mainEngine;
+  drive.condition = { status: 'damaged', health: 0.1 };
+  // A burst from astern (the section roll picks the stern), the drive hit, losing more than it has.
+  const rolls = [0.999, 0, 0.5, 0.5];
+  applyShipDamage(target, 300, () => rolls.shift() ?? 0.5, { x: -10, y: 0 });
+  expect(drive.status).toBe('destroyed');
+  expect(target.reactorLost).toBe(true);
+  expect(target.weapons.destroyed).toBe(true);
+  expect(target.lastHit).toMatchObject({ unit: drive.spec.systemType, section: 'stern', status: 'destroyed' });
+  // OFFLINE is not destroyed: an ENG switch never blows the reactor.
+  const other = ship();
+  toggleUnit(other, other.units.flight.mainEngine);
+  expect(other.reactorLost).toBe(false);
+  expect(other.weapons.destroyed).toBe(false);
 });

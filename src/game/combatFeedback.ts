@@ -29,6 +29,7 @@ function describe(report: CombatReport): string {
     }
     case 'defence': return 'Point defence intercepted a hostile torpedo.';
     case 'lock-warning': return 'The radar warning receiver detected a lock.';
+    case 'blast': return `Reactor flash on bearing ${String(Math.round((450 - report.bearing * 180 / Math.PI) % 360)).padStart(3, '0')}°: a ship has gone up.`;
     case 'launch-warning': return 'An enemy radar is illuminating us: a semi-active torpedo is homing.';
     case 'seeker-warning': return 'A torpedo seeker has locked onto us.';
   }

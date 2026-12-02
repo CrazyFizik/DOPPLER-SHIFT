@@ -11,12 +11,6 @@ import { allUnits } from './units';
 import type { Vec2 } from '../vec';
 
 export const DAMAGE_TUNING = {
-  /**
-   * The hull's frame (STRUCTURE) by section, shares of its hit points and of its mass (sum 1). Equal
-   * shares: a full FAST burst (a fifth of Burevestnik's hull) does not breach a section alone; an
-   * ARM burst does.
-   */
-  sectionShare: { bow: 0.25, fwd: 0.25, mid: 0.25, stern: 0.25 } as Readonly<Partial<Record<Section, number>>>,
   /** Where each section lies along the hull, 0 at the nozzle, 1 at the bow tip. */
   sectionPos: { stern: 0, mid: 0.4, fwd: 0.75, bow: 1 } as Readonly<Partial<Record<Section, number>>>,
   /**
@@ -53,21 +47,28 @@ export function syncFlightUnits(ship: SpaceShip): void {
 /** A full repair (a tender's work): the hull and every section to full strength, every unit back to normal. */
 export function repairShip(ship: SpaceShip): void {
   if (ship.weapons.destroyed) return;
-  for (const unit of allUnits(ship.units)) unit.condition = { status: 'normal', health: 1 };
+  for (const unit of allUnits(ship.units)) unit.condition = { status: 'online', health: 1 };
   resetSections(ship);
   applyUnitConsequences(ship);
 }
 
+/** Something to mend: a hull point lost, or a unit below full health or out (not merely switched off). */
+export function needsRepair(ship: SpaceShip): boolean {
+  if (ship.weapons.destroyed) return false;
+  return ship.weapons.hull < 100 || allUnits(ship.units).some((unit) => unit.health < 1 || (unit.status !== 'online' && !isSwitchedOff(unit)));
+}
+
 /** What each section's frame can take at full strength. */
 export function sectionMax(ship: SpaceShip, section: Section): number {
-  return ship.units.hull.structure.spec.maxPoints * (DAMAGE_TUNING.sectionShare[section] ?? 0);
+  const spec = ship.units.hull.structure.spec;
+  return spec.maxPoints * (spec.sectionShare[section] ?? 0);
 }
 
 /** Every section's frame at full strength. */
 export function resetSections(ship: SpaceShip): void {
   const structure = ship.units.hull.structure;
   structure.sections = {};
-  for (const section of Object.keys(DAMAGE_TUNING.sectionShare) as Section[]) structure.sections[section] = sectionMax(ship, section);
+  for (const section of Object.keys(structure.spec.sectionShare) as Section[]) structure.sections[section] = sectionMax(ship, section);
 }
 
 /** What is left of a section's frame, 0–1. */
@@ -90,7 +91,8 @@ export function repairTime(health: number): number {
  */
 function pickSection(ship: SpaceShip, random: () => number, from?: Vec2): Section {
   const t = DAMAGE_TUNING;
-  const sections = Object.keys(t.sectionShare) as Section[];
+  const shares = ship.units.hull.structure.spec.sectionShare;
+  const sections = Object.keys(shares) as Section[];
   let along: number | null = null;
   if (from) {
     const dx = from.x - ship.helm.s.pos.x;
@@ -100,7 +102,7 @@ function pickSection(ship: SpaceShip, random: () => number, from?: Vec2): Sectio
     if (r > 0) along = ((dx * Math.cos(ship.helm.s.heading) + dy * Math.sin(ship.helm.s.heading)) / r + 1) / 2;
   }
   const weights = sections.map((section) => {
-    const share = t.sectionShare[section] ?? 0;
+    const share = shares[section] ?? 0;
     if (along === null) return share;
     const off = (along - (t.sectionPos[section] ?? 0.5)) / t.aspectSpread;
     return share * Math.exp(-off * off);
@@ -139,11 +141,11 @@ export function stepUnitRepairs(ship: SpaceShip, time: number, dt: number, rando
     if (unit === ship.units.hull.structure) continue;
     const c = unit.condition;
     if (c.status === 'offline' && c.until !== undefined && time >= c.until) {
-      unit.condition = { status: c.health >= 1 ? 'normal' : 'damaged', health: c.health };
+      unit.condition = { status: c.health >= 1 ? 'online' : 'damaged', health: c.health };
       changed = true;
     } else if (c.status === 'damaged' && random() < (1 - c.health) * dt / DAMAGE_TUNING.fault_s) {
       unit.condition = { status: 'offline', health: c.health, until: time + repairTime(c.health) };
-      ship.lastHit = { unit: unit.spec.name, section: unit.spec.section, status: 'offline' };
+      ship.lastHit = { unit: unit.spec.systemType, section: unit.spec.section, status: 'offline' };
       changed = true;
     }
   }
@@ -232,7 +234,14 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
       }
     }
   }
-  ship.lastHit = { unit: casualty.spec.name, section, status: casualty.status };
+  // The drive is a gas-core reactor: destroyed, it goes up and takes the whole ship with it.
+  const drive = ship.units.flight.mainEngine;
+  if (!ship.weapons.destroyed && drive.status === 'destroyed') {
+    ship.reactorLost = true;
+    structure.hitPoints = 0;
+    casualty = drive;
+  }
+  ship.lastHit = { unit: casualty.spec.systemType, section, status: casualty.status };
   applyUnitConsequences(ship);
 }
 

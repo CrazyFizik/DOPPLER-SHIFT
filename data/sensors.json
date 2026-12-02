@@ -1,6 +1,6 @@
 {
-  "cms": { "name": "Combat management system", "share": 0.3 },
-  "esm": { "name": "ESM receiver", "share": 0.25 },
-  "irst": { "name": "IRST", "share": 0.25 },
-  "pcl": { "name": "PCL receiver", "share": 0.2 }
+  "cms": { "systemType": "Combat management system", "model": "Tactical data system", "share": 0.3 },
+  "esm": { "systemType": "ESM receiver", "model": "Wideband intercept receiver", "share": 0.25 },
+  "irst": { "systemType": "IRST", "model": "Cooled IR telescope", "share": 0.25 },
+  "pcl": { "systemType": "PCL receiver", "model": "Passive coherent locator", "share": 0.2 }
 }

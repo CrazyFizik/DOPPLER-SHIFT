@@ -1,3 +1,5 @@
+import unitModels from '../../../data/unitModels.json';
+import { dataError } from '../data';
 import { SENSOR_UNITS, type SensorUnitKey } from '../sensors/sensorSuite';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { PdsBlueprint } from '../weapons/pdsBlueprints';
@@ -112,10 +114,19 @@ export class MissionBay extends SubSystem {
 
 /**
  * The hull: its hit points are the ship's full-load mass in tonnes (a bigger ship takes more). The
- * frame is split among the sections (damage.ts DAMAGE_TUNING.sectionShare): `sections` holds what
+ * frame is split among the sections by their mass limits (`sectionShare`): `sections` holds what
  * each section's frame has left, and a section at 0 is breached.
  */
-export class Structure extends SubSystem<UnitSpec & { maxPoints: number }> {
+export class Structure extends SubSystem<UnitSpec & {
+  maxPoints: number;
+  /**
+   * Each section's mass limit, t: the fittings it is built to carry. For now the installed mass
+   * with room for heavier fittings (SECTION_MARGIN); a refit stays within it.
+   */
+  sectionCapacity_t: Readonly<Partial<Record<Section, number>>>;
+  /** Each section's share of the frame (sum 1), by its mass limit: its strength and its size as a target. */
+  sectionShare: Readonly<Partial<Record<Section, number>>>;
+}> {
   sections: Partial<Record<Section, number>> = {};
 
   get hitPoints(): number {
@@ -124,7 +135,7 @@ export class Structure extends SubSystem<UnitSpec & { maxPoints: number }> {
 
   set hitPoints(points: number) {
     const health = Math.max(0, Math.min(1, points / this.spec.maxPoints));
-    this.condition = { health, status: health === 0 ? 'destroyed' : health < 1 ? 'damaged' : 'normal' };
+    this.condition = { health, status: health === 0 ? 'destroyed' : health < 1 ? 'damaged' : 'online' };
   }
 
   copy(): Structure {
@@ -182,40 +193,77 @@ export interface ShipUnits {
 
 /** The sensor suite's units, sharing the sensors mass left after both radars and the EW suite. */
 function sensorUnits(mass_t: number): Record<SensorUnitKey, SensorUnit> {
-  const unit = (key: SensorUnitKey) => new SensorUnit({ name: SENSOR_UNITS[key].name, mass_t: mass_t * SENSOR_UNITS[key].share, ...PLACEMENT[key] });
+  const unit = (key: SensorUnitKey) => new SensorUnit({ systemType: SENSOR_UNITS[key].systemType, model: SENSOR_UNITS[key].model,
+    mass_t: mass_t * SENSOR_UNITS[key].share, ...PLACEMENT[key] });
   return { cms: unit('cms'), esm: unit('esm'), irst: unit('irst'), pcl: unit('pcl') };
 }
 
+/**
+ * Model names of the units every hull fits in its own size (data/unitModels.json). The engine,
+ * both radars, the EW suite and the PDS take theirs from their own data; the sensors from
+ * sensors.json. The bay's and habitat's names take the tube count and the berths.
+ */
+const MODEL_KEYS = ['structure', 'rcs', 'tank', 'computer', 'reactor', 'bay', 'habitat'] as const;
+for (const key of MODEL_KEYS) {
+  if (typeof (unitModels as Record<string, unknown>)[key] !== 'string') dataError('unitModels.json', key, 'expected a model name');
+}
+const UNIT_MODELS: Readonly<Record<(typeof MODEL_KEYS)[number], string>> = unitModels;
+
+/** Room above a section's installed mass for heavier fittings: its mass limit is 20 % above it. */
+const SECTION_MARGIN = 0.2;
+
 /** Split a blueprint into its units. Their masses add up to the blueprint's dry mass. */
 export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
+  const fitted = fittedUnits(bp);
+  // Each section's mass limit, from what it carries; the frame is shared in proportion.
+  const capacity: Partial<Record<Section, number>> = {};
+  for (const group of Object.values(fitted)) {
+    for (const unit of Object.values(group) as SubSystem[]) {
+      capacity[unit.spec.section] = (capacity[unit.spec.section] ?? 0) + unit.spec.mass_t * (1 + SECTION_MARGIN);
+    }
+  }
+  const total = Object.values(capacity).reduce((sum, mass) => sum + (mass ?? 0), 0);
+  // Bow to stern, in hull order.
+  const share: Partial<Record<Section, number>> = {};
+  for (const section of ['bow', 'fwd', 'mid', 'aft', 'stern'] as const) {
+    if (capacity[section]) share[section] = capacity[section] / total;
+  }
+  return {
+    ...fitted,
+    hull: { structure: new Structure({ systemType: 'Structure', model: UNIT_MODELS.structure, mass_t: bp.structure.mass_t, ...PLACEMENT.structure,
+      maxPoints: massBudget(bp).wet, sectionCapacity_t: capacity, sectionShare: share }) },
+  };
+}
+
+/** Every unit but the hull's frame. */
+function fittedUnits(bp: ShipBlueprint): Omit<ShipUnits, 'hull'> {
   const t = bp.thruster;
   return {
     flight: {
-      mainEngine: new MainEngine({ name: t.engine.name, mass_t: t.engine.mass_t, ...PLACEMENT.mainEngine,
+      mainEngine: new MainEngine({ systemType: 'Main engine', model: t.engine.name, mass_t: t.engine.mass_t, ...PLACEMENT.mainEngine,
         thrust_kN: t.engine.thrust_kN, exhaustVelocity_kms: t.engine.exhaustVelocity_kms }),
-      rcs: new Rcs({ name: 'Reaction control system', mass_t: t.rcs.mass_t, ...PLACEMENT.rcs,
+      rcs: new Rcs({ systemType: 'Reaction control system', model: UNIT_MODELS.rcs, mass_t: t.rcs.mass_t, ...PLACEMENT.rcs,
         translationThrust_kN: t.rcs.translationThrust_kN, angularAccel_degs2: t.rcs.angularAccel_degs2 }),
-      tank: new PropellantTank({ name: `${bp.propellant.kind} tank`, mass_t: t.tanks_t, ...PLACEMENT.tank,
+      tank: new PropellantTank({ systemType: `${bp.propellant.kind} tank`, model: UNIT_MODELS.tank, mass_t: t.tanks_t, ...PLACEMENT.tank,
         capacity_t: bp.propellant.capacity_t }),
-      computer: new FlightComputer({ name: 'Flight computer', mass_t: bp.payload.command_t, ...PLACEMENT.computer }),
+      computer: new FlightComputer({ systemType: 'Flight computer', model: UNIT_MODELS.computer, mass_t: bp.payload.command_t, ...PLACEMENT.computer }),
     },
     energy: {
-      reactor: new Reactor({ name: 'Systems reactor', mass_t: bp.powerPlant.mass_t, ...PLACEMENT.reactor,
+      reactor: new Reactor({ systemType: 'Systems reactor', model: UNIT_MODELS.reactor, mass_t: bp.powerPlant.mass_t, ...PLACEMENT.reactor,
         electric_MW: bp.powerPlant.electric_MW }),
     },
     avionics: {
       ...sensorUnits(bp.payload.sensors_t - bp.radar.mass_t - bp.radar.fireControl.mass_t - bp.ew.mass_t),
-      radar: new Radar({ name: bp.radar.name, mass_t: bp.radar.mass_t, ...PLACEMENT.radar, set: bp.radar }),
-      fireControl: new FireControlRadar({ name: bp.radar.fireControl.name, mass_t: bp.radar.fireControl.mass_t, ...PLACEMENT.fireControl,
+      radar: new Radar({ systemType: 'Search radar', model: bp.radar.name, mass_t: bp.radar.mass_t, ...PLACEMENT.radar, set: bp.radar }),
+      fireControl: new FireControlRadar({ systemType: 'Fire-control radar', model: bp.radar.fireControl.name, mass_t: bp.radar.fireControl.mass_t, ...PLACEMENT.fireControl,
         range_km: bp.radar.fireControl.range_km }),
-      ew: new EwSuite({ name: bp.ew.name, mass_t: bp.ew.mass_t, ...PLACEMENT.ew, set: bp.ew }),
+      ew: new EwSuite({ systemType: 'EW suite', model: bp.ew.name, mass_t: bp.ew.mass_t, ...PLACEMENT.ew, set: bp.ew }),
     },
     weapons: {
-      bay: new MissionBay({ name: 'Mission bay', mass_t: bp.payload.weapons_t - bp.pds.mass_t, ...PLACEMENT.bay }),
-      pds: new PointDefence({ name: bp.pds.name, mass_t: bp.pds.mass_t, ...PLACEMENT.pds, set: bp.pds }),
+      bay: new MissionBay({ systemType: 'Mission bay', model: `${bp.tubes}-tube ${UNIT_MODELS.bay}`, mass_t: bp.payload.weapons_t - bp.pds.mass_t, ...PLACEMENT.bay }),
+      pds: new PointDefence({ systemType: 'Point defence', model: bp.pds.name, mass_t: bp.pds.mass_t, ...PLACEMENT.pds, set: bp.pds }),
     },
-    hull: { structure: new Structure({ name: 'Structure', mass_t: bp.structure.mass_t, ...PLACEMENT.structure, maxPoints: massBudget(bp).wet }) },
-    crew: { habitat: new Habitat({ name: 'Habitat', mass_t: bp.payload.habitat_t, ...PLACEMENT.habitat,
+    crew: { habitat: new Habitat({ systemType: 'Habitat', model: `${bp.payload.crew}-${UNIT_MODELS.habitat}`, mass_t: bp.payload.habitat_t, ...PLACEMENT.habitat,
       crew: bp.payload.crew }) },
   };
 }

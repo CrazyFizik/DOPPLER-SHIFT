@@ -1,12 +1,13 @@
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
-import { createEncounter, stepEncounter, type Encounter } from '../src/sim/ship/encounter';
+import { createEncounter, recordBlast, shatter, stepEncounter, type Encounter } from '../src/sim/ship/encounter';
 import { createFlightState } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, fireControlEffectiveness, PlayerHelm, type Order, type SpaceShip, pdsAmmo, stockPds } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
+import { trackRelation } from '../src/sim/ship/registry';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { lockInterval } from '../src/sim/sensors/radar';
-import { trackUncertainty } from '../src/sim/sensors/tracker';
+import { trackPosition, trackUncertainty } from '../src/sim/sensors/tracker';
 /** A track refined by LOCK well inside a FAST seeker's basket: the player's shot in these tests, km. */
 const REFINED_KM = 60;
 import { WEAPON_TUNING, type PastEstimate } from '../src/sim/weapons/tuning';
@@ -20,11 +21,24 @@ import { warningText } from '../src/game/bridgeWarnings';
 /** The tube and salvo mechanics are tested on a four-tube corvette, whatever the current design carries. */
 const FOUR_TUBES: ShipBlueprint = { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } };
 
+/** These trials start with FAST in every tube, the magazine adjusted (a ship sails with the types in turn). */
+function fastTubes(ship: SpaceShip): void {
+  for (const tube of ship.weapons.tubes) {
+    if (tube.loaded && tube.loaded !== 'fast') {
+      ship.weapons.stores[tube.loaded]++;
+      ship.weapons.stores.fast--;
+    }
+    tube.load = 'fast';
+    tube.loaded = 'fast';
+  }
+}
+
 function duel(range = 4_000, raiderBlueprint = FOUR_TUBES): { player: SpaceShip; raider: SpaceShip; encounter: Encounter; step: (s: number) => void; order: (o: Order) => void } {
   const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: FOUR_TUBES }, createFlightState('m8', 'bangBang'), new PlayerHelm());
   const raiderFlight = createFlightState('m8', 'bangBang');
   raiderFlight.s = { ...raiderFlight.s, pos: { x: range, y: 1_000 }, vel: { x: -0.2, y: 0.05 } };
   const raider = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: raiderBlueprint }, raiderFlight, { orders: () => [] });
+  fastTubes(player);
   const encounter = createEncounter(5, [player, raider]);
   const step = (seconds: number): void => {
     for (let k = 0; k < Math.round(seconds / SIM_DT); k++) stepEncounter(encounter, SIM_DT);
@@ -505,7 +519,10 @@ test('an anti-radiation round falls back to infrared, chases a fleeing burning s
   }
   expect(homed).toBe(true);
   expect(laws).toContain('infrared:pursuit');
-  expect(combatFeedback(encounter, player.id).map((event) => event.kind)).toEqual(['hit']);
+  // One hit; a burst from astern on the drive may blow its reactor too (a flash in our log).
+  const kinds = combatFeedback(encounter, player.id).map((event) => event.kind);
+  expect(kinds.filter((kind) => kind === 'hit')).toHaveLength(1);
+  expect(kinds.every((kind) => kind === 'hit' || kind === 'blast')).toBe(true);
   expect(raider.weapons.hull).toBeLessThan(WEAPON_TUNING.hull.points);
 });
 
@@ -760,4 +777,138 @@ test('each passive receiver is a unit of its own, and the CMS turns their return
     expect(player.sensors.radar.afterglow.length).toBeGreaterThan(0);
     expect(player.rwr.radarSignal).toBe(true);
   }
+});
+
+test('battle damage assessment: a hit is HIT, silence and cold since make it MIA, a reactor flash makes it KIA', () => {
+  const run = duel();
+  const { player, raider, encounter, step, order } = run;
+  stockPds(raider, 0);
+  const number = lockAndRefine(run);
+  order({ kind: 'launch', track: number });
+  for (let s = 0; s < 1_500 && raider.weapons.hull === WEAPON_TUNING.hull.points; s++) step(1);
+  const track = () => player.sensors.tracker.tracks.find((t) => t.number === number)!;
+  expect(track().assessment).toBe('HIT');
+  // Seen burning or transmitting since the hit, it stays HIT; here the raider only coasts, silent
+  // and cold: just before mia_s it is still HIT, after it MIA.
+  step(SENSOR_TUNING.radar.mia_s - 30);
+  expect(track().assessment).toBe('HIT');
+  step(32);
+  expect(track().assessment).toBe('MIA');
+  // It transmits again (its radar on): heard by ESM, it is alive: back to HIT, then MIA once more
+  // when it falls silent for mia_s.
+  raider.sensors.radar.on = true;
+  step(2 * SENSOR_TUNING.esm.update_s + 5);
+  expect(track().assessment).toBe('HIT');
+  raider.sensors.radar.on = false;
+  step(SENSOR_TUNING.radar.mia_s + 30);
+  expect(track().assessment).toBe('MIA');
+  // Its reactor goes up: every working IRST sees the flash; the track is KIA and the log has the bearing.
+  raider.units.flight.mainEngine.condition = { status: 'destroyed', health: 0 };
+  raider.reactorLost = true;
+  recordBlast(encounter, raider, encounter.tick * SIM_DT);
+  expect(track().assessment).toBe('KIA');
+  expect(combatFeedback(encounter, player.id).at(-1)?.text).toMatch(/^Reactor flash on bearing \d{3}°/);
+});
+
+/** Steps the duel in 10 s chunks until `done`, at most `max_s`: the time it took, or Infinity. */
+function stepUntil(step: (s: number) => void, done: () => boolean, max_s: number): number {
+  for (let t = 0; t <= max_s; t += 10) {
+    if (done()) return t;
+    step(10);
+  }
+  return Infinity;
+}
+
+test('identification comes piece by piece: an enemy never answers IFF; the echo gives rank, then class and navy, then the name', () => {
+  const { player, raider, step, order } = duel();
+  // Even with its open transponder on, a Royal ship's secure IFF answers only its own side.
+  raider.transponder.on = false;
+  order({ kind: 'radar', on: true });
+  order({ kind: 'radarRange', km: 8_000 });
+  const track = () => player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== 'lost');
+  step(SENSOR_TUNING.radar.scan_s);
+  const rank = stepUntil(step, () => track()?.rankGuess !== undefined, 3_600);
+  expect(track()?.rankGuess).toBe(player.identity.rank);
+  expect(track()?.classGuess).toBeUndefined();
+  expect(trackRelation('blue', track()!)).toBe('unknown');
+  const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
+  // With the class the navy: hostile, before any name.
+  expect(track()?.classGuess).toBe('Corvette');
+  expect(trackRelation('blue', track()!)).toBe('hostile');
+  expect(track()?.lastIff).toBeUndefined();
+  const name = stepUntil(step, () => track()?.recognised === true, 3_600);
+  expect(track()?.lastIff?.name).toBe(raider.identity.name);
+  expect(track()?.iff).toBeNull();
+  expect(rank).toBeGreaterThan(0);
+  expect(cls).toBeGreaterThan(0);
+  expect(name).toBeGreaterThan(0);
+  expect(Number.isFinite(name)).toBe(true);
+});
+
+test('lighting a contact with the fire-control LOCK identifies it several times sooner than the search radar', () => {
+  const named = (lock: boolean): number => {
+    const { player, raider, step, order } = duel();
+    raider.transponder.on = false;
+    order({ kind: 'radar', on: true });
+    order({ kind: 'radarRange', km: 8_000 });
+    step(2 * SENSOR_TUNING.radar.scan_s);
+    if (lock) {
+      order({ kind: 'fireControl', on: true });
+      order({ kind: 'lock', track: raiderTrack(player, raider) });
+    }
+    return stepUntil(step, () => player.sensors.tracker.tracks.some((t) => t.key === raider.id && t.recognised), 3_600);
+  };
+  const search = named(false);
+  const locked = named(true);
+  expect(Number.isFinite(search)).toBe(true);
+  expect(locked).toBeLessThan(search / 2);
+});
+
+test('ESM alone identifies slowly and only in part: the likely class and navy, never the rank or the name', () => {
+  const { player, raider, step } = duel();
+  raider.transponder.on = false;
+  raider.sensors.radar.on = true;
+  const track = () => player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== 'lost');
+  step(SENSOR_TUNING.radar.identify.esmId_s / 2);
+  expect(track()?.classGuess).toBeUndefined();
+  step(SENSOR_TUNING.radar.identify.esmId_s);
+  expect(track()?.classGuess).toBe('Corvette');
+  expect(trackRelation('blue', track()!)).toBe('hostile');
+  expect(track()?.rankGuess).toBeUndefined();
+  expect(track()?.lastIff).toBeUndefined();
+});
+
+test('radar echoes carry the track estimate\'s error: they gather at the symbol, not at the hidden true place', () => {
+  const { player, raider, encounter, step, order } = duel();
+  order({ kind: 'radar', on: true });
+  step(2 * SENSOR_TUNING.radar.scan_s);
+  const track = player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== 'lost')!;
+  const bias = track.bias!;
+  expect(Math.hypot(bias.x, bias.y)).toBeGreaterThan(10);
+  const echo = player.sensors.radar.afterglow.at(-1)!;
+  const truth = raider.helm.s.pos;
+  const estimate = trackPosition(track, encounter.tick * SIM_DT)!;
+  // The latest echo lies by the estimate, off the truth by about the estimate's own error.
+  expect(Math.hypot(echo.pos.x - estimate.x, echo.pos.y - estimate.y)).toBeLessThan(Math.hypot(echo.pos.x - truth.x, echo.pos.y - truth.y));
+});
+
+test('a destroyed ship breaks into a few large fragments that drift with it and that radar tracks', () => {
+  const { player, raider, encounter, step, order } = duel();
+  const d = WEAPON_TUNING.debris;
+  shatter(encounter, raider, encounter.tick * SIM_DT);
+  const debris = encounter.environment.objects.filter((object) => object.kind === 'debris');
+  expect(debris.length).toBeGreaterThanOrEqual(d.min);
+  expect(debris.length).toBeLessThanOrEqual(d.max);
+  for (const piece of debris) {
+    // The ship's own velocity plus a small random kick; cold, no emission; gone after the wreck time.
+    expect(Math.hypot(piece.vel.x - raider.helm.s.vel.x, piece.vel.y - raider.helm.s.vel.y)).toBeLessThan(5 * d.spread_kms);
+    expect(piece.ir).toBe(0);
+    expect(piece.rcs).toBeGreaterThan(0);
+    expect(piece.expires).toBe(encounter.tick * SIM_DT + d.life_s);
+  }
+  order({ kind: 'radar', on: true });
+  step(4 * SENSOR_TUNING.radar.scan_s);
+  const ids = new Set(debris.map((piece) => piece.id));
+  const tracked = player.sensors.tracker.tracks.filter((track) => ids.has(track.key) && track.status !== 'lost');
+  expect(tracked.length).toBeGreaterThan(0);
 });

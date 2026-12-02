@@ -2,11 +2,7 @@
   "corvette": {
     "name": "Search radar",
     "mass_t": 4,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 2,
-      "range_km": 20000
-    },
+    "fireControl": "mk2",
     "power": 1,
     "sensitivity": 0.4,
     "minRange_km": 15,
@@ -25,11 +21,7 @@
   "patrol": {
     "name": "Patrol search radar",
     "mass_t": 4,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 2,
-      "range_km": 20000
-    },
+    "fireControl": "mk2",
     "power": 1.2,
     "sensitivity": 0.4,
     "minRange_km": 15,
@@ -47,12 +39,8 @@
   },
   "boat": {
     "name": "Boat search set",
-    "mass_t": 1.5,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 0.5,
-      "range_km": 10000
-    },
+    "mass_t": 0.5,
+    "fireControl": "mk1",
     "power": 0.5,
     "sensitivity": 0.4,
     "minRange_km": 5,
@@ -70,12 +58,8 @@
   },
   "frigate": {
     "name": "Long-watch search array",
-    "mass_t": 6.5,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 3.5,
-      "range_km": 20000
-    },
+    "mass_t": 8.0,
+    "fireControl": "mk2",
     "power": 1,
     "sensitivity": 1,
     "minRange_km": 15,
@@ -93,12 +77,8 @@
   },
   "destroyer": {
     "name": "Screen search array",
-    "mass_t": 6.5,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 3.5,
-      "range_km": 20000
-    },
+    "mass_t": 7.0,
+    "fireControl": "mk3",
     "power": 1.5,
     "sensitivity": 0.5,
     "minRange_km": 15,
@@ -116,12 +96,8 @@
   },
   "cruiser": {
     "name": "Long-range search array",
-    "mass_t": 13.5,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 6.5,
-      "range_km": 25000
-    },
+    "mass_t": 17.0,
+    "fireControl": "mk3",
     "power": 3,
     "sensitivity": 0.6,
     "minRange_km": 20,
@@ -139,12 +115,8 @@
   },
   "battlecruiser": {
     "name": "Fleet search array",
-    "mass_t": 26.5,
-    "fireControl": {
-      "name": "Fire-control radar",
-      "mass_t": 13.5,
-      "range_km": 35000
-    },
+    "mass_t": 37.0,
+    "fireControl": "mk3",
     "power": 5,
     "sensitivity": 0.8,
     "minRange_km": 20,
@@ -163,11 +135,7 @@
   "merchant": {
     "name": "Navigation radar",
     "mass_t": 2,
-    "fireControl": {
-      "name": "None",
-      "mass_t": 0,
-      "range_km": 0
-    },
+    "fireControl": "none",
     "power": 0.3,
     "sensitivity": 0.4,
     "minRange_km": 3,

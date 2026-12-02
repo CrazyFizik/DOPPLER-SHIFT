@@ -3,11 +3,15 @@
 //
 // The captain is two probabilistic state machines (stateMachine/machine.ts) stepped together on
 // each decision:
-//   HELM     patrol ⇄ contact, either → evade while a seeker is on us; the moves and the EW suite.
-//   WEAPONS  hold → salvo → hold; from hold a roulette over every torpedo it could fire now and
+//   HELM     patrol ⇄ contact; a seeker on us sends a ship with no target to evade, while one in
+//            contact chooses: evade (`evade`) or fight on, holding the LOCK. Every helm choice
+//            stands for `dwell_s` before it is weighed again; the moves and the EW suite.
+//   WEAPONS  hold → aim → salvo → hold. A crew works up a fire solution after the alarm: hold →
+//            aim with a constant chance per decision (mean `reaction_s`), so ships answer one by
+//            one, not all at once. From aim a roulette over every torpedo it could fire now and
 //            "wait", weighted by expected damage (weaponChoice.ts), so a good shot is near-certain
 //            and a poor one is sometimes taken, sometimes held for a better track.
-// The helm's transitions are guards (weight 0 or 1); the weapons' are probabilities.
+// A contact is hostile once identified: by IFF, by a launch, or by ESM recognising its radar set.
 import { SIM_DT } from '../clock';
 import { createRng } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
@@ -29,6 +33,25 @@ export const HUNTER_TUNING = {
   /** Close to this range of the target, then hold. */
   standoff_km: 7_000,
   /**
+   * Mean time a crew takes from the first hostile contact to a fire solution, s: five game
+   * minutes, a long watch's pace (plot, classify, report, order). The chance per decision is
+   * 1 − exp(−decide_s / reaction_s), so reaction times scatter widely from ship to ship.
+   */
+  reaction_s: 300,
+  /**
+   * A seeker on us while in contact: the chance the captain evades (EW suite, escape leg) rather
+   * than fights on, holding the LOCK that guides its own rounds. Slightly more cautious than bold.
+   */
+  evade: 0.6,
+  /** A helm choice stands this long before it is weighed again, s: long enough to act on it. */
+  dwell_s: 120,
+  /**
+   * Mean time before a captain lights an unidentified ship in fire-control range with its LOCK,
+   * s: the lock's looks identify it several times sooner than the search radar's (sensor-model
+   * 7.6), at the price of a warning on the other ship's RWR. Two minutes, a search frame or two.
+   */
+  probe_s: 120,
+  /**
    * The longest leg of any move order. A goTo far away is flown bang-bang (full thrust to the
    * midpoint, then braking) and peaks at √(a·d): 5 km/s over 10,000 km. Legs of this length keep
    * patrols, approaches and escapes near 1–1.5 km/s; the next leg follows on arrival.
@@ -36,6 +59,11 @@ export const HUNTER_TUNING = {
   leg_km: 800,
   /** A patrol waypoint counts as reached within this distance. */
   reached_km: 20,
+  /**
+   * SOS only in distress: hull at or below this percent (one more full FAST burst on a corvette,
+   * a fifth of its hull, would leave almost nothing), tanks dry, or no drive or flight computer.
+   */
+  distressHull: 30,
 } as const;
 
 /** The next leg toward a point: the point itself, or `leg_km` along the way to it. */
@@ -99,6 +127,11 @@ export class AiCaptain implements Controller {
   /** Legs are flown burn, coast, burn: a coasting ship is dark to infrared (cruise.ts). */
   private readonly cruise = new Cruise();
   private readonly helm: StateMachine<Decision>;
+  /** When the helm last chose (entered a state or chose to fight on), s: for `dwell_s`. */
+  private helmSince = -Infinity;
+  /** The unidentified track the LOCK is on to identify it, or null. */
+  private probing: number | null = null;
+  private readonly random: () => number;
   private readonly weapons: StateMachine<Decision>;
   /** The commander's order beyond the standing patrol, or null. */
   private order: Exclude<CaptainOrder, { kind: 'patrol' }> | null = null;
@@ -114,11 +147,15 @@ export class AiCaptain implements Controller {
   /** Patrol speed, km/s: a zone patrol idles, a searcher sweeps, an escort keeps the convoy's pace. */
   private patrolSpeed: number;
 
-  constructor(private patrol: readonly Vec2[], private tick = 0, seed = 1, options: { patrolSpeed_kms?: number } = {}) {
+  /** Mean time to a fire solution, s (`HUNTER_TUNING.reaction_s`; 0: at once, for trials). */
+  private readonly reaction_s: number;
+
+  constructor(private patrol: readonly Vec2[], private tick = 0, seed = 1, options: { patrolSpeed_kms?: number; reaction_s?: number } = {}) {
     this.patrolSpeed = options.patrolSpeed_kms ?? CRUISE_TUNING.patrol_kms;
-    const random = createRng(seed);
-    this.helm = new StateMachine(this.helmStates(), 'patrol', random);
-    this.weapons = new StateMachine(this.weaponStates(), 'hold', random);
+    this.reaction_s = options.reaction_s ?? HUNTER_TUNING.reaction_s;
+    this.random = createRng(seed);
+    this.helm = new StateMachine(this.helmStates(), 'patrol', this.random);
+    this.weapons = new StateMachine(this.weaponStates(), 'hold', this.random);
   }
 
   orders(ship: SpaceShip): Order[] {
@@ -147,13 +184,14 @@ export class AiCaptain implements Controller {
           { to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 },
           { to: 'order', weight: !seeker(d) && !d.target && this.order ? 1 : 0 },
         ],
-        enter: () => {
+        enter: (d) => {
+          this.helmSince = d.time;
           this.cruise.reset();
           this.freshPatrol = true;
         },
         act: (d) => {
           this.quiet(d);
-          if (d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: false });
+          this.probe(d);
           if (this.patrol.length > 0) {
             const waypoint = this.patrol[this.patrolIndex];
             // The waypoint is reached when the ship has braked onto it.
@@ -176,9 +214,13 @@ export class AiCaptain implements Controller {
           { to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 },
           { to: 'patrol', weight: !seeker(d) && !d.target && !this.order ? 1 : 0 },
         ],
-        enter: () => this.cruise.reset(),
+        enter: (d) => {
+          this.helmSince = d.time;
+          this.cruise.reset();
+        },
         act: (d) => {
           this.quiet(d);
+          this.probe(d);
           const order = this.order!;
           if (order.kind === 'escort') {
             const leader = order.leader();
@@ -204,8 +246,17 @@ export class AiCaptain implements Controller {
         },
       },
       contact: {
-        next: (d) => [{ to: 'evade', weight: seeker(d) ? 1 : 0 }, { to: 'patrol', weight: !seeker(d) && !d.target ? 1 : 0 }],
-        enter: () => this.cruise.reset(),
+        next: (d) => {
+          if (!seeker(d)) return [{ to: 'patrol', weight: d.target ? 0 : 1 }];
+          // Fight or flight, weighed again only after the last choice has stood `dwell_s`. Fighting
+          // on re-enters contact (a choice with data), so it too stands that long.
+          if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
+          return [{ to: 'evade', weight: HUNTER_TUNING.evade }, { to: 'contact', weight: 1 - HUNTER_TUNING.evade, data: 'fight' }];
+        },
+        enter: (d) => {
+          this.helmSince = d.time;
+          this.cruise.reset();
+        },
         act: (d) => {
           this.quiet(d);
           const target = d.target!;
@@ -225,8 +276,13 @@ export class AiCaptain implements Controller {
       evade: {
         // A seeker on us: the whole EW suite. One decoy kit per alarm, the jammer to blind the
         // shooter's track, the DRFM to give its radar false targets, and an escape leg.
-        next: (d) => [{ to: 'contact', weight: !seeker(d) && d.target ? 1 : 0 }, { to: 'patrol', weight: !seeker(d) && !d.target ? 1 : 0 }],
+        next: (d) => {
+          // The escape runs at least `dwell_s`, and on while a seeker is on us.
+          if (seeker(d) || d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
+          return [{ to: 'contact', weight: d.target ? 1 : 0 }, { to: 'patrol', weight: d.target ? 0 : 1 }];
+        },
         enter: (d) => {
+          this.helmSince = d.time;
           if (d.ship.ew.chaff > 0) d.orders.push({ kind: 'chaff' });
           if (this.patrol.length > 0) this.escape = this.patrol[(this.patrolIndex + 1) % this.patrol.length];
         },
@@ -277,7 +333,7 @@ export class AiCaptain implements Controller {
   }
 
   /**
-   * Report up. SOS and DAMAGE when the hull drops, SOS alone when a seeker first comes on; CONTACT
+   * Report up, on the closed fleet channel: DAMAGE when the hull drops; CONTACT
    * for each hostile track on first sight and again whenever its estimate has moved by more than
    * its own uncertainty; LOST when a reported track is no longer held as a position (gone, DR or
    * DATUM: the datum is all that is left); WINCHESTER once the magazine is empty.
@@ -289,7 +345,17 @@ export class AiCaptain implements Controller {
     const hit = this.lastHull !== null && hull < this.lastHull;
     this.lastHull = hull;
     if (hit) this.outbox.push({ kind: 'damage', ...base, pos: { ...d.own }, hull });
-    if (hit || ((d.view.rwr.seeker || d.view.rwr.launch) && this.helm.state !== 'evade')) this.outbox.push({ kind: 'sos', ...base, pos: { ...d.own } });
+    // SOS is a call for help on the open channel, heard by everyone: only in distress (critical
+    // damage, dry tanks, no drive or flight computer), never just because a fight has begun.
+    const units = d.ship.units.flight;
+    const crippled = (unit: { status: string }) => unit.status === 'offline' || unit.status === 'destroyed';
+    const distress = hull <= HUNTER_TUNING.distressHull || d.ship.helm.s.propellant <= 0
+      || crippled(units.mainEngine) || crippled(units.computer);
+    if (distress && !d.ship.sosBeacon) {
+      this.outbox.push({ kind: 'sos', ...base, pos: { ...d.own } });
+      // The beacon stays on from the first call until the ship is lost.
+      d.orders.push({ kind: 'sos' });
+    }
     const held = new Set<number>();
     for (const track of d.hostile) {
       if (!track.pos || track.mode === 'DR' || track.mode === 'DATUM') continue;
@@ -310,13 +376,42 @@ export class AiCaptain implements Controller {
     this.emptyReported = empty;
   }
 
-  /** Out of a seeker's reach: jammer off, false targets for a LOCK, search radar while anything unknown is about. */
+  /**
+   * Out of a seeker's reach: jammer off, false targets for a LOCK, search radar while an enemy or
+   * anything unidentified is about (a bearing heard or seen, or an echo not yet classified): the
+   * radar ranges it and its looks identify it (sensor-model 7.6).
+   */
   private quiet(d: Decision): void {
+    // A ship sailing with its transponder on (a convoy) switches it off at the first threat: an
+    // enemy or an unidentified contact about, or a radar's LOCK, illumination or seeker on us.
+    const rwr = d.view.rwr;
+    const threat = d.hostile.length > 0 || this.unidentified(d).length > 0 || rwr.lock || rwr.launch || rwr.seeker;
+    if (d.ship.transponder.on && threat && !d.ship.sosBeacon) d.orders.push({ kind: 'transponder', on: false });
     if (d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: false });
     if (d.ship.rwr.lock) d.orders.push({ kind: 'drfm' });
-    const search = d.hostile.length > 0
-      || d.tracks.some(t => t.broadcastRole === 'SHIP' && trackRelation(d.view.identity.side, t) === 'unknown');
+    const search = d.hostile.length > 0 || this.unidentified(d).length > 0;
     if (d.view.radar.on !== search) d.orders.push({ kind: 'radar', on: search });
+  }
+
+  /** Contacts not yet known friend, foe or neutral, and not yet classified as rocks or wrecks. */
+  private unidentified(d: Decision): TrackView[] {
+    return d.tracks.filter(t => t.broadcastRole !== 'NAV' && !t.classGuess && trackRelation(d.view.identity.side, t) === 'unknown');
+  }
+
+  /**
+   * Light an unidentified contact in fire-control range with the LOCK to identify it sooner: a
+   * constant chance per decision (mean `probe_s`), then the LOCK stays on it until it is
+   * identified or lost. With nothing to probe, fire control goes off.
+   */
+  private probe(d: Decision): void {
+    const candidates = this.unidentified(d).filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
+    let track = candidates.find(t => t.number === this.probing);
+    if (!track && candidates.length > 0 && this.random() < 1 - Math.exp(-HUNTER_TUNING.decide_s / HUNTER_TUNING.probe_s)) {
+      track = candidates.reduce((a, b) => (range(d, b) < range(d, a) ? b : a));
+    }
+    this.probing = track?.number ?? null;
+    if (track) this.holdLock(d, track);
+    else if (d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: false });
   }
 
   /** Fire control on and the LOCK on the target: it refines the track (§7.2.1) and guides FAST. */
@@ -333,13 +428,23 @@ export class AiCaptain implements Controller {
         act: (d) => this.setLoaders(d),
         next: (d): Choice[] => {
           if (d.time - this.lastSalvo <= HUNTER_TUNING.salvoInterval_s) return [];
+          if (fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km).length === 0) return [];
+          // A shot is possible: the crew works up its solution, a constant chance per decision.
+          const ready = 1 - Math.exp(-HUNTER_TUNING.decide_s / this.reaction_s);
+          return [{ to: 'aim', weight: ready }, { to: 'hold', weight: 1 - ready }];
+        },
+      },
+      aim: {
+        act: (d) => this.setLoaders(d),
+        next: (d): Choice[] => {
           const options = fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km);
-          if (options.length === 0) return [];
+          // The shot is gone (the track lost, out of range, tubes empty): the solution with it.
+          if (options.length === 0) return [{ to: 'hold', weight: 1 }];
           // Waiting can at best turn the best shot now into a perfect one: that is what it is worth.
           const best = options.reduce((a, b) => (b.value > a.value ? b : a));
           return [
             ...options.map((option) => ({ to: 'salvo', weight: option.value, data: option })),
-            { to: 'hold', weight: best.shortfall },
+            { to: 'aim', weight: best.shortfall },
           ];
         },
       },

@@ -24,6 +24,23 @@ export const SENSOR_TUNING = {
      * frames. It needs no CMS: with the tracker down the echoes still show.
      */
     afterglow_s: 600,
+    /**
+     * A struck contact silent and cold this long (no ESM and no IR on it since the hit) is MIA:
+     * ten minutes, long enough for a damaged ship that still lives to burn or transmit again.
+     */
+    mia_s: 600,
+    /**
+     * Identification without an IFF reply (sensor-model 7.6), piece by piece.
+     * Radar (NCTR): every range plot of a track is a look at its echo, worth min(1, SNR/lookSnr):
+     * a full look needs an echo strong enough to resolve the hull's features, 20 dB; a faint
+     * echo far out gives a fraction. After `rankLooks` the echo's size gives the rank (I-IV),
+     * after `classLooks` the class and so the navy, after `nameLooks` the hull itself, its name.
+     * The search radar gives a look per frame (30-60 s); a fire-control LOCK one per lock
+     * interval (5-10 s): lighting a contact on purpose identifies it several times sooner.
+     * ESM: after `esmId_s` of hearing its search radar the set's pulse pattern gives the likely
+     * class and navy, never the rank or the name: slow and incomplete. A launch gives the navy at once.
+     */
+    identify: { lookSnr: 100, rankLooks: 4, classLooks: 12, nameLooks: 30, esmId_s: 900 },
     /** Speed of light, km/s: a pulse's round trip to range R takes 2R/c. */
     lightSpeed_kms: 299_792.458,
     /** Margin of a display beyond its radar's range. */
@@ -120,6 +137,11 @@ export const SENSOR_TUNING = {
   /** Stern cone closed to ESM and infrared by our own plume while the drive burns (§4). */
   baffle_deg: 30,
   tracker: {
+    /**
+     * The shown symbol glides to each radar correction with this time constant, s: a quarter of a
+     * 60 s frame, so it moves smoothly instead of jumping at every frame.
+     */
+    radarSmoothing_s: 15,
     /** A source still counts as feeding a track this long after its last plot: two radar frames, the
      * ESM and IR integration times. Older sources drop out of the track's source letters. */
     sourceRecent_s: { R: 120, P: 120, E: 180, I: 300 },

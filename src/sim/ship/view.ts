@@ -9,10 +9,10 @@ import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
 import type { EmitterKind } from '../sensors/passive';
 import type { Signature } from '../sensors/signature';
-import { recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
+import { recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type Assessment, type TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
 import { SENSOR_TUNING } from '../sensors/tuning';
 import { flightWorldView, type RouteBudget } from './flightState';
-import type { IffReply, ShipIdentity, Side } from './registry';
+import type { IffReply, Rank, ShipIdentity, Side } from './registry';
 import type { Rwr, SpaceShip } from './spaceShip';
 import { guidanceLaw, type Torpedo } from '../weapons/torpedo';
 import type { GuidanceLaw } from '../weapons/tuning';
@@ -54,7 +54,14 @@ export interface TrackView {
   /** The contact's IFF reply; null when it stays silent; undefined before interrogation. */
   iff?: IffReply | null;
   lastIff?: IffReply;
+  /** Battle damage assessment: HIT, MIA or KIA (§7.5). */
+  assessment?: Assessment;
+  /** Identification piece by piece (§7.6): rank from the echo, then class and navy; `recognised`: the name too. */
+  rankGuess?: Rank;
+  classGuess?: string;
   declaredSide?: Side;
+  idSide?: Side;
+  recognised?: boolean;
 }
 
 export interface OwnTorpedoView {
@@ -140,7 +147,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
     vel: { ...trackVelocity(track) }, radial: track.radial, errAlong: track.errAlong, errCross: track.errCross,
     bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
-    iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide,
+    iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment, rankGuess: track.rankGuess, classGuess: track.classGuess, recognised: track.recognised,
     uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
     mature: track.updates >= SENSOR_TUNING.tracker.matureUpdates,
   }));

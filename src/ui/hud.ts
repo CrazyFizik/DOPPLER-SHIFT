@@ -2,7 +2,7 @@ import { maxKmPerPx, MIN_KM_PER_PX, type Camera } from '../render/camera';
 import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
-import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
+import { angleOf, length, sub, toBearingDeg, type Vec2 } from '../sim/vec';
 import type { OrderStatus } from '../sim/worldView';
 import { identityLabel, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
@@ -29,6 +29,11 @@ export interface HudModel {
   accel: number;
   /** Available acceleration from the main engine alone, km/s². */
   mainAccelMax: number;
+  /**
+   * TV: the velocity the autopilot is taking the ship to, km/s; null while coasting or not yet known.
+   * `open`: it lies beyond the preview, so the speed is a bound (at least when speeding up).
+   */
+  targetVelocity: { velocity: Vec2; speedingUp: boolean; open: boolean } | null;
   /** Main drive jet power F·Ve/2 now and at full thrust, GW. */
   power: number;
   powerMax: number;
@@ -311,17 +316,22 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
     // The same rule as SALVO: a key is lit only when pressing it can fire. With a target selected a
     // ready tube is green and a loading one yellow; without one, or empty, the key is grey.
     key.disabled = !availability.tubeEngages[i] || state === 'empty';
+    // A round with no channel to the selected contact: the key is lit yellow and will not fire.
+    const noChannel = availability.tubeNoChannel[i] && state !== 'empty' && state !== 'offline';
     setPressed(key, state === 'ready' && !key.disabled);
-    setLamp(key, key.disabled ? null : state === 'offline' ? 'fail' : state === 'loading' ? 'busy' : null);
+    setLamp(key, noChannel ? 'busy' : key.disabled ? null : state === 'offline' ? 'fail' : state === 'loading' ? 'busy' : null);
     const code = TORPEDOES[load ?? loaderType].code;
-    setText(key.firstElementChild as HTMLElement, panel.rows ? `TUBE ${i + 1} · ${load ? code : '—'}` : `${i + 1} ${code}`);
+    // The WEAPONS rows show the type in the loader beside the key: the key needs only its number.
+    setText(key.firstElementChild as HTMLElement, panel.rows ? `TUBE ${i + 1}` : `${i + 1} ${code}`);
     let status = 'RDY';
     if (state === 'loading') status = remaining > 0 ? clock(Math.ceil(remaining)) : 'LOAD';
     else if (state === 'empty') status = 'EMPTY';
     else if (state === 'offline') status = 'OFF';
+    if (noChannel) status = 'NO CH';
     setText(key.lastElementChild as HTMLElement, status);
     key.title = `Tube ${i + 1}: ${load ? TORPEDOES[load].code + ' ' : ''}${state}`
-      + (state === 'ready' ? (availability.tubeFires[i] ? '. Fire this tube at the selected track.' : '. It cannot engage the selected contact.') : '');
+      + (noChannel ? '. Its round has no channel to the selected contact (an ESM bearing needs ARM).'
+        : state === 'ready' ? (availability.tubeFires[i] ? '. Fire this tube at the selected track.' : '. It cannot engage the selected contact.') : '');
     // WPN: the tube's loader, a selector of the type it feeds, with what is left of each.
     if (loader) {
       loader.disabled = bayOffline;
@@ -384,7 +394,7 @@ export function createHud(
       ${button('o', 'OBJ', 'Objective lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
     </div>
     <div class="tool-group">
-      ${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}
+      ${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds (DR, DATUM) and every KIA wreck', 'data-role="clear"')}
     </div>
     <div class="plot-scale">
       <span>WIDTH <b id="hud-width"></b></span>
@@ -397,6 +407,7 @@ export function createHud(
       <div class="row" title="Current linear speed"><span>SPD</span><span id="hud-spd"></span></div>
       <div class="row" title="Current linear acceleration from all thrusters"><span>ACC</span><span id="hud-acc"></span></div>
       <div class="row" title="Direction of travel"><span>CRS</span><span id="hud-crs"></span></div>
+      <div class="row" title="Target velocity: the speed the autopilot is taking the ship to (its peak, or the speed it brakes to), from the flown preview"><span>TV</span><span id="hud-tv"></span></div>
       <div class="row" title="Heading of the ship's nose"><span>HDG</span><span id="hud-hdg"></span></div>
       <div class="row" title="Rate and direction of turn"><span>ROT</span><span id="hud-rot"></span></div>
     </section>
@@ -404,7 +415,6 @@ export function createHud(
       <h2 class="section" id="hud-engine-title">ENGINE</h2>
       <div class="row" title="Remaining and full-tank delta-v using the main engine"><span>ΔV</span><span id="hud-dv"></span></div>
       <div class="row"><span>FUEL</span><span id="hud-prop"></span></div>
-      <div class="row" title="Hull integrity, percent of the structure (rounded up: a ship still afloat never reads 0)"><span>HULL</span><span id="hud-hull"></span></div>
       <div class="row" title="Delivered main-engine thrust as a percentage of rated thrust"><span>THR</span><span id="hud-thr"></span></div>
       <div id="hud-rcs" hidden>
         <div class="row" title="Translational thrust from the maneuvering jets"><span>RCS</span><span id="hud-rcs-translate"></span></div>
@@ -511,7 +521,7 @@ export function createHud(
 
   // CLEAR also sits on the WPN radar, beside its own plot controls.
   const scopeTools = document.querySelector<HTMLElement>('.scope-tools');
-  scopeTools?.querySelector('#scope-zoom-out')?.insertAdjacentHTML('beforebegin', `${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds: dead-reckoned (DR) and datum (DATUM) contacts', 'data-role="clear"')}`);
+  scopeTools?.querySelector('#scope-zoom-out')?.insertAdjacentHTML('beforebegin', `${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds (DR, DATUM) and every KIA wreck', 'data-role="clear"')}`);
   for (const container of [top, plotTools, panel, station, ...(scopeTools ? [scopeTools] : [])]) {
     bindButtons(container, commands);
   }
@@ -521,6 +531,7 @@ export function createHud(
   const time = el('hud-time');
   const receiver = el('hud-rwr');
   const spd = el('hud-spd');
+  const tv = el('hud-tv');
   const pos = el('hud-pos');
   const crs = el('hud-crs');
   const hdg = el('hud-hdg');
@@ -566,7 +577,7 @@ export function createHud(
     }
     const contacts = contactRows(view, onNav ? 'navigation' : 'weapon');
     // CLEAR counts the contacts it would forget and is off when there are none.
-    const ghosts = view.tracks.filter((track) => track.pos !== null && track.status === 'coasting').length;
+    const ghosts = view.tracks.filter((track) => (track.pos !== null && track.status === 'coasting') || track.assessment === 'KIA').length;
     for (const clear of clearButtons) {
       clear.disabled = ghosts === 0;
       setText(clear.querySelector<HTMLElement>('[data-role="ghosts"]')!, ghosts > 0 ? String(ghosts) : '');
@@ -716,7 +727,6 @@ export function createHud(
       el('hud-reload-row').hidden = !onNav && (bayOffline || weapons.nextTubeReadyIn <= 0);
       const nextTube = weapons.nextTubeReadyIn > 0 ? clock(Math.ceil(weapons.nextTubeReadyIn)) : 'ALL READY';
       setText(el('hud-reload'), bayOffline ? 'OFFLINE' : nextTube);
-      setText(el('hud-hull'), weapons.destroyed ? 'DESTROYED' : `${Math.ceil(weapons.hull)} %`);
       const availability = weaponControls(w, model.selected);
       // NAV's WEAPON CONTROL and WPN's WEAPONS are separate panels; only WEAPONS has the loaders.
       for (const panel of weaponPanels) renderWeaponPanel(panel, w, availability);
@@ -745,6 +755,9 @@ export function createHud(
       const speed = length(w.own.vel);
       setText(time, `T+ ${clockText(w.time)}`);
       setText(spd, `${speed.toFixed(3)} km/s`);
+      const target = model.targetVelocity;
+      const bound = target?.open ? (target.speedingUp ? '≥ ' : '≤ ') : '';
+      setText(tv, target === null ? '---' : `${bound}${length(target.velocity).toFixed(3)} km/s`);
       setText(pos, `${kmNumber.format(w.own.pos.x)} / ${kmNumber.format(w.own.pos.y)} km`);
       setText(acc, `${(model.accel * 1000).toFixed(3)} m/s²`);
       setText(crs, speed > 0.001 ? pad3(toBearingDeg(angleOf(w.own.vel))) : '---');

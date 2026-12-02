@@ -11,7 +11,8 @@
       "range_km": 3000,
       "basket_km": 400,
       "gate_deg": 0,
-      "irGate_deg": 5,
+      "irGate_deg": 2,
+      "irRange_km": 1500,
       "activePower": 0.02,
       "activeChannel": 3
     },
@@ -44,6 +45,7 @@
       "basket_km": 0,
       "gate_deg": 5,
       "irGate_deg": 5,
+      "irRange_km": 3000,
       "activePower": 0,
       "activeChannel": 0
     },

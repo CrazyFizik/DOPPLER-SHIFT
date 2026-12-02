@@ -111,7 +111,8 @@ test('echo and vector switches control their own paint while the contact symbol 
     if (layers?.vectors === false) expect(ctx.lineTo).not.toHaveBeenCalled();
     else expect(ctx.lineTo).toHaveBeenCalledWith(275, 95);
     expect(ctx.rect).toHaveBeenCalledOnce();
-    expect(ctx.fillText).toHaveBeenCalledWith('T02 R', 227, 84);
+    // A short label: the number (and identity) only; the sources are on the contact card.
+    expect(ctx.fillText).toHaveBeenCalledWith('T02', 227, 84);
   }
 });
 
@@ -157,16 +158,22 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(weaponControls(view, sensor).fireReason).toBe('Ship offline');
 });
 
-test('a bearing-only contact (ESM or IR) lights every loaded tube: the torpedo flies down the bearing on its own seeker', () => {
+test('a bearing takes the rounds that can home along it: an ESM bearing only ARM, an IR bearing any', () => {
   const view = ownView();
   const heard = { ...track, pos: null, sources: ['E'] as TrackView['sources'] };
   const weapons = { ...view.weapons, tubeLoads: ['fast', 'fast', 'arm', 'arm'] as const, tubeReadyIn: [0, 0, 0, 0], tubesReady: 4 };
+  // A transmitter heard by ESM: only the anti-radiation rounds can home on it.
   const controls = weaponControls({ ...view, tracks: [heard], weapons }, sensor);
-  expect(controls).toMatchObject({ fireReason: '', salvoAllowed: true, readyForTarget: 4 });
-  expect(controls.tubeFires).toEqual([true, true, true, true]);
-  // An infrared bearing takes a FAST salvo too.
-  const plume = { ...heard, sources: ['I'] as TrackView['sources'] };
+  expect(controls).toMatchObject({ fireReason: '', salvoAllowed: true, readyForTarget: 2 });
+  expect(controls.tubeFires).toEqual([false, false, true, true]);
+  // The FAST tubes have no channel to it: lit yellow, they do not fire.
+  expect(controls.tubeNoChannel).toEqual([true, true, false, false]);
   const fastOnly = { ...weapons, tubeLoads: ['fast', 'fast', 'fast', 'fast'] as const };
+  expect(weaponControls({ ...view, tracks: [heard], weapons: fastOnly }, sensor)).toMatchObject({
+    fireReason: 'No range · ESM bearing: load ARM', salvoAllowed: false,
+  });
+  // An infrared bearing: every round falls back to infrared, so FAST too.
+  const plume = { ...heard, sources: ['I'] as TrackView['sources'] };
   expect(weaponControls({ ...view, tracks: [plume], weapons: fastOnly }, sensor)).toMatchObject({ fireReason: '', salvoAllowed: true });
 });
 
@@ -225,4 +232,16 @@ test('a click on the faint line of a PSV contact (held by a bearing) selects it,
   // Beyond the contact the line ends; a tracked contact draws no line at all.
   expect(pickContact(plot, { x: at.x + 4_500, y: at.y + 3 }, 20)).toBeNull();
   expect(pickContact(plot, { x: at.x + 3, y: at.y + 1_500 }, 20)).toBeNull();
+});
+
+test('labels never overlap: of two contacts at one place only the more important one is labelled', () => {
+  const view = { ...ownView(), torpedoes: [], plots: [],
+    tracks: [{ ...track, number: 5, pos: { x: 150, y: 50 } }, { ...track, number: 6, pos: { x: 151, y: 50 } }] };
+  const cam = { center: { x: 0, y: 0 }, widthPx: 400, heightPx: 200, kmPerPx: 10, followOffset: null };
+  const ctx = { save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, stroke() {},
+    fillRect: vi.fn(), rect: vi.fn(), lineTo: vi.fn(), fillText: vi.fn() };
+  drawTracks(ctx as unknown as CanvasRenderingContext2D, cam, view, { kind: 'track', number: 6 });
+  const labels = ctx.fillText.mock.calls.map((call) => call[0]);
+  // The selected one wins the place.
+  expect(labels).toEqual(['T06']);
 });

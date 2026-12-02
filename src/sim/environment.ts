@@ -13,7 +13,8 @@ export interface DebrisField {
 
 export interface SpaceObject {
   id: number;
-  kind: 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare';
+  /** `debris`: a large fragment of a destroyed ship, tracked by radar like a rock. */
+  kind: 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare' | 'debris';
   pos: Vec2;
   vel: Vec2;
   /** Radar cross-section relative to the reference corvette in profile. */

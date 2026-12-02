@@ -1,4 +1,3 @@
-import { DAMAGE_TUNING } from '../sim/ship/damage';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import type { SubSystem } from '../sim/ship/subsystem';
 import { allUnits, type ShipUnits } from '../sim/ship/units';
@@ -76,7 +75,8 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
   const rotation = readout(flight, 'Turn rate');
   const mass = readout(flight, 'Flight mass');
   const deltaV = readout(flight, 'ΔV remaining / full');
-  const hull = readout(flight, 'Hull integrity');
+  // The autopilot's target velocity in sector axes; the hull's state is on the schematic.
+  const target = readout(flight, 'Target velocity X / Y');
 
   // One wide column of readouts beside the schematic: flight, propulsion, power, installed systems.
   const propulsion = instrument(left, 'PROPULSION');
@@ -113,7 +113,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       const damage = view.lastHit;
       let report = 'None';
       if (damage) {
-        const name = damage.unit === units.flight.mainEngine.spec.name ? `Main engine · ${damage.unit}` : damage.unit;
+        const name = damage.unit;
         report = `${damage.section.toUpperCase()} · ${name.toUpperCase()} · ${damage.status.toUpperCase()}`;
       }
       setText(lastHit, report);
@@ -141,7 +141,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
             row.className = 'unit';
             const label = document.createElement('span');
             label.className = 'unit-name';
-            label.textContent = `${unit.spec.name.toUpperCase()} · ${tonnes.format(unit.installedMass())} t`;
+            label.textContent = `${unit.spec.systemType.toUpperCase()} · ${unit.spec.model} · ${tonnes.format(unit.installedMass())} t`;
             const state = document.createElement('span');
             state.className = 'unit-state';
             const bar = document.createElement('i');
@@ -164,7 +164,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
           }
           // The section's STRUCTURE: its share of the frame. It is the section's state: a breached
           // frame (0 %) exposes every unit in the section to every hit.
-          const share = DAMAGE_TUNING.sectionShare[section] ?? 0;
+          const share = structure.spec.sectionShare[section] ?? 0;
           if (share > 0) {
             const row = document.createElement('div');
             row.className = 'unit';
@@ -190,11 +190,11 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       }
       const structure = units.hull.structure;
       for (const [section, { row, state, bar }] of deckFrames) {
-        const max = structure.spec.maxPoints * (DAMAGE_TUNING.sectionShare[section] ?? 0);
+        const max = structure.spec.maxPoints * (structure.spec.sectionShare[section] ?? 0);
         const left = max > 0 ? Math.max(0, (structure.sections[section] ?? max) / max) : 1;
-        const status = left === 0 ? 'destroyed' : left < 1 ? 'damaged' : 'normal';
+        const status = left === 0 ? 'destroyed' : left < 1 ? 'damaged' : 'online';
         if (row.dataset.status !== status) row.dataset.status = status;
-        setText(state, `${left === 0 ? 'BREACHED' : status.toUpperCase()} ${Math.ceil(100 * left)}%`);
+        setText(state, `${status.toUpperCase()} ${Math.ceil(100 * left)}%`);
         const width = `${Math.ceil(100 * left)}%`;
         if (bar.style.width !== width) bar.style.width = width;
       }
@@ -211,11 +211,11 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       }
       for (const { unit, value } of entries) {
         let status = unit.status.toUpperCase();
-        if (unit === units.flight.computer && unit.status !== 'normal') {
+        if (unit === units.flight.computer && unit.status !== 'online') {
           status += unit.effectiveness() === 0 ? ' · COAST ONLY' : ' · STOP / COAST ONLY';
         }
         setText(value, `${tonnes.format(unit.installedMass())} t · ${status} · ${Math.round(unit.health * 100)}%`);
-        value.classList.toggle('warn', unit.status !== 'normal');
+        value.classList.toggle('warn', unit.status !== 'online');
       }
 
       setText(speed, `${length(view.own.vel).toFixed(3)} km/s`);
@@ -223,7 +223,9 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       setText(rotation, turnRateText(view.own.angVel));
       setText(mass, `${tonnes.format(model.mass)} t`);
       setText(deltaV, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} km/s`);
-      setText(hull, view.weapons.destroyed ? 'DESTROYED' : `${Math.ceil(view.weapons.hull)} %`);
+      // Beyond the preview the components are where it ends, the trend going on: marked with "…".
+      const tv = model.targetVelocity;
+      setText(target, tv === null ? '---' : `${tv.velocity.x.toFixed(3)} / ${tv.velocity.y.toFixed(3)} km/s${tv.open ? ' …' : ''}`);
       setText(fuel, `${tonnes.format(view.own.propellant)} / ${tonnes.format(units.flight.tank.spec.capacity_t)} t`);
       const ratedThrust = units.flight.mainEngine.spec.thrust_kN;
       setText(thrust, `${(view.throttle * ratedThrust).toFixed(0)} / ${ratedThrust} kN`);

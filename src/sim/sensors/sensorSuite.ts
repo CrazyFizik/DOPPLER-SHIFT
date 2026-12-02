@@ -14,8 +14,10 @@ export type SensorUnitKey = 'cms' | 'esm' | 'irst' | 'pcl';
 
 export interface SensorUnitSpec {
   id: string;
-  /** Name on the damage board. */
-  name: string;
+  /** System type: the unit's role (the damage board's name). */
+  systemType: string;
+  /** Model name: the make of the set (ENG). */
+  model: string;
   /** Share of the blueprint's remaining sensors mass. */
   share: number;
 }

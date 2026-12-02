@@ -1,0 +1,9 @@
+{
+  "structure": "Graphite-truss spaceframe",
+  "rcs": "Hot-hydrogen thruster cluster",
+  "tank": "Al-Li cryogenic tank",
+  "computer": "Triplex guidance computer",
+  "reactor": "Brayton-cycle fission plant",
+  "bay": "torpedo launcher",
+  "habitat": "berth crew module"
+}

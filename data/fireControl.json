@@ -1,0 +1,22 @@
+{
+  "none": {
+    "name": "None",
+    "mass_t": 0,
+    "range_km": 0
+  },
+  "mk1": {
+    "name": "Mk I",
+    "mass_t": 1.5,
+    "range_km": 15000
+  },
+  "mk2": {
+    "name": "Mk II",
+    "mass_t": 2,
+    "range_km": 20000
+  },
+  "mk3": {
+    "name": "Mk III",
+    "mass_t": 3,
+    "range_km": 30000
+  }
+}

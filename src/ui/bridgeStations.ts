@@ -53,7 +53,8 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   const ownShip = document.querySelector<HTMLElement>('[data-box="nav"]')!;
   ownShip.querySelector('.section')!.textContent = 'HELM';
   for (const id of ['hud-pos', 'hud-acc', 'hud-hdg', 'hud-rot']) document.getElementById(id)!.parentElement!.hidden = true;
-  for (const id of ['hud-dv', 'hud-hull']) ownShip.append(document.getElementById(id)!.parentElement!);
+  // TV (the autopilot's target speed) closes HELM; HULL stays on ENG with the sections.
+  for (const id of ['hud-dv', 'hud-tv']) ownShip.append(document.getElementById(id)!.parentElement!);
   document.querySelector<HTMLElement>('[data-box="engine"]')!.hidden = true;
   // The keys both stations share come first, so they keep their places; WEAPON adds its own after.
   const ewKeys = document.createElement('div');

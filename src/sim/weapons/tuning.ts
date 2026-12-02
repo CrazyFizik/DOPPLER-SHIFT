@@ -57,6 +57,12 @@ export const WEAPON_TUNING = {
    * string out along the track and the target's point defence meets them one at a time.
    */
   tubes: { reload_s: 600, salvoInterval_s: 30, declaration_s: 120 },
+  /**
+   * A destroyed ship breaks into `min`-`max` large fragments, each `rcsShare` of its radar
+   * cross-section, flung out at `spread_kms` (one sigma) about its drift. Radar tracks them like
+   * rocks: no plume, no emission. They drift off after `life_s`, the time a wreck stays in the sector.
+   */
+  debris: { min: 3, max: 5, rcsShare: 0.25, spread_kms: 0.1, life_s: 3_600 },
   /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */
   hull: { points: 100 },
 } as const;

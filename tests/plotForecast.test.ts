@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { addRoutePoint, createFlightForecast, createFlightState, goToPoint, orderStop, toggleKeepCourse } from '../src/sim/ship/flightState';
-import { flightTrackExtension } from '../src/game/plotForecast';
+import { flightTrackExtension, forecastTargetVelocity } from '../src/game/plotForecast';
+import { SIM_DT } from '../src/sim/clock';
 import { vec } from '../src/sim/vec';
 
 test('the estimate starts on the last published sample and skips waypoints already flown by the copy', function () {
@@ -76,4 +77,28 @@ test('a powered vernier STOP beyond the preview does not draw a ballistic ray un
   const dry = track.updateWithEnd(ship, ship.version, 60);
   expect(dry.end.s.propellant).toBe(0);
   expect(flightTrackExtension(dry)).toEqual({ velocity: dry.end.s.vel, waypoints: [], exitVelocity: dry.end.s.vel });
+});
+
+test('TV is the velocity the flown preview reaches: at its peak when speeding up, at its floor when slowing down', () => {
+  const tv = (points: Parameters<typeof forecastTargetVelocity>[0], current: number) => forecastTargetVelocity(points, current, SIM_DT)?.velocity.x;
+  // Positions every second along x: a ship at 1 km/s speeding up to 3 km/s, then braking.
+  const track = (speeds: number[]) => {
+    let x = 0;
+    return [{ tick: 0, pos: { x: 0, y: 0 } }, ...speeds.map((speed, i) => ({ tick: (i + 1) * 60, pos: { x: (x += speed), y: 0 } }))];
+  };
+  expect(tv(track([1, 2, 3, 2, 0.5]), 1)).toBeCloseTo(3, 9);
+  // STOP from 2 km/s: the floor, zero.
+  expect(tv(track([1.5, 1, 0.5, 0]), 2)).toBeCloseTo(0, 9);
+  // KEEP: the same speed throughout.
+  expect(tv(track([2, 2, 2]), 2)).toBeCloseTo(2, 9);
+  // Turning back: it brakes to a halt, then speeds up past its present speed: the peak.
+  expect(tv(track([1, 0, 1, 2, 3]), 2)).toBeCloseTo(3, 9);
+  // The vector, for ENG's X / Y: a ship flying north-east at 3 / 4 km/s.
+  expect(forecastTargetVelocity([{ tick: 0, pos: { x: 0, y: 0 } }, { tick: 60, pos: { x: 3, y: 4 } }], 5, SIM_DT)?.velocity).toEqual({ x: 3, y: 4 });
+  // Still speeding up where a preview that has not ended stops: the peak lies beyond, TV is "at least".
+  expect(forecastTargetVelocity(track([1, 2, 3]), 1, SIM_DT, false)).toMatchObject({ speedingUp: true, open: true });
+  expect(forecastTargetVelocity(track([1, 2, 3]), 1, SIM_DT, true)).toMatchObject({ open: false });
+  expect(forecastTargetVelocity(track([1, 2, 3, 2]), 1, SIM_DT, false)).toMatchObject({ open: false });
+  // No preview yet (a new order is still being flown ahead): nothing to show.
+  expect(forecastTargetVelocity([{ tick: 0, pos: { x: 0, y: 0 } }], 1, SIM_DT)).toBeNull();
 });

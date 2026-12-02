@@ -44,6 +44,11 @@ export interface TorpedoBlueprint {
      * source (a burning drive, a flare) within this angle of the line to the aim point, degrees.
      */
     irGate_deg: number;
+    /**
+     * Infrared: the farthest a plume is picked up, km. FAST carries a small, weaker infrared eye
+     * (2°, 1,500 km) than ARM's (5°, 3,000 km): blind, by a bearing, ARM is the better round.
+     */
+    irRange_km: number;
     /** An active seeker's transmitter power (it is heard as a radar). */
     activePower: number;
     activeChannel: number;
@@ -75,6 +80,16 @@ export interface TorpedoBlueprint {
 const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiation', 'infrared'];
 
 /** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
+/**
+ * Whether a round of this type can be sent down a bearing heard from these sources: an ESM bearing
+ * (a transmitter) only to a round that homes on radiation (ARM); an infrared bearing (a plume) to
+ * any round, all of which fall back to infrared. A ranged track takes any round.
+ */
+export function bearingEngageable(type: TorpedoType, sources: readonly string[]): boolean {
+  if (sources.includes('I')) return true;
+  return sources.includes('E') && TORPEDOES[type].seeker.modes.includes('antiRadiation');
+}
+
 export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
 checkShape('torpedoes.json', torpedoes, torpedoes.fast);
 for (const [type, spec] of Object.entries(TORPEDOES)) {

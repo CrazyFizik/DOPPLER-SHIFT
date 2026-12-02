@@ -28,6 +28,7 @@ const signals = {
   collateral: { label: 'NON-HOSTILE HIT', priority: 3 },
   'lock-warning': { label: 'RADAR LOCK', priority: 1 },
   'launch-warning': { label: 'LAUNCH WARNING', priority: 1 },
+  blast: { label: 'REACTOR FLASH', priority: 2 },
   'seeker-warning': { label: 'SEEKER WARNING', priority: 1 },
 } satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
 
@@ -221,9 +222,12 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       button.disabled = run.over || !!service || home;
     }
     const armed = performance.now() - sosArmedAt <= SOS_CONFIRM_MS;
-    relabel(sosButton, run.sos ? `TUG · ${Math.ceil((run.sos.due_s - time) / 60)} MIN` : armed ? 'SOS · CONFIRM' : 'SOS');
-    sosButton.dataset.armed = String(armed && !run.sos);
-    sosButton.disabled = run.over || !!run.sos;
+    // The tug repairing alongside holds the key too; once it heads home, a new SOS calls another.
+    const repairing = run.tug?.phase === 'alongside' ? run.tug : null;
+    relabel(sosButton, run.sos ? `TUG · ${Math.ceil((run.sos.due_s - time) / 60)} MIN`
+      : repairing ? `TUG · REPAIR ${Math.ceil((repairing.until_s - time) / 60)} MIN` : armed ? 'SOS · CONFIRM' : 'SOS');
+    sosButton.dataset.armed = String(armed && !run.sos && !repairing);
+    sosButton.disabled = run.over || !!run.sos || !!repairing;
   }
 
   function updateRun(run: SectorRun, time: number): void {
@@ -292,6 +296,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       lastBulletin = run.bulletins.at(-1);
       bulletins.replaceChildren(...[...run.bulletins].reverse().slice(0, 12).map(entry => {
         const item = document.createElement('li');
+        if (entry.kind) item.dataset.kind = entry.kind;
         const stamp = document.createElement('span');
         stamp.className = 'report-time';
         stamp.textContent = shipTime(entry.time);

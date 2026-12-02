@@ -1,4 +1,4 @@
-import type { TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import { bearingEngageable, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import type { ShipView, TrackView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
 
@@ -109,7 +109,8 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   else if (track.status === 'lost') reason = 'Track lost';
   // A coasting contact (DR, DATUM) is a remembered estimate: no sensor holds it to guide a torpedo.
   else if (track.status === 'coasting') reason = 'Dead reckoning · no sensor holds it';
-  // A bearing-only contact (ESM or IR) takes any torpedo, sent down the bearing on its own seeker.
+  // A bearing-only contact is sent a round down the bearing on its own seeker: an ESM bearing an
+  // ARM (it homes on the transmitter), an infrared one any round (all fall back to infrared).
   else if (!track.pos && !track.sources.includes('E') && !track.sources.includes('I')) reason = 'No range · no bearing to follow';
   else if (track.status === 'tentative') reason = 'Select a track';
   else if (track.mode === 'DATUM') reason = 'Datum: contact lost, only where it was';
@@ -120,14 +121,17 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   if (!fireReason && view.weapons.magazine === 0) fireReason = 'Magazine empty';
   // Per tube: can the type in it (or the one its loader brings) engage this contact?
   const w = view.weapons;
-  const engages = (type: TorpedoType | null) => type !== null && !!track;
+  const engages = (type: TorpedoType | null) => type !== null && !!track && (track.pos !== null || bearingEngageable(type, track.sources));
   const tubeEngages = w.tubeLoads.map((load, i) => !fireReason && engages(load ?? w.tubeLoaders[i]));
   const tubeFires = w.tubeLoads.map((load, i) => tubeEngages[i] && load !== null && w.tubeReadyIn[i] <= 0 && !w.destroyed);
   const readyForTarget = tubeFires.filter(Boolean).length;
   const salvoAllowed = !fireReason && tubeEngages.some(Boolean);
-  if (!fireReason && !salvoAllowed) fireReason = 'No tube can engage this contact';
+  if (!fireReason && !salvoAllowed) fireReason = track && !track.pos ? 'No range · ESM bearing: load ARM' : 'No tube can engage this contact';
   // With none ready, say whether a load is coming.
   const loading = w.tubeLoads.some((load) => load !== null) || w.tubeLoaders.some((type) => w.stores[type] > 0);
   if (!fireReason && readyForTarget === 0) fireReason = loading ? 'Tubes reloading' : 'Nothing to load: set a loader';
-  return { fireReason, salvoAllowed, tubeEngages, tubeFires, readyForTarget };
+  // A tube whose round has no channel to the selected contact (a FAST on an ESM bearing): lit
+  // yellow on WPN and NAV, and it does not fire.
+  const tubeNoChannel = w.tubeLoads.map((load, i) => !reason && !!track && view.weapons.bayEffectiveness > 0 && !engages(load ?? w.tubeLoaders[i]));
+  return { fireReason, salvoAllowed, tubeEngages, tubeFires, readyForTarget, tubeNoChannel };
 }

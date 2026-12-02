@@ -22,13 +22,14 @@ export function createEventLog(parent: HTMLElement) {
   let lastReport: CombatFeedbackEntry | undefined;
   let lastBulletin: { time: number; text: string } | undefined;
 
-  return (reports: readonly CombatFeedbackEntry[], bulletins: readonly { time: number; text: string }[]): void => {
+  return (reports: readonly CombatFeedbackEntry[], bulletins: readonly { time: number; text: string; kind?: string }[]): void => {
     if (reports.at(-1) === lastReport && bulletins.at(-1) === lastBulletin) return;
     lastReport = reports.at(-1);
     lastBulletin = bulletins.at(-1);
     const lines = [
       ...reports.slice(-LINES).map(entry => ({ time: entry.time, text: entry.text, kind: entry.kind as string })),
-      ...bulletins.slice(-LINES).map(entry => ({ time: entry.time, text: entry.text, kind: 'bulletin' })),
+      // An SOS intercept keeps its own kind, so the log shows it in the distress colour.
+      ...bulletins.slice(-LINES).map(entry => ({ time: entry.time, text: entry.text, kind: entry.kind ?? 'bulletin' })),
     ].sort((a, b) => b.time - a.time).slice(0, LINES);
     list.replaceChildren(...lines.map(line => {
       const item = document.createElement('li');

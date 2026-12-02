@@ -19,7 +19,7 @@ const VECTOR_LEAD_S = 600;
  * How reliability reads on the plot (instrument-ui §1.1): shape and colour carry affiliation;
  * brightness and the vector carry how well a sensor holds the contact. Pixel sizes are typography.
  */
-const SYMBOLS = {
+export const SYMBOLS = {
   /** Half-size of a contact symbol, px. */
   size_px: 9,
   /** Opacity of a contact a sensor holds only partly (ACQ, PSV) or not at all (DR, DATUM). */
@@ -28,15 +28,6 @@ const SYMBOLS = {
   historyDots: 3,
 } as const;
 
-function elapsed(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function clockHhMm(seconds: number): string {
-  const minutes = Math.max(0, Math.floor(seconds / 60));
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-}
 
 /** A diagonal cross: a position no sensor holds (DR, DATUM). */
 function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
@@ -67,7 +58,7 @@ export function bearingColor(track: Pick<TrackView, 'sources'>, relation: Relati
   return CONTACT_COLORS[relation];
 }
 
-function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: ReturnType<typeof trackRelation>, size: number): void {
+export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: ReturnType<typeof trackRelation>, size: number): void {
   ctx.beginPath();
   if (shape === 'friendly') {
     ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
@@ -168,17 +159,29 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     return;
   }
   const mode = track.mode ?? (track.status === 'coasting' ? 'DR' : 'TRK');
-  const label = (tag: string) => {
-    ctx.setLineDash([]);
-    ctx.font = 'bold 12px monospace';
-    let text = `T${String(track.number).padStart(2, '0')} ${tag}`;
+  // A short label: the number and the identity only (mode, sources and age are on the contact
+  // card); KIA says so. Labels are placed after every symbol, so none covers another.
+  const label = (tag?: string) => {
+    let text = `T${String(track.number).padStart(2, '0')}`;
     if (track.emitter === 'jammer') text += ' JAM';
     if (track.iff) text += ` ${track.iff.prefix} ${track.iff.pennant}`;
-    else if (track.lastIff) text += ` ${track.lastIff.pennant}*`;
-    ctx.fillText(text, p.x + SYMBOLS.size_px + 3, p.y - SYMBOLS.size_px - 2);
+    else if (track.lastIff) text += ` ${track.lastIff.pennant}${track.recognised ? '' : '*'}`;
+    if (tag) text += ` ${tag}`;
+    const distance = Math.hypot(track.pos!.x - view.own.pos.x, track.pos!.y - view.own.pos.y);
+    queueLabel(text, p, String(ctx.fillStyle), ctx.globalAlpha,
+      (selected ? 4 : 0) + (relation === 'hostile' ? 2 : 0) + (mode === 'DR' || mode === 'DATUM' ? -1 : 0) + 1 / (1 + distance));
   };
+  // KIA (MIL-STD-2525 "destroyed"): the symbol gives way to a cross, like a datum: nothing to fight.
+  if (track.assessment === 'KIA') {
+    ctx.globalAlpha = SYMBOLS.dim;
+    ctx.lineWidth = 2;
+    drawCross(ctx, p, SYMBOLS.size_px);
+    label('KIA');
+    ctx.restore();
+    return;
+  }
   if (mode === 'DATUM') {
-    drawDatum(ctx, cam, view, track, p, selected);
+    drawDatum(ctx, cam, track, p, selected);
     ctx.restore();
     return;
   }
@@ -196,7 +199,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
       ctx.setLineDash([2, 3]);
       drawEllipse(ctx, cam, track, p);
     }
-    label(`DR ${elapsed(track.age)}`);
+    label();
     ctx.restore();
     return;
   }
@@ -214,13 +217,22 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.setLineDash([]);
     ctx.strokeStyle = CONTACT_COLORS[relation];
   }
-  // TRK is the brightest symbol, lit in its own colour; ACQ and PSV are dim and unlit.
-  ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
+  // TRK is the brightest symbol, lit in its own colour; ACQ and PSV are dim and unlit. MIA is dim too.
+  ctx.globalAlpha = firm && track.assessment !== 'MIA' ? 1 : SYMBOLS.dim;
   ctx.lineWidth = 2.2;
   ctx.shadowColor = CONTACT_COLORS[relation];
   ctx.shadowBlur = firm ? 6 : 0;
   drawSymbol(ctx, p, relation, SYMBOLS.size_px);
   ctx.shadowBlur = 0;
+  // MIA (MIL-STD-2525 "damaged"): one slash across the symbol. A HIT is not marked: the burst
+  // shows it, and the contact card says so.
+  if (track.assessment === 'MIA') {
+    const s = SYMBOLS.size_px + 3;
+    ctx.beginPath();
+    ctx.moveTo(p.x - s, p.y + s);
+    ctx.lineTo(p.x + s, p.y - s);
+    ctx.stroke();
+  }
   ctx.lineWidth = 1.5;
   if (firm && vectors && track.mature) {
     // The tracker's prediction: where the contact will be in VECTOR_LEAD_S (an ARPA vector).
@@ -236,7 +248,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   ctx.globalAlpha = 0.45;
   drawEllipse(ctx, cam, track, p);
   ctx.globalAlpha = firm ? 1 : SYMBOLS.dim;
-  label(firm ? track.sources.join('') : mode);
+  label();
   ctx.restore();
 }
 
@@ -246,7 +258,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
  * one the furthest-on circle: the dashed edge of where the contact could be by now (drawn for one
  * only, or a field of old echoes would fill the plot with circles).
  */
-function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, p: Vec2, selected: boolean): void {
+function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView, p: Vec2, selected: boolean): void {
   const fade = Math.max(0, 1 - track.age / SENSOR_TUNING.tracker.lost_s);
   ctx.globalAlpha = SYMBOLS.dim * fade;
   ctx.lineWidth = 1.5;
@@ -259,9 +271,38 @@ function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.stroke();
     ctx.setLineDash([]);
   }
+  // The datum time is on the contact card; the plot keeps the number only.
+  queueLabel(`T${String(track.number).padStart(2, '0')}`, p, String(ctx.fillStyle), ctx.globalAlpha, (selected ? 4 : 0) - 1);
+}
+
+interface QueuedLabel { text: string; at: Vec2; color: string; alpha: number; priority: number }
+let queuedLabels: QueuedLabel[] = [];
+
+/** A track label to place once every symbol is drawn. */
+function queueLabel(text: string, at: Vec2, color: string, alpha: number, priority: number): void {
+  queuedLabels.push({ text, at: { ...at }, color, alpha, priority });
+}
+
+/**
+ * Place the queued labels, the most important first (selected, hostile, nearest), each beside its
+ * symbol; one that would cover a label already placed is left out.
+ */
+function flushLabels(ctx: CanvasRenderingContext2D): void {
+  const alpha = ctx.globalAlpha;
   ctx.font = 'bold 12px monospace';
-  const datumTime = view.time - (track.sinceRange ?? track.age);
-  ctx.fillText(`T${String(track.number).padStart(2, '0')} DATUM T+${clockHhMm(datumTime)}`, p.x + SYMBOLS.size_px + 3, p.y - SYMBOLS.size_px - 2);
+  // A monospace character is 0.6 em wide: the width needs no measuring.
+  const charPx = 12 * 0.6;
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  for (const label of queuedLabels.sort((a, b) => b.priority - a.priority)) {
+    const box = { x: label.at.x + SYMBOLS.size_px + 3, y: label.at.y - SYMBOLS.size_px - 14, w: label.text.length * charPx, h: 13 };
+    if (placed.some((other) => box.x < other.x + other.w && other.x < box.x + box.w && box.y < other.y + other.h && other.y < box.y + box.h)) continue;
+    placed.push(box);
+    ctx.fillStyle = label.color;
+    ctx.globalAlpha = label.alpha;
+    ctx.fillText(label.text, box.x, box.y + box.h - 1);
+  }
+  ctx.globalAlpha = alpha;
+  queuedLabels = [];
 }
 
 /** Raw radar plots, true and false alike, fading over the afterglow. */
@@ -342,9 +383,11 @@ export function drawTracks(ctx: CanvasRenderingContext2D, cam: Camera, view: Shi
   drawRadarRings(ctx, cam, view);
   if (layers.echoes) drawPlots(ctx, cam, view);
   const selectedTrack = selected?.kind === 'track' ? view.tracks.find(track => track.number === selected.number) : undefined;
+  queuedLabels = [];
   for (const track of view.tracks) {
     if (track !== selectedTrack || track.pos) drawTrack(ctx, cam, view, track, layers.vectors, track === selectedTrack);
   }
+  flushLabels(ctx);
   if (selectedTrack?.pos === null) {
     ctx.save();
     ctx.fillStyle = ctx.strokeStyle = bearingColor(selectedTrack, trackRelation(view.identity.side, selectedTrack));

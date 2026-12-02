@@ -207,7 +207,7 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .unit-power { grid-column: 3; grid-row: 1; padding: 1px 4px; font-size: 11px; }
 .unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
 .unit[data-status="damaged"] { --unit-color: var(--warn); }
-.unit[data-status="offline"] { --unit-color: #ff9a88; }
+.unit[data-status="offline"] { --unit-color: #8f9a92; }
 .unit[data-status="destroyed"] { --unit-color: var(--alarm); }
 .unit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unit-state { color: var(--unit-color); text-align: right; font-size: 11px; }
@@ -350,6 +350,8 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .event-lines { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; font-size: 12px; }
 .event-lines li { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 6px; padding: 1px 0; color: var(--text); }
 .event-lines li[data-kind="bulletin"] { color: var(--label); }
+/* An SOS intercept: international orange, the distress colour (DISTRESS_COLOR). */
+.event-lines li[data-kind="sos"], .task-bulletins li[data-kind="sos"] { color: #ff6a00; font-weight: 700; }
 .event-lines li[data-kind="hit"], .event-lines li[data-kind="defence"] { color: var(--phosphor); }
 .event-lines li[data-kind="damage"], .event-lines li[data-kind="seeker-warning"] { color: #ff9a88; }
 .event-lines li[data-kind="lock-warning"], .event-lines li[data-kind="miss"], .event-lines li[data-kind="intercepted"] { color: #ffd36a; }
