@@ -21,8 +21,8 @@ function setUp() {
     echoes: echoes as unknown as HTMLButtonElement,
     vectors: vectors as unknown as HTMLButtonElement,
   }, selectAt);
-  function wheel(deltaY: number, modifiers: WheelEventInit = {}) {
-    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY, ...modifiers });
+  function wheel(notches: number, modifiers: WheelEventInit = {}) {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: notches * 100, ...modifiers });
     canvas.dispatchEvent(event);
     return event.defaultPrevented;
   }

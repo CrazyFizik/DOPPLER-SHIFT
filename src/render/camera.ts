@@ -68,3 +68,29 @@ export function zoomStep(c: Camera, direction: ZoomDirection, screenPt = vec(c.w
   const next = raw >= 1 ? Math.round(raw) : Math.round(raw * 1000) / 1000;
   return zoomAt(c, screenPt, next / widthKm);
 }
+
+/** The wheel's travel that makes one zoom step: one notch of a classic mouse wheel, px. */
+export const WHEEL_NOTCH_PX = 100;
+/** A pause this long between wheel events starts a fresh gesture, ms. */
+const WHEEL_IDLE_MS = 250;
+
+/**
+ * Turns wheel events into whole zoom steps: +1 zooms out, -1 in, 0 none. Each event zooms once
+ * at most, after a notch's worth of travel. A classic mouse sends one event of about 100 px a
+ * notch, but smooth-scrolling mice, high-resolution wheels and touchpads send many small ones; a
+ * step per event zoomed those x8 to x1000 a notch. Line and page deltas (Firefox) count as pixels.
+ */
+export function createWheelSteps(): (event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'timeStamp'>) => number {
+  let travel = 0;
+  let last = -Infinity;
+  return (event) => {
+    const unit = event.deltaMode === 1 ? WHEEL_NOTCH_PX / 3 : event.deltaMode === 2 ? 8 * WHEEL_NOTCH_PX : 1;
+    if (event.timeStamp - last > WHEEL_IDLE_MS || Math.sign(event.deltaY) !== Math.sign(travel)) travel = 0;
+    last = event.timeStamp;
+    travel += event.deltaY * unit;
+    if (Math.abs(travel) < WHEEL_NOTCH_PX) return 0;
+    const step = Math.sign(travel);
+    travel = 0;
+    return step;
+  };
+}

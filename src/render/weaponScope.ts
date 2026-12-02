@@ -1,6 +1,6 @@
 import type { ShipView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
-import { screenToWorld, type Camera, type ZoomDirection } from './camera';
+import { createWheelSteps, screenToWorld, type Camera, type ZoomDirection } from './camera';
 import { formatPlotDistance } from './plot';
 import { drawTracks } from './tracks';
 import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
@@ -180,10 +180,12 @@ export function createWeaponScope(
   });
   syncZoomButtons();
 
+  const wheelSteps = createWheelSteps();
   canvas.addEventListener('wheel', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.deltaY === 0) return;
     event.preventDefault();
-    zoom(event.deltaY > 0 ? 'out' : 'in');
+    const step = wheelSteps(event);
+    if (step !== 0) zoom(step > 0 ? 'out' : 'in');
   }, { passive: false });
 
   /** The world point under the pointer, if it is inside the scope's circle. */

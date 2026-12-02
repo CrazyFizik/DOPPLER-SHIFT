@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { followShip, recenterOnShip, screenToWorld, worldToScreen, zoomAt, zoomStep, type Camera } from '../src/render/camera';
+import { createWheelSteps, followShip, recenterOnShip, screenToWorld, worldToScreen, zoomAt, zoomStep, type Camera } from '../src/render/camera';
 import { vec } from '../src/sim/vec';
 
 const cam: Camera = { center: vec(100, 50), kmPerPx: 2, widthPx: 800, heightPx: 600, followOffset: null };
@@ -65,4 +65,22 @@ test.each([0.8, 1.25])('repeated wheel zoom by %s stops at a usable scale', (fac
   expect(next.kmPerPx).toBeGreaterThan(0);
   expect(zoomAt(next, cursor, factor)).toEqual(next);
   expect(zoomAt(next, cursor, 1 / factor).kmPerPx).not.toBe(next.kmPerPx);
+});
+
+test('the wheel zooms one step a notch, however many events the device splits the notch into', () => {
+  const steps = (events: { deltaY: number; deltaMode?: number; timeStamp: number }[]) => {
+    const wheel = createWheelSteps();
+    return events.map((e) => wheel({ deltaMode: 0, ...e }));
+  };
+  // A classic mouse: one 100 px event a notch, one step each.
+  expect(steps([{ deltaY: 100, timeStamp: 0 }, { deltaY: 100, timeStamp: 300 }])).toEqual([1, 1]);
+  // A smooth-scrolling wheel: one notch as five 20 px events is one step, not five.
+  expect(steps([0, 10, 20, 30, 40].map((t) => ({ deltaY: -20, timeStamp: t })))).toEqual([0, 0, 0, 0, -1]);
+  // Firefox counts lines: three lines are a notch.
+  expect(steps([{ deltaY: 3, deltaMode: 1, timeStamp: 0 }])).toEqual([1]);
+  // A pause forgets a part-notch; a reversal starts over.
+  expect(steps([{ deltaY: 60, timeStamp: 0 }, { deltaY: 60, timeStamp: 1_000 }])).toEqual([0, 0]);
+  expect(steps([{ deltaY: 60, timeStamp: 0 }, { deltaY: -60, timeStamp: 10 }, { deltaY: -60, timeStamp: 20 }])).toEqual([0, 0, -1]);
+  // A huge single delta is still one step.
+  expect(steps([{ deltaY: 1_000, timeStamp: 0 }])).toEqual([1]);
 });

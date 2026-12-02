@@ -349,7 +349,7 @@ test('disabled controls, blur, hiding, Tab and context changes never leave a SAL
 test('wheel zoom anchors at the pointer and leaves browser zoom gestures alone', () => {
   const input = bindInput();
   const wheel = (ctrlKey: boolean) => {
-    const event = Object.assign(new Event('wheel', { cancelable: true }), { clientX: 620, clientY: 310, deltaY: -5, ctrlKey });
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { clientX: 620, clientY: 310, deltaY: -100, ctrlKey });
     input.canvas.dispatchEvent(event);
     return event.defaultPrevented;
   };

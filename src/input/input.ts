@@ -1,4 +1,4 @@
-import { screenToWorld, zoomStep, type Camera, type ZoomDirection } from '../render/camera';
+import { createWheelSteps, screenToWorld, zoomStep, type Camera, type ZoomDirection } from '../render/camera';
 import type { Warp } from '../sim/clock';
 import { vec, type Vec2 } from '../sim/vec';
 
@@ -189,12 +189,14 @@ export function attachInput(
   canvas.addEventListener('pointercancel', cancelPlotGesture);
   canvas.addEventListener('lostpointercapture', cancelPlotGesture);
 
+  const wheelSteps = createWheelSteps();
   canvas.addEventListener(
     'wheel',
     (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.deltaY === 0) return;
       e.preventDefault();
-      setCam(zoomStep(getCam(), e.deltaY > 0 ? 'out' : 'in', local(e)));
+      const step = wheelSteps(e);
+      if (step !== 0) setCam(zoomStep(getCam(), step > 0 ? 'out' : 'in', local(e)));
     },
     { passive: false },
   );
