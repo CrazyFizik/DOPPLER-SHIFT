@@ -15,14 +15,15 @@
 import { DecisionClock, SIM_DT } from '../clock';
 import { createRng } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
-import { trackRelation, type Rank } from '../ship/registry';
+import { trackRelation } from '../ship/registry';
 import { shipView, type ShipView, type TrackView } from '../ship/view';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { StateMachine, type Choice, type State } from './stateMachine/machine';
 import { fireOptions, loaderPlan, readyTubes, type FireOption } from './weaponChoice';
 import type { Vec2 } from '../vec';
-import { TrackMode } from '../sensors/tracker';
+import { type eRank, eRelation, eUnitStatus } from '../ship/enums';
+import { eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
 
 export const HUNTER_TUNING = {
   decide_s: 5,
@@ -97,7 +98,7 @@ export type CaptainOrder =
  *   SOS         under fire or a seeker on the ship: an open radio call every ship hears
  */
 export type Report =
-  | { kind: 'contact'; from: number; time: number; pos: Vec2; uncertainty: number; track: number; rank?: Rank }
+  | { kind: 'contact'; from: number; time: number; pos: Vec2; uncertainty: number; track: number; rank?: eRank }
   | { kind: 'lost'; from: number; time: number; pos: Vec2; track: number }
   | { kind: 'complete'; from: number; time: number; pos: Vec2; order: 'recon' | 'attack' }
   | { kind: 'damage'; from: number; time: number; pos: Vec2; hull: number }
@@ -165,8 +166,8 @@ export class AiCaptain implements Controller {
     const time = this.decisions.advance(dt);
     if (time === undefined) return [];
     const view = shipView(ship, null, time);
-    const tracks = view.tracks.filter(t => t.status === 'confirmed' || t.status === 'coasting');
-    const hostile = tracks.filter(t => t.broadcastRole !== 'NAV' && trackRelation(view.identity.side, t) === 'hostile');
+    const tracks = view.tracks.filter(t => t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting);
+    const hostile = tracks.filter(t => t.broadcastRole !== eBroadcastRole.Nav && trackRelation(view.identity.side, t) === eRelation.Hostile);
     const d: Decision = { ship, view, time, own: view.own.pos, tracks, hostile, target: undefined, orders: [] };
     d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
     this.report(d);
@@ -351,7 +352,7 @@ export class AiCaptain implements Controller {
     // SOS is a call for help on the open channel, heard by everyone: only in distress (critical
     // damage, dry tanks, no drive or flight computer), never just because a fight has begun.
     const units = d.ship.units.flight;
-    const crippled = (unit: { status: string }) => unit.status === 'offline' || unit.status === 'destroyed';
+    const crippled = (unit: { status: eUnitStatus }) => unit.status === eUnitStatus.Offline || unit.status === eUnitStatus.Destroyed;
     const distress = hull <= HUNTER_TUNING.distressHull || d.ship.helm.s.propellant <= 0
       || crippled(units.mainEngine) || crippled(units.computer);
     if (distress && !d.ship.sosBeacon) {
@@ -361,7 +362,7 @@ export class AiCaptain implements Controller {
     }
     const held = new Set<number>();
     for (const track of d.hostile) {
-      if (!track.pos || track.mode === TrackMode.DeadReckoning || track.mode === TrackMode.Datum) continue;
+      if (!track.pos || track.mode === eTrackMode.DeadReckoning || track.mode === eTrackMode.Datum) continue;
       held.add(track.number);
       const last = this.reported.get(track.number);
       if (last && Math.hypot(last.x - track.pos.x, last.y - track.pos.y) <= track.uncertainty) continue;
@@ -401,7 +402,7 @@ export class AiCaptain implements Controller {
    * captain reads the same posterior the player's card shows (§5.6).
    */
   private unidentified(d: Decision): TrackView[] {
-    return d.tracks.filter(t => t.broadcastRole !== 'NAV' && !t.classSure && trackRelation(d.view.identity.side, t) === 'unknown');
+    return d.tracks.filter(t => t.broadcastRole !== eBroadcastRole.Nav && !t.classSure && trackRelation(d.view.identity.side, t) === eRelation.Unknown);
   }
 
   /**

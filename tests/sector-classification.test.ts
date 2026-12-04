@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { eSide } from '../src/sim/ship/enums';
+import { eMissionKind } from '../src/game/enums';
 
 // Commission different exact types in the existing Royal patrol and capital slots.
 function commissionRoyal(lancerClass: 'patrolCraft' | 'torpedoBoat') {
@@ -35,10 +37,10 @@ test.each([
   const patrolTypes = new Set<string>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
-    const zone = run.missions.find(mission => mission.kind === 'hunt')!;
+    const zone = run.missions.find(mission => mission.kind === eMissionKind.Hunt)!;
     const patrol = run.duel.encounter.ships.find(ship => ship.id === zone.targetIds![0])!;
-    const reply = interrogate(patrol, 'red')!;
-    expect(interrogate(patrol, 'blue')).toBeNull();
+    const reply = interrogate(patrol, eSide.Red)!;
+    expect(interrogate(patrol, eSide.Blue)).toBeNull();
     expect(reply.pennant).toMatch(/^P\d+$/);
     expect(reply.prefix).toBe(patrol.blueprint.id === 'lancer' ? code : 'FAC');
     expect(zone.detail).toContain(`${reply.name} (${reply.prefix} ${reply.pennant})`);
@@ -57,7 +59,7 @@ test('the sector reports the commissioned battleship leading its capital reinfor
   const strike = run.missions.find(mission => mission.title === 'Battle group')!;
   const group = run.command.groups.find(group => group.leader === strike.targetIds![0])!;
   const leader = run.duel.encounter.ships.find(ship => ship.id === group.leader)!;
-  const reply = interrogate(leader, 'red')!;
+  const reply = interrogate(leader, eSide.Red)!;
   expect(reply).toMatchObject({ fleetClass: 'battleship', prefix: 'BB', pennant: expect.stringMatching(/^R\d+$/) });
   expect(strike.detail).toContain(`${reply.name} (BB ${reply.pennant})`);
 });

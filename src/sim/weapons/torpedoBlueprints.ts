@@ -23,8 +23,8 @@
 import torpedoes from '../../../data/torpedoes.json';
 import { checkOneOf, checkShape, withIds } from '../data';
 import { checkEmission, type Emission } from '../sensors/emission';
-
-export type SeekerMode = 'semiActive' | 'active' | 'antiRadiation' | 'infrared';
+import { eTrackSource } from '../sensors/enums';
+import { eSeekerMode } from './enums';
 
 export interface TorpedoBlueprint {
   id: string;
@@ -33,7 +33,7 @@ export interface TorpedoBlueprint {
   name: string;
   seeker: {
     /** Modes tried in order when the terminal phase opens (and again if the current one loses its target). */
-    modes: readonly SeekerMode[];
+    modes: readonly eSeekerMode[];
     /** The terminal phase opens this far from the aim point, km. */
     range_km: number;
     /** Active and semi-active: a target within this distance of the aim point, km. */
@@ -85,7 +85,7 @@ export interface TorpedoBlueprint {
   life_s: number;
 }
 
-const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiation', 'infrared'];
+const SEEKER_MODES: readonly eSeekerMode[] = [eSeekerMode.SemiActive, eSeekerMode.Active, eSeekerMode.AntiRadiation, eSeekerMode.Infrared];
 
 /** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
 /**
@@ -93,9 +93,9 @@ const SEEKER_MODES: readonly SeekerMode[] = ['semiActive', 'active', 'antiRadiat
  * (a transmitter) only to a round that homes on radiation (ARM); an infrared bearing (a plume) to
  * any round, all of which fall back to infrared. A ranged track takes any round.
  */
-export function bearingEngageable(type: TorpedoType, sources: readonly string[]): boolean {
-  if (sources.includes('I')) return true;
-  return sources.includes('E') && TORPEDOES[type].seeker.modes.includes('antiRadiation');
+export function bearingEngageable(type: TorpedoType, sources: readonly eTrackSource[]): boolean {
+  if (sources.includes(eTrackSource.Infrared)) return true;
+  return sources.includes(eTrackSource.Esm) && TORPEDOES[type].seeker.modes.includes(eSeekerMode.AntiRadiation);
 }
 
 export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;

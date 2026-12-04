@@ -1,6 +1,7 @@
 import { wrapAngle, type Vec2 } from '../../vec';
-import { DEFAULT_INTEGRATION_METHOD, integrateMechanical, type IntegrationMethod, type MechanicalState } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD, integrateMechanical, type MechanicalState } from '../../physics/integrator';
 import { zeroSmallAngularVelocity, zeroSmallLinearVelocity } from '../../physics/rest';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export interface InertialState {
   pos: Vec2;
@@ -40,7 +41,7 @@ export interface InertialPhysicsParameters {
  * translation; the ideal constant-angular-acceleration servo is uncharged on both hulls. */
 export function stepInertialPhysics(
   state: InertialState, actuation: InertialActuation, dt: number, parameters: InertialPhysicsParameters,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD,
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD,
 ): InertialPhysicsStep {
   const requestedFuel = actuation.mainFlow * dt;
   const used = Math.min(state.propellant, requestedFuel);

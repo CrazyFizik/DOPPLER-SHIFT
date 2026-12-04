@@ -1,3 +1,6 @@
+import { eSide } from '../ship/enums';
+import { eTrackSource } from './enums';
+
 // Sensor tuning: the starting values of docs/sensors/sensor-model.md §9 and §11, in one plain
 // object. Every time is in game seconds: the default warp is ×60, so one real second is a game
 // minute, and every time below is chosen so the plot changes smoothly at ×60, not only at ×1.
@@ -124,9 +127,9 @@ export const SENSOR_TUNING = {
     power: 0.2,
     burst_s: 2,
     interrogator: {
-      blue: { band_GHz: 1.03, prf_kHz: 0.5, pulse_us: 0.8, draw_MW: 0.05 },
-      red: { band_GHz: 1.03, prf_kHz: 0.45, pulse_us: 1.0, draw_MW: 0.05 },
-      neutral: { band_GHz: 1.03, prf_kHz: 0.4, pulse_us: 0.6, draw_MW: 0.05 },
+      [eSide.Blue]: { band_GHz: 1.03, prf_kHz: 0.5, pulse_us: 0.8, draw_MW: 0.05 },
+      [eSide.Red]: { band_GHz: 1.03, prf_kHz: 0.45, pulse_us: 1.0, draw_MW: 0.05 },
+      [eSide.Neutral]: { band_GHz: 1.03, prf_kHz: 0.4, pulse_us: 0.6, draw_MW: 0.05 },
     },
     transponder: { band_GHz: 1.09, prf_kHz: 0.3, pulse_us: 0.45, draw_MW: 0.02 },
   },
@@ -140,6 +143,8 @@ export const SENSOR_TUNING = {
   classifier: {
     show: 0.7,
     firm: 0.9,
+    /** The posterior is recomputed on new evidence, and at least this often (evidence of absence grows with time), s. */
+    refresh_s: 10,
     prior: { vessel: 0.45, ordnance: 0.1, chaff: 0.07, flare: 0.03, rock: 0.1, debris: 0.1, noise: 0.15 },
     /** One design's cross-section spread on a log scale besides its aspect: its load and fittings. */
     rcsSpread: 0.25,
@@ -149,7 +154,8 @@ export const SENSOR_TUNING = {
     rock: { rcsMin: 0.2, rcsMax: 4 },
     /** The outlier's spread of cross-sections and IR radiant intensities, log scale. */
     flatRcs: { lo: 1e-3, hi: 100 },
-    flatIr: { lo: 1e-6, hi: 1 },
+    /** Includes the current strongest nuclear plume (~5.2 reference jets) and measurement scatter. */
+    flatIr: { lo: 1e-6, hi: 10 },
     /** The smoothed radiant intensity's error, log scale. */
     irSigma: 0.5,
     /** A design shows at most its drive's acceleration with empty tanks, times this (the estimate's error). */
@@ -161,6 +167,8 @@ export const SENSOR_TUNING = {
     hullUnlisted: 0.2,
   },
   ir: {
+    /** Fixed calibration: the historical 3.5 MN, 35 km/s drive's F·Ve/2. Never follows a blueprint edit. */
+    referenceJetPower_MW: 61_250,
     /** Wide-field IR, deliberately half-blind: a full plume gives SNR 1 at this range. */
     rangeRef_km: 120_000,
     bearingSigma_deg: 1,
@@ -171,14 +179,14 @@ export const SENSOR_TUNING = {
     smoothing_s: 300,
     /**
      * Radiator heat (contact-picture study §5.2.1): every MW the ship's equipment draws ends up in
-     * its radiators, as bright as this fraction of a full Kestrel plume. The hotel load (life
+     * its radiators, as bright as this fraction of the fixed reference plume. The hotel load (life
      * support, computers, the reactor's idle) is `hotelShare` of the power plant's rating.
      */
     radiator_perMW: 2e-4,
     hotelShare: 0.3,
     /**
      * One look's relative error in the received intensity, at SNR 1: σ = intensitySigma/√SNR.
-     * The spectral class (a hot-hydrogen drive, a chemical motor, a flare's black body, a cool
+     * The calibrated spectral class (a nuclear/fusion drive, a chemical motor, a flare, a cool
      * radiator) is read right with probability 1 − exp(−SNR/spectralSnr).
      */
     intensitySigma: 0.5,
@@ -264,7 +272,7 @@ export const SENSOR_TUNING = {
     radarSmoothing_s: 15,
     /** A source still counts as feeding a track this long after its last plot: two radar frames, the
      * ESM and IR integration times. Older sources drop out of the track's source letters. */
-    sourceRecent_s: { R: 120, P: 120, E: 180, I: 300 },
+    sourceRecent_s: { [eTrackSource.Radar]: 120, [eTrackSource.Passive]: 120, [eTrackSource.Esm]: 180, [eTrackSource.Infrared]: 300 },
     /** A bearing-only track is CONFIRMED by this many bearings within `confirmFrames` IR updates (§7.1). */
     confirmPlots: 3,
     confirmFrames: 5,
@@ -342,7 +350,7 @@ export const SENSOR_TUNING = {
      * forgotten, LOST first. Above the sector's ship limit (22) plus a few wrecks' fragments.
      */
     memoryLimit: 32,
-    /** The fastest a contact moves, km/s: it bounds how far its radial velocity can turn with the line of sight. */
-    maxSpeed_kms: 5,
+    /** Nominal unobserved speed scale, km/s; measured motion and its uncertainty expand it, with no global speed cap. */
+    unobservedSpeedSigma_kms: 5,
   },
 } as const;

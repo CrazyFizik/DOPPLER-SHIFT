@@ -2,6 +2,7 @@
 // emitters (navigation beacons on radar channels, an abandoned jammer buoy), and the chaff
 // clouds and flares that ships drop. Plain data, advanced in the encounter's tick.
 import { add, scale, type Vec2 } from './vec';
+import { eObjectKind } from './sensors/enums';
 
 export interface DebrisField {
   center: Vec2;
@@ -14,7 +15,7 @@ export interface DebrisField {
 export interface SpaceObject {
   id: number;
   /** `debris`: a large fragment of a destroyed ship, tracked by radar like a rock. */
-  kind: 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare' | 'debris';
+  kind: Exclude<eObjectKind, eObjectKind.Ship | eObjectKind.Torpedo>;
   pos: Vec2;
   vel: Vec2;
   /** Radar cross-section relative to the reference corvette in profile. */
@@ -49,7 +50,7 @@ export function stepEnvironment(environment: Environment, time: number, dt: numb
     if (object.expires !== undefined && object.born !== undefined && object.initial !== undefined) {
       // A decoy fades from release: a flare's heat, chaff's radar return.
       const left = (object.expires - time) / (object.expires - object.born);
-      if (object.kind === 'chaff') object.rcs = object.initial * left;
+      if (object.kind === eObjectKind.Chaff) object.rcs = object.initial * left;
       else object.ir = object.initial * left;
     }
   }

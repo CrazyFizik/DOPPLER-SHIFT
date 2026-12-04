@@ -1,0 +1,99 @@
+import profiles from '../../../data/emSignatures.json';
+import type { ShipBlueprint } from '../blueprints';
+import { checkShape, dataError, freezeData } from '../data';
+import { emittedParams, fingerprintOf, type Emission } from '../sensors/emission';
+import { eEmitterKind } from '../sensors/enums';
+import type { Transmission } from '../sensors/signature';
+import { HULL_LAYOUTS, type InstallationId } from './equipment';
+import type { SpaceShip } from './spaceShip';
+import { allUnits } from './units';
+
+/** Relative received-power calibration, not an RF power rating in watts. All lines are unintentional. */
+export interface EquipmentLine {
+  band_GHz: number;
+  /** Online electronics leakage, independent of deliberate transmitter state. */
+  power: number;
+  /** Additional leakage at full main thrust; zero for other installations. */
+  thrustPower: number;
+}
+
+const catalogue: Readonly<Record<string, Readonly<Record<string, readonly EquipmentLine[]>>>> = freezeData(profiles);
+for (const [slot, models] of Object.entries(catalogue)) {
+  for (const [model, lines] of Object.entries(models)) {
+    if (!Array.isArray(lines)) dataError('emSignatures.json', `${slot}.${model}`, 'expected a line array');
+    for (const [index, line] of lines.entries()) {
+      checkShape('emSignatures.json', { [`${slot}.${model}.${index}`]: line }, { band_GHz: 0, power: 0, thrustPower: 0 });
+      if (!(line.band_GHz > 0) || ![line.band_GHz, line.power, line.thrustPower].every(Number.isFinite)
+        || line.power < 0 || line.thrustPower < 0 || (slot !== 'mainEngine' && line.thrustPower !== 0)) {
+        dataError('emSignatures.json', `${slot}.${model}`, 'expected a positive frequency and non-negative leakage powers');
+      }
+    }
+  }
+}
+
+/** Every fitted model has an explicit profile, including empty profiles for passive structures. */
+export function equipmentLines(slot: InstallationId, model: string): readonly EquipmentLine[] {
+  return catalogue[slot]?.[model] ?? dataError('emSignatures.json', `${slot}.${model}`, 'missing equipment spectrum');
+}
+
+const nominal = new WeakMap<ShipBlueprint, readonly Readonly<Emission>[]>();
+const nominalLines = new WeakMap<EquipmentLine, Readonly<Emission>>();
+/** One immutable catalogue model per installed tone, shared by every blueprint that fits it. */
+function nominalEmission(line: EquipmentLine): Readonly<Emission> {
+  let model = nominalLines.get(line);
+  if (!model) {
+    model = Object.freeze({ band_GHz: line.band_GHz, prf_kHz: 0, pulse_us: 0, draw_MW: 0 });
+    nominalLines.set(line, model);
+  }
+  return model;
+}
+
+/** Immutable nominal tones for classification; no hull identity or manufacturing fingerprint. */
+export function equipmentEmissions(bp: ShipBlueprint): readonly Readonly<Emission>[] {
+  const cached = nominal.get(bp);
+  if (cached) return cached;
+  const fitted = HULL_LAYOUTS[bp.layout];
+  const selected: Partial<Record<InstallationId, string>> = {
+    mainEngine: bp.thruster.engine.id, radar: bp.radar.id, fireControl: bp.radar.fireControl.id,
+    ew: bp.ew.id, pds: bp.pds.id,
+  };
+  const result: Readonly<Emission>[] = [];
+  for (const installation of Object.values(fitted)) {
+    const model = selected[installation.installationId] ?? installation.model!;
+    for (const line of equipmentLines(installation.installationId, model)) {
+      result.push(nominalEmission(line));
+    }
+  }
+  Object.freeze(result);
+  nominal.set(bp, result);
+  return result;
+}
+
+type InstalledLine = { unit: ReturnType<typeof allUnits>[number]; line: EquipmentLine; params: Transmission['params'] };
+const installed = new WeakMap<SpaceShip, readonly InstalledLine[]>();
+
+/**
+ * Weak module leakage, inspired by the component spectrum in Objects in Space. Values are our
+ * own game calibration: tens to hundreds of km, far below deliberate radar interception ranges.
+ * Switching a unit off or losing its power removes its lines. Passive receivers are not radars;
+ * these tiny local-oscillator leaks supply no illumination to passive coherent location.
+ */
+export function equipmentTransmissions(ship: SpaceShip): Transmission[] {
+  if (ship.weapons.destroyed) return [];
+  let lines = installed.get(ship);
+  if (!lines) {
+    lines = allUnits(ship.units).flatMap((unit) => equipmentLines(unit.spec.installationId, unit.spec.modelId)
+      .map((line, index) => ({ unit, line, params: emittedParams({ band_GHz: line.band_GHz,
+        prf_kHz: 0, pulse_us: 0, draw_MW: 0 }, fingerprintOf(
+        `${ship.identity.side}:${ship.identity.pennant}:${ship.identity.name}`, `${unit.spec.installationId}:${index}`)) })));
+    installed.set(ship, lines);
+  }
+  const out: Transmission[] = [];
+  for (const { unit, line, params } of lines) {
+    const effectiveness = unit.effectiveness();
+    // Applied thrust already includes engine damage; do not apply that derating twice.
+    const power = effectiveness * line.power + (effectiveness > 0 ? line.thrustPower * ship.helm.thrust : 0);
+    if (power > 0) out.push({ kind: eEmitterKind.Equipment, power, params });
+  }
+  return out;
+}

@@ -3,6 +3,7 @@ import { endpointRouteVelocity, deadbeat, FlightPilot, ZERO, type Goal, type Leg
 import type { VernierCommand } from './dynamics';
 import { ArrivalTime, vernierControlFrame, type VernierView } from './pilot';
 import { bangProfile, trackBurn, type BurnReference } from './twoBurns';
+import { ePilotKind } from '../enums';
 
 /** Fly two constant-direction reference burns with RCS thrust available during
  * each slew, falling back to a fixed-axis vector profile when required. A discrete
@@ -11,7 +12,7 @@ import { bangProfile, trackBurn, type BurnReference } from './twoBurns';
  * surface. The current ratings price the deadline; the real allocator and common
  * tank determine delivery, and the clock replans after a missed arrival. */
 export class VernierBangBangPilot extends FlightPilot<VernierView, VernierCommand> {
-  readonly kind = 'bangBang';
+  readonly kind = ePilotKind.BangBang;
   readonly schedulesArrival = true;
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {
     return endpointRouteVelocity(incoming, outgoing, accel);

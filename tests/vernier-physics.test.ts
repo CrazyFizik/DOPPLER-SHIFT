@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { stepVernierPhysics, type VernierPhysicsParameters } from '../src/sim/flight/vernier/physics';
 import { ConstantMassVernier } from '../src/sim/flight/vernier/dynamics';
 import { INTEGRATION_METHODS } from '../src/sim/physics/integrator';
+import { eIntegrationMethod } from '../src/sim/physics/enums';
 
 const parameters: VernierPhysicsParameters = {
   mass: 10,
@@ -93,7 +94,7 @@ it('does not let a damping request erase unfunded angular momentum after propaga
 it('solves the actual coupled endpoint equations for backward Euler', () => {
   const next = stepVernierPhysics(initial,
     { mainForce: 2, rcsForce: { x: 0, y: 1 }, torqueFraction: 0.5 }, 1,
-    { ...parameters, variableMass: true, propellantInertiaPerTonne: 2 }, 'backwardEuler').state;
+    { ...parameters, variableMass: true, propellantInertiaPerTonne: 2 }, eIntegrationMethod.BackwardEuler).state;
   // q=2.5 t/s: m1=7.5 t, I1=15, torque=2 N m, omega1=theta1=2/15.
   const bearing = 2 / 15;
   expect(next.angVel).toBeCloseTo(bearing, 14);

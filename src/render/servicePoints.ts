@@ -4,6 +4,7 @@
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import { CONTACT_COLORS, drawSymbol, SYMBOLS } from './tracks';
+import { eRelation } from '../sim/ship/enums';
 
 export interface ServicePoint {
   pos: Vec2;
@@ -57,7 +58,7 @@ export function drawTug(ctx: CanvasRenderingContext2D, cam: Camera, tug: { pos: 
   ctx.fillStyle = CONTACT_COLORS.friendly;
   ctx.lineWidth = 1.5;
   ctx.font = 'bold 11px monospace';
-  drawSymbol(ctx, c, 'friendly', SYMBOLS.size_px);
+  drawSymbol(ctx, c, eRelation.Friendly, SYMBOLS.size_px);
   ctx.fillText(tug.label, c.x + SYMBOLS.size_px + 4, c.y - SYMBOLS.size_px);
   ctx.restore();
 }

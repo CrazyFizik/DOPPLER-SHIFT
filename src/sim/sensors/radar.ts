@@ -12,6 +12,8 @@ import {
   type Signature,
 } from './signature';
 import { SENSOR_TUNING } from './tuning';
+import { eRangeSensor } from './enums';
+import type { VelocityProjection } from './observation';
 
 export interface RadarState {
   /** The installed set's blueprint. */
@@ -55,7 +57,7 @@ export function createRadar(channel = 0, spec: RadarBlueprint = RADARS.corvette)
 export function recordAfterglow(radar: RadarState, plots: readonly RadarPlot[], time: number,
   error: (plot: RadarPlot) => Vec2 = () => ({ x: 0, y: 0 })): void {
   for (const plot of plots) {
-    if (plot.kind !== 'radar') continue;
+    if (plot.kind !== eRangeSensor.Radar) continue;
     const offset = error(plot);
     radar.afterglow.push({ pos: { x: plot.pos.x + offset.x, y: plot.pos.y + offset.y }, time });
   }
@@ -92,15 +94,17 @@ export function setRadarLock(radar: RadarState, number: number | null): void {
 export const CHANNEL_NAMES = ['A', 'B', 'C', 'D'] as const;
 
 export interface RadarPlot {
-  kind: 'radar' | 'passive';
+  kind: eRangeSensor;
   /** A LOCK dwell's plot: a measurement of its own, apart from the search frame's (§7.1). */
   lock?: true;
   /** The hidden object (or DRFM false target) behind the plot, or null for noise and clutter. */
   objectId: number | null;
   pos: Vec2;
-  /** Measured radial velocity, km/s, positive opening, and its one-sigma error. */
-  radial: number;
-  errRadial: number;
+  /** Receiver radial velocity, km/s, positive opening, and one-sigma error; absent for bistatic plots. */
+  radial?: number;
+  errRadial?: number;
+  /** Passive Doppler constrains a different world-velocity axis and is kept separate from receiver RV. */
+  velocityProjection?: VelocityProjection;
   bearing: number;
   range: number;
   /** One-sigma errors along and across the line of sight, km. */
@@ -244,7 +248,7 @@ function measure(spec: RadarBlueprint, own: Signature, objectId: number | null, 
   // the echo's power, 1 + s̄ for a Swerling I echo, 1 for noise.
   const amplitude = thresholdFor(SENSOR_TUNING.radar.pfa) - (signal ? 1 + snr : 1) * Math.log(Math.max(random(), Number.MIN_VALUE));
   return {
-    kind: 'radar', objectId, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
+    kind: eRangeSensor.Radar, objectId, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
     radial: radial + errRadial * gaussian(random), errRadial,
     bearing: measuredBearing, range: measuredRange, errAlong, errCross: measuredRange * errBearing, snr, amplitude, perRcs,
     accuracy_km: Math.hypot(spec.accuracy_km, range * spec.bearingAccuracy_deg * DEG), refinement: spec.refinement,
@@ -266,7 +270,7 @@ function notched(radar: RadarState, own: Signature, environment: Environment, pl
   const field = fieldOnBearing(environment, own.pos, plot.bearing);
   if (!field) return false;
   const clutter = radialVelocity(own, { pos: field.center, vel: field.vel });
-  return Math.abs(plot.radial - clutter) < SENSOR_TUNING.radar.notch_kms;
+  return plot.radial !== undefined && Math.abs(plot.radial - clutter) < SENSOR_TUNING.radar.notch_kms;
 }
 
 /**
@@ -300,11 +304,12 @@ export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: 
 
 /**
  * One tick of the radar's frame: the plots it produces. `lockKey` is the object the LOCK's beam
- * lies on (`illuminatedObject`), `lockAim` the estimate the dwell searches.
+ * lies on (`illuminatedObject`), `lockAim` the estimate the dwell searches. Search and fire control
+ * use their own equipment effectiveness; standalone callers may supply one strength for both.
  */
 export function stepRadar(radar: RadarState, own: Signature, others: readonly Signature[], environment: Environment,
   effectiveness: number, dt: number, random: () => number, lockKey: number | null = null,
-  lockAim?: { pos: Vec2; uncertainty: number }): RadarPlot[] {
+  lockAim?: { pos: Vec2; uncertainty: number }, fireControlEffectiveness = effectiveness): RadarPlot[] {
   radar.sweep = null;
   if (!radar.on && (!radar.fireControlOn || lockKey === null)) return [];
   const t = SENSOR_TUNING.radar;
@@ -358,7 +363,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   // LOCK: a long dwell on one target every lock interval (W.3, §3.7); it warns the target (RWR).
   // The dwell gathers `lockGain` times the energy of one search look.
   let fireControlPlot: RadarPlot | undefined;
-  if (radar.fireControlOn && lockKey !== null && spec.lockInterval_s > 0) {
+  if (radar.fireControlOn && fireControlEffectiveness > 0 && lockKey !== null && spec.lockInterval_s > 0) {
     radar.lockPhase += dt;
     const interval = Math.max(dt, lockInterval(radar));
     const target = radar.lockPhase >= interval ? others.find((other) => other.id === lockKey) : undefined;
@@ -379,7 +384,8 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
         off = Math.abs(wrapAngle(angleOf(toAim) - bearing));
       }
       const positions = Math.max(1, 2 * spread / beam);
-      const perRcs = spec.lockGain * radarSnr(range, power, 1) / (1 + jammingTowards(spec, own, jammers, bearing)) / positions;
+      const fireControlPower = fireControlEffectiveness * spec.fireControl.power * spec.sensitivity;
+      const perRcs = spec.lockGain * radarSnr(range, fireControlPower, 1) / (1 + jammingTowards(spec, own, jammers, bearing)) / positions;
       const snr = perRcs * crossSection(target, own.pos);
       const inBeam = off <= beam / 2 + spread;
       if (inBeam && range >= spec.minRange_km && random() < detectionProbability(snr, threshold)) {

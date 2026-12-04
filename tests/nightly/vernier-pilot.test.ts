@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { deg, dot, fromAngle, length, sub, vec } from '../src/sim/vec';
-import { ConstantMassVernier, VariableMassVernier, type VernierModel, type VernierState } from '../src/sim/flight/vernier/dynamics';
-import { VernierBangBangPilot } from '../src/sim/flight/vernier/bangBang';
-import { VernierReactivePilot } from '../src/sim/flight/vernier/reactive';
-import { VernierZemPilot } from '../src/sim/flight/vernier/zem';
-import type { VernierView } from '../src/sim/flight/vernier/pilot';
-import { atGoal, type Goal } from '../src/sim/flight/flightPilot';
-import { createRoute, routeGoal } from '../src/sim/flight/route';
-import { attitudeCoastTicks } from '../src/sim/flight/attitude';
+import { deg, dot, fromAngle, length, sub, vec } from '../../src/sim/vec';
+import { ConstantMassVernier, VariableMassVernier, type VernierModel, type VernierState } from '../../src/sim/flight/vernier/dynamics';
+import { VernierBangBangPilot } from '../../src/sim/flight/vernier/bangBang';
+import { VernierReactivePilot } from '../../src/sim/flight/vernier/reactive';
+import { VernierZemPilot } from '../../src/sim/flight/vernier/zem';
+import type { VernierView } from '../../src/sim/flight/vernier/pilot';
+import { atGoal, type Goal } from '../../src/sim/flight/flightPilot';
+import { createRoute, routeGoal } from '../../src/sim/flight/route';
+import { attitudeCoastTicks } from '../../src/sim/flight/attitude';
 
 const dt = 1 / 60;
 const ratings = {

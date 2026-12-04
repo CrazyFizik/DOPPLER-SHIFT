@@ -1,7 +1,8 @@
 import { FlightModel } from '../flightModel';
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 import { stepControlledVernier, type VernierCommand } from './actuator';
 import { RCS_CHANNEL_SHARE, type VernierRatings, type VernierState, type VernierStep } from './physics';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export { allocateAcceleration, directionalAcceleration } from './actuator';
 export type { VernierCommand } from './actuator';
@@ -20,7 +21,7 @@ export class ConstantMassVernier extends FlightModel<VernierState, VernierComman
   private readonly wetMass: number;
   private readonly wetInertia: number;
 
-  constructor(readonly ratings: VernierRatings, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: VernierRatings, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.maxTurnRate = ratings.maxTurnRate;
     this.exhaustVelocity = ratings.exhaustVelocity;
@@ -71,21 +72,20 @@ export class ConstantMassVernier extends FlightModel<VernierState, VernierComman
     return initialMass * deltaV / this.exhaustVelocity;
   }
 
-
   step(state: VernierState, command: VernierCommand, dt: number): VernierStep {
     return stepControlledVernier(this, state, command, dt, false);
   }
 }
 
 /** M8 is the game hull. Axial main thrust and translation jets share the requested acceleration,
- * while torque steers the nose. All channels spend hydrogen and change the next tick’s mass and inertia.
+ * while torque steers the nose. All channels spend propellant and change the next tick’s mass and inertia.
  * The allocator minimizes instantaneous translation flow at the current bearing. */
 export class VariableMassVernier extends FlightModel<VernierState, VernierCommand> {
   readonly maxTurnRate: number;
   readonly exhaustVelocity: number;
   readonly rcsFullFlow: number;
 
-  constructor(readonly ratings: VernierRatings, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: VernierRatings, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.maxTurnRate = ratings.maxTurnRate;
     this.exhaustVelocity = ratings.exhaustVelocity;
@@ -132,7 +132,6 @@ export class VariableMassVernier extends FlightModel<VernierState, VernierComman
   burnFuel(initialMass: number, deltaV: number): number {
     return -initialMass * Math.expm1(-deltaV / this.exhaustVelocity);
   }
-
 
   step(state: VernierState, command: VernierCommand, dt: number): VernierStep {
     return stepControlledVernier(this, state, command, dt, true);

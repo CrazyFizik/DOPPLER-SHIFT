@@ -1,19 +1,18 @@
 import type { SpaceShip } from '../ship/spaceShip';
-import type { PowerState } from '../ship/units';
-
-export type DisarmReason = 'fuel' | 'lost' | 'unfound';
+import type { ePowerState } from '../ship/enums';
+import type { eDisarmReason } from './enums';
 
 /** Each record is addressed to one bridge. A weapon number is always that bridge's own W number. */
 export type CombatDetail =
   | { kind: 'launch'; weapon: number; track: number }
   | { kind: 'hit' | 'intercepted' | 'miss'; weapon: number }
   /** A round that disarmed without a burst: its Δv spent, its target lost, or no target ever found. */
-  | { kind: 'expired'; weapon: number; reason: DisarmReason }
+  | { kind: 'expired'; weapon: number; reason: eDisarmReason }
   /** Our burst struck a ship that is not hostile to us (a neutral, an ally): named for the log. */
   | { kind: 'collateral'; weapon: number; ship: string }
   | { kind: 'damage'; hull: number; casualty: Readonly<NonNullable<SpaceShip['lastHit']>> | null }
   /** Our power changed: a SCRAM or POWER DOWN begins, or the reactor restarts and power returns. */
-  | { kind: 'power'; state: PowerState; from: PowerState }
+  | { kind: 'power'; state: ePowerState; from: ePowerState }
   | { kind: 'defence' | 'lock-warning' | 'launch-warning' | 'seeker-warning' }
   /** Our IRST saw a reactor flash: a ship went up on this world bearing, radians. */
   | { kind: 'blast'; bearing: number };

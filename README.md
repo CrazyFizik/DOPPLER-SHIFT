@@ -52,13 +52,21 @@ Run these commands in the folder containing the game's `package.json`.
 ```sh
 npm ci
 npm run dev        # Start the game in Vite
-npm test           # Run the Vitest suite
+npm test           # Fast regression suite
+npm run test:precommit # Fast tests and production type-check/build
+npm run test:nightly   # Long simulation replays and parameter matrices
+npm run test:all       # Both suites; required before release
 npm run build      # Type-check and build the game into dist/
 npm run preview    # Serve the production build
-npm run release    # Test, build and write release/doppler-shift-<major>.<minor>.<build>.zip for itch.io
+npm run release    # Full tests, build and release/doppler-shift-<major>.<minor>.<build>.zip for itch.io
 ```
 
 **Flight Lab** compares autopilots on the same hull and route at a fixed 1/60 s step. Open it with `npm run lab`. To serve its production build, run `npm run build:lab` followed by `npm run preview:lab`.
+
+For source changes, the [domain enum guide](src/ENUMS.md) indexes definitions, explains their meanings and records the rules for stable serialized values and typed callers.
+
+The [test guide](tests/README.md) explains the fast/nightly split, coverage and
+when to run the complete suite. Long replays remain executable regression tests.
 
 `npm run zip` packages the existing `dist/` with `index.html` at the archive root. The version uses the major and minor values from `package.json` and the commit count of the checkout where the ZIP is built. Changes in the app folder add a `-dirty` suffix. A source archive without Git history uses `nogit` in place of the build number.
 

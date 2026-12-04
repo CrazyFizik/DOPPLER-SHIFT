@@ -1,13 +1,11 @@
-import {
-  coastArrivalTicks, copyGoal, FlightPilot, sameGoal, ZERO,
-  type Goal, type LegEstimate, atGoal, type VectorView, endpointRouteVelocity, goalFrame
-} from '../flightPilot';
+import { coastArrivalTicks, copyGoal, FlightPilot, sameGoal, ZERO, type Goal, type LegEstimate, atGoal, type VectorView, endpointRouteVelocity, goalFrame } from '../flightPilot';
 import { scale, sub, type Vec2 } from '../../vec';
 import type { InertialCommand, InertialView } from './dynamics';
 import type { AttitudeLimits } from '../attitude';
 import { inertialAlignsAtEntry, inertialAttitudeLimits, inertialCoastTicks } from './actuator';
 import { advanceTwoBurns, onBurnPlan, planTwoBurns, totalImpulse, type BurnTurns, type TwoBurnPlan } from '../twoBurns';
 import { inertialBrakeEstimate, inertialRocketBrake } from './rocketBrake';
+import { ePilotKind } from '../enums';
 
 /** An SIE impulse contributes half a tick more displacement than the shared trapezoidal formulas. */
 function numericalGoal(view: InertialView, goal: Goal, dt: number): Goal {
@@ -57,7 +55,7 @@ export class InertialBurnTurns implements BurnTurns {
  * A straight braking marker uses the analytic brake; general transfers search this two-burn family.
  */
 export class InertialBangBangPilot extends FlightPilot<InertialView, InertialCommand> {
-  readonly kind = 'bangBang';
+  readonly kind = ePilotKind.BangBang;
   readonly schedulesArrival = true;
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {
     return endpointRouteVelocity(incoming, outgoing, accel);

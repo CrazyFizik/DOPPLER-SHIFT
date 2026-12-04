@@ -5,7 +5,8 @@ import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../../src/sim/blueprints'
 import { RADARS, type RadarBlueprint } from '../../src/sim/sensors/radarBlueprints';
 
 export const REFERENCE_RADAR: RadarBlueprint = {
-  ...RADARS.corvette, id: 'reference', sensitivity: 1, minRange_km: 0, minUpdate_s: 1,
+  // Keep the fitted catalogue model (and its incidental spectrum); only its test calibration changes.
+  ...RADARS.corvette, sensitivity: 1, minRange_km: 0, minUpdate_s: 1,
   accuracy_km: 0.2, bearingAccuracy_deg: 0.02, refinement: 0.1, lockInterval_s: 2, lockGain: 20,
 };
 

@@ -2,14 +2,14 @@
   "ships": {
     "burevestnik": {
       "name": "Burevestnik",
-      "role": "Burevestnik-class nuclear-powered corvette",
+      "role": "Independent nuclear salt-water corvette with an interplanetary return reserve",
       "fleetClass": "corvette",
-      "layout": "corvette",
+      "layout": "corvetteNswr",
       "thruster": {
-        "engine": "openCore3500",
+        "engine": "nswr3500",
         "tanks_t": 103,
         "rcs": {
-          "mass_t": 5,
+          "mass_t": 25,
           "angularAccel_degs2": 1,
           "maxTurnRate_degs": 6,
           "translationThrust_kN": 450,
@@ -17,17 +17,17 @@
         }
       },
       "powerPlant": {
-        "mass_t": 25,
+        "mass_t": 40,
         "electric_MW": 10
       },
       "propellant": {
-        "kind": "Liquid hydrogen",
-        "capacity_t": 720
+        "kind": "Nuclear salt-water solution and clean-water RCS allocation",
+        "capacity_t": 820
       },
       "massGeometry": {
-        "dryLength_m": 160,
-        "tankLength_m": 130,
-        "tankRadius_m": 6
+        "dryLength_m": 80,
+        "tankLength_m": 30,
+        "tankRadius_m": 3.2
       },
       "structure": {
         "mass_t": 112
@@ -37,7 +37,8 @@
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30
+        "weapons_t": 30,
+        "cargo_t": 0
       },
       "radar": "corvette",
       "ew": "corvette",
@@ -46,7 +47,8 @@
         "arm": 6
       },
       "tubes": 2,
-      "pds": "corvette"
+      "pds": "corvette",
+      "service": "independent"
     },
     "raider": {
       "name": "RS Kestrel",
@@ -85,7 +87,8 @@
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30
+        "weapons_t": 30,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "patrol",
@@ -94,55 +97,60 @@
         "arm": 3
       },
       "tubes": 2,
-      "pds": "corvette"
+      "pds": "corvette",
+      "service": "independent"
     },
     "trader": {
-      "name": "RS Kestrel",
-      "role": "Gas-core nuclear picket corvette",
-      "fleetClass": "corvette",
+      "name": "Pelican-class freighter",
+      "role": "Unarmed independent cargo carrier sharing the Swift drive and ship-service plant",
+      "fleetClass": "merchant",
       "layout": "auxiliary",
       "thruster": {
-        "engine": "openCore3500",
-        "tanks_t": 103,
+        "engine": "gasCore70035",
+        "tanks_t": 50,
         "rcs": {
-          "mass_t": 5,
-          "angularAccel_degs2": 1,
+          "mass_t": 6,
+          "angularAccel_degs2": 0.2,
           "maxTurnRate_degs": 6,
-          "translationThrust_kN": 450,
+          "translationThrust_kN": 120,
           "exhaustVelocity_kms": 3
         }
       },
       "powerPlant": {
-        "mass_t": 25,
-        "electric_MW": 10
+        "mass_t": 24,
+        "electric_MW": 6
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 1030
+        "capacity_t": 500
       },
       "massGeometry": {
-        "dryLength_m": 160,
-        "tankLength_m": 130,
+        "dryLength_m": 100,
+        "tankLength_m": 80,
         "tankRadius_m": 6
       },
       "structure": {
-        "mass_t": 112
+        "mass_t": 35
       },
       "payload": {
-        "crew": 6,
-        "habitat_t": 20,
-        "command_t": 5,
-        "sensors_t": 15,
-        "weapons_t": 30
+        "crew": 3,
+        "habitat_t": 9,
+        "command_t": 2,
+        "sensors_t": 8,
+        "weapons_t": 0,
+        "cargo_t": 326,
+        "note": "326 t of freight is carried in the cargo bay and included in dry mass. Loading, unloading and a finite cargo inventory are not simulated."
       },
       "radar": "merchant",
       "ew": "merchant",
       "loadout": {},
-      "tubes": 4,
-      "pds": "none"
+      "tubes": 0,
+      "pds": "none",
+      "service": "independent",
+      "note": "The propulsion installation and 6 MWe plant are shared with Swift. A larger loaded hull, navigation radar, absent fire control and absent weapons provide other evidence; passive classification is not guaranteed to distinguish them."
     },
     "lancer": {
-      "name": "Lancer-class torpedo boat",
+      "name": "Snipe-class patrol boat",
       "role": "Patrol and torpedo boat",
       "fleetClass": "boat",
       "layout": "boat",
@@ -178,7 +186,8 @@
         "habitat_t": 8,
         "command_t": 1,
         "sensors_t": 4,
-        "weapons_t": 14
+        "weapons_t": 14,
+        "cargo_t": 0
       },
       "radar": "boat",
       "ew": "boat",
@@ -186,21 +195,22 @@
         "fast": 4
       },
       "tubes": 1,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "pike": {
-      "name": "Pike-class patrol ship",
-      "role": "Formation patrol ship: leads a boat group",
+      "name": "Raven-class patrol ship",
+      "role": "Formation patrol leader with an extended local circuit and relief reserve",
       "fleetClass": "patrolShip",
       "layout": "patrol",
       "thruster": {
-        "engine": "openCore3500",
-        "tanks_t": 103,
+        "engine": "gasCore100050",
+        "tanks_t": 65,
         "rcs": {
           "mass_t": 5,
-          "angularAccel_degs2": 1,
-          "maxTurnRate_degs": 6,
-          "translationThrust_kN": 450,
+          "angularAccel_degs2": 0.25,
+          "maxTurnRate_degs": 3,
+          "translationThrust_kN": 120,
           "exhaustVelocity_kms": 3
         }
       },
@@ -210,7 +220,7 @@
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 400
+        "capacity_t": 800
       },
       "massGeometry": {
         "dryLength_m": 160,
@@ -225,7 +235,8 @@
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30
+        "weapons_t": 30,
+        "cargo_t": 0
       },
       "radar": "boat",
       "ew": "boat",
@@ -233,10 +244,11 @@
         "fast": 10
       },
       "tubes": 2,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "vigilant": {
-      "name": "Vigilant-class picket corvette",
+      "name": "Kestrel-class corvette",
       "role": "Picket and lone searcher",
       "fleetClass": "corvette",
       "layout": "corvette",
@@ -272,7 +284,8 @@
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30
+        "weapons_t": 30,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "patrol",
@@ -281,21 +294,22 @@
         "arm": 4
       },
       "tubes": 2,
-      "pds": "corvette"
+      "pds": "corvette",
+      "service": "independent"
     },
     "sentinel": {
-      "name": "Sentinel-class frigate",
-      "role": "Extended patrol and emitter hunter",
+      "name": "Resolute-class frigate",
+      "role": "Independent fusion frigate for long-duration cruise and remote patrol",
       "fleetClass": "frigate",
-      "layout": "frigate",
+      "layout": "frigateFusion",
       "thruster": {
-        "engine": "closedCore8000",
+        "engine": "mtf24",
         "tanks_t": 200,
         "rcs": {
-          "mass_t": 40,
-          "angularAccel_degs2": 0.8,
-          "maxTurnRate_degs": 5,
-          "translationThrust_kN": 1000,
+          "mass_t": 10,
+          "angularAccel_degs2": 0.005,
+          "maxTurnRate_degs": 0.2,
+          "translationThrust_kN": 10,
           "exhaustVelocity_kms": 3
         }
       },
@@ -304,13 +318,13 @@
         "electric_MW": 20
       },
       "propellant": {
-        "kind": "Liquid hydrogen",
+        "kind": "Hydrogen reaction mass with deuterium and ignition-fuel allocation",
         "capacity_t": 2000
       },
       "massGeometry": {
         "dryLength_m": 130,
-        "tankLength_m": 100,
-        "tankRadius_m": 9
+        "tankLength_m": 110,
+        "tankRadius_m": 10
       },
       "structure": {
         "mass_t": 430
@@ -320,7 +334,8 @@
         "habitat_t": 200,
         "command_t": 30,
         "sensors_t": 70,
-        "weapons_t": 350
+        "weapons_t": 350,
+        "cargo_t": 0
       },
       "radar": "frigate",
       "ew": "frigate",
@@ -329,10 +344,11 @@
         "arm": 13
       },
       "tubes": 4,
-      "pds": "frigate"
+      "pds": "frigate",
+      "service": "independent"
     },
     "halberd": {
-      "name": "Halberd-class destroyer",
+      "name": "Defiant-class destroyer",
       "role": "Fleet escort and screen",
       "fleetClass": "destroyer",
       "layout": "destroyer",
@@ -368,7 +384,8 @@
         "habitat_t": 200,
         "command_t": 30,
         "sensors_t": 70,
-        "weapons_t": 350
+        "weapons_t": 350,
+        "cargo_t": 0
       },
       "radar": "destroyer",
       "ew": "destroyer",
@@ -377,10 +394,11 @@
         "arm": 4
       },
       "tubes": 4,
-      "pds": "destroyer"
+      "pds": "destroyer",
+      "service": "formation"
     },
     "bastion": {
-      "name": "Bastion-class cruiser",
+      "name": "Diamond-class cruiser",
       "role": "Sustained independent presence",
       "fleetClass": "cruiser",
       "layout": "cruiser",
@@ -416,7 +434,8 @@
         "habitat_t": 300,
         "command_t": 30,
         "sensors_t": 60,
-        "weapons_t": 220
+        "weapons_t": 220,
+        "cargo_t": 0
       },
       "radar": "cruiser",
       "ew": "cruiser",
@@ -425,10 +444,11 @@
         "arm": 15
       },
       "tubes": 6,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "independent"
     },
     "sovereign": {
-      "name": "Sovereign-class battlecruiser",
+      "name": "Victory-class battlecruiser",
       "role": "Principal line unit",
       "fleetClass": "battlecruiser",
       "layout": "battlecruiser",
@@ -464,7 +484,8 @@
         "habitat_t": 1200,
         "command_t": 80,
         "sensors_t": 150,
-        "weapons_t": 1000
+        "weapons_t": 1000,
+        "cargo_t": 0
       },
       "radar": "battlecruiser",
       "ew": "battlecruiser",
@@ -473,10 +494,11 @@
         "arm": 28
       },
       "tubes": 8,
-      "pds": "battlecruiser"
+      "pds": "battlecruiser",
+      "service": "formation"
     },
     "collier": {
-      "name": "Collier-class fleet auxiliary",
+      "name": "Faithful-class auxiliary",
       "role": "Stores and propellant for the fleet",
       "fleetClass": "auxiliary",
       "layout": "auxiliary",
@@ -512,42 +534,45 @@
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30
+        "weapons_t": 0,
+        "cargo_t": 30,
+        "note": "The existing 30 t cargo-bay stores allocation is recorded as cargo, not weapons; total mass is unchanged."
       },
       "radar": "merchant",
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,
-      "pds": "none"
+      "pds": "none",
+      "service": "formation"
     },
     "swift": {
-      "name": "Swift-class courier boat",
-      "role": "Dispatch escort with a courier drive and modest reserves",
+      "name": "Swift-class patrol boat",
+      "role": "Formation patrol boat with an open-core drive and a local return reserve",
       "fleetClass": "boat",
       "layout": "patrol",
       "thruster": {
-        "engine": "courier950",
-        "tanks_t": 9,
+        "engine": "gasCore70035",
+        "tanks_t": 25,
         "rcs": {
           "mass_t": 6,
-          "angularAccel_degs2": 3,
+          "angularAccel_degs2": 2,
           "maxTurnRate_degs": 12,
           "translationThrust_kN": 120,
           "exhaustVelocity_kms": 3
         }
       },
       "powerPlant": {
-        "mass_t": 8,
-        "electric_MW": 2
+        "mass_t": 24,
+        "electric_MW": 6
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 78
+        "capacity_t": 250
       },
       "massGeometry": {
-        "dryLength_m": 38,
-        "tankLength_m": 22,
-        "tankRadius_m": 2.6
+        "dryLength_m": 70,
+        "tankLength_m": 40,
+        "tankRadius_m": 6
       },
       "structure": {
         "mass_t": 20
@@ -557,7 +582,8 @@
         "habitat_t": 9,
         "command_t": 2,
         "sensors_t": 8,
-        "weapons_t": 10
+        "weapons_t": 10,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "boat",
@@ -566,10 +592,11 @@
         "arm": 1
       },
       "tubes": 1,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "wayfarer": {
-      "name": "Wayfarer-class corvette",
+      "name": "Dauntless-class corvette",
       "role": "Long patrols between outlying pickets",
       "fleetClass": "corvette",
       "layout": "frigate",
@@ -585,8 +612,8 @@
         }
       },
       "powerPlant": {
-        "mass_t": 25,
-        "electric_MW": 10
+        "mass_t": 30,
+        "electric_MW": 12
       },
       "propellant": {
         "kind": "Liquid hydrogen",
@@ -605,7 +632,8 @@
         "habitat_t": 30,
         "command_t": 8,
         "sensors_t": 24,
-        "weapons_t": 35
+        "weapons_t": 35,
+        "cargo_t": 0
       },
       "radar": "frigate",
       "ew": "corvette",
@@ -614,10 +642,11 @@
         "arm": 8
       },
       "tubes": 2,
-      "pds": "corvette"
+      "pds": "corvette",
+      "service": "independent"
     },
     "beacon": {
-      "name": "Beacon-class survey frigate",
+      "name": "Sentry-class frigate",
       "role": "Wide-area search for dispersed convoys",
       "fleetClass": "frigate",
       "layout": "frigate",
@@ -634,7 +663,7 @@
       },
       "powerPlant": {
         "mass_t": 120,
-        "electric_MW": 20
+        "electric_MW": 25
       },
       "propellant": {
         "kind": "Liquid hydrogen",
@@ -653,7 +682,8 @@
         "habitat_t": 235,
         "command_t": 45,
         "sensors_t": 95,
-        "weapons_t": 240
+        "weapons_t": 240,
+        "cargo_t": 0
       },
       "radar": "cruiser",
       "ew": "frigate",
@@ -662,10 +692,11 @@
         "arm": 6
       },
       "tubes": 3,
-      "pds": "corvette"
+      "pds": "corvette",
+      "service": "independent"
     },
     "warder": {
-      "name": "Warder-class guard destroyer",
+      "name": "Steadfast-class destroyer",
       "role": "Close convoy escort with a large defensive reserve",
       "fleetClass": "destroyer",
       "layout": "destroyer",
@@ -701,7 +732,8 @@
         "habitat_t": 210,
         "command_t": 38,
         "sensors_t": 54,
-        "weapons_t": 440
+        "weapons_t": 440,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "destroyer",
@@ -710,10 +742,11 @@
         "arm": 2
       },
       "tubes": 5,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "formation"
     },
     "endeavour": {
-      "name": "Endeavour-class expedition cruiser",
+      "name": "Emerald-class cruiser",
       "role": "Distant station patrol with a larger habitat and fuel load",
       "fleetClass": "cruiser",
       "layout": "cruiser",
@@ -749,7 +782,8 @@
         "habitat_t": 470,
         "command_t": 65,
         "sensors_t": 80,
-        "weapons_t": 150
+        "weapons_t": 150,
+        "cargo_t": 0
       },
       "radar": "cruiser",
       "ew": "frigate",
@@ -758,10 +792,11 @@
         "arm": 16
       },
       "tubes": 4,
-      "pds": "frigate"
+      "pds": "frigate",
+      "service": "independent"
     },
     "regent": {
-      "name": "Regent-class command battlecruiser",
+      "name": "Glory-class battlecruiser",
       "role": "Formation flagship with extended patrol endurance",
       "fleetClass": "battlecruiser",
       "layout": "cruiser",
@@ -797,7 +832,8 @@
         "habitat_t": 1580,
         "command_t": 200,
         "sensors_t": 220,
-        "weapons_t": 920
+        "weapons_t": 920,
+        "cargo_t": 0
       },
       "radar": "battlecruiser",
       "ew": "battlecruiser",
@@ -806,7 +842,8 @@
         "arm": 34
       },
       "tubes": 6,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "formation"
     },
     "strizh": {
       "name": "Strizh-class dispatch boat",
@@ -845,7 +882,8 @@
         "habitat_t": 7,
         "command_t": 1,
         "sensors_t": 4,
-        "weapons_t": 10
+        "weapons_t": 10,
+        "cargo_t": 0
       },
       "radar": "boat",
       "ew": "boat",
@@ -853,10 +891,11 @@
         "fast": 3
       },
       "tubes": 1,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "chibis": {
-      "name": "Chibis-class watch boat",
+      "name": "Bekas-class patrol boat",
       "role": "Extended watch with a patrol array and mixed stores",
       "fleetClass": "boat",
       "layout": "patrol",
@@ -872,8 +911,8 @@
         }
       },
       "powerPlant": {
-        "mass_t": 8,
-        "electric_MW": 2
+        "mass_t": 25,
+        "electric_MW": 10
       },
       "propellant": {
         "kind": "Liquid hydrogen",
@@ -892,7 +931,8 @@
         "habitat_t": 13,
         "command_t": 2,
         "sensors_t": 12,
-        "weapons_t": 16
+        "weapons_t": 16,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "corvette",
@@ -901,10 +941,11 @@
         "arm": 2
       },
       "tubes": 1,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "filin": {
-      "name": "Filin-class watch corvette",
+      "name": "Bditelnyy-class corvette",
       "role": "Long watch with a frigate sensor fit and a small magazine",
       "fleetClass": "corvette",
       "layout": "frigate",
@@ -920,8 +961,8 @@
         }
       },
       "powerPlant": {
-        "mass_t": 25,
-        "electric_MW": 10
+        "mass_t": 37.5,
+        "electric_MW": 15
       },
       "propellant": {
         "kind": "Liquid hydrogen",
@@ -940,7 +981,8 @@
         "habitat_t": 36,
         "command_t": 9,
         "sensors_t": 32,
-        "weapons_t": 25
+        "weapons_t": 25,
+        "cargo_t": 0
       },
       "radar": "frigate",
       "ew": "frigate",
@@ -949,10 +991,11 @@
         "arm": 8
       },
       "tubes": 2,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "independent"
     },
     "orel": {
-      "name": "Orel-class patrol frigate",
+      "name": "Boykiy-class frigate",
       "role": "Independent patrol with balanced stores and extended endurance",
       "fleetClass": "frigate",
       "layout": "frigate",
@@ -988,7 +1031,8 @@
         "habitat_t": 260,
         "command_t": 50,
         "sensors_t": 84,
-        "weapons_t": 280
+        "weapons_t": 280,
+        "cargo_t": 0
       },
       "radar": "frigate",
       "ew": "frigate",
@@ -997,10 +1041,11 @@
         "arm": 12
       },
       "tubes": 3,
-      "pds": "frigate"
+      "pds": "frigate",
+      "service": "independent"
     },
     "krechet": {
-      "name": "Krechet-class relief frigate",
+      "name": "Bravyy-class frigate",
       "role": "Fast relief of isolated stations with a reinforced escort fit",
       "fleetClass": "frigate",
       "layout": "destroyer",
@@ -1036,7 +1081,8 @@
         "habitat_t": 175,
         "command_t": 38,
         "sensors_t": 60,
-        "weapons_t": 320
+        "weapons_t": 320,
+        "cargo_t": 0
       },
       "radar": "destroyer",
       "ew": "destroyer",
@@ -1045,10 +1091,11 @@
         "arm": 4
       },
       "tubes": 4,
-      "pds": "destroyer"
+      "pds": "destroyer",
+      "service": "independent"
     },
     "rubezh": {
-      "name": "Rubezh-class guard destroyer",
+      "name": "Reshitelnyy-class destroyer",
       "role": "Screens a transport group with heavy point defence",
       "fleetClass": "destroyer",
       "layout": "destroyer",
@@ -1084,7 +1131,8 @@
         "habitat_t": 245,
         "command_t": 44,
         "sensors_t": 65,
-        "weapons_t": 420
+        "weapons_t": 420,
+        "cargo_t": 0
       },
       "radar": "destroyer",
       "ew": "frigate",
@@ -1093,10 +1141,11 @@
         "arm": 4
       },
       "tubes": 4,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "formation"
     },
     "groza": {
-      "name": "Groza-class response destroyer",
+      "name": "Boyevoy-class destroyer",
       "role": "Short-range reserve with six launch channels",
       "fleetClass": "destroyer",
       "layout": "destroyer",
@@ -1132,7 +1181,8 @@
         "habitat_t": 160,
         "command_t": 30,
         "sensors_t": 56,
-        "weapons_t": 380
+        "weapons_t": 380,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "destroyer",
@@ -1141,7 +1191,8 @@
         "arm": 6
       },
       "tubes": 6,
-      "pds": "destroyer"
+      "pds": "destroyer",
+      "service": "formation"
     },
     "varyag": {
       "name": "Varyag-class patrol cruiser",
@@ -1180,7 +1231,8 @@
         "habitat_t": 400,
         "command_t": 70,
         "sensors_t": 110,
-        "weapons_t": 310
+        "weapons_t": 310,
+        "cargo_t": 0
       },
       "radar": "cruiser",
       "ew": "cruiser",
@@ -1189,21 +1241,22 @@
         "arm": 22
       },
       "tubes": 5,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "independent"
     },
     "meridian": {
-      "name": "Meridian-class survey cruiser",
-      "role": "Search and coordination across a dispersed patrol group",
+      "name": "Almaz-class cruiser",
+      "role": "Fusion survey cruiser for sustained cruise and distant search coordination",
       "fleetClass": "cruiser",
-      "layout": "frigate",
+      "layout": "frigateFusion",
       "thruster": {
-        "engine": "closedCore8000",
+        "engine": "fusionPulse240",
         "tanks_t": 615,
         "rcs": {
-          "mass_t": 100,
-          "angularAccel_degs2": 0.5,
-          "maxTurnRate_degs": 3,
-          "translationThrust_kN": 2500,
+          "mass_t": 30,
+          "angularAccel_degs2": 0.015,
+          "maxTurnRate_degs": 0.5,
+          "translationThrust_kN": 100,
           "exhaustVelocity_kms": 3
         }
       },
@@ -1212,13 +1265,13 @@
         "electric_MW": 30
       },
       "propellant": {
-        "kind": "Liquid hydrogen",
+        "kind": "Hydrogen reaction mass with D-T fuel and target allowance",
         "capacity_t": 6100
       },
       "massGeometry": {
-        "dryLength_m": 180,
-        "tankLength_m": 145,
-        "tankRadius_m": 12
+        "dryLength_m": 240,
+        "tankLength_m": 180,
+        "tankRadius_m": 14
       },
       "structure": {
         "mass_t": 815
@@ -1228,7 +1281,8 @@
         "habitat_t": 560,
         "command_t": 130,
         "sensors_t": 155,
-        "weapons_t": 140
+        "weapons_t": 140,
+        "cargo_t": 0
       },
       "radar": "battlecruiser",
       "ew": "frigate",
@@ -1237,10 +1291,11 @@
         "arm": 12
       },
       "tubes": 3,
-      "pds": "frigate"
+      "pds": "frigate",
+      "service": "independent"
     },
     "grom": {
-      "name": "Grom-class guard battlecruiser",
+      "name": "Gangut-class battlecruiser",
       "role": "Fleet guard with large point-defence and magazine reserves",
       "fleetClass": "battlecruiser",
       "layout": "battlecruiser",
@@ -1276,7 +1331,8 @@
         "habitat_t": 980,
         "command_t": 100,
         "sensors_t": 160,
-        "weapons_t": 1380
+        "weapons_t": 1380,
+        "cargo_t": 0
       },
       "radar": "cruiser",
       "ew": "cruiser",
@@ -1285,10 +1341,11 @@
         "arm": 18
       },
       "tubes": 9,
-      "pds": "battlecruiser"
+      "pds": "battlecruiser",
+      "service": "formation"
     },
     "svyatogor": {
-      "name": "Svyatogor-class command battlecruiser",
+      "name": "Borodino-class battlecruiser",
       "role": "Long-service flagship with expanded coordination facilities",
       "fleetClass": "battlecruiser",
       "layout": "cruiser",
@@ -1324,7 +1381,8 @@
         "habitat_t": 1750,
         "command_t": 260,
         "sensors_t": 240,
-        "weapons_t": 820
+        "weapons_t": 820,
+        "cargo_t": 0
       },
       "radar": "battlecruiser",
       "ew": "battlecruiser",
@@ -1333,10 +1391,11 @@
         "arm": 40
       },
       "tubes": 6,
-      "pds": "cruiser"
+      "pds": "cruiser",
+      "service": "formation"
     },
     "dozor": {
-      "name": "Dozor-class patrol ship",
+      "name": "Voron-class patrol ship",
       "role": "Patrol-boat group leader and short-range escort",
       "fleetClass": "patrolShip",
       "layout": "patrol",
@@ -1372,7 +1431,8 @@
         "habitat_t": 26,
         "command_t": 8,
         "sensors_t": 18,
-        "weapons_t": 26
+        "weapons_t": 26,
+        "cargo_t": 0
       },
       "radar": "patrol",
       "ew": "boat",
@@ -1381,52 +1441,61 @@
         "arm": 2
       },
       "tubes": 2,
-      "pds": "boat"
+      "pds": "boat",
+      "service": "formation"
     },
     "bogatyr": {
-      "name": "Bogatyr-class rescue tug",
-      "role": "New Khiva rescue, refuelling and alongside repairs",
+      "name": "Verny-class auxiliary",
+      "role": "Heavy long-range rescue and service tug with fuel, spares and docking machinery",
       "fleetClass": "auxiliary",
-      "layout": "auxiliary",
+      "layout": "auxiliaryNswr",
       "thruster": {
-        "engine": "openCore3500",
-        "tanks_t": 110,
+        "engine": "nswr3500",
+        "tanks_t": 750,
         "rcs": {
-          "mass_t": 5,
-          "angularAccel_degs2": 1,
-          "maxTurnRate_degs": 6,
+          "mass_t": 25,
+          "angularAccel_degs2": 0.05,
+          "maxTurnRate_degs": 1.5,
           "translationThrust_kN": 450,
-          "exhaustVelocity_kms": 3
-        }
+          "exhaustVelocity_kms": 3,
+          "note": "25 t includes 5 t of nozzles and plumbing plus a 20 t auxiliary thermal-heater allowance. Whole-bank jet power is 675 MW at ideal conversion; each M8 channel receives half the force and torque."
+        },
+        "note": "The existing 50 t derated NSWR installation is reused. The 750 t tankage allocation covers the own-propellant and service-fluid cells together."
       },
       "powerPlant": {
-        "mass_t": 25,
+        "mass_t": 40,
         "electric_MW": 10
       },
       "propellant": {
-        "kind": "Liquid hydrogen",
-        "capacity_t": 1100
+        "kind": "Nuclear salt-water solution and clean-water RCS allocation",
+        "capacity_t": 5000,
+        "note": "Design allocation: 4700 t nuclear salt-water solution and 300 t clean water for RCS. M8 meters one combined mass pool; ideal displayed delta-v assumes all of it passes through the main engine and is an upper bound."
       },
       "massGeometry": {
-        "dryLength_m": 155,
-        "tankLength_m": 133,
-        "tankRadius_m": 6
+        "dryLength_m": 180,
+        "tankLength_m": 70,
+        "tankRadius_m": 6,
+        "note": "The 7917 m3 centred tank envelope accommodates 5000 t own fluids plus 820 t service fluids at a conservative water-density basis, with about 26 percent volume unfilled. Cargo placement and a towing joint are not resolved by the centred mass model."
       },
       "structure": {
-        "mass_t": 125
+        "mass_t": 600
       },
       "payload": {
-        "crew": 10,
-        "habitat_t": 32,
-        "command_t": 7,
-        "sensors_t": 14,
-        "weapons_t": 8
+        "crew": 12,
+        "habitat_t": 60,
+        "command_t": 10,
+        "sensors_t": 8,
+        "weapons_t": 0,
+        "cargo_t": 1000,
+        "note": "1000 t carried service load: 820 t fuel for Burevestnik (770 t nuclear salt-water solution and 50 t clean water), 150 t spares and workshop stock, 30 t docking and tow machinery. It remains fixed cargo mass; no finite transfer inventory is implemented."
       },
       "radar": "merchant",
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,
-      "pds": "none"
+      "pds": "none",
+      "service": "formation",
+      "note": "The individually named Tug Bogatyr belongs to this project. Tow equipment is an engineering allowance, not a simulated towing joint. SOS motion, refuelling and repairs retain the existing scheduled service abstraction; they do not consume these stores or simulate an attached hull."
     }
   },
   "fleetProjects": {
@@ -1464,8 +1533,8 @@
     },
     "royal": {
       "boat": [
-        "lancer",
-        "swift"
+        "swift",
+        "lancer"
       ],
       "corvette": [
         "vigilant",

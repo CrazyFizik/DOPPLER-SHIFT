@@ -9,12 +9,11 @@
 
 import sensors from '../../../data/sensors.json';
 import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
-
-export type SensorUnitKey = 'cms' | 'esm' | 'irst' | 'pcl';
+import { eSensorUnitKey } from './enums';
 
 export interface SensorUnitSpec {
   id: string;
-  role: SensorUnitKey;
+  role: eSensorUnitKey;
   description: string;
   /** System type: the unit's role (the damage board's name). */
   systemType: string;
@@ -25,7 +24,7 @@ export interface SensorUnitSpec {
 }
 
 checkShape('sensors.json', sensors, sensors.cms);
-const roles = ['cms', 'esm', 'irst', 'pcl'] as const;
+const roles = Object.values(eSensorUnitKey);
 export const SENSOR_UNITS: Readonly<Record<string, SensorUnitSpec>> = freezeData(Object.fromEntries(
   Object.entries(withIds(sensors)).map(([id, model]) => {
     const role = checkOneOf('sensors.json', `${id}.role`, model.role, roles);

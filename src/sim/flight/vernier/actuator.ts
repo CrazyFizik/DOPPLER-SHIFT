@@ -183,7 +183,7 @@ export function resolveVernierActuation(model: VernierModel, state: VernierState
   let translationFlowLimit = Infinity;
   if (command.dampRotation && rcsCap > 0 && alpha > 0 && (state.angVel !== 0 || turn.rate !== 0)) {
     // Stopping after this tick costs |ω_next| / α seconds at full rotation-bank flow.
-    // Today's α is conservative on M8 because draining hydrogen lowers its inertia.
+    // Today's α is conservative on M8 because draining propellant lowers its inertia.
     const attitudeFuel = rotationBankFlow * (Math.abs(turn.torque) * dt + Math.abs(turn.rate) / alpha);
     if (translationFlow * dt + attitudeFuel > state.propellant) {
       turn = turnTo(state, null, alpha, model.maxTurnRate, dt);

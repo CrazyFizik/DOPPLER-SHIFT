@@ -1,6 +1,7 @@
 import type { Encounter } from '../sim/ship/encounter';
 import type { CombatReport } from '../sim/weapons/combatReport';
-import type { PowerState } from '../sim/ship/units';
+import { eDisarmReason } from '../sim/weapons/enums';
+import { ePowerState } from '../sim/ship/enums';
 
 export interface CombatFeedbackEntry {
   readonly id: number;
@@ -9,19 +10,23 @@ export interface CombatFeedbackEntry {
   readonly text: string;
   readonly weapon?: number;
   /** A power report's new state (ON, SCRAM, DOWN). */
-  readonly power?: PowerState;
+  readonly power?: ePowerState;
 }
 
 const empty: readonly CombatFeedbackEntry[] = [];
 const formatted = new WeakMap<readonly CombatReport[], readonly CombatFeedbackEntry[]>();
-const DISARM_REASONS = { fuel: 'fuel spent', lost: 'target lost', unfound: 'no target found' } as const;
+const DISARM_REASONS = {
+  [eDisarmReason.Fuel]: 'fuel spent',
+  [eDisarmReason.Lost]: 'target lost',
+  [eDisarmReason.Unfound]: 'no target found',
+} as const satisfies Readonly<Record<eDisarmReason, string>>;
 /** What the log says when a power loss begins, and when it ends. */
 const POWER_MESSAGES = {
-  on: ['', ''],
-  scram: ['REACTOR SCRAM: the drive reactor is down. No thrust, no power until the crew restarts it.',
+  [ePowerState.On]: ['', ''],
+  [ePowerState.Scram]: ['REACTOR SCRAM: the drive reactor is down. No thrust, no power until the crew restarts it.',
     'Reactor restarted: thrust and power restored.'],
-  down: ['POWER DOWN: the power plant is out. No power.', 'Power plant back on line: power restored.'],
-} as const;
+  [ePowerState.Down]: ['POWER DOWN: the power plant is out. No power.', 'Power plant back on line: power restored.'],
+} as const satisfies Readonly<Record<ePowerState, readonly [string, string]>>;
 const serial = (number: number): string => String(number).padStart(2, '0');
 
 function describe(report: CombatReport): string {
@@ -37,7 +42,7 @@ function describe(report: CombatReport): string {
       const casualty = unit ? ` ${unit.unit} ${unit.status} (${unit.section}).` : '';
       return `Incoming hit. Hull ${Math.round(report.hull)}%.${casualty}`;
     }
-    case 'power': return POWER_MESSAGES[report.state === 'on' ? report.from : report.state][report.state === 'on' ? 1 : 0];
+    case 'power': return POWER_MESSAGES[report.state === ePowerState.On ? report.from : report.state][report.state === ePowerState.On ? 1 : 0];
     case 'defence': return 'Point defence intercepted a hostile torpedo.';
     case 'lock-warning': return 'The radar warning receiver detected a lock.';
     case 'blast': return `Reactor flash on bearing ${String(Math.round((450 - report.bearing * 180 / Math.PI) % 360)).padStart(3, '0')}°: a ship has gone up.`;

@@ -12,10 +12,14 @@
     "preview": "vite preview",
     "preview:lab": "vite preview --mode lab --open /lab.html",
     "test": "vitest run",
+    "test:precommit": "npm test && npm run build",
+    "test:nightly": "vitest run --mode nightly",
+    "test:all": "vitest run --mode all",
     "zip": "node scripts/zip-dist.mjs",
-    "release": "npm test && npm run build && npm run zip"
+    "release": "npm run test:all && npm run build && npm run zip"
   },
   "devDependencies": {
+    "@types/node": "^20.19.43",
     "fflate": "^0.8.3",
     "typescript": "~5.9.3",
     "vite": "~6.4.6",

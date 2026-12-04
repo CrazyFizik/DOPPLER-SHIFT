@@ -1,21 +1,21 @@
 import { expect, test } from 'vitest';
-import { Rank, ShipTypeCode, StandardIdentity } from '../src/sim/ship/registry';
-import { Category } from '../src/sim/sensors/classifier';
+
 import { navContactDetails } from '../src/ui/navContactCard';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../src/sim/ship/view';
-import { TrackMode } from '../src/sim/sensors/tracker';
+import { eFleetClass, eRank, eShipTypeCode, eStandardIdentity, eSide } from '../src/sim/ship/enums';
+import { eCategory, eTrackMode, eTrackSource, eTrackStatus, eBroadcastRole } from '../src/sim/sensors/enums';
 
-const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
 const view = shipView(ship);
 const track: TrackView = {
-  number: 12, status: 'confirmed', pos: { x: 30, y: 40 }, vel: { x: 1, y: 0 },
-  radial: -0.12, sources: ['R', 'I'], errAlong: 1, errCross: 1, bearing: 0,
+  number: 12, status: eTrackStatus.Confirmed, pos: { x: 30, y: 40 }, vel: { x: 1, y: 0 },
+  radial: -0.12, sources: [eTrackSource.Radar, eTrackSource.Infrared], errAlong: 1, errCross: 1, bearing: 0,
   origin: { x: 0, y: 0 }, age: 3, uncertainty: 1, mature: true,
 };
 const selected = { kind: 'track', number: 12 } as const;
-const iff = { side: 'red', prefix: ShipTypeCode.FF, pennant: 'F72', name: 'East <Reach> & Co.', fleetClass: 'frigate' } as const;
+const iff = { side: eSide.Red, prefix: eShipTypeCode.FF, pennant: 'F72', name: 'East <Reach> & Co.', fleetClass: eFleetClass.Frigate } as const;
 const details = (entry: TrackView) => navContactDetails({ ...view, tracks: [entry] }, selected)!;
 const values = (entry: TrackView) => Object.fromEntries(details(entry).fields.map(field => [field.label, field.value]));
 
@@ -35,18 +35,18 @@ test('NAV shows name, class, position, motion, last contact and source lamps, on
   expect(details({ ...track, iff: null, lastIff: iff }).fields[0].stale).toBe(true);
   expect(details({ ...track, iff }).fields[0].stale).toBe(false);
   // LCD names what holds the contact; PSV counts from the last range, DR from the last contact.
-  expect(values({ ...track, mode: TrackMode.Acquiring })).toMatchObject({ LCD: 'ACQ' });
-  expect(values({ ...track, mode: TrackMode.Tracking })).toMatchObject({ LCD: 'TRK' });
-  expect(values({ ...track, mode: TrackMode.Passive, age: 2, sinceRange: 600 })).toMatchObject({ LCD: 'PSV 10:00' });
-  expect(values({ ...track, mode: TrackMode.DeadReckoning, status: 'coasting', age: 95 })).toMatchObject({ LCD: 'DR 01:35' });
+  expect(values({ ...track, mode: eTrackMode.Acquiring })).toMatchObject({ LCD: 'ACQ' });
+  expect(values({ ...track, mode: eTrackMode.Tracking })).toMatchObject({ LCD: 'TRK' });
+  expect(values({ ...track, mode: eTrackMode.Passive, age: 2, sinceRange: 600 })).toMatchObject({ LCD: 'PSV 10:00' });
+  expect(values({ ...track, mode: eTrackMode.DeadReckoning, status: eTrackStatus.Coasting, age: 95 })).toMatchObject({ LCD: 'DR 01:35' });
 });
 
 test('without a reply the card shows the classifier ladder: "?" until firm, the hull by its fingerprint, the evidence', () => {
-  const ladder = { ...track, category: Category.Vessel, categorySure: true, classGuess: 'Corvette', classSure: false, rankGuess: Rank.III, rankSure: true,
-    identity: StandardIdentity.Suspect, clues: ['RCS 0.91 · 40 looks', 'RADAR 1.00 kHz · 25.0 µs → patrol set'] };
+  const ladder = { ...track, category: eCategory.Vessel, categorySure: true, classGuess: 'Corvette', classSure: false, rankGuess: eRank.III, rankSure: true,
+    identity: eStandardIdentity.Suspect, clues: ['RCS 0.91 · 40 looks', 'RADAR 1.00 kHz · 25.0 µs → patrol set'] };
   expect(values(ladder)).toMatchObject({ NAME: 'Unknown', CLS: 'Corvette? · III', ID: 'SUSPECT' });
-  expect(values({ ...track, category: Category.Vessel, categorySure: false, identity: StandardIdentity.Unknown })).toMatchObject({ CLS: 'VESSEL?', ID: 'UNKNOWN' });
-  const named = { ...ladder, classSure: true, hull: iff, hullSure: false, identity: StandardIdentity.Hostile };
+  expect(values({ ...track, category: eCategory.Vessel, categorySure: false, identity: eStandardIdentity.Unknown })).toMatchObject({ CLS: 'VESSEL?', ID: 'UNKNOWN' });
+  const named = { ...ladder, classSure: true, hull: iff, hullSure: false, identity: eStandardIdentity.Hostile };
   expect(values(named)).toMatchObject({ NAME: 'F72 East <Reach> & Co.?', CLS: 'Corvette · III', ID: 'HOSTILE' });
   expect(details(named).fields[0].stale).toBe(false);
   // The evidence lines close the card, one per feature the classifier weighed.
@@ -54,7 +54,7 @@ test('without a reply the card shows the classifier ladder: "?" until firm, the 
 });
 
 test('a passive IR bearing and a side declaration do not supply a hull class, name, range or radial speed', () => {
-  const fields = values({ ...track, pos: null, sources: ['I'], declaredSide: 'red', broadcastRole: 'SHIP' });
+  const fields = values({ ...track, pos: null, sources: [eTrackSource.Infrared], declaredSide: eSide.Red, broadcastRole: eBroadcastRole.Ship });
   expect(fields).toMatchObject({ NAME: 'Unknown', CLS: 'Unknown', BRG: '090°', RNG: '—' });
   expect(fields).not.toHaveProperty('RV');
   expect(fields).not.toHaveProperty('CRS');

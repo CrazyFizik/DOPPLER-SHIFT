@@ -1,8 +1,5 @@
 import { length, sub, type Vec2 } from '../../vec';
-import {
-  atGoal, coastArrivalTicks, copyGoal, deadbeat, endpointRouteVelocity, FlightPilot,
-  roundingBound, sameGoal, tolerances, velocityOnly, ZERO, type Goal, type LegEstimate, type VectorView,
-} from '../flightPilot';
+import { atGoal, coastArrivalTicks, copyGoal, deadbeat, endpointRouteVelocity, FlightPilot, roundingBound, sameGoal, tolerances, velocityOnly, ZERO, type Goal, type LegEstimate, type VectorView } from '../flightPilot';
 import { fitsOneTick } from '../vector/oneTick';
 import { estimatedDeltaV, zemArrivalTicks, zemProfile } from '../vector/zem';
 import { directionalAcceleration, type VernierCommand } from './dynamics';
@@ -11,6 +8,7 @@ import { vernierControlFrame, type VernierView } from './pilot';
 import {
   axialZemCommand, axialZemDeltaV, axialZemOnPlan, planAxialZem, type AxialZemProfile,
 } from './zemAxial';
+import { ePilotKind } from '../enums';
 
 interface Plan extends LegEstimate {
   kind: 'rcs' | 'axial' | 'fixed' | 'impulse' | 'coast';
@@ -26,7 +24,7 @@ interface Plan extends LegEstimate {
  * isotropic disk. Axial removes the actual slew intervals from the burn moments.
  * Both are fixed-deadline minimum-squared-acceleration laws for their selected
  * burn schedule. Choosing the earlier verified candidate is not a proof of the
- * globally fastest main/RCS trajectory or of sufficient hydrogen for every leg. */
+ * globally fastest main/RCS trajectory or of sufficient propellant for every leg. */
 function selectPlan(view: VernierView, goal: Goal, dt: number): Plan {
   const base = { angularAccel: view.angularAccel, mainAccel: view.accel, rcsAccel: view.rcsAccel };
   const coast = coastArrivalTicks(view, goal, dt);
@@ -53,7 +51,7 @@ function selectPlan(view: VernierView, goal: Goal, dt: number): Plan {
     ticks = zemArrivalTicks(frame, minimum, dt, view.rcsAccel);
   } else if (view.accel > 0 && view.angVel === 0) {
     const first = zemArrivalTicks(frame, minimum, dt, view.accel);
-    ticks = fixedAxisTicks(frame, view, first, dt, 'zem');
+    ticks = fixedAxisTicks(frame, view, first, dt, ePilotKind.Zem);
     kind = 'fixed';
   }
   const axial = planAxialZem(view, frame, dt, ticks);
@@ -88,7 +86,7 @@ function selectPlan(view: VernierView, goal: Goal, dt: number): Plan {
  * opportunities for predictable execution. Squared effort is not fuel, and ETA
  * excludes final spin damping and does not certify the shared-tank fuel budget. */
 export class VernierZemPilot extends FlightPilot<VernierView, VernierCommand> {
-  readonly kind = 'zem';
+  readonly kind = ePilotKind.Zem;
   readonly schedulesArrival = true;
   goal: Goal | null = null;
   arrived = false;
@@ -147,7 +145,7 @@ export class VernierZemPilot extends FlightPilot<VernierView, VernierCommand> {
         const limit = directionalAcceleration(steady, view.heading, view.accel, 0);
         return length(steady) <= limit;
       }
-      return fixedAxisTicks(frame, view, this.ticksLeft, dt, 'zem') === this.ticksLeft;
+      return fixedAxisTicks(frame, view, this.ticksLeft, dt, ePilotKind.Zem) === this.ticksLeft;
     }
     if (plan.kind === 'impulse') {
       const impulse = deadbeat(frame, 1, dt);

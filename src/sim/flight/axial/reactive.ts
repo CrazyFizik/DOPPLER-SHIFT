@@ -1,11 +1,9 @@
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, vec, type Vec2 } from '../../vec';
-import {
-  FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal,
-  tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView,
-} from '../flightPilot';
+import { FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView } from '../flightPilot';
 import { rocketBrakeEstimate, rocketBrakingDistance } from '../rocketBrake';
 import { rateLimitedCoastTicks, type AxialCommand, type RateLimitedView } from './dynamics';
 import { axialRocketBrake } from './rocketBrake';
+import { ePilotKind } from '../enums';
 
 const FULL = 1 - roundingBound(4);
 const PROFILE_FRACTION = 0.5;
@@ -169,7 +167,7 @@ function trim(view: RateLimitedView, axis: Vec2, frame: GoalFrame, course: boole
  * Finite ETA is limited to reachable dry coast and funded equal-impulse STOP;
  * general powered feedback has no scheduled horizon or future rollout. */
 export class RateLimitedReactivePilot extends FlightPilot<RateLimitedView, AxialCommand> {
-  readonly kind = 'reactive';
+  readonly kind = ePilotKind.Reactive;
   override readonly schedulesArrival = false;
   goal: Goal | null = null;
   arrived = false;

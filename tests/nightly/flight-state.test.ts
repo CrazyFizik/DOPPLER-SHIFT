@@ -1,22 +1,22 @@
-import { KESTREL } from '../src/sim/blueprints';
+import { KESTREL } from '../../src/sim/blueprints';
 import { expect, test } from 'vitest';
 import {
-  addRoutePoint, orderCoast, createFlightForecast, createFlightState, createDefaultFlight, goToPoint, flightDeltaV, flightMassTonnes,
+  addRoutePoint, orderCoast, createFlightForecast, createFlightState, goToPoint, flightDeltaV, flightMassTonnes,
   flightMaxAccel, routeBudget, flightWorldView, predictFlightTrack, setPilot, stepFlightState, orderStop,
   toggleKeepCourse, type FlightState,
-} from '../src/sim/ship/flightState';
-import { SIM_DT } from '../src/sim/clock';
-import { routeGoal, createRoute } from '../src/sim/flight/route';
-import { length, sub, vec } from '../src/sim/vec';
+} from '../../src/sim/ship/flightState';
+import { SIM_DT } from '../../src/sim/clock';
+import { length, sub, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind, eOrderStatus } from '../../src/sim/flight/enums';
 
-const hulls = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'] as const;
-const done = (ship: FlightState): boolean => flightWorldView(ship).status === 'done';
+const hulls = [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModelId.M6] as const;
+const done = (ship: FlightState): boolean => flightWorldView(ship).status === eOrderStatus.Done;
 function flyUntilDone(ship: FlightState, limit = 400_000): void {
   for (let i = 0; i < limit && !done(ship); i++) stepFlightState(ship, SIM_DT);
   expect(done(ship)).toBe(true);
 }
 
-test.each(['m1', 'm2'] as const)('the plot shows the last powered direction on %s, including while coasting', function (model) {
+test.each([eFlightModelId.M1, eFlightModelId.M2] as const)('the plot shows the last powered direction on %s, including while coasting', function (model) {
   const ship = createFlightState(model);
   goToPoint(ship, vec(-10, 10));
   stepFlightState(ship, SIM_DT);
@@ -28,38 +28,8 @@ test.each(['m1', 'm2'] as const)('the plot shows the last powered direction on %
   expect(ship.angVel).toBe(0);
 });
 
-test('pass velocity: along a straight line at √(A·d), zero on a full reversal, stop at the last point', () => {
-  const A = 0.01;
-  const line = routeGoal(createRoute(vec(0, 0), [vec(100, 0), vec(250, 0)]), A);
-  expect(line.arrive!.x).toBeCloseTo(Math.sqrt(A * 100), 12);
-  const reversal = routeGoal(createRoute(vec(0, 0), [vec(100, 0), vec(0, 0)]), A);
-  expect(length(reversal.arrive!)).toBeCloseTo(0, 12);
-  expect(length(routeGoal(createRoute(vec(0, 0), [vec(100, 0)]), A).arrive!)).toBe(0);
-});
-
-test('M8 latches the reactive corner speed as hydrogen burns and replaces it on a changed order', () => {
-  const ship = createFlightState('m8', 'reactive');
-  goToPoint(ship, vec(-86, -88));
-  addRoutePoint(ship, vec(151, -74));
-  stepFlightState(ship, SIM_DT);
-  const corner = ship.flight.pilot.goal!;
-  for (let tick = 0; tick < 6000; tick++) stepFlightState(ship, SIM_DT);
-  expect(ship.s.propellant).toBeLessThan(KESTREL.propellantCapacity);
-  expect(ship.route!.index).toBe(0);
-  expect(ship.flight.pilot.goal!.arrive).toEqual(corner.arrive);
-  setPilot(ship, 'zem');
-  stepFlightState(ship, SIM_DT);
-  expect(length(ship.flight.pilot.goal!.arrive!)).toBeGreaterThan(length(corner.arrive!));
-  goToPoint(ship, vec(4, 7));
-  stepFlightState(ship, SIM_DT);
-  expect(ship.flight.pilot.goal!.arrive).toEqual(vec(0, 0));
-  toggleKeepCourse(ship);
-  stepFlightState(ship, SIM_DT);
-  expect(length(ship.flight.pilot.goal!.arrive!)).toBeGreaterThan(0);
-});
-
-test.each(['m2', 'm4', 'm6', 'm8'] as const)('%s can request a stop at B after acquiring COURSE before B', model => {
-  const ship = createFlightState(model, 'reactive');
+test.each([eFlightModelId.M2, eFlightModelId.M4, eFlightModelId.M6, eFlightModelId.M8] as const)('%s can request a stop at B after acquiring COURSE before B', model => {
+  const ship = createFlightState(model, ePilotKind.Reactive);
   const b = vec(10, 0);
   goToPoint(ship, b);
   toggleKeepCourse(ship);
@@ -78,7 +48,7 @@ test.each(['m2', 'm4', 'm6', 'm8'] as const)('%s can request a stop at B after a
 });
 
 test.each([false, true])('appending a reversal after COURSE acquisition respects physical passage (passed=%s)', passed => {
-  const ship = createFlightState('m2', 'reactive');
+  const ship = createFlightState(eFlightModelId.M2, ePilotKind.Reactive);
   const marker = vec(100, 0);
   ship.s.vel = vec(0.32, 0);
   goToPoint(ship, marker);
@@ -170,21 +140,25 @@ test.each(hulls)('%s: COURSE passes the last point and keeps that course with th
   expect(ship.s.vel).toEqual(v);
 });
 
-test.each(['m1', 'm2', 'm3', 'm4'] as const)('%s lands on the brake marker when the tank exactly pays for STOP', function (model) {
-  for (const kind of ['zem', 'bangBang', 'reactive'] as const) {
+test.each([eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eFlightModelId.M4] as const)('%s lands on the brake marker when the tank exactly pays for STOP', function (model) {
+  for (const kind of [ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const) {
     const ship = createFlightState(model, kind);
     ship.s.propellant = 1;
     let speed = flightDeltaV(ship);
-    if (model === 'm2' || model === 'm4') {
+    if (model === eFlightModelId.M2 || model === eFlightModelId.M4) {
       const count = Math.ceil(speed / (flightMaxAccel(ship) * SIM_DT));
       // Independent equal-impulse SIE budget: dry/wet = (1 - dv/(N Ve))^N.
-      speed = -count * 35 * Math.expm1(Math.log(515 / 516) / count);
+      speed = -count * KESTREL.exhaustVelocity * Math.expm1(Math.log(KESTREL.dryMass / (KESTREL.dryMass + 1)) / count);
     }
     ship.s.vel = vec(speed, 0);
     ship.s.heading = 0;
+    // The funded burn lasts longer with higher exhaust velocity. Include a half-turn and
+    // the tick on which the pilot observes the final impulse, without relaxing arrival checks.
+    const limit = Math.ceil(speed / (flightMaxAccel(ship) * SIM_DT))
+      + Math.ceil(Math.PI / (KESTREL.maxAngRate * SIM_DT)) + 2;
     orderStop(ship);
     const marker = ship.route!.points[0];
-    const prediction = createFlightForecast().updateWithEnd(ship, ship.version, 3000);
+    const prediction = createFlightForecast().updateWithEnd(ship, ship.version, limit);
     expect(prediction.stopped).toBe(true);
     let physicalFinishTick = prediction.end.tick;
     if (prediction.end.flight.pilot.arrived) {
@@ -195,7 +169,7 @@ test.each(['m1', 'm2', 'm3', 'm4'] as const)('%s lands on the brake marker when 
       expect(prediction.end.s.propellant).toBe(0);
       expect(prediction.end.s.vel).toEqual(vec(0, 0));
     }
-    for (let i = 0; i < 3000 && !ship.flight.pilot.arrived; i++) {
+    for (let i = 0; i < limit && !ship.flight.pilot.arrived; i++) {
       stepFlightState(ship, SIM_DT);
       if (ship.thrust > 0 && ship.flight.pilot.ticksLeft > 0) {
         const estimate = ship.flight.estimate(ship.s, { pos: marker }, SIM_DT);
@@ -215,15 +189,15 @@ test.each(['m1', 'm2', 'm3', 'm4'] as const)('%s lands on the brake marker when 
   }
 });
 
-test.each(['m2', 'm4', 'm6'] as const)('%s STOP holds equal SIE impulses as mass and required throttle fall', function (model) {
+test.each([eFlightModelId.M2, eFlightModelId.M4, eFlightModelId.M6] as const)('%s STOP holds equal SIE impulses as mass and required throttle fall', function (model) {
   const ship = createFlightState(model);
   ship.s.vel = vec(1, 0);
   ship.s.heading = Math.PI;
   orderStop(ship);
   // Velocity-first drift under N equal impulses: d = v*h*(N-1)/2.
-  const burnTicks = Math.ceil((KESTREL.dryMass + KESTREL.propellantCapacity) / (3.5 * SIM_DT));
+  const burnTicks = Math.ceil((KESTREL.dryMass + KESTREL.propellantCapacity) / (KESTREL.maxThrust / 1000 * SIM_DT));
   const distance = SIM_DT * (burnTicks - 1) / 2;
-  const fraction = -Math.expm1(burnTicks * Math.log1p(-1 / (35 * burnTicks)));
+  const fraction = -Math.expm1(burnTicks * Math.log1p(-1 / (KESTREL.exhaustVelocity * burnTicks)));
   expect(ship.route!.points[0].x).toBeCloseTo(distance, 8);
   stepFlightState(ship, SIM_DT);
   const initialAcceleration = ship.accel;
@@ -244,18 +218,18 @@ test.each(['m2', 'm4', 'm6'] as const)('%s STOP holds equal SIE impulses as mass
 });
 
 test('switching the pilot mid-flight re-plans from where the ship is and still arrives', () => {
-  const ship = createFlightState('m1');
+  const ship = createFlightState(eFlightModelId.M1);
   goToPoint(ship, vec(50, 20));
   for (let i = 0; i < 3000; i++) stepFlightState(ship, SIM_DT);
   const version = ship.version;
-  setPilot(ship, 'bangBang');
+  setPilot(ship, ePilotKind.BangBang);
   expect(ship.version).toBe(version + 1);
   expect(ship.flight.pilot.kind).toBe('bangBang');
   flyUntilDone(ship);
   expect(length(sub(ship.s.pos, vec(50, 20)))).toBeLessThan(1e-3);
 });
 
-test.each(['m2', 'm6'] as const)('a dry %s coasts on a failed order and has no future path when at rest', function (model) {
+test.each([eFlightModelId.M2, eFlightModelId.M6] as const)('a dry %s coasts on a failed order and has no future path when at rest', function (model) {
   const ship = createFlightState(model);
   ship.s.propellant = 0;
   goToPoint(ship, vec(1, 0));
@@ -268,7 +242,7 @@ test.each(['m2', 'm6'] as const)('a dry %s coasts on a failed order and has no f
   expect(moving.at(-1)).toEqual({ tick: ship.tick, pos: ship.s.pos });
 });
 
-test.each(['m4', 'm6'] as const)('the %s route budget prices each leg and flags the first unfunded one', function (model) {
+test.each([eFlightModelId.M4, eFlightModelId.M6] as const)('the %s route budget prices each leg and flags the first unfunded one', function (model) {
   const ship = createFlightState(model);
   goToPoint(ship, vec(100, 0));
   addRoutePoint(ship, vec(100, 100));
@@ -291,30 +265,14 @@ test.each(['m4', 'm6'] as const)('the %s route budget prices each leg and flags 
   expect(routeBudget(poor)).toBeNull();
 });
 
-test('the game starts with the M8 Kestrel under its Tier II bang-bang autopilot', function () {
-  const world = createDefaultFlight();
-  expect(world.model).toBe('m8');
-  expect(world.flight.pilot.kind).toBe('bangBang');
-  expect(flightDeltaV(world)).toBeCloseTo(35 * Math.log((KESTREL.dryMass + KESTREL.propellantCapacity) / 515), 12);
-  goToPoint(world, vec(100, 0));
-  stepFlightState(world, SIM_DT);
-  expect(world.thrust).toBe(0);
-  expect(Math.abs(world.angVel)).toBeGreaterThan(0);
-  expect(Math.abs(world.angVel)).toBeLessThanOrEqual(Math.PI / 180 * SIM_DT);
-  for (let tick = 0; tick < 3000; tick++) {
-    stepFlightState(world, SIM_DT);
-  }
-  expect(flightMassTonnes(world)).toBeLessThan((KESTREL.dryMass + KESTREL.propellantCapacity));
-});
-
 test('variable-mass telemetry follows the Kestrel mass budget as propellant burns', () => {
-  const ship = createFlightState('m4');
-  const reference = createFlightState('m3');
+  const ship = createFlightState(eFlightModelId.M4);
+  const reference = createFlightState(eFlightModelId.M3);
   expect(flightMassTonnes(ship)).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
-  expect(flightDeltaV(ship)).toBeCloseTo(35 * Math.log((KESTREL.dryMass + KESTREL.propellantCapacity) / 515), 12);
-  expect(flightDeltaV(reference)).toBeCloseTo(35 * KESTREL.propellantCapacity / (KESTREL.dryMass + KESTREL.propellantCapacity), 12);
+  expect(flightDeltaV(ship)).toBeCloseTo(KESTREL.exhaustVelocity * Math.log((KESTREL.dryMass + KESTREL.propellantCapacity) / KESTREL.dryMass), 12);
+  expect(flightDeltaV(reference)).toBeCloseTo(KESTREL.exhaustVelocity * KESTREL.propellantCapacity / (KESTREL.dryMass + KESTREL.propellantCapacity), 12);
   goToPoint(ship, vec(100, 0));
   for (let i = 0; i < 3000; i++) stepFlightState(ship, SIM_DT);
-  expect(flightMassTonnes(ship)).toBe(515 + ship.s.propellant);
+  expect(flightMassTonnes(ship)).toBe(KESTREL.dryMass + ship.s.propellant);
   expect(flightMaxAccel(ship)).toBeGreaterThan(flightMaxAccel(reference));
 });

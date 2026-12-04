@@ -3,9 +3,10 @@ import { FlightModel, type FlightStep } from '../flightModel';
 import { ConstantMassLaw, RocketMassLaw, type MassLaw } from '../massLaws';
 import { resolveInertialActuation, type InertialCommand } from './actuator';
 import { stepInertialPhysics, type InertialState } from './physics';
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 
 import type { VectorView } from '../flightPilot';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export type { InertialCommand } from './actuator';
 export type { InertialState } from './physics';
@@ -44,7 +45,7 @@ export class ConstantMassInertial extends FlightModel<InertialState, InertialCom
   private readonly massLaw: ConstantMassLaw;
   private readonly fullFlow: number;
 
-  constructor(readonly ratings: InertialRatings, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: InertialRatings, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.maxTurnRate = ratings.maxTurnRate;
     this.inertia = ratings.dryInertia + ratings.propellantCapacity * ratings.propellantInertiaPerTonne;
@@ -94,7 +95,7 @@ export class VariableMassInertial extends FlightModel<InertialState, InertialCom
   private readonly massLaw: RocketMassLaw;
   private readonly fullFlow: number;
 
-  constructor(readonly ratings: InertialRatings, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: InertialRatings, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.maxTurnRate = ratings.maxTurnRate;
     this.exhaustVelocity = ratings.exhaustVelocity;
@@ -141,7 +142,7 @@ export class VariableMassInertial extends FlightModel<InertialState, InertialCom
  * integrate only the resulting physical inputs. Neither layer calls the other in reverse. */
 function stepInertial(
   state: InertialState, command: InertialCommand, dt: number, limits: AttitudeLimits, fullFlow: number, massLaw: MassLaw,
-  exhaustVelocity: number, variableMass: boolean, method: IntegrationMethod,
+  exhaustVelocity: number, variableMass: boolean, method: eIntegrationMethod,
 ): FlightStep<InertialState> {
   const parameters = { mass: massLaw.massOf(state.propellant), exhaustVelocity, variableMass };
   const resolved = resolveInertialActuation(state, command, dt, limits, fullFlow, parameters);

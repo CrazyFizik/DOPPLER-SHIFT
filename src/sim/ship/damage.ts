@@ -6,13 +6,14 @@
 // gradually instead of collapsing at a threshold.
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
-import type { Section, SubSystem, UnitCondition } from './subsystem';
+import type { SubSystem, UnitCondition } from './subsystem';
 import { allUnits, powerAvailable, unitById, unitsInSection } from './units';
 import type { Vec2 } from '../vec';
+import { eSection, eUnitStatus } from './enums';
 
 export const DAMAGE_TUNING = {
   /** Where each section lies along the hull, 0 at the nozzle, 1 at the bow tip. */
-  sectionPos: { stern: 0, mid: 0.4, fwd: 0.75, bow: 1 } as Readonly<Partial<Record<Section, number>>>,
+  sectionPos: { [eSection.Stern]: 0, [eSection.Midships]: 0.4, [eSection.Forward]: 0.75, [eSection.Bow]: 1 } satisfies Readonly<Record<eSection, number>>,
   /**
    * How widely a burst spreads over the sections: a burst dead ahead mostly hits the bow, often
    * the forward section, seldom the stern; one abeam mostly the middle. In hull lengths.
@@ -47,7 +48,7 @@ export function syncFlightUnits(ship: SpaceShip): void {
 /** A full repair (a tender's work): the hull and every section to full strength, every unit back to normal. */
 export function repairShip(ship: SpaceShip): void {
   if (ship.weapons.destroyed) return;
-  for (const unit of allUnits(ship.units)) unit.condition = { status: 'online', health: 1 };
+  for (const unit of allUnits(ship.units)) unit.condition = { status: eUnitStatus.Online, health: 1 };
   resetSections(ship);
   applyUnitConsequences(ship);
 }
@@ -55,11 +56,11 @@ export function repairShip(ship: SpaceShip): void {
 /** Something to mend: a hull point lost, or a unit below full health or out (not merely switched off). */
 export function needsRepair(ship: SpaceShip): boolean {
   if (ship.weapons.destroyed) return false;
-  return ship.weapons.hull < 100 || allUnits(ship.units).some((unit) => unit.health < 1 || (unit.status !== 'online' && !isSwitchedOff(unit)));
+  return ship.weapons.hull < 100 || allUnits(ship.units).some((unit) => unit.health < 1 || (unit.status !== eUnitStatus.Online && !isSwitchedOff(unit)));
 }
 
 /** What each section's frame can take at full strength. */
-export function sectionMax(ship: SpaceShip, section: Section): number {
+export function sectionMax(ship: SpaceShip, section: eSection): number {
   const spec = ship.units.hull.structure.spec;
   return spec.maxPoints * (spec.sectionShare[section] ?? 0);
 }
@@ -70,7 +71,7 @@ export function resetSections(ship: SpaceShip): void {
 }
 
 /** What is left of a section's frame, 0–1. */
-export function sectionHealth(ship: SpaceShip, section: Section): number {
+export function sectionHealth(ship: SpaceShip, section: eSection): number {
   const max = sectionMax(ship, section);
   if (max <= 0) return 1;
   return Math.max(0, (ship.units.hull.structure.sections[section] ?? max) / max);
@@ -87,10 +88,11 @@ export function repairTime(health: number): number {
  * burst along the hull (from ahead, the bow; from astern, the drive). Without a burst point, by
  * the frame alone.
  */
-function pickSection(ship: SpaceShip, random: () => number, from?: Vec2): Section {
+function pickSection(ship: SpaceShip, random: () => number, from?: Vec2): eSection {
   const t = DAMAGE_TUNING;
   const shares = ship.units.hull.structure.spec.sectionShare;
-  const sections = Object.keys(shares) as Section[];
+  // The validated layout supplies these keys; retain its order for deterministic damage rolls.
+  const sections = Object.keys(shares) as eSection[];
   let along: number | null = null;
   if (from) {
     const dx = from.x - ship.helm.s.pos.x;
@@ -121,11 +123,11 @@ function pickSection(ship: SpaceShip, random: () => number, from?: Vec2): Sectio
 export function damageUnit(unit: SubSystem, loss: number, random: () => number, time: number): void {
   const health = Math.max(0, unit.health - loss);
   if (health === 0) {
-    unit.condition = { status: 'destroyed', health: 0 };
+    unit.condition = { status: eUnitStatus.Destroyed, health: 0 };
     return;
   }
   const out = random() < (1 - health) ** 2;
-  unit.condition = out ? { status: 'offline', health, until: time + repairTime(health) } : { status: 'damaged', health };
+  unit.condition = out ? { status: eUnitStatus.Offline, health, until: time + repairTime(health) } : { status: eUnitStatus.Damaged, health };
 }
 
 /**
@@ -138,12 +140,12 @@ export function stepUnitRepairs(ship: SpaceShip, time: number, dt: number, rando
   for (const unit of allUnits(ship.units)) {
     if (unit === ship.units.hull.structure) continue;
     const c = unit.condition;
-    if (c.status === 'offline' && c.until !== undefined && time >= c.until) {
-      unit.condition = { status: c.health >= 1 ? 'online' : 'damaged', health: c.health };
+    if (c.status === eUnitStatus.Offline && c.until !== undefined && time >= c.until) {
+      unit.condition = { status: c.health >= 1 ? eUnitStatus.Online : eUnitStatus.Damaged, health: c.health };
       changed = true;
-    } else if (c.status === 'damaged' && random() < (1 - c.health) * dt / DAMAGE_TUNING.fault_s) {
-      unit.condition = { status: 'offline', health: c.health, until: time + repairTime(c.health) };
-      ship.lastHit = { unit: unit.spec.systemType, section: unit.spec.section, status: 'offline' };
+    } else if (c.status === eUnitStatus.Damaged && random() < (1 - c.health) * dt / DAMAGE_TUNING.fault_s) {
+      unit.condition = { status: eUnitStatus.Offline, health: c.health, until: time + repairTime(c.health) };
+      ship.lastHit = { unit: unit.spec.systemType, section: unit.spec.section, status: eUnitStatus.Offline };
       changed = true;
     }
   }
@@ -175,7 +177,7 @@ export function toggleUnit(ship: SpaceShip, unit: SubSystem): void {
     unit.condition = saved;
   } else {
     switchedOff.set(unit, { ...unit.condition });
-    unit.condition = { status: 'offline', health: 0 };
+    unit.condition = { status: eUnitStatus.Offline, health: 0 };
   }
   applyUnitConsequences(ship);
 }
@@ -204,8 +206,8 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
   const section = pickSection(ship, random, from);
   structure.hitPoints -= points;
   // The struck section's frame, and past it the next ones inward (towards the middle), take the points.
-  const inward: Section[] = section === 'bow' ? ['bow', 'fwd', 'mid', 'stern'] : section === 'fwd' ? ['fwd', 'mid', 'stern', 'bow']
-    : section === 'stern' ? ['stern', 'mid', 'fwd', 'bow'] : ['mid', 'fwd', 'stern', 'bow'];
+  const inward: eSection[] = section === eSection.Bow ? [eSection.Bow, eSection.Forward, eSection.Midships, eSection.Stern] : section === eSection.Forward ? [eSection.Forward, eSection.Midships, eSection.Stern, eSection.Bow]
+    : section === eSection.Stern ? [eSection.Stern, eSection.Midships, eSection.Forward, eSection.Bow] : [eSection.Midships, eSection.Forward, eSection.Stern, eSection.Bow];
   const wasBreached = sectionHealth(ship, section) === 0;
   let left = points;
   for (const s of inward) {
@@ -220,7 +222,7 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
     const exposure = 1 - sectionHealth(ship, section);
     const breached = exposure >= 1 && !wasBreached;
     const units = unitsInSection(ship.units, section).filter((unit) => unit !== structure && unit.spec.mass_t > 0
-      && unit.status !== 'destroyed');
+      && unit.status !== eUnitStatus.Destroyed);
     const mass = units.reduce((sum, unit) => sum + unit.spec.mass_t, 0);
     let worst = 1;
     for (const unit of units) {
@@ -232,9 +234,10 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
       }
     }
   }
-  // The drive is a gas-core reactor: destroyed, it goes up and takes the whole ship with it.
+  // Catastrophic drive loss ends the hull in the current damage model, for every drive cycle.
+  // This is a gameplay consequence, not a claim that every nuclear/fusion drive detonates.
   const drive = ship.units.flight.mainEngine;
-  if (!ship.weapons.destroyed && drive.status === 'destroyed') {
+  if (!ship.weapons.destroyed && drive.status === eUnitStatus.Destroyed) {
     ship.reactorLost = true;
     structure.hitPoints = 0;
     casualty = drive;
@@ -247,8 +250,8 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
 export function applyUnitConsequences(ship: SpaceShip): void {
   const { avionics } = ship.units;
   const lost = ship.weapons.destroyed;
-  // The power plant on the drive reactor feeds every other unit: while either is out (a SCRAM or a
-  // lost plant), nothing works. The frame needs no power, and the distress beacon has its own
+  // The ship-service plant and shared SCRAM interlock feed every powered unit: a shutdown or
+  // lost plant disables them. The frame needs no power, and the distress beacon has its own
   // battery, so an SOS still answers.
   const powered = powerAvailable(ship.units);
   for (const unit of allUnits(ship.units)) {

@@ -7,18 +7,19 @@ import { SIM_DT } from '../src/sim/clock';
 import { VernierFlight } from '../src/sim/flight/installedVernier';
 import { tolerances } from '../src/sim/flight/flightPilot';
 import { deg, fromAngle, length, vec } from '../src/sim/vec';
+import { eFlightModelId, eOrderStatus } from '../src/sim/flight/enums';
 
 function brakeToRest(ship: FlightState): void {
   for (let tick = 0; tick < 60 / SIM_DT; tick++) {
     const speed = length(ship.s.vel);
     stepFlightState(ship, SIM_DT);
     expect(length(ship.s.vel)).toBeLessThanOrEqual(speed + Number.EPSILON);
-    if (flightWorldView(ship).status === 'done') return;
+    if (flightWorldView(ship).status === eOrderStatus.Done) return;
   }
   throw new Error('STOP still active after 60 seconds');
 }
 
-test.each(['m7', 'm8'] as const)('%s judges the last braking impulse at the rated translation-channel limit', function (model) {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s judges the last braking impulse at the rated translation-channel limit', function (model) {
   const ship = createFlightState(model);
   const flight = ship.flight;
   if (!(flight instanceof VernierFlight)) throw new Error('Expected a vernier ship');
@@ -32,7 +33,7 @@ test.each(['m7', 'm8'] as const)('%s judges the last braking impulse at the rate
   expect(flight.stopped(ship.s, SIM_DT)).toBe(false);
 });
 
-test.each(['m7', 'm8'] as const)('%s brakes with both engines on the first tick from one hydrogen supply', function (model) {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s brakes with both engines on the first tick from one hydrogen supply', function (model) {
   const ship = createFlightState(model);
   ship.s.propellant = 1;
   ship.s.heading = Math.PI;
@@ -52,7 +53,7 @@ test.each(['m7', 'm8'] as const)('%s brakes with both engines on the first tick 
   expect(length(ship.s.vel)).toBeLessThan(1e-9);
 });
 
-test.each(['m7', 'm8'] as const)('%s starts braking sideways while turning retrograde', function (model) {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s starts braking sideways while turning retrograde', function (model) {
   const ship = createFlightState(model);
   ship.s.heading = Math.PI / 2;
   ship.s.vel = vec(0.004, 0);
@@ -68,7 +69,7 @@ test.each(['m7', 'm8'] as const)('%s starts braking sideways while turning retro
   expect(ship.s.angVel).toBe(0);
 });
 
-test.each(['m7', 'm8'] as const)('%s reports no saturation for a full aligned STOP with plenty of hydrogen', (model) => {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s reports no saturation for a full aligned STOP with plenty of hydrogen', (model) => {
   const ship = createFlightState(model);
   ship.s.heading = deg(8);
   ship.s.vel = fromAngle(ship.s.heading, -1);
@@ -79,14 +80,21 @@ test.each(['m7', 'm8'] as const)('%s reports no saturation for a full aligned ST
   expect(ship.saturation).toBe(0);
 });
 
-test.each(['m7', 'm8'] as const)('%s warns on a shared-fuel shortfall and coasts after cutoff', function (model) {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s warns on a shared-fuel shortfall and coasts after cutoff', function (model) {
   const ship = createFlightState(model);
+  if (!(ship.flight instanceof VernierFlight)) throw new Error('Expected a vernier ship');
+  const drive = ship.flight.propulsion;
   ship.s.heading = Math.PI;
-  ship.s.propellant = 0.1;
+  // At most 5 m/s of ideal main-drive impulse against 1 km/s of outbound speed.
+  // For M8, ln(1 + fuel/dryMass) is below fuel/dryMass; M7's bound is exact.
+  ship.s.propellant = 0.005 * drive.massOf(0) / drive.exhaustVelocity;
+  const flow = drive.ratings.thrust / (1000 * drive.exhaustVelocity);
+  const burnTicks = Math.ceil(ship.s.propellant / (flow * SIM_DT));
   ship.s.vel = vec(1, 0);
   orderStop(ship);
   expect(routeBudget(ship)?.current).toBe('insufficientDeltaV');
-  for (let tick = 0; tick < 120; tick++) stepFlightState(ship, SIM_DT);
+  for (let tick = 0; tick <= burnTicks && ship.s.propellant > 0; tick++) stepFlightState(ship, SIM_DT);
+  stepFlightState(ship, SIM_DT); // Observe a complete coast tick after the last partial burn.
   expect(ship.s.propellant).toBe(0);
   expect(ship.thrust).toBe(0);
   expect(ship.rcsTranslation).toBe(0);
@@ -98,7 +106,7 @@ test.each(['m7', 'm8'] as const)('%s warns on a shared-fuel shortfall and coasts
   expect(flightWorldView(ship).status).toBe('noPropellant');
 });
 
-test.each(['m7', 'm8'] as const)('%s spends the discrete efficient-main budget for an oblique aligned STOP', function (model) {
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s spends the discrete efficient-main budget for an oblique aligned STOP', function (model) {
   const ship = createFlightState(model);
   const course = 2.01;
   ship.s.heading = course - Math.PI;

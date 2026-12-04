@@ -5,6 +5,9 @@ import { SIM_DT, TICKS_PER_SECOND } from '../src/sim/clock';
 import type { AiCaptain } from '../src/sim/ai/hunter';
 import { RANK_VALUE } from '../src/sim/ship/registry';
 import { combatFeedback } from '../src/game/combatFeedback';
+import { eServiceKind, eMissionKind } from '../src/game/enums';
+import { eUnitStatus, eSide, eFleetClass } from '../src/sim/ship/enums';
+import { eGroupRole } from '../src/sim/ai/enums';
 
 const SECOND = Math.round(1 / SIM_DT);
 const createSectorRun = (flight?: Parameters<typeof createRun>[0], seed?: number) => createRun(flight, seed, TICKS_PER_SECOND);
@@ -23,7 +26,7 @@ test('the run opens with a lesson: one task, the nearest zone, one patrol boat, 
   expect(zone.radius_km).toBe(radius);
   expect(zone.detail).toContain(`within a ${radius.toLocaleString('en-US')} km radius`);
   const ships = run.duel.encounter.ships;
-  expect(ships.filter(ship => ship.identity.side !== 'blue')).toHaveLength(1);
+  expect(ships.filter(ship => ship.identity.side !== eSide.Blue)).toHaveLength(1);
   const boat = ships.find(ship => ship.id === zone.targetIds![0])!;
   expect(boat.identity.fleetClass).toBe('boat');
   const [near, far] = SECTOR_TUNING.zones.lesson_km;
@@ -57,7 +60,7 @@ test('switching step in flight keeps elapsed time and still triggers the next di
   expect(player.helm.s).toBe(state);
   advanceSectorFrame(run, 1);
   expect(run.survived_s).toBe(1.5);
-  expect(encounter.ships.filter(ship => ship.identity.side === 'neutral')).toHaveLength(1);
+  expect(encounter.ships.filter(ship => ship.identity.side === eSide.Neutral)).toHaveLength(1);
   setSectorSimulationRate(run, 60);
   advanceSectorFrame(run, SECOND / 2);
   expect(run.survived_s).toBe(2);
@@ -83,15 +86,15 @@ test('clearing the lesson ends the round; the next round offers more tasks on ri
 
 test('a Royal ship in distress calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
   const run = createSectorRun(undefined, 5);
-  const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === 'boat')!;
+  const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === eFleetClass.Boat)!;
   openMission(run, SECTOR_TUNING.missions.rings_km[0], 'searcher');
   advanceSectorFrame(run, SECOND);
   // A hit that leaves it at a quarter of its hull: critical damage, a distress.
-  boat.units.hull.structure.condition = { status: 'damaged', health: 0.25 };
+  boat.units.hull.structure.condition = { status: eUnitStatus.Damaged, health: 0.25 };
   advanceSectorFrame(run, 10 * SECOND);
   expect(run.command.lastReport?.pos).toBeDefined();
   expect(Math.hypot(run.command.lastReport!.pos.x - boat.helm.s.pos.x, run.command.lastReport!.pos.y - boat.helm.s.pos.y)).toBeLessThan(50);
-  const searchers = run.command.groups.filter(group => group.role === 'hunter').map(group => run.duel.encounter.ships.find(ship => ship.id === group.leader)!);
+  const searchers = run.command.groups.filter(group => group.role === eGroupRole.Hunter).map(group => run.duel.encounter.ships.find(ship => ship.id === group.leader)!);
   expect(searchers.length).toBeGreaterThan(0);
   expect(searchers.every(ship => (ship.controller as AiCaptain).currentOrder === 'recon')).toBe(true);
   expect(run.bulletins.some(entry => entry.text.startsWith('Radio intercept: SOS') && entry.kind === 'sos')).toBe(true);
@@ -100,11 +103,11 @@ test('a Royal ship in distress calls SOS on the open radio: captains answer it a
   const { player } = run.duel;
   expect(player.rwr.distress).toEqual([{ id: boat.id, pos: boat.helm.s.pos, label: `PB ${boat.identity.pennant}` }]);
   // Without the ESM receiver nothing is heard; a lost ship's beacon falls silent.
-  player.units.avionics.esm.condition = { status: 'offline', health: 0 };
+  player.units.avionics.esm.condition = { status: eUnitStatus.Offline, health: 0 };
   advanceSectorFrame(run, SECOND);
   expect(player.rwr.distress).toHaveLength(0);
-  player.units.avionics.esm.condition = { status: 'online', health: 1 };
-  boat.units.hull.structure.condition = { status: 'destroyed', health: 0 };
+  player.units.avionics.esm.condition = { status: eUnitStatus.Online, health: 1 };
+  boat.units.hull.structure.condition = { status: eUnitStatus.Destroyed, health: 0 };
   advanceSectorFrame(run, SECOND);
   expect(player.rwr.distress).toHaveLength(0);
 });
@@ -114,28 +117,28 @@ test('kills bring escalation: a destroyer division is sent to the last fight', (
   run.command.lastReport = { pos: { x: 1_000, y: 1_000 }, time: 0 };
   run.kills = SECTOR_TUNING.escalation.divisionFrom;
   advanceSectorFrame(run, SECOND);
-  const division = openMissions(run).find(mission => mission.kind === 'strike')!;
+  const division = openMissions(run).find(mission => mission.kind === eMissionKind.Strike)!;
   expect(division.title).toBe('Destroyer division');
   const ships = division.targetIds!.map(id => run.duel.encounter.ships.find(ship => ship.id === id)!);
-  expect(ships.every(ship => ship.identity.fleetClass === 'destroyer')).toBe(true);
+  expect(ships.every(ship => ship.identity.fleetClass === eFleetClass.Destroyer)).toBe(true);
 });
 
 test('a convoy of colliers with destroyer escorts posts its route', () => {
   const run = createSectorRun(undefined, 8);
   openMission(run, SECTOR_TUNING.missions.rings_km[0], 'convoy');
   advanceSectorFrame(run, SECOND);
-  const convoy = openMissions(run).find(mission => mission.kind === 'convoy')!;
+  const convoy = openMissions(run).find(mission => mission.kind === eMissionKind.Convoy)!;
   expect(convoy.route).toHaveLength(2);
   const colliers = convoy.targetIds!.map(id => run.duel.encounter.ships.find(ship => ship.id === id)!);
-  expect(colliers.every(ship => ship.identity.fleetClass === 'auxiliary' && ship.identity.side === 'red')).toBe(true);
-  expect(run.duel.encounter.ships.filter(ship => ship.identity.fleetClass === 'destroyer')).toHaveLength(SECTOR_TUNING.convoy.escorts);
+  expect(colliers.every(ship => ship.identity.fleetClass === eFleetClass.Auxiliary && ship.identity.side === eSide.Red)).toBe(true);
+  expect(run.duel.encounter.ships.filter(ship => ship.identity.fleetClass === eFleetClass.Destroyer)).toHaveLength(SECTOR_TUNING.convoy.escorts);
 });
 
 test('a civilian destroyed costs a fine; a destroyed Kestrel ends the run', () => {
   const run = createSectorRun();
   run.nextNeutral_s = 0;
   advanceSectorFrame(run, SECOND);
-  const trader = run.duel.encounter.ships.find(ship => ship.identity.side === 'neutral')!;
+  const trader = run.duel.encounter.ships.find(ship => ship.identity.side === eSide.Neutral)!;
   destroy(trader);
   advanceSectorFrame(run, SECOND);
   expect(run.civiliansLost).toBe(1);
@@ -171,7 +174,7 @@ test('a burst that strikes a neutral is logged and fined; every fifth such strik
   run.nextNeutral_s = 0;
   advanceSectorFrame(run, SECOND);
   const { encounter, player } = run.duel;
-  const trader = encounter.ships.find(ship => ship.identity.side === 'neutral')!;
+  const trader = encounter.ships.find(ship => ship.identity.side === eSide.Neutral)!;
   const strike = (n: number) => {
     // An armed, spent round of ours 3 km from the trader: its fuse bursts at once.
     const at = trader.helm.s.pos;
@@ -205,9 +208,9 @@ test('a supply tender meets Kestrel on the way to the anchorage, later the farth
   const { player } = run.duel;
   player.helm.s.pos = { x: 10_000, y: 0 };
   player.helm.s.vel = { x: 0, y: 0 };
-  expect(requestService(run, 'supply')).toBe(true);
+  expect(requestService(run, eServiceKind.Supply)).toBe(true);
   // One at a time.
-  expect(requestService(run, 'supply')).toBe(false);
+  expect(requestService(run, eServiceKind.Supply)).toBe(false);
   const service = run.services.supply!;
   expect(service.point.x).toBeCloseTo(10_000 - t.service.meet_km, 6);
   expect(service.due_s - now(run)).toBeCloseTo(t.service.supply.prep_s + (10_000 - t.service.meet_km) / t.service.tenderSpeed_kms, 6);
@@ -215,7 +218,7 @@ test('a supply tender meets Kestrel on the way to the anchorage, later the farth
   // Near the base nothing is sent: Kestrel comes alongside instead.
   const near = createSectorRun(undefined, 4);
   near.duel.player.helm.s.pos = { x: t.service.meet_km - 1, y: 0 };
-  expect(requestService(near, 'supply')).toBe(false);
+  expect(requestService(near, eServiceKind.Supply)).toBe(false);
   expect(near.services.supply).toBeUndefined();
   expect(near.bulletins.at(-1)!.text).toMatch(/Come alongside the base/);
   // It arrives; Kestrel, 1,000 km off, is not served until she holds slow inside the dock radius.
@@ -247,9 +250,9 @@ test('a repair tender takes longer than a supply run and restores the hull and e
   player.helm.s.pos = { x: 5_000, y: 0 };
   player.helm.s.vel = { x: 0, y: 0 };
   player.weapons.hull = 40;
-  player.units.avionics.radar.condition = { status: 'offline', health: 0 };
-  requestService(run, 'supply');
-  requestService(run, 'repair');
+  player.units.avionics.radar.condition = { status: eUnitStatus.Offline, health: 0 };
+  requestService(run, eServiceKind.Supply);
+  requestService(run, eServiceKind.Repair);
   expect(t.service.repair.prep_s).toBeGreaterThan(t.service.supply.prep_s);
   expect(run.services.repair!.due_s).toBeGreaterThan(run.services.supply!.due_s);
   run.services.repair!.due_s = now(run);
@@ -299,7 +302,7 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
   expect(run.command.lastReport?.pos.x).toBeGreaterThan(2_000);
   // The tug arrives wherever she has drifted: tanks full, beacon off, transponder as it was.
   const drive = player.units.flight.mainEngine;
-  drive.condition = { status: 'damaged', health: 0.4 };
+  drive.condition = { status: eUnitStatus.Damaged, health: 0.4 };
   sos.due_s = now(run);
   advanceSectorFrame(run, SECOND);
   expect(run.sos).toBeNull();
@@ -332,9 +335,9 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
 
 test('a Royal ship that is only hit, not in distress, reports on the closed channel and sends no SOS', () => {
   const run = createSectorRun(undefined, 5);
-  const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === 'boat')!;
+  const boat = run.duel.encounter.ships.find(ship => ship.identity.fleetClass === eFleetClass.Boat)!;
   advanceSectorFrame(run, SECOND);
-  boat.units.hull.structure.condition = { status: 'damaged', health: 0.6 };
+  boat.units.hull.structure.condition = { status: eUnitStatus.Damaged, health: 0.6 };
   advanceSectorFrame(run, 10 * SECOND);
   expect(boat.sosBeacon).toBe(false);
   expect(run.duel.player.rwr.distress).toHaveLength(0);

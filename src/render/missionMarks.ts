@@ -4,6 +4,7 @@
 import type { Mission } from '../game/sector';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
+import { eMissionStatus } from '../game/enums';
 
 /** Task colour: sea green, apart from every contact colour (allies are blue), our torpedoes and the sensor bearings. */
 export const MISSION_COLOR = '#20d0b8';
@@ -58,7 +59,7 @@ export function drawMissionMarks(ctx: CanvasRenderingContext2D, cam: Camera, mis
   ctx.lineWidth = 1.5;
   ctx.font = 'bold 11px monospace';
   for (const mission of missions) {
-    if (mission.status !== 'open') continue;
+    if (mission.status !== eMissionStatus.Open) continue;
     if (mission.route && mission.route.length >= 2) {
       const points = mission.route.map((point) => worldToScreen(cam, point));
       ctx.globalAlpha = 0.55;

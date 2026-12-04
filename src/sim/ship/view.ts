@@ -1,34 +1,42 @@
 import { ewEffectiveness, fireControlEffectiveness, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
-import { powerState, type PowerState } from './units';
+import { powerState } from './units';
 // ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
 // its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
 // plotter and (later) sound read only this, never another ship's state: the bridge knows its own
 // ship, its charts and what its sensors report.
 import type { Vec2 } from '../vec';
+
 import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
-import type { EmitterKind } from '../sensors/passive';
+
 import type { Signature } from '../sensors/signature';
-import { motionKnown, recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type Assessment, TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
+import { motionKnown, radialEstimate, recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty } from '../sensors/tracker';
 import { flightWorldView, type RouteBudget } from './flightState';
-import type { IffReply, Rank, ShipIdentity, Side, StandardIdentity } from './registry';
-import type { Category } from '../sensors/classifier';
+import type { IffReply, ShipIdentity } from './registry';
+
 import type { Rwr, SpaceShip } from './spaceShip';
 import { guidanceLaw, type Torpedo } from '../weapons/torpedo';
-import type { GuidanceLaw } from '../weapons/tuning';
-import type { SeekerMode, TorpedoType } from '../weapons/torpedoBlueprints';
+
+import type { TorpedoType } from '../weapons/torpedoBlueprints';
+import type { ePowerState, eRank, eSide, eStandardIdentity } from './enums';
+import { eSensorUnitKey, type eEmitterKind, type eAssessment, eTrackMode, type eTrackSource, eTrackStatus, type eCategory } from '../sensors/enums';
+import { type eGuidanceLaw, eSeekerMode } from '../weapons/enums';
 
 /** One of the ship's own tracks, as its tracker holds it. */
 export interface TrackView {
   number: number;
-  status: TrackStatus;
-  sources: readonly TrackSource[];
+  status: eTrackStatus;
+  sources: readonly eTrackSource[];
   /** Estimated position now (predicted while coasting); null for a bearing-only track. */
   pos: Vec2 | null;
   vel: Vec2;
-  /** Measured radial velocity, km/s, positive opening. */
+  /** Receiver radial velocity, km/s, positive opening; read only when radialAvailable is not false. */
   radial: number;
+  /** Production views always set this; omitted only by older hand-built fixtures. */
+  radialAvailable?: boolean;
+  /** The value comes from mature position-derived velocity, not a direct receiver Doppler observation. */
+  radialEstimated?: boolean;
   /** One-sigma errors along and across the line of sight, km (across: radians for a bearing-only track). */
   errAlong: number;
   errCross: number;
@@ -45,32 +53,32 @@ export interface TrackView {
    * uncertainty passed its distance (pos is then the place of last contact and uncertainty the
    * furthest-on radius); BRG a bearing-only contact; TEN a first plot; LOST forgotten.
    */
-  mode?: TrackMode;
+  mode?: eTrackMode;
   /** One-sigma position uncertainty now, km, growing while the track coasts. */
   uncertainty: number;
   /** Course and speed are known (TRK, velocity error under a third of the speed): vector, CRS, SPD, CPA. */
   mature: boolean;
-  emitter?: EmitterKind;
+  emitter?: eEmitterKind;
   broadcastRole?: Signature['broadcastRole'];
   /** The contact's IFF reply; null when it stays silent; undefined before interrogation. */
   iff?: IffReply | null;
   lastIff?: IffReply;
   /** Battle damage assessment: HIT, MIA or KIA (§7.5). */
-  assessment?: Assessment;
+  assessment?: eAssessment;
   /** The classifier's ladder (§7.6): each rung once likely, `…Sure` once firm; the hull from its fingerprint. */
-  category?: Category;
+  category?: eCategory;
   categorySure?: boolean;
-  rankGuess?: Rank;
+  rankGuess?: eRank;
   rankSure?: boolean;
   classGuess?: string;
   classSure?: boolean;
-  declaredSide?: Side;
-  idSide?: Side;
+  declaredSide?: eSide;
+  idSide?: eSide;
   sideSure?: boolean;
   hull?: IffReply;
   hullSure?: boolean;
   /** Standard identity: PENDING, UNKNOWN, ASSUMED FRIEND, FRIEND, NEUTRAL, SUSPECT, HOSTILE. */
-  identity?: StandardIdentity;
+  identity?: eStandardIdentity;
   /** The evidence the classifier weighed, one line each. */
   clues?: readonly string[];
 }
@@ -82,9 +90,9 @@ export interface OwnTorpedoView {
   seekerOn: boolean;
   type: TorpedoType;
   /** The seeker mode in use once the terminal phase is open. */
-  mode: SeekerMode | null;
+  mode: eSeekerMode | null;
   /** The steering law in use: proportional navigation, or pure pursuit on an infrared seeker. */
-  law: GuidanceLaw;
+  law: eGuidanceLaw;
   /** The fuse is armed (clear of its launcher); false: still safe. */
   armed: boolean;
   flightTime: number;
@@ -97,7 +105,7 @@ export interface ShipView extends WorldView {
   readonly lastHit: Readonly<NonNullable<SpaceShip['lastHit']>> | null;
   navigationEffectiveness: number;
   /** ON, SCRAM (the drive reactor shut down: no thrust, no power) or DOWN (the power plant lost). */
-  power: PowerState;
+  power: ePowerState;
   transponderOn: boolean;
   radar: { on: boolean; fireControlOn: boolean; available: boolean; channel: number; mti: boolean;
     /** Instrumented range set by RANGE, km, and the search frame it gives, s (§3.7). */
@@ -156,19 +164,24 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
   let own: WorldView;
   if (budget === undefined) own = flightWorldView(ship.helm);
   else own = flightWorldView(ship.helm, budget);
-  const tracks = ship.sensors.tracker.tracks.map((track): TrackView => ({
+  const tracks = ship.sensors.tracker.tracks.map((track): TrackView => {
+    const radial = radialEstimate(track, time, ship.helm.s.pos, ship.helm.s.vel);
+    return {
     number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
-    vel: { ...trackVelocity(track) }, radial: track.radial, errAlong: track.errAlong, errCross: track.errCross,
+    vel: { ...trackVelocity(track) }, radial: radial?.value ?? 0,
+    radialAvailable: radial !== undefined, radialEstimated: radial?.estimated ?? false,
+    errAlong: track.errAlong, errCross: track.errCross,
     bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
     iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment,
     category: track.category, categorySure: track.categorySure, rankGuess: track.rankGuess, rankSure: track.rankSure, classGuess: track.classGuess,
     classSure: track.classSure, sideSure: track.sideSure, hull: track.hull, hullSure: track.hullSure, identity: track.identity, clues: track.clues,
     uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
     mature: motionKnown(track, time),
-  }));
+    };
+  });
   // A DATUM is no longer a point: where the contact was, and how far from there it could be.
   for (const [i, view] of tracks.entries()) {
-    if (view.mode !== TrackMode.Datum) continue;
+    if (view.mode !== eTrackMode.Datum) continue;
     const datum = trackDatum(ship.sensors.tracker.tracks[i], time);
     view.pos = datum.pos;
     view.uncertainty = datum.radius;
@@ -190,9 +203,9 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
       available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
       illuminating: fireControlAvailable && radar.fireControlOn && lockKey !== undefined && torpedoes.some((t) => t.ownerId === ship.id
-        && t.seekerOn && t.mode === 'semiActive' && t.homing === lockKey) },
-    esmAvailable: sensorEffectiveness(ship, 'esm') > 0,
-    cmsAvailable: sensorEffectiveness(ship, 'cms') > 0,
+        && t.seekerOn && t.mode === eSeekerMode.SemiActive && t.homing === lockKey) },
+    esmAvailable: sensorEffectiveness(ship, eSensorUnitKey.Esm) > 0,
+    cmsAvailable: sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,
       drfmReadyIn: Math.max(0, drfm.ready - time), chaff: ship.ew.chaff },
     fields: (environment?.fields ?? []).map((field) => ({ center: { ...field.center }, radius: field.radius_km })),
@@ -219,7 +232,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
       flightTime: time - t.launched,
       targetTrack: t.trackNumber,
       trackAvailable: tracks.some(track => track.number === t.trackNumber && track.pos !== null
-        && (track.status === 'confirmed' || track.status === 'coasting')),
+        && (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting)),
     })),
   };
 }

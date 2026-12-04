@@ -1,12 +1,10 @@
 import { rocketBrakeEstimate } from '../rocketBrake';
 import { angleOf, sub, scale, type Vec2 } from '../../vec';
-import {
-  copyGoal, goalFrame, FlightPilot, sameGoal, ZERO,
-  endpointRouteVelocity, type Goal, type LegEstimate, atGoal, type VectorView
-} from '../flightPilot';
+import { copyGoal, goalFrame, FlightPilot, sameGoal, ZERO, endpointRouteVelocity, type Goal, type LegEstimate, atGoal, type VectorView } from '../flightPilot';
 import { rateLimitedCoastTicks, type AxialCommand, type RateLimitedView } from './dynamics';
 import { advanceTwoBurns, onBurnPlan, planTwoBurns, totalImpulse, type BurnTurns, type TwoBurnPlan } from '../twoBurns';
 import { axialRocketBrake } from './rocketBrake';
+import { ePilotKind } from '../enums';
 
 /** Shift only the moment solver's endpoint; arrival tests retain the real waypoint. */
 function numericalGoal(view: VectorView, goal: Goal, dt: number): Goal {
@@ -40,7 +38,7 @@ class RateLimitedBurnTurns implements BurnTurns {
  * restrict the initial search, so a feasible ETA need not be the earliest possible. Keep
  * the plan while its remaining moments match the waypoint; M4 may refit as its mass falls. */
 export class RateLimitedBangBangPilot extends FlightPilot<RateLimitedView, AxialCommand> {
-  readonly kind = 'bangBang';
+  readonly kind = ePilotKind.BangBang;
   readonly schedulesArrival = true;
 
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {

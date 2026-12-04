@@ -7,6 +7,7 @@
 import { dataError } from '../data';
 import { gaussian } from './signature';
 import { SENSOR_TUNING } from './tuning';
+import { eEmitterKind } from './enums';
 
 /**
  * What an emitter transmits, in the equipment catalogue. A noise jammer has no pulses (PRF and
@@ -19,16 +20,13 @@ export interface Emission {
   prf_kHz: number;
   /** Pulse width, µs. */
   pulse_us: number;
-  /** Electric power drawn while it transmits, MW: it heats the radiators. */
+  /** Operating-average electrical draw while transmitting, MW, including pulse duty; not peak RF power. */
   draw_MW: number;
 }
 
-/** Kinds of emitter ESM tells apart by their pattern. Serialized values are the display codes. */
-export type EmitterKind = 'radar' | 'fc' | 'jammer' | 'iff' | 'xpdr' | 'seeker';
-
 /** Bursts on demand (an interrogation, a reply): they say a platform is there, not what it hunts with. */
-export function isBurst(kind: EmitterKind): boolean {
-  return kind === 'iff' || kind === 'xpdr';
+export function isBurst(kind: eEmitterKind): boolean {
+  return kind === eEmitterKind.Iff || kind === eEmitterKind.Transponder;
 }
 
 /** The parameters one emitter transmits right now: its model's nominal values, its own deviation, its channel. */
@@ -124,8 +122,10 @@ export function measureParams(params: EmitterParams, snr: number, random: () => 
  * `weight` is Σ 1/σ², so the estimate's relative error is 1/√weight: it shrinks with dwell.
  */
 export interface EmitterEstimate {
-  kind: EmitterKind;
+  kind: eEmitterKind;
   carrier_GHz: number;
+  /** Relative error of the latest carrier sample; pulsed channel hops are not averaged. */
+  carrierSigma?: number;
   prf_kHz: number;
   pulse_us: number;
   weight: number;
@@ -142,39 +142,61 @@ function relative(a: number, b: number): number {
 }
 
 /**
- * χ² of an intercept against an estimate (two degrees of freedom): how far the parameters lie
- * from what the CMS believes, in their combined errors. PRF and pulse width only: the carrier
- * moves with the channel the operator selects.
+ * Intercept fit in combined measurement error. A fixed equipment tone uses its carrier;
+ * deliberate emitters use PRF and pulse width because their carrier may hop channels.
  */
 export function paramDistance(estimate: EmitterEstimate, measured: MeasuredParams): number {
   const variance = 1 / estimate.weight + measured.sigma ** 2;
+  if (estimate.kind === eEmitterKind.Equipment) return relative(estimate.carrier_GHz, measured.carrier_GHz) ** 2 / variance;
   return (relative(estimate.prf_kHz, measured.prf_kHz) ** 2 + relative(estimate.pulse_us, measured.pulse_us) ** 2) / variance;
 }
 
 /** Fold one intercept into an estimate (or start one). */
-export function foldParams(estimate: EmitterEstimate | undefined, kind: EmitterKind, measured: MeasuredParams, time: number): EmitterEstimate {
+export function foldParams(estimate: EmitterEstimate | undefined, kind: eEmitterKind, measured: MeasuredParams, time: number): EmitterEstimate {
   const w = 1 / measured.sigma ** 2;
   if (!estimate || estimate.kind !== kind) {
-    return { kind, carrier_GHz: measured.carrier_GHz, prf_kHz: measured.prf_kHz, pulse_us: measured.pulse_us, weight: w, heard: time, since: time };
+    return { kind, carrier_GHz: measured.carrier_GHz, carrierSigma: measured.sigma,
+      prf_kHz: measured.prf_kHz, pulse_us: measured.pulse_us, weight: w, heard: time, since: time };
   }
   const total = estimate.weight + w;
-  // The carrier follows the latest intercept: a channel change moves it in a step.
+  // Deliberate carriers can hop channels. Incidental equipment tones stay fixed and average.
+  const fixed = kind === eEmitterKind.Equipment;
+  const weight = Math.min(total, SENSOR_TUNING.esm.maxWeight);
   return {
-    kind, carrier_GHz: measured.carrier_GHz,
+    kind, carrier_GHz: fixed ? (estimate.carrier_GHz * estimate.weight + measured.carrier_GHz * w) / total : measured.carrier_GHz,
+    carrierSigma: fixed ? 1 / Math.sqrt(weight) : measured.sigma,
     prf_kHz: (estimate.prf_kHz * estimate.weight + measured.prf_kHz * w) / total,
     pulse_us: (estimate.pulse_us * estimate.weight + measured.pulse_us * w) / total,
-    weight: Math.min(total, SENSOR_TUNING.esm.maxWeight), heard: time, since: estimate.since,
+    weight, heard: time, since: estimate.since,
   };
 }
 
-/**
- * How well an estimate fits a model's nominal parameters, allowing for the units' tolerance:
- * χ² over PRF and pulse width. Below the gate the model may have made it.
- */
-export function modelDistance(estimate: EmitterEstimate, emission: Emission): number {
+/** Pulse-only model fit: the hull fingerprint uses the same coordinates as `unitDistance`. */
+export function pulseModelDistance(estimate: EmitterEstimate, emission: Emission): number {
   const tol = SENSOR_TUNING.esm.fingerprint;
   return relative(estimate.prf_kHz, emission.prf_kHz) ** 2 / (1 / estimate.weight + tol.prf ** 2)
     + relative(estimate.pulse_us, emission.pulse_us) ** 2 / (1 / estimate.weight + tol.pulse ** 2);
+}
+
+/** Carrier variance stays separate from the shrinking PRF/pulse mean when channels can change. */
+export function carrierVariance(estimate: EmitterEstimate): number {
+  if (estimate.kind === eEmitterKind.Equipment) return 1 / estimate.weight;
+  return (estimate.carrierSigma ?? Math.max(SENSOR_TUNING.esm.paramFloor, 1 / Math.sqrt(estimate.weight))) ** 2;
+}
+
+/**
+ * Model fit in carrier, PRF and pulse width. Search radars may use any of four known channels;
+ * the other emitters use their fixed nominal carrier. No unit identity is inferred from a band.
+ */
+export function modelDistance(estimate: EmitterEstimate, emission: Emission): number {
+  let carrier = Infinity;
+  const channels = estimate.kind === eEmitterKind.Radar ? 4 : 1;
+  for (let channel = 0; channel < channels; channel++) {
+    const nominal = emission.band_GHz + channel * SENSOR_TUNING.esm.channelSpacing_GHz;
+    carrier = Math.min(carrier, relative(estimate.carrier_GHz, nominal) ** 2);
+  }
+  return pulseModelDistance(estimate, emission)
+    + carrier / (carrierVariance(estimate) + SENSOR_TUNING.esm.fingerprint.carrier ** 2);
 }
 
 /**

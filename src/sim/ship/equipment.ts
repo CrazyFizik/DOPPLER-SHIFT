@@ -2,35 +2,46 @@ import hullLayouts from '../../../data/hullLayouts.json';
 import engines from '../../../data/engines.json';
 import unitModels from '../../../data/unitModels.json';
 import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
-import { SENSOR_UNITS, type SensorUnitKey } from '../sensors/sensorSuite';
-import { HULL_SECTIONS, type Section, type Station } from './subsystem';
+import { SENSOR_UNITS } from '../sensors/sensorSuite';
+import { HULL_SECTIONS } from './subsystem';
+import { eSensorUnitKey } from '../sensors/enums';
+import { ePropulsionCycle, type eSection, eStation } from './enums';
 
 export type HullLayoutId = keyof typeof hullLayouts.layouts;
 export type SizedUnitRole = keyof typeof unitModels;
-export type InstallationId = SizedUnitRole | SensorUnitKey | 'mainEngine' | 'radar' | 'fireControl' | 'ew' | 'pds';
+export type InstallationId = SizedUnitRole | eSensorUnitKey | 'mainEngine' | 'radar' | 'fireControl' | 'ew' | 'pds';
 
 const installationIds = [
-  'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', 'cms', 'esm', 'irst', 'pcl', 'radar',
+  'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl, 'radar',
   'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat',
 ] as const satisfies readonly InstallationId[];
-const stations = ['CMD', 'HELM', 'SENS', 'WEAP', 'ENG'] as const;
-const sensorRoles = ['cms', 'esm', 'irst', 'pcl'] as const;
+const stations = Object.values(eStation);
+const sensorRoles = [eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl] as const;
 
 export interface EngineModel {
   id: string;
   name: string;
   description: string;
+  cycle: ePropulsionCycle;
+  /** Relative receiver-band response per unit jet power; a calibrated proxy, not radiative efficiency. */
+  plumeResponse: number;
   mass_t: number;
   thrust_kN: number;
   exhaustVelocity_kms: number;
 }
 
-const engineModels: Readonly<Record<string, EngineModel>> = freezeData(withIds(engines));
-checkShape('engines.json', engines, { name: '', description: '', mass_t: 0, thrust_kN: 0, exhaustVelocity_kms: 0 });
+checkShape('engines.json', engines, { name: '', description: '', cycle: '', plumeResponse: 0, mass_t: 0, thrust_kN: 0, exhaustVelocity_kms: 0 });
+const engineModels: Readonly<Record<string, EngineModel>> = freezeData(Object.fromEntries(
+  Object.entries(withIds(engines)).map(([id, engine]) => [id, {
+    ...engine, cycle: checkOneOf('engines.json', `${id}.cycle`, engine.cycle, Object.values(ePropulsionCycle)),
+  }]),
+));
 for (const engine of Object.values(engineModels)) {
   if (!engine.name.trim() || !engine.description.trim() || ![engine.mass_t, engine.thrust_kN, engine.exhaustVelocity_kms].every(value => Number.isFinite(value) && value > 0)) {
     dataError('engines.json', engine.id, 'expected a name, description and positive engine ratings');
   }
+  if (!Number.isFinite(engine.plumeResponse) || engine.plumeResponse < 0)
+    dataError('engines.json', `${engine.id}.plumeResponse`, 'expected a finite non-negative band response');
 }
 
 export function engineModel(id: string, at: string): EngineModel {
@@ -52,8 +63,8 @@ for (const [role, models] of Object.entries(sizedModels)) {
 
 export interface Installation {
   installationId: InstallationId;
-  section: Section;
-  station: Station;
+  section: eSection;
+  station: eStation;
   slot: number;
   /** Hull-sized and passive equipment is selected here; engines and mission sets are selected by the ship. */
   model?: string;
@@ -64,7 +75,7 @@ interface RawMount { section: string; station: string; slot: number; model?: str
 type RawPlacements = Readonly<Record<string, Partial<RawMount>>>;
 
 function sizedRole(id: InstallationId): id is SizedUnitRole { return Object.hasOwn(sizedModels, id); }
-function sensorRole(id: InstallationId): id is SensorUnitKey { return sensorRoles.some(role => role === id); }
+function sensorRole(id: InstallationId): id is eSensorUnitKey { return sensorRoles.some(role => role === id); }
 
 export function sizedModel(role: SizedUnitRole, id: string): SizedModel {
   return Object.hasOwn(sizedModels[role], id) ? sizedModels[role][id]

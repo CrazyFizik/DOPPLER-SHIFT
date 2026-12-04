@@ -1,20 +1,22 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
-import type { DuelStatus } from '../game/hunterDuel';
-import { nearBase, type Letter, type Mission, type SectorRun, type ServiceKind } from '../game/sector';
+
+import { nearBase, type Letter, type Mission, type SectorRun } from '../game/sector';
+import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind } from '../game/enums';
+import { ePowerState } from '../sim/ship/enums';
 
 /** What COMM asks of Fleet Command: a tender, or an SOS on the open channel. */
 export interface CommRequests {
-  request(kind: ServiceKind): void;
+  request(kind: eServiceKind): void;
   sos(): void;
 }
 
-const phases: Record<DuelStatus, { label: string; detail: string }> = {
-  active: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
-  resolving: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Burevestnik or F72.' },
-  victory: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Burevestnik survived.' },
-  defeat: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik was destroyed.' },
-  'mutual-loss': { label: 'BUREVESTNIK LOST', detail: 'Burevestnik and F72 were both destroyed.' },
-  disarmed: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
+const phases: Record<eDuelStatus, { label: string; detail: string }> = {
+  [eDuelStatus.Active]: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
+  [eDuelStatus.Resolving]: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Burevestnik or F72.' },
+  [eDuelStatus.Victory]: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Burevestnik survived.' },
+  [eDuelStatus.Defeat]: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik was destroyed.' },
+  [eDuelStatus.MutualLoss]: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik and F72 were both destroyed.' },
+  [eDuelStatus.Disarmed]: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
 };
 
 const signals = {
@@ -36,8 +38,8 @@ const signals = {
 /** The alert banner names a power change itself: REACTOR DOWN (a SCRAM), POWER DOWN, or the restart. */
 function reportLabel(entry: CombatFeedbackEntry): string {
   if (entry.kind !== 'power') return signals[entry.kind].label;
-  if (entry.power === 'scram') return 'REACTOR DOWN';
-  if (entry.power === 'down') return 'POWER DOWN';
+  if (entry.power === ePowerState.Scram) return 'REACTOR DOWN';
+  if (entry.power === ePowerState.Down) return 'POWER DOWN';
   return entry.text.split(':')[0].toUpperCase();
 }
 
@@ -137,7 +139,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const report = createBridgeReport();
   let lastLogId = -1;
   let displayedId = -1;
-  let phase: DuelStatus | undefined;
+  let phase: eDuelStatus | undefined;
   let alertUntil = 0;
   let unread = true;
 
@@ -176,17 +178,17 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   }
 
   function taskMessage(run: SectorRun, mission: Mission, time: number): Message {
-    const lamp = mission.status === 'open' ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === 'done' ? 'DONE' : 'FAILED';
+    const lamp = mission.status === eMissionStatus.Open ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === eMissionStatus.Done ? 'DONE' : 'FAILED';
     const meta: string[] = [`Received ${shipTime(mission.posted_s)}`];
     const ids = mission.targetIds ?? (mission.targetId !== undefined ? [mission.targetId] : []);
-    if (ids.length > 0 && mission.kind !== 'identify') {
+    if (ids.length > 0 && mission.kind !== eMissionKind.Identify) {
       const ships = run.duel.encounter.ships;
       const down = ids.filter((id) => ships.find((ship) => ship.id === id)?.weapons.destroyed ?? true).length;
       meta.push(`Destroyed ${down} / ${ids.length}`);
     }
     if (mission.marker) meta.push(`On NAV: ${mission.marker}`);
-    if (mission.deadline_s !== undefined && mission.status === 'open') meta.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
-    if (mission.closed_s !== undefined) meta.push(`${mission.status === 'done' ? 'Completed' : 'Failed'} ${shipTime(mission.closed_s)}`);
+    if (mission.deadline_s !== undefined && mission.status === eMissionStatus.Open) meta.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
+    if (mission.closed_s !== undefined) meta.push(`${mission.status === eMissionStatus.Done ? 'Completed' : 'Failed'} ${shipTime(mission.closed_s)}`);
     return { id: `m${mission.id}`, lamp, title: mission.title, reward: `+${mission.reward}`, body: [mission.detail], meta };
   }
 
@@ -197,8 +199,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   }
 
   function messages(run: SectorRun, time: number): Message[] {
-    const open = run.missions.filter((m) => m.status === 'open').reverse();
-    const closed = run.missions.filter((m) => m.status !== 'open').sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
+    const open = run.missions.filter((m) => m.status === eMissionStatus.Open).reverse();
+    const closed = run.missions.filter((m) => m.status !== eMissionStatus.Open).sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
     const letters = [...run.letters].reverse().map(letterMessage);
     return [briefing(run), ...letters, ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
   }
@@ -206,15 +208,15 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const supplyButton = communication.querySelector<HTMLButtonElement>('#comm-supply')!;
   const repairButton = communication.querySelector<HTMLButtonElement>('#comm-repair')!;
   const sosButton = communication.querySelector<HTMLButtonElement>('#comm-sos')!;
-  supplyButton.addEventListener('click', () => requests?.request('supply'));
-  repairButton.addEventListener('click', () => requests?.request('repair'));
+  supplyButton.addEventListener('click', () => requests?.request(eServiceKind.Supply));
+  repairButton.addEventListener('click', () => requests?.request(eServiceKind.Repair));
   // One press sends the SOS (players took the old press-twice guard for a dead button).
   sosButton.addEventListener('click', () => requests?.sos());
 
   const relabel = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
   function updateRequests(run: SectorRun, time: number): void {
-    for (const [kind, button, name] of [['supply', supplyButton, 'SUPPLY'], ['repair', repairButton, 'REPAIR']] as const) {
+    for (const [kind, button, name] of [[eServiceKind.Supply, supplyButton, 'SUPPLY'], [eServiceKind.Repair, repairButton, 'REPAIR']] as const) {
       const service = run.services[kind];
       const home = !service && nearBase(run);
       relabel(button, home ? `${name} · AT BASE` : !service ? name : service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - time) / 60)} MIN`);
@@ -232,8 +234,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     score.textContent = String(run.score);
     survived.textContent = shipTime(run.survived_s);
     kills.textContent = String(run.kills);
-    const done = run.missions.filter((m) => m.status === 'done').length;
-    tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === 'open').length} open`;
+    const done = run.missions.filter((m) => m.status === eMissionStatus.Done).length;
+    tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === eMissionStatus.Open).length} open`;
     dock.textContent = run.docked ? 'RESTOCKING' : 'AWAY';
     const all = messages(run, time);
     const unseen = all.filter((m) => m.lamp === 'NEW').length;
@@ -311,7 +313,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     }
   }
 
-  function update(status: DuelStatus, entries: readonly CombatFeedbackEntry[], now: number, run?: SectorRun, time = 0): void {
+  function update(status: eDuelStatus, entries: readonly CombatFeedbackEntry[], now: number, run?: SectorRun, time = 0): void {
     if (run) updateRun(run, time);
     if (unread && tab.getAttribute('aria-selected') === 'true') {
       unread = false;
@@ -324,7 +326,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       phaseLabel.textContent = phases[status].label;
       phaseDetail.textContent = phases[status].detail;
       bar.dataset.phase = status;
-      if (status !== 'active' && status !== 'resolving') {
+      if (status !== eDuelStatus.Active && status !== eDuelStatus.Resolving) {
         finalReport.hidden = false;
         finalReport.textContent = `${phases[status].label} · ${phases[status].detail}`;
       }
@@ -362,6 +364,6 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     }
     if (!alert.hidden && now >= alertUntil) alert.hidden = true;
   }
-  update('active', [], 0);
+  update(eDuelStatus.Active, [], 0);
   return update;
 }

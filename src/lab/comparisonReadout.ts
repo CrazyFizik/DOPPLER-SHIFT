@@ -1,8 +1,8 @@
 import type { FlightComparisonResult } from './flightComparison';
 import type { ComparisonState } from './routeComparison';
-import { pilotLabel, PILOT_KINDS, type FlightModelId } from '../sim/flight/installed';
+import { pilotLabel, PILOT_KINDS } from '../sim/flight/installed';
 import { SIM_DT } from '../sim/clock';
-import type { PilotKind } from '../sim/flight/flightPilot';
+import { eFlightModelId, type ePilotKind } from '../sim/flight/enums';
 
 /** Four significant digits, including small errors that would otherwise display as zero. */
 const reading = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, useGrouping: false });
@@ -25,7 +25,7 @@ function status(result: FlightComparisonResult): string {
 
 export class ComparisonReadout {
   private previous: ComparisonState | undefined;
-  private model?: FlightModelId;
+  private model?: eFlightModelId;
 
   constructor(
     private readonly button: HTMLButtonElement,
@@ -34,7 +34,7 @@ export class ComparisonReadout {
     private readonly table: HTMLTableElement,
   ) {}
 
-  private setColumns(model: FlightModelId, pilots: readonly PilotKind[]): void {
+  private setColumns(model: eFlightModelId, pilots: readonly ePilotKind[]): void {
     if (this.model === model) return;
     this.model = model;
     for (const row of this.table.rows) {
@@ -51,7 +51,7 @@ export class ComparisonReadout {
         row.insertCell().dataset.pilot = pilot;
       }
     }
-    const hasVerniers = model === 'm7' || model === 'm8';
+    const hasVerniers = model === eFlightModelId.M7 || model === eFlightModelId.M8;
     for (const row of this.table.querySelectorAll<HTMLTableRowElement>('[data-fuel]')) {
       row.hidden = !hasVerniers;
     }
@@ -92,7 +92,7 @@ export class ComparisonReadout {
     }
   }
 
-  private column(pilot: PilotKind, result: FlightComparisonResult | undefined, pending: string): void {
+  private column(pilot: ePilotKind, result: FlightComparisonResult | undefined, pending: string): void {
     const cells = this.table.querySelectorAll<HTMLTableCellElement>('[data-pilot="' + pilot + '"]');
     for (const cell of cells) {
       cell.textContent = '—';

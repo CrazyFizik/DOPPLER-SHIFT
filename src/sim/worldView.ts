@@ -1,14 +1,13 @@
 import type { HullState } from './flight/hull';
 import type { Vec2 } from './vec';
-
-export type OrderStatus = 'active' | 'done' | 'noPropellant' | 'insufficientDeltaV' | 'unverified';
+import type { eOrderStatus } from './flight/enums';
 
 /** Current own-ship telemetry consumed by the plot and the instruments. */
 export interface WorldView {
   time: number;
   own: HullState;
   propellantCapacity: number;
-  status: OrderStatus;
+  status: eOrderStatus;
   phase: 'coast' | 'burn' | 'rotate';
   throttle: number;
   /** Share of the commanded acceleration the ship could not deliver on the last tick, 0 to 1. */

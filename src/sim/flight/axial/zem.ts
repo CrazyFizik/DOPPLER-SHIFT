@@ -1,12 +1,10 @@
 import { rocketBrakeEstimate } from '../rocketBrake';
 import { add, angleOf, dot, length, scale, sub, type Vec2 } from '../../vec';
-import {
-  clampLength, copyGoal, estimateCoast, FLOAT32_EPSILON, FlightPilot, goalFrame, onTrack, sameGoal, tolerances, velocityOnly, ZERO,
-  endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, atGoal, type VectorView
-} from '../flightPilot';
+import { clampLength, copyGoal, estimateCoast, FLOAT32_EPSILON, FlightPilot, goalFrame, onTrack, sameGoal, tolerances, velocityOnly, ZERO, endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, atGoal, type VectorView } from '../flightPilot';
 import { rateLimitedCoastTicks, type AxialCommand, type RateLimitedView } from './dynamics';
 import { accelerationAt, advanceBurnPlan, coastTransfer, restToRestProfile, waypointProfile, type BurnArc, type BurnPlan } from './profile';
 import { axialRocketBrake } from './rocketBrake';
+import { ePilotKind } from '../enums';
 export type { RateLimitedView } from './dynamics';
 
 /** Convert the SIE endpoint to the unchanged trapezoidal moment coordinates. */
@@ -228,7 +226,7 @@ function estimatedImpulse(plan: BurnPlan, dt: number): number {
  * Slews interrupt thrust and must fit the nose's rate cap. Search is over this profile family;
  * M4 can recompute a shorter profile as its tank drains. */
 export class RateLimitedZemPilot extends FlightPilot<RateLimitedView, AxialCommand> {
-  readonly kind = 'zem';
+  readonly kind = ePilotKind.Zem;
   readonly schedulesArrival = true;
 
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {

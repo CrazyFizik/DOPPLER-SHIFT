@@ -3,7 +3,7 @@ import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import { angleOf, length, sub, toBearingDeg, type Vec2 } from '../sim/vec';
-import type { OrderStatus } from '../sim/worldView';
+
 import { identityLabel, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
 import { CONTACT_COLORS } from '../render/tracks';
@@ -11,11 +11,14 @@ import { CHANNEL_NAMES } from '../sim/sensors/radar';
 import { KESTREL_BLUEPRINT } from '../sim/blueprints';
 import { TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import { bindButtons } from './bindButtons';
-import { createNavContactCard } from './navContactCard';
-import { inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
+import { createNavContactCard, navContactDetails } from './navContactCard';
+import { hasRadialEstimate, inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
 import { warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
-import { TrackMode } from '../sim/sensors/tracker';
+import { eOrderStatus } from '../sim/flight/enums';
+import { eTrackMode, eEmitterKind, eTrackStatus, eAssessment } from '../sim/sensors/enums';
+import { eGuidanceLaw } from '../sim/weapons/enums';
+import { eRelation, ePowerState } from '../sim/ship/enums';
 
 /** Engineering and route readouts for the selected flight. */
 export interface HudModel {
@@ -58,9 +61,9 @@ export interface Hud {
 }
 
 const pad3 = (n: number): string => String(Math.round(n) % 360).padStart(3, '0');
-const statusLabel: Record<OrderStatus, string> = {
-  active: 'ACTIVE', done: 'DONE', noPropellant: 'NO PROPELLANT',
-  insufficientDeltaV: 'INSUFFICIENT ΔV', unverified: 'PLAN UNVERIFIED',
+const statusLabel: Record<eOrderStatus, string> = {
+  [eOrderStatus.Active]: 'ACTIVE', [eOrderStatus.Done]: 'DONE', [eOrderStatus.NoPropellant]: 'NO PROPELLANT',
+  [eOrderStatus.InsufficientDeltaV]: 'INSUFFICIENT ΔV', [eOrderStatus.Unverified]: 'PLAN UNVERIFIED',
 };
 
 function clockText(seconds: number): string {
@@ -77,7 +80,7 @@ export function turnRateText(radiansPerSecond: number): string {
   return `${speed} °/s ${radiansPerSecond < 0 ? 'CW' : 'CCW'}`;
 }
 
-const STATUS_MARK = { tentative: '?', confirmed: ' ', coasting: '~', lost: '×' } as const;
+const STATUS_MARK = { [eTrackStatus.Tentative]: '?', [eTrackStatus.Confirmed]: ' ', [eTrackStatus.Coasting]: '~', [eTrackStatus.Lost]: '×' } as const satisfies Record<eTrackStatus, string>;
 const kmNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
 interface ContactRow {
@@ -90,7 +93,7 @@ interface ContactRow {
   mode?: string;
 }
 
-const relationMarks = { friendly: '○', neutral: '△', hostile: '◇', unknown: '' } as const;
+const relationMarks = { [eRelation.Friendly]: '○', [eRelation.Neutral]: '△', [eRelation.Hostile]: '◇', [eRelation.Unknown]: '' } as const satisfies Record<eRelation, string>;
 
 /** Sensor tracks and own datalinks share the range-sorted list. */
 export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'weapon'): ContactRow[] {
@@ -106,22 +109,22 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
   });
   const contacts: ContactRow[] = rows.map(({ track, bearing, range }) => {
     // The mark after the number: ? first plot, ~ bearings only (PSV), ° virtual (DR, DATUM), × lost.
-    const mark = track.mode === TrackMode.Passive ? '~' : track.mode === TrackMode.DeadReckoning || track.mode === TrackMode.Datum ? '°' : STATUS_MARK[track.status];
+    const mark = track.mode === eTrackMode.Passive ? '~' : track.mode === eTrackMode.DeadReckoning || track.mode === eTrackMode.Datum ? '°' : STATUS_MARK[track.status];
     const number = `T${String(track.number).padStart(2, '0')}${mark}`;
     const brg = String(Math.round(toBearingDeg(bearing)) % 360).padStart(3, '0') + '°';
-    const rng = track.mode === TrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? kmNumber.format(range) : '—';
-    const radial = `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)}`;
+    const rng = track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? kmNumber.format(range) : '—';
+    const radial = hasRadialEstimate(track) ? `${track.radialEstimated ? '~' : ''}${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)}` : '—';
     const lastPennant = track.lastIff && `${track.lastIff.pennant}*`;
     const identity = track.iff?.pennant ?? lastPennant ?? track.broadcastRole ?? (track.iff === undefined ? '—' : 'UNK');
     const relation = trackRelation(w.identity.side, track);
     const evidence = track.iff ? 'Current IFF' : track.lastIff ? 'Last IFF, no current reply'
       : track.declaredSide ? 'Launch declaration' : 'No IFF identification';
     let sources = track.sources.join('');
-    if (track.emitter === 'jammer') sources += '·J';
+    if (track.emitter === eEmitterKind.Jammer) sources += '·J';
     const id = relationMarks[relation] + identity;
     return { selection: { kind: 'track', number: track.number }, range, color: CONTACT_COLORS[relation], mode: track.mode,
       identification: `${evidence} · ${identity} · ${relation}`, cells: station === 'navigation'
-        ? [number, id, track.mode === TrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, sources, brg, rng, radial, id] };
+        ? [number, id, track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, sources, brg, rng, radial, id] };
   });
   for (const torpedo of w.torpedoes) {
     const offset = sub(torpedo.pos, w.own.pos);
@@ -137,7 +140,7 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
   return contacts.sort((a, b) => a.range - b.range);
 }
 
-const STATUS_NAME = { tentative: 'TENTATIVE', confirmed: 'TRACKING', coasting: 'COASTING', lost: 'LOST' } as const;
+const STATUS_NAME = { [eTrackStatus.Tentative]: 'TENTATIVE', [eTrackStatus.Confirmed]: 'TRACKING', [eTrackStatus.Coasting]: 'COASTING', [eTrackStatus.Lost]: 'LOST' } as const satisfies Record<eTrackStatus, string>;
 
 function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -148,7 +151,8 @@ function clock(seconds: number): string {
 }
 
 function dataRow(label: string, value: string, title = '', extended = false): string {
-  return `<div class="row${extended ? ' extended-detail' : ''}" title="${title}"><span>${label}</span><span>${value}</span></div>`;
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  return `<div class="row${extended ? ' extended-detail' : ''}" title="${escape(title)}"><span>${escape(label)}</span><span>${escape(value)}</span></div>`;
 }
 
 /**
@@ -165,7 +169,7 @@ function targetBlock(w: ShipView, selected: ContactSelection): string {
         dataRow('CONTACT', `OWN TORPEDO W${String(weapon.launchNumber).padStart(2, '0')}`),
         dataRow('SOURCE', 'DATALINK', '', true),
         dataRow('FLIGHT TIME', clock(weapon.flightTime), '', true),
-        dataRow('PHASE', weapon.seekerOn ? `TERMINAL · ${(weapon.mode ?? 'searching').toUpperCase()} · ${weapon.law === 'pursuit' ? 'PP' : 'PN'}` : 'MIDCOURSE · PN'),
+        dataRow('PHASE', weapon.seekerOn ? `TERMINAL · ${(weapon.mode ?? 'searching').toUpperCase()} · ${weapon.law === eGuidanceLaw.Pursuit ? 'PP' : 'PN'}` : 'MIDCOURSE · PN'),
         dataRow('FUSE', weapon.armed ? 'ARMED' : 'SAFE'),
         dataRow('ASSIGNED TRACK', `T${String(weapon.targetTrack).padStart(2, '0')}${weapon.trackAvailable ? '' : ' · LOST'}`),
         dataRow('BRG / RNG', `${pad3(toBearingDeg(angleOf(offset)))}° / ${kmNumber.format(length(offset))} km`),
@@ -178,6 +182,12 @@ function targetBlock(w: ShipView, selected: ContactSelection): string {
   const rows: string[] = [];
   const number = `T${String(track.number).padStart(2, '0')}`;
   rows.push(dataRow('TRACK', `${number} · ${STATUS_NAME[track.status]}`));
+  // Both stations show the same evidence ladder and mark remembered claims as old.
+  for (const field of navContactDetails(w, selected)?.fields ?? []) {
+    if (field.label === 'NAME' || field.label === 'CLS' || field.label === 'ID') {
+      rows.push(dataRow(field.label, field.value + (field.stale ? ' (LAST)' : '')));
+    }
+  }
   let sources = track.sources.join(' ');
   if (track.emitter) sources += ` · ${track.emitter.toUpperCase()}`;
   if (track.broadcastRole) sources += ` · ${track.broadcastRole}`;
@@ -189,8 +199,13 @@ function targetBlock(w: ShipView, selected: ContactSelection): string {
   if (!track.iff && track.lastIff) rows.push(dataRow('LAST IFF', `${track.lastIff.pennant} · ${track.lastIff.side.toUpperCase()}`));
   if (track.declaredSide) rows.push(dataRow('LAUNCH DECLARATION', track.declaredSide.toUpperCase()));
   const relation = trackRelation(w.identity.side, track);
-  if (relation !== 'unknown') rows.push(dataRow('AFFILIATION', relation.toUpperCase(), '', true));
+  if (relation !== eRelation.Unknown) rows.push(dataRow('AFFILIATION', relation.toUpperCase(), '', true));
   rows.push(dataRow('LAST SEEN', `${clock(track.age)} ago`, '', true));
+  for (const clue of track.clues ?? []) rows.push(dataRow('EVIDENCE', clue, '', true));
+  if (hasRadialEstimate(track)) {
+    rows.push(dataRow(track.radialEstimated ? 'Vr EST' : 'Vr', `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)} km/s ${track.radial < 0 ? 'CLOSING' : 'OPENING'}`,
+      track.radialEstimated ? 'Estimated from tracked motion, not a direct receiver Doppler measurement.' : 'Measured receiver Doppler.'));
+  }
   if (!track.pos) {
     rows.push(dataRow('BEARING', `${String(Math.round(toBearingDeg(track.bearing)) % 360).padStart(3, '0')}° · NO RANGE`));
     return rows.join('');
@@ -199,9 +214,8 @@ function targetBlock(w: ShipView, selected: ContactSelection): string {
   const brg = String(Math.round(toBearingDeg(angleOf(offset))) % 360).padStart(3, '0');
   rows.push(dataRow('BRG / RNG', `${brg}° / ${kmNumber.format(length(offset))} km`));
   rows.push(dataRow('ERROR', `± ${kmNumber.format(track.uncertainty)} km`, 'One-sigma position uncertainty, growing while the track coasts', true));
-  rows.push(dataRow('Vr', `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)} km/s ${track.radial < 0 ? 'CLOSING' : 'OPENING'}`));
   if (!track.mature) {
-    const acquiring = track.mode === TrackMode.Acquiring;
+    const acquiring = track.mode === eTrackMode.Acquiring;
     rows.push(dataRow('COURSE', acquiring ? 'ACQUIRING…' : 'SOLVING…', acquiring
       ? 'ACQ: the echo must hold steady in the gates before the CMS tracks it'
       : 'TRK: course and speed show once the velocity error is under a third of the speed', true));
@@ -365,10 +379,9 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
   setPressed(fire, availability.salvoAllowed && !weapons.salvo);
   setLamp(fire, bayOffline ? 'fail' : weapons.salvo || (availability.salvoAllowed && availability.readyForTarget === 0) ? 'busy' : null);
   fire.title = availability.salvoAllowed ? 'Fire every ready tube at the selected track, one after another.' : availability.fireReason;
-  // One short word for the selected contact: a tube can engage it (TARGET LOCK) or none can
-  // (NO TARGET); the reason is in the tooltip.
+  // Engagement eligibility includes passive seekers; it does not claim a fire-control lock.
   const lock = availability.tubeEngages.some(Boolean);
-  setText(panel.state, lock ? 'TARGET LOCK' : 'NO TARGET');
+  setText(panel.state, lock ? 'TARGET READY' : 'NO TARGET');
   panel.state.dataset.lock = lock ? 'on' : 'off';
   panel.state.title = lock ? 'A tube can engage the selected contact' : availability.fireReason;
 }
@@ -585,12 +598,12 @@ export function createHud(
       const identity = '<span title="○ friendly, △ neutral, ◇ hostile. An asterisk marks the last IFF reply.">ID</span>';
       contactHeader.innerHTML = onNav
         ? `<span>TRK</span>${identity}<span title="Measured range in kilometres">RNG</span>`
-        : `<span>TRK</span><span>SRC</span><span>BRG</span><span>RNG km</span><span title="Radial speed in km/s. Negative means closing, positive means opening.">Vr</span>${identity}`;
+        : `<span>TRK</span><span>SRC</span><span>BRG</span><span>RNG km</span><span title="Radial speed in km/s. Negative closes, positive opens. ~ means estimated from tracked motion; — means unavailable.">Vr</span>${identity}`;
       navHeader = onNav;
     }
     const contacts = contactRows(view, onNav ? 'navigation' : 'weapon');
     // CLEAR counts the contacts it would forget and is off when there are none.
-    const ghosts = view.tracks.filter((track) => (track.pos !== null && track.status === 'coasting') || track.assessment === 'KIA').length;
+    const ghosts = view.tracks.filter((track) => (track.pos !== null && track.status === eTrackStatus.Coasting) || track.assessment === eAssessment.Kia).length;
     for (const clear of clearButtons) {
       clear.disabled = ghosts === 0;
       setText(clear.querySelector<HTMLElement>('[data-role="ghosts"]')!, ghosts > 0 ? String(ghosts) : '');
@@ -618,7 +631,7 @@ export function createHud(
       if (node.getAttribute('aria-selected') !== String(current)) node.setAttribute('aria-selected', String(current));
       node.style.color = row.color;
       // A virtual contact (dead-reckoned or a datum) is dimmed: no sensor holds it.
-      const virtual = row.mode === TrackMode.DeadReckoning || row.mode === TrackMode.Datum;
+      const virtual = row.mode === eTrackMode.DeadReckoning || row.mode === eTrackMode.Datum;
       if (node.style.opacity !== (virtual ? '0.55' : '')) node.style.opacity = virtual ? '0.55' : '';
       row.cells.forEach((value, i) => setText(node.children[i] as HTMLElement, value));
       const identityCell = node.children[onNav ? 1 : 5] as HTMLElement;
@@ -685,14 +698,14 @@ export function createHud(
       chaffButton.disabled = controlsClosed || ewOffline || w.ew.chaff === 0;
       drfmButton.disabled = controlsClosed || ewOffline || w.ew.drfmActive || w.ew.drfmReadyIn > 0;
       const navLimit = controlsClosed ? 'Bridge orders closed'
-        : w.power === 'scram' ? 'REACTOR SCRAM · no thrust, no power · SOS on COMM'
-        : w.power === 'down' ? 'POWER DOWN · no power · SOS on COMM'
+        : w.power === ePowerState.Scram ? 'REACTOR SCRAM · no thrust, no power · SOS on COMM'
+        : w.power === ePowerState.Down ? 'POWER DOWN · no power · SOS on COMM'
         : nav === 0 ? 'Flight computer offline · coast only'
         : nav < 1 ? 'Flight computer damaged · stop or coast only' : '';
       setText(el('hud-nav-limit'), navLimit);
       // A SCRAM burns in alarm red, a POWER DOWN in orange, until the power is back.
-      el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power === 'scram');
-      el('hud-nav-limit').classList.toggle('power-down', !controlsClosed && w.power === 'down');
+      el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power === ePowerState.Scram);
+      el('hud-nav-limit').classList.toggle('power-down', !controlsClosed && w.power === ePowerState.Down);
       setText(el('hud-callsign'), identityLabel(w.identity).toUpperCase());
       const searchState = sensorsOffline ? 'OFFLINE' : w.radar.on ? 'SEARCH' : 'OFF';
       let fireControlState = 'OFF';
@@ -807,8 +820,8 @@ export function createHud(
       setPressed(courseToolButton, model.tool === 'course');
       setText(order, model.order);
       setText(phase, `${w.phase.toUpperCase()} · ${statusLabel[w.status]}`);
-      phase.classList.toggle('alarm', w.status === 'noPropellant');
-      phase.classList.toggle('warn', w.status === 'insufficientDeltaV' || w.status === 'unverified');
+      phase.classList.toggle('alarm', w.status === eOrderStatus.NoPropellant);
+      phase.classList.toggle('warn', w.status === eOrderStatus.InsufficientDeltaV || w.status === eOrderStatus.Unverified);
       setText(routeFuel, model.routeFuel);
       routeFuel.hidden = !model.routeFuel;
       routeFuel.classList.toggle('warn', model.routeFuelWarning);

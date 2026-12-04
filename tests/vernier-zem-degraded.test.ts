@@ -5,9 +5,10 @@ import { atGoal } from '../src/sim/flight/flightPilot';
 import { ConstantMassVernier, VariableMassVernier } from '../src/sim/flight/vernier/dynamics';
 import { VernierZemPilot } from '../src/sim/flight/vernier/zem';
 import { vec } from '../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
-test.each(['m7', 'm8'] as const)('%s ZEM does not retry a dark slew that the remaining hydrogen cannot start', model => {
-  const flight = createFlight(model, 'zem');
+test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s ZEM does not retry a dark slew that the remaining hydrogen cannot start', model => {
+  const flight = createFlight(model, ePilotKind.Zem);
   const state = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2,
     angVel: 0, propellant: 0.00001 };
   const goal = { pos: vec(2, 1) };
@@ -19,11 +20,11 @@ test.each(['m7', 'm8'] as const)('%s ZEM does not retry a dark slew that the rem
   expect(next.fuelUsed?.rcsTranslation).toBeGreaterThan(0);
 });
 
-for (const model of ['m7', 'm8'] as const) {
+for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
   function noJets() {
-    const ratings = { ...createFlight(model, 'zem').propulsion.ratings, rcsThrust: 0 };
+    const ratings = { ...createFlight(model, ePilotKind.Zem).propulsion.ratings, rcsThrust: 0 };
     let drive;
-    if (model === 'm7') {
+    if (model === eFlightModelId.M7) {
       drive = new ConstantMassVernier(ratings);
     } else {
       drive = new VariableMassVernier(ratings);
@@ -66,7 +67,7 @@ for (const model of ['m7', 'm8'] as const) {
     expect(flight.estimate(state, goal, SIM_DT).ticks).toBe(Infinity);
     const held = flight.step(state, goal, SIM_DT).state;
     const turned = { ...held, heading: Math.PI / 2 };
-    const fresh = flight.withPilot('zem');
+    const fresh = flight.withPilot(ePilotKind.Zem);
     const expected = fresh.estimate(turned, goal, SIM_DT);
     expect(Number.isFinite(expected.ticks)).toBe(true);
     expect(flight.estimate(turned, goal, SIM_DT)).toEqual(expected);

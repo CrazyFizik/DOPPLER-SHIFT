@@ -1,14 +1,20 @@
 import { bearingEngageable, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import type { ShipView, TrackView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
-import { TrackMode } from '../sim/sensors/tracker';
+import { eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
 
 /** Track numbers and own launch numbers are separate namespaces on the bridge. */
 export type ContactSelection = { kind: 'track' | 'ownTorpedo'; number: number } | null;
 
 /** A first range plot remains an anonymous dot. Even a first passive bearing is drawn as a ray. */
 export function inspectableTrack(track: TrackView): boolean {
-  return track.status !== 'tentative' || track.pos === null;
+  return track.status !== eTrackStatus.Tentative || track.pos === null;
+}
+
+/** PCL measures a bistatic projection, not receiver radial speed; respect the view's availability. */
+export function hasRadialEstimate(track: Pick<TrackView, 'mode' | 'pos' | 'sources' | 'radialAvailable'>): boolean {
+  return track.mode !== eTrackMode.Datum && track.mode !== eTrackMode.Lost
+    && (track.radialAvailable ?? (track.sources.includes(eTrackSource.Radar) || track.sources.includes(eTrackSource.Esm)));
 }
 
 export function visibleSelection(view: ShipView, selected: ContactSelection): ContactSelection {
@@ -51,7 +57,7 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
   for (const track of view.tracks) {
     // A bearing-only track draws a line to the edge of the plot; a PSV contact (held by a bearing)
     // a line from our ship to its symbol: both select their contact.
-    if (track.pos && track.mode !== TrackMode.Passive) continue;
+    if (track.pos && track.mode !== eTrackMode.Passive) continue;
     const distance = track.pos
       ? offLine(Math.atan2(track.pos.y - own.y, track.pos.x - own.x), Math.hypot(track.pos.x - own.x, track.pos.y - own.y))
       : offLine(track.bearing);
@@ -75,11 +81,11 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
   const own = view.own.pos;
   let best: { track: TrackView; score: number } | null = null;
   for (const track of view.tracks) {
-    if (track.status === 'lost' || !inspectableTrack(track)) continue;
+    if (track.status === eTrackStatus.Lost || !inspectableTrack(track)) continue;
     const angle = track.pos ? Math.atan2(track.pos.y - own.y, track.pos.x - own.x) : track.bearing;
     const off = Math.abs(Math.atan2(Math.sin(angle - bearing), Math.cos(angle - bearing)));
     if (off > 3 * Math.PI / 180) continue;
-    const score = off + (track.sources.includes('E') ? 0 : 1);
+    const score = off + (track.sources.includes(eTrackSource.Esm) ? 0 : 1);
     if (!best || score < best.score) best = { track, score };
   }
   return best ? { kind: 'track', number: best.track.number } : null;
@@ -89,7 +95,7 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
 export function selectedRadarTrack(view: ShipView, selected: ContactSelection): number | null {
   if (!view.radar.fireControlAvailable || !view.radar.fireControlOn || selected?.kind !== 'track') return null;
   const track = view.tracks.find(t => t.number === selected.number);
-  if (!track?.pos || (track.status !== 'confirmed' && track.status !== 'coasting')) return null;
+  if (!track?.pos || (track.status !== eTrackStatus.Confirmed && track.status !== eTrackStatus.Coasting)) return null;
   // The fire-control radar locks nothing beyond its own range.
   const own = view.own.pos;
   return Math.hypot(track.pos.x - own.x, track.pos.y - own.y) <= view.radar.fireControlRange_km ? track.number : null;
@@ -107,14 +113,14 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   if (view.weapons.destroyed) reason = 'Ship offline';
   else if (selected?.kind === 'ownTorpedo') reason = 'Own torpedo';
   else if (!track) reason = 'Select a track';
-  else if (track.status === 'lost') reason = 'Track lost';
+  else if (track.status === eTrackStatus.Lost) reason = 'Track lost';
   // A coasting contact (DR, DATUM) is a remembered estimate: no sensor holds it to guide a torpedo.
-  else if (track.status === 'coasting') reason = 'Dead reckoning · no sensor holds it';
+  else if (track.status === eTrackStatus.Coasting) reason = 'Dead reckoning · no sensor holds it';
   // A bearing-only contact is sent a round down the bearing on its own seeker: an ESM bearing an
   // ARM (it homes on the transmitter), an infrared one any round (all fall back to infrared).
-  else if (!track.pos && !track.sources.includes('E') && !track.sources.includes('I')) reason = 'No range · no bearing to follow';
-  else if (track.status === 'tentative') reason = 'Select a track';
-  else if (track.mode === TrackMode.Datum) reason = 'Datum: contact lost, only where it was';
+  else if (!track.pos && !track.sources.includes(eTrackSource.Esm) && !track.sources.includes(eTrackSource.Infrared)) reason = 'No range · no bearing to follow';
+  else if (track.status === eTrackStatus.Tentative) reason = 'Select a track';
+  else if (track.mode === eTrackMode.Datum) reason = 'Datum: contact lost, only where it was';
 
   // Weapons are free: a friendly or civilian contact can be fired on (the sector fines it).
   let fireReason = reason;

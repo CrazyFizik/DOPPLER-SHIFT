@@ -1,4 +1,4 @@
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 /** Compatibility model facades: existing desired-motion callers compose pointing and
  * nozzle allocation with the independent low-level physics kernel. */
 import { FlightModel, type FlightStep } from '../flightModel';
@@ -6,6 +6,7 @@ import type { VectorView } from '../flightPilot';
 import { ConstantMassLaw, RocketMassLaw, type MassLaw } from '../massLaws';
 import { allocateAxialActuation, type AxialCommand } from './actuator';
 import { stepAxialPhysics, type AxialState } from './physics';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export { rateLimitedCoastTicks } from './actuator';
 export type { AxialCommand } from './actuator';
@@ -34,7 +35,7 @@ export class ConstantMassAxial extends FlightModel<AxialState, AxialCommand> {
   private readonly fullFlow: number;
   private readonly massLaw: ConstantMassLaw;
 
-  constructor(readonly ratings: DriveRatings & { mass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: DriveRatings & { mass: number }, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.maxTurnRate = ratings.maxTurnRate;
     this.thrust = ratings.thrust;
@@ -75,7 +76,7 @@ export class VariableMassAxial extends FlightModel<AxialState, AxialCommand> {
   private readonly fullFlow: number;
   private readonly massLaw: RocketMassLaw;
 
-  constructor(readonly ratings: DriveRatings & { dryMass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: DriveRatings & { dryMass: number }, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.exhaustVelocity = ratings.exhaustVelocity;
     this.maxTurnRate = ratings.maxTurnRate;
@@ -112,7 +113,7 @@ export class VariableMassAxial extends FlightModel<AxialState, AxialCommand> {
  * the physics kernel receives only the executed turn and main-nozzle flow. */
 function stepAxial(
   state: AxialState, command: AxialCommand, dt: number, maxTurnRate: number, fullFlow: number, massLaw: MassLaw,
-  exhaustVelocity: number, method: IntegrationMethod,
+  exhaustVelocity: number, method: eIntegrationMethod,
 ): FlightStep<AxialState> {
   const { actuation, saturation } = allocateAxialActuation(state, command, dt, maxTurnRate, fullFlow, massLaw, exhaustVelocity);
   const next = stepAxialPhysics(state, actuation, dt, massLaw, method);

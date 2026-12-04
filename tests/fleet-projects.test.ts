@@ -2,14 +2,15 @@ import { expect, test } from 'vitest';
 import data from '../data/ships.json';
 import { KESTREL_BLUEPRINT, massBudget, readShipBlueprints, SHIPS } from '../src/sim/blueprints';
 import { COMBAT_SLOTS, FLEET_COMBAT_PROJECTS, FLEET_PROJECTS, fleetCombatProject, fleetProject, readFleetProjects, ROYAL_FLEET } from '../src/sim/fleetBlueprints';
-import { FLEET_CLASSES, type FleetClass } from '../src/sim/ship/registry';
+import { FLEET_CLASSES } from '../src/sim/ship/registry';
+import { eNavy, eFleetClass } from '../src/sim/ship/enums';
 
 test('each navy commissions two distinct projects in each of six combat slots', () => {
   expect(COMBAT_SLOTS).toHaveLength(6);
   const allProjects = new Set<string>();
   const names = new Set<string>();
   const roles = new Set<string>();
-  for (const navy of ['imperial', 'royal'] as const) {
+  for (const navy of [eNavy.Imperial, eNavy.Royal] as const) {
     for (const slot of COMBAT_SLOTS) {
       const pair = FLEET_COMBAT_PROJECTS[navy][slot];
       expect(pair).toHaveLength(2);
@@ -43,17 +44,17 @@ test('installed equipment leaves enough mass for the remaining sensor suite and 
 });
 
 test('historic lead projects and the patrol, tug and convoy roles remain selectable', () => {
-  expect(fleetProject('imperial', 'corvette', 1)).toBe(KESTREL_BLUEPRINT);
+  expect(fleetProject(eNavy.Imperial, eFleetClass.Corvette, 1)).toBe(KESTREL_BLUEPRINT);
   for (const projects of Object.values(FLEET_COMBAT_PROJECTS.royal)) {
     for (const project of projects) {
-      expect(fleetProject('royal', project.fleetClass, 1)).toBe(ROYAL_FLEET[project.fleetClass]);
+      expect(fleetProject(eNavy.Royal, project.fleetClass, 1)).toBe(ROYAL_FLEET[project.fleetClass]);
     }
   }
-  expect(fleetProject('royal', 'patrolShip', 19)).toBe(SHIPS.pike);
-  expect(fleetProject('royal', 'auxiliary', 20)).toBe(SHIPS.collier);
-  expect(fleetProject('imperial', 'auxiliary', 12)).toBe(SHIPS.bogatyr);
-  expect(fleetProject('imperial', 'patrolShip', 3)).toBe(SHIPS.dozor);
-  expect(() => fleetProject('royal', 'boat', 0)).toThrow(RangeError);
+  expect(fleetProject(eNavy.Royal, eFleetClass.PatrolShip, 19)).toBe(SHIPS.pike);
+  expect(fleetProject(eNavy.Royal, eFleetClass.Auxiliary, 20)).toBe(SHIPS.collier);
+  expect(fleetProject(eNavy.Imperial, eFleetClass.Auxiliary, 12)).toBe(SHIPS.bogatyr);
+  expect(fleetProject(eNavy.Imperial, eFleetClass.PatrolShip, 3)).toBe(SHIPS.dozor);
+  expect(() => fleetProject(eNavy.Royal, eFleetClass.Boat, 0)).toThrow(RangeError);
 });
 
 test.each([
@@ -72,7 +73,7 @@ test.each([
   for (const id of Object.values(data.fleetProjects.royal).flat()) {
     (navy[projects[id].fleetClass] ??= []).push(id);
   }
-  const fleet = readFleetProjects({ ...data.fleetProjects, royal: navy }, projects);
+  const fleet = readFleetProjects({ ...data.fleetProjects, [eNavy.Royal]: navy }, projects);
   expect(fleet.projects.royal[capitalType]).toEqual([projects.regent]);
   expect(fleet.projects.royal[smallType]).toEqual([projects.swift]);
   expect(fleet.projects.royal.lightCruiser).toEqual([projects.endeavour]);
@@ -82,18 +83,18 @@ test.each([
 });
 
 test('an uncommissioned type is available to authors and has no lead project', () => {
-  const types = Object.keys(FLEET_CLASSES) as FleetClass[];
+  const types = Object.keys(FLEET_CLASSES) as eFleetClass[];
   const empty = types.filter(type => FLEET_PROJECTS.royal[type].length === 0);
   expect(empty.length).toBeGreaterThan(0);
   for (const type of empty) {
     expect(ROYAL_FLEET[type]).toBeUndefined();
-    expect(() => fleetProject('royal', type, 1)).toThrow(`royal.${type}`);
+    expect(() => fleetProject(eNavy.Royal, type, 1)).toThrow(`royal.${type}`);
   }
 });
 
 test('the roster rejects a missing slot or unknown, duplicated and misclassified project IDs', () => {
   const royal = data.fleetProjects.royal;
-  const load = (entries: Record<string, unknown>) => readFleetProjects({ ...data.fleetProjects, royal: { ...royal, ...entries } }, SHIPS);
+  const load = (entries: Record<string, unknown>) => readFleetProjects({ ...data.fleetProjects, [eNavy.Royal]: { ...royal, ...entries } }, SHIPS);
   const small = FLEET_COMBAT_PROJECTS.royal.smallCraft[0];
   expect(() => load({ [small.fleetClass]: [] })).toThrow(/royal.smallCraft.*two/);
   expect(() => load({ unknownClass: [] })).toThrow(/royal.unknownClass.*unknown class/);

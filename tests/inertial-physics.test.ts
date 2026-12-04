@@ -3,6 +3,7 @@ import { stepInertialPhysics, type InertialState } from '../src/sim/flight/inert
 import { INTEGRATION_METHODS } from '../src/sim/physics/integrator';
 import { attitudeStep, reach } from '../src/sim/flight/attitude';
 import { fromAngle, vec, wrapAngle } from '../src/sim/vec';
+import { eIntegrationMethod } from '../src/sim/physics/enums';
 
 function state(propellant = 1): InertialState {
   return { pos: vec(2, -3), vel: vec(0.2, -0.1), heading: 0.3, angVel: 0.2, propellant };
@@ -92,13 +93,13 @@ test('each method evaluates the rotating main force at its actual numerical stag
       { mass: 4, exhaustVelocity: 2, variableMass: false }, method);
     let velocity = fromAngle(0.3, a * dt);
     let position = fromAngle(0.3, a * dt * dt);
-    if (method === 'backwardEuler') {
+    if (method === eIntegrationMethod.BackwardEuler) {
       velocity = fromAngle(0.4, a * dt);
       position = fromAngle(0.4, a * dt * dt);
-    } else if (method === 'velocityVerlet') {
+    } else if (method === eIntegrationMethod.VelocityVerlet) {
       velocity = vec(a * dt / 2 * (entry.x + exit.x), a * dt / 2 * (entry.y + exit.y));
       position = fromAngle(0.3, a * dt * dt / 2);
-    } else if (method === 'rk4') {
+    } else if (method === eIntegrationMethod.Rk4) {
       velocity = vec(a * dt / 6 * (entry.x + 4 * middle.x + exit.x), a * dt / 6 * (entry.y + 4 * middle.y + exit.y));
       position = vec(a * dt * dt / 6 * (entry.x + 2 * middle.x), a * dt * dt / 6 * (entry.y + 2 * middle.y));
     }

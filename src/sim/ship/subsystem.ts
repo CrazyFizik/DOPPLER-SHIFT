@@ -5,13 +5,10 @@
 
 import { freezeData } from '../data';
 import type { InstallationId } from './equipment';
+import { eSection, type eStation, eUnitStatus } from './enums';
 
-export type Station = 'CMD' | 'HELM' | 'SENS' | 'WEAP' | 'ENG';
-/** Structural zones in schematic order. The crew's transverse decks occupy the forebody. */
-export const HULL_SECTIONS = ['bow', 'fwd', 'mid', 'stern'] as const;
-export type Section = (typeof HULL_SECTIONS)[number];
-/** Every unit's state, one enum for all: ONLINE (green), OFFLINE (grey), DAMAGED (yellow), DESTROYED (red). */
-export type UnitStatus = 'online' | 'damaged' | 'offline' | 'destroyed';
+/** Schematic order from bow to drive; also used when allocating section frames. */
+export const HULL_SECTIONS = [eSection.Bow, eSection.Forward, eSection.Midships, eSection.Stern] as const;
 
 export interface UnitSpec {
   /** Stable within a hull; identifies the fitted unit through a fault, repair or copy. */
@@ -28,15 +25,15 @@ export interface UnitSpec {
   description: string;
   /** Installed dry mass, t. */
   mass_t: number;
-  section: Section;
-  station: Station;
+  section: eSection;
+  station: eStation;
   /** Its place in the section, bow side first: the order of the ENG ship schematic. */
   slot: number;
 }
 
 /** The unit's own condition: plain numbers, copied for forecasts. */
 export interface UnitCondition {
-  status: UnitStatus;
+  status: eUnitStatus;
   /** 0–1. */
   health: number;
   /**
@@ -47,14 +44,14 @@ export interface UnitCondition {
 }
 
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
-  condition: UnitCondition = { status: 'online', health: 1 };
+  condition: UnitCondition = { status: eUnitStatus.Online, health: 1 };
   /** False while the ship's power plant is out: an unpowered unit does nothing (set by the ship). */
   powered = true;
 
   constructor(readonly spec: Readonly<Spec>) {
     freezeData(spec);
     if (!this.installed) {
-      this.condition = { status: 'offline', health: 0 };
+      this.condition = { status: eUnitStatus.Offline, health: 0 };
       this.powered = false;
     }
   }
@@ -67,7 +64,7 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
     return unit;
   }
 
-  get status(): UnitStatus {
+  get status(): eUnitStatus {
     return this.condition.status;
   }
 
@@ -84,8 +81,8 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
   effectiveness(): number {
     if (!this.installed || !this.powered) return 0;
     const { status, health } = this.condition;
-    if (status === 'online') return 1;
-    if (status === 'damaged') return health;
+    if (status === eUnitStatus.Online) return 1;
+    if (status === eUnitStatus.Damaged) return health;
     return 0;
   }
 

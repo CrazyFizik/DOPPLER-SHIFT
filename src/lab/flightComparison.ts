@@ -1,11 +1,13 @@
 import { SIM_DT } from '../sim/clock';
-import { coastArrivalTicks, copyGoal, ZERO, type Goal, type PilotKind } from '../sim/flight/flightPilot';
+import { coastArrivalTicks, copyGoal, ZERO, type Goal } from '../sim/flight/flightPilot';
 import type { FuelUsed, HullState } from '../sim/flight/hull';
 import { createRoute, routeGoal } from '../sim/flight/route';
 import { add, dot, length, scale, sub, type Vec2 } from '../sim/vec';
-import { createFlight, routeAcceleration, type FlightModelId, type InstalledFlight } from '../sim/flight/installed';
+import { createFlight, routeAcceleration, type InstalledFlight } from '../sim/flight/installed';
 import { hasFlightPropellant } from '../sim/ship/flightState';
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../sim/physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../sim/physics/integrator';
+import { ePilotKind, eFlightModelId } from '../sim/flight/enums';
+import type { eIntegrationMethod } from '../sim/physics/enums';
 
 export interface ComparisonGoal extends Goal {
   arrive: Vec2;
@@ -13,9 +15,9 @@ export interface ComparisonGoal extends Goal {
 
 /** Trials share the initial motion and waypoints. Explicit velocity orders stay fixed. */
 export interface ComparisonRoute {
-  model: FlightModelId;
+  model: eFlightModelId;
   /** Captured with the order so live flight, preview and workers use the same equations. */
-  integrationMethod?: IntegrationMethod;
+  integrationMethod?: eIntegrationMethod;
   state: HullState;
   startTick: number;
   goals: ComparisonGoal[];
@@ -24,7 +26,7 @@ export interface ComparisonRoute {
 }
 
 export interface FlightComparisonResult {
-  pilot: PilotKind;
+  pilot: ePilotKind;
   status: 'arrived' | 'dry' | 'noPlan' | 'limit';
   /** One-based index in the captured route. */
   leg: number;
@@ -46,10 +48,10 @@ function copyState(state: HullState): HullState {
 }
 
 /** Capture the route and the scheduled pilots' pass velocities at plot time. */
-export function plotComparisonRoute(model: FlightModelId, state: HullState, startTick: number,
-  points: Vec2[], keepCourse: boolean, integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD): ComparisonRoute {
+export function plotComparisonRoute(model: eFlightModelId, state: HullState, startTick: number,
+  points: Vec2[], keepCourse: boolean, integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD): ComparisonRoute {
   const leg = createRoute(state.pos, points);
-  const acceleration = routeAcceleration(createFlight(model, 'zem', integrationMethod), state);
+  const acceleration = routeAcceleration(createFlight(model, ePilotKind.Zem, integrationMethod), state);
   const goals: ComparisonGoal[] = [];
   for (; leg.index < points.length; leg.index++) {
     const goal = copyGoal(routeGoal(leg, acceleration, !keepCourse));
@@ -60,7 +62,7 @@ export function plotComparisonRoute(model: FlightModelId, state: HullState, star
 
 /** Resolve a plotted waypoint once at leg entry, using the installed pilot and current mass. */
 export function comparisonLegGoal(route: ComparisonRoute, leg: number, flight: InstalledFlight, state: HullState): ComparisonGoal {
-  if (route.keepCourse === undefined || flight.pilot.kind !== 'reactive') return route.goals[leg];
+  if (route.keepCourse === undefined || flight.pilot.kind !== ePilotKind.Reactive) return route.goals[leg];
   const previous = leg === 0 ? route.state.pos : route.goals[leg - 1].pos;
   const current = route.goals[leg].pos;
   const next = route.goals[leg + 1];
@@ -86,7 +88,7 @@ export function comparisonLegComplete(route: ComparisonRoute, flight: InstalledF
 /** Runs in a worker. Observe each pilot's own completion event before coasting the next
  * tick. Position/velocity residuals remain measurements: a reactive anchor/course is not
  * an exact endpoint claim. A failure reports the state at the unfinished leg. */
-export function comparePilotRoute(route: ComparisonRoute, pilot: PilotKind, maxTicks?: number): FlightComparisonResult {
+export function comparePilotRoute(route: ComparisonRoute, pilot: ePilotKind, maxTicks?: number): FlightComparisonResult {
   const flight = createFlight(route.model, pilot, route.integrationMethod);
   let state = copyState(route.state);
   let tick = 0;
@@ -190,7 +192,7 @@ export function comparePilotRoute(route: ComparisonRoute, pilot: PilotKind, maxT
     pilot, status, leg: leg + 1, elapsedSeconds: tick * SIM_DT, deltaV,
     positionError: length(sub(state.pos, goal.pos)), velocityError: length(sub(state.vel, goal.arrive)),
   };
-  if (route.model === 'm7' || route.model === 'm8') {
+  if (route.model === eFlightModelId.M7 || route.model === eFlightModelId.M8) {
     fuel.total = route.state.propellant - state.propellant;
     result.fuelUsed = fuel;
   }

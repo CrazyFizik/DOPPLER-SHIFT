@@ -1,21 +1,22 @@
 import { expect, test } from 'vitest';
-import { createFlight, type FlightModelId } from '../src/sim/flight/installed';
-import { KESTREL } from '../src/sim/blueprints';
-import { SIM_DT } from '../src/sim/clock';
-import type { HullState } from '../src/sim/flight/hull';
-import type { Goal, PilotKind } from '../src/sim/flight/flightPilot';
-import { createRng } from '../src/sim/rng';
-import { add, scale, vec } from '../src/sim/vec';
+import { createFlight } from '../../src/sim/flight/installed';
+import { KESTREL } from '../../src/sim/blueprints';
+import { SIM_DT } from '../../src/sim/clock';
+import type { HullState } from '../../src/sim/flight/hull';
+import type { Goal } from '../../src/sim/flight/flightPilot';
+import { createRng } from '../../src/sim/rng';
+import { add, scale, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 
 // A pilot that plans within its hull never asks for more than the hull delivers. The hull reports
 // any shortfall (`saturation`), so a planning error cannot hide behind a silent clamp to 100 %.
 // M7/M8 ZEM/ZEV is the known exception: its vector law is not planned against the verniers'
 // capsule (navigation-algorithms.md, D5), so it is left out until that pilot is replaced.
-const pairs: [FlightModelId, PilotKind][] = [
-  ['m1', 'zem'], ['m1', 'bangBang'], ['m2', 'zem'], ['m2', 'bangBang'],
-  ['m3', 'zem'], ['m3', 'bangBang'], ['m4', 'zem'], ['m4', 'bangBang'],
-  ['m5', 'zem'], ['m5', 'bangBang'], ['m6', 'zem'], ['m6', 'bangBang'],
-  ['m7', 'bangBang'], ['m8', 'bangBang'],
+const pairs: [eFlightModelId, ePilotKind][] = [
+  [eFlightModelId.M1, ePilotKind.Zem], [eFlightModelId.M1, ePilotKind.BangBang], [eFlightModelId.M2, ePilotKind.Zem], [eFlightModelId.M2, ePilotKind.BangBang],
+  [eFlightModelId.M3, ePilotKind.Zem], [eFlightModelId.M3, ePilotKind.BangBang], [eFlightModelId.M4, ePilotKind.Zem], [eFlightModelId.M4, ePilotKind.BangBang],
+  [eFlightModelId.M5, ePilotKind.Zem], [eFlightModelId.M5, ePilotKind.BangBang], [eFlightModelId.M6, ePilotKind.Zem], [eFlightModelId.M6, ePilotKind.BangBang],
+  [eFlightModelId.M7, ePilotKind.BangBang], [eFlightModelId.M8, ePilotKind.BangBang],
 ];
 
 function orders(n: number, seed: number) {

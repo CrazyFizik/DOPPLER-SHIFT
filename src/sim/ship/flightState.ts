@@ -1,23 +1,21 @@
 // Route orders, prediction and plotter telemetry for the flight-model ladder.
 import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { SIM_DT, TICKS_PER_SECOND } from '../clock';
-import { type HullState } from '../flight/hull';
-import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal, type PilotKind } from '../flight/flightPilot';
+import type { HullState } from '../flight/hull';
+import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal } from '../flight/flightPilot';
 import { createRoute, routeGoal, routeGoalForStep, type Route } from '../flight/route';
 import { rocketBrakingDistance } from '../flight/rocketBrake';
-import { RateLimitedFlight, VernierFlight, brakeAlignmentTicks, createFlight, routeAcceleration, type FlightModelId, type InstalledFlight } from '../flight/installed';
+import { RateLimitedFlight, VernierFlight, brakeAlignmentTicks, createFlight, routeAcceleration, type InstalledFlight } from '../flight/installed';
 import { RollingTrack, type TrackForecast, type TrackPoint } from '../rollingTrack';
 import { add, angleOf, dot, length, normalize, scale, sub, vec, wrapAngle, type Vec2 } from '../vec';
-import type { OrderStatus, WorldView } from '../worldView';
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../physics/integrator';
-
-export type { PilotKind };
-
-export type FuelFeasibility = 'feasible' | 'insufficientDeltaV' | 'unverified';
+import type { WorldView } from '../worldView';
+import { DEFAULT_INTEGRATION_METHOD } from '../physics/integrator';
+import { ePilotKind, eFlightModelId, eOrderStatus, eFuelFeasibility } from '../flight/enums';
+import type { eIntegrationMethod } from '../physics/enums';
 
 export interface FlightState {
   readonly blueprint: ShipBlueprint;
-  model: FlightModelId;
+  model: eFlightModelId;
   flight: InstalledFlight;
   s: HullState;
   route: Route | null;
@@ -45,8 +43,8 @@ export interface FlightState {
   rcsEffectiveness: number;
 }
 
-export function createFlightState(model: FlightModelId = 'm1', pilot: PilotKind = 'zem',
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD, blueprint = KESTREL_BLUEPRINT): FlightState {
+export function createFlightState(model: eFlightModelId = eFlightModelId.M1, pilot: ePilotKind = ePilotKind.Zem,
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, blueprint = KESTREL_BLUEPRINT): FlightState {
   const flight = createFlight(model, pilot, method, 1, 1, blueprint);
   const s: HullState = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, propellant: blueprint.propellant.capacity_t, angVel: 0 };
   return {
@@ -74,7 +72,7 @@ export function createFlightState(model: FlightModelId = 'm1', pilot: PilotKind 
 
 /** Game ships use M8 dynamics and Tier II bang-bang guidance with their fitted propulsion. */
 export function createDefaultFlight(blueprint = KESTREL_BLUEPRINT): FlightState {
-  return createFlightState('m8', 'bangBang', DEFAULT_INTEGRATION_METHOD, blueprint);
+  return createFlightState(eFlightModelId.M8, ePilotKind.BangBang, DEFAULT_INTEGRATION_METHOD, blueprint);
 }
 
 function resetPilot(ship: FlightState): void {
@@ -95,7 +93,7 @@ export function setFlightEffectiveness(ship: FlightState, main: number, rcs: num
 }
 
 /** Hand the current order to another pilot; it plans afresh from where the ship is. */
-export function setPilot(ship: FlightState, kind: PilotKind): void {
+export function setPilot(ship: FlightState, kind: ePilotKind): void {
   ship.flight = ship.flight.withPilot(kind);
   if (ship.route && !ship.route.finished) {
     ship.route.legAccel = null;
@@ -105,7 +103,7 @@ export function setPilot(ship: FlightState, kind: PilotKind): void {
 }
 
 /** Keep the measured state and orders; rebuild the same rated model and replan. */
-export function setIntegrationMethod(ship: FlightState, method: IntegrationMethod): void {
+export function setIntegrationMethod(ship: FlightState, method: eIntegrationMethod): void {
   if (ship.flight.integrationMethod === method) {
     return;
   }
@@ -300,8 +298,8 @@ export function flightDeltaV(ship: FlightState, propellant = ship.s.propellant):
 }
 
 export interface RouteBudget {
-  current: FuelFeasibility;
-  firstIssue: { index: number; feasibility: Exclude<FuelFeasibility, 'feasible'> } | null;
+  current: eFuelFeasibility;
+  firstIssue: { index: number; feasibility: Exclude<eFuelFeasibility, eFuelFeasibility.Feasible> } | null;
   /** Estimated tonnes left after the last waypoint of a fully funded route. */
   remainingAtEnd: number | null;
 }
@@ -315,7 +313,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
     if (ship.orderKind === 'coast' || atFinalStop(ship) || ship.route?.finished) return null;
     const end = forecast?.end;
     if (end && (atFinalStop(end) || end.route?.finished)) {
-      return { current: 'feasible', firstIssue: null, remainingAtEnd: end.s.propellant };
+      return { current: eFuelFeasibility.Feasible, firstIssue: null, remainingAtEnd: end.s.propellant };
     }
 
     // Until the preview reaches arrival the engine duties and fuel cost are unknown.
@@ -344,15 +342,15 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
       const tolerance = tolerances(ship.flight.view(projected.s), { pos: projected.s.pos }, projected.dt);
       unfunded = length(projected.s.vel) - available > tolerance.vel;
     }
-    let issue: 'insufficientDeltaV' | 'unverified' | undefined;
+    let issue: eFuelFeasibility.InsufficientDeltaV | eFuelFeasibility.Unverified | undefined;
     if (unfunded) {
-      issue = 'insufficientDeltaV';
+      issue = eFuelFeasibility.InsufficientDeltaV;
     } else if (route && projected.flight.pilot.schedulesArrival && projected.flight.pilot.ticksLeft === Infinity) {
-      issue = 'unverified';
+      issue = eFuelFeasibility.Unverified;
     }
     if (issue) {
       const index = route?.index ?? 0;
-      let current: FuelFeasibility = 'feasible';
+      let current: eFuelFeasibility = eFuelFeasibility.Feasible;
       if (index === (ship.route?.index ?? 0)) current = issue;
       return { current, firstIssue: { index, feasibility: issue }, remainingAtEnd: null };
     }
@@ -360,7 +358,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
       const goal = routeGoal(route, routeAcceleration(projected.flight, projected.s), stopsAtEnd(projected), projected.flight.pilot, projected.flight.view(projected.s));
       if (projected.flight.estimate(projected.s, goal, projected.dt).deltaV === 0) {
         // Certify this ballistic leg only. Later route fuel remains unknown.
-        return { current: 'feasible', firstIssue: null, remainingAtEnd: null };
+        return { current: eFuelFeasibility.Feasible, firstIssue: null, remainingAtEnd: null };
       }
     }
     return null;
@@ -371,7 +369,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
   const dry = ship.s.propellant <= 0;
   if (cached?.version === ship.version && cached.index === route.index && cached.dry === dry) return cached.budget;
 
-  const budget: RouteBudget = { current: 'feasible', firstIssue: null, remainingAtEnd: null };
+  const budget: RouteBudget = { current: eFuelFeasibility.Feasible, firstIssue: null, remainingAtEnd: null };
   const leg = { ...route };
   let state = ship.s;
   // An appended point can turn a stop already flown into an intermediate waypoint. Start
@@ -381,13 +379,13 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
     const goal = routeGoal(leg, ship.flight.propulsion.accelNow(state.propellant), stopsAtEnd(ship), ship.flight.pilot, ship.flight.view(state));
     const { deltaV } = ship.flight.estimate(state, goal, ship.dt);
     const fuel = ship.flight.propulsion.burnFuel(ship.flight.propulsion.massOf(state.propellant), deltaV);
-    let feasibility: FuelFeasibility = 'feasible';
+    let feasibility: eFuelFeasibility = eFuelFeasibility.Feasible;
     if (!(fuel <= state.propellant)) {
       feasibility = minimumDeltaV(goalFrame(state, goal)) > ship.flight.propulsion.deltaVLeft(state.propellant)
-        ? 'insufficientDeltaV' : 'unverified';
+        ? eFuelFeasibility.InsufficientDeltaV : eFuelFeasibility.Unverified;
     }
     if (leg.index === route.index) budget.current = feasibility;
-    if (feasibility !== 'feasible') {
+    if (feasibility !== eFuelFeasibility.Feasible) {
       budget.firstIssue = { index: leg.index, feasibility };
       break;
     }
@@ -410,10 +408,12 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
 export function flightWorldView(ship: FlightState, budget = routeBudget(ship)): WorldView {
   const done = ship.route?.finished || atFinalStop(ship);
   const noPropellant = ship.orderKind !== 'coast' && !hasFlightPropellant(ship.s);
-  let status: OrderStatus = 'active';
-  if (done) status = 'done';
-  else if (noPropellant && budget?.current !== 'feasible') status = 'noPropellant';
-  else if (budget && budget.current !== 'feasible') status = budget.current;
+  let status: eOrderStatus = eOrderStatus.Active;
+  if (done) status = eOrderStatus.Done;
+  else if (noPropellant && budget?.current !== eFuelFeasibility.Feasible) status = eOrderStatus.NoPropellant;
+  else if (budget && budget.current !== eFuelFeasibility.Feasible) {
+    status = budget.current === eFuelFeasibility.InsufficientDeltaV ? eOrderStatus.InsufficientDeltaV : eOrderStatus.Unverified;
+  }
   let turning = ship.angVel !== 0;
   if (ship.flight instanceof VernierFlight) turning = ship.rcsTorque !== 0;
   let phase: WorldView['phase'] = 'coast';

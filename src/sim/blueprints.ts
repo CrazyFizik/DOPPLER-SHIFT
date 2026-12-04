@@ -5,10 +5,12 @@ import { RADARS, type RadarBlueprint } from './sensors/radarBlueprints';
 import { deg } from './vec';
 import type { InertialRatings } from './flight/inertial/dynamics';
 import { RCS_CHANNEL_SHARE, type VernierRatings } from './flight/vernier/dynamics';
-import { FLEET_CLASSES, type FleetClass } from './ship/registry';
+
 import { engineModel, hullLayoutId, type HullLayoutId } from './ship/equipment';
 import ships from '../../data/ships.json';
 import { checkOneOf, checkShape, dataError, freezeData } from './data';
+import { eFleetClass, eService } from './ship/enums';
+import { FLEET_CLASSES } from './ship/registry';
 
 /**
  * Ship blueprint: every design parameter of a ship class, in human units (t, kN, km/s, MW,
@@ -17,7 +19,7 @@ import { checkOneOf, checkShape, dataError, freezeData } from './data';
  *   propulsion bus — thruster system (engine, propellant tanks, RCS) + power plant;
  *   propellant     — the reaction mass in the tanks;
  *   structure      — spine, frames, mounts;
- *   payload        — what the ship is for: habitat and crew, command, sensors, weapons.
+ *   payload        — what the ship is for: habitat and crew, command, sensors, weapons, cargo.
  * Dry and wet mass are not entered: massBudget() adds the groups up. The simulation uses the
  * derived ShipSpec.
  */
@@ -26,7 +28,9 @@ export interface ShipBlueprint {
   name: string;
   role: string;
   /** Fleet class; the rank follows from the registered mass (ship/registry.ts). */
-  fleetClass: FleetClass;
+  fleetClass: eFleetClass;
+  /** Independent cruising or formation service; checked against the registered fleet role. */
+  service: eService;
   /** Installed equipment and its position in the structural sections. */
   layout: HullLayoutId;
   thruster: {
@@ -49,7 +53,11 @@ export interface ShipBlueprint {
   /** Centred dry rod and centred cylindrical propellant distribution for pitch/yaw. */
   massGeometry: { dryLength_m: number; tankLength_m: number; tankRadius_m: number };
   structure: { mass_t: number };
-  payload: { crew: number; habitat_t: number; command_t: number; sensors_t: number; weapons_t: number };
+  payload: {
+    crew: number; habitat_t: number; command_t: number; sensors_t: number; weapons_t: number;
+    /** Freight, service stores and handling gear. Carried mass is fixed; transfers are not simulated. */
+    cargo_t: number;
+  };
   /** The installed radar set (its mass is part of `payload.sensors_t`). */
   radar: RadarBlueprint;
   /** The installed EW suite: jammer, DRFM and decoys (its mass is part of `payload.sensors_t`). */
@@ -87,7 +95,8 @@ export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Read
     id: key,
     layout: hullLayoutId(entry.layout, `${key}.layout`),
     thruster: { ...entry.thruster, engine: engineModel(entry.thruster.engine, `${key}.thruster.engine`) },
-    fleetClass: checkOneOf('ships.json', `${key}.fleetClass`, entry.fleetClass, Object.keys(FLEET_CLASSES) as FleetClass[]),
+    fleetClass: checkOneOf('ships.json', `${key}.fleetClass`, entry.fleetClass, Object.values(eFleetClass)),
+    service: checkOneOf('ships.json', `${key}.service`, entry.service, Object.values(eService)),
     radar: component<RadarBlueprint>(RADARS, 'radars.json', entry.radar, `${key}.radar`),
     ew: component<EwBlueprint>(EW_SUITES, 'ew.json', entry.ew, `${key}.ew`),
     pds: component<PdsBlueprint>(PDS_SETS, 'pds.json', entry.pds, `${key}.pds`),
@@ -95,6 +104,8 @@ export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Read
   } satisfies ShipBlueprint]));
   for (const [key, ship] of Object.entries(built)) {
     checkMeasurements(raw[key], key);
+    if (ship.service !== FLEET_CLASSES[ship.fleetClass].service)
+      dataError('ships.json', `${key}.service`, 'service does not match the registered fleet class');
     if (ship.thruster.rcs.exhaustVelocity_kms <= 0) dataError('ships.json', `${key}.thruster.rcs.exhaustVelocity_kms`, 'expected a positive exhaust velocity');
     if (ship.massGeometry.dryLength_m <= 0) dataError('ships.json', `${key}.massGeometry.dryLength_m`, 'expected a positive dry length');
     const mass = massBudget(ship);
@@ -121,7 +132,7 @@ export const SHIPS = readShipBlueprints(ships.ships);
 export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.burevestnik;
 /** A raider: the Kestrel hull with a patrol array. */
 export const RAIDER_BLUEPRINT: ShipBlueprint = SHIPS.raider;
-/** A merchant: the Kestrel hull with a navigation radar. */
+/** Pelican: an unarmed merchant sharing Swift's drive and ship-service power plant. */
 export const TRADER_BLUEPRINT: ShipBlueprint = SHIPS.trader;
 
 /**
@@ -130,6 +141,7 @@ export const TRADER_BLUEPRINT: ShipBlueprint = SHIPS.trader;
  *   M_ST structure, M_PL payload, M_I = M_PS + M_ST inert, M_E = M_I + M_PL dry,
  *   M_PT propellant, M = M_E + M_PT wet; R = M / M_E mass ratio,
  *   λ = M_PL / M payload fraction, δ = M_I / M inert fraction.
+ * Dry mass includes carried cargo and service fuel; only the flight tank is consumed by M8.
  */
 export function massBudget(bp: ShipBlueprint) {
   const t = bp.thruster;
@@ -138,7 +150,7 @@ export function massBudget(bp: ShipBlueprint) {
   const propulsion = thruster + powerPlant;
   const structure = bp.structure.mass_t;
   const p = bp.payload;
-  const payload = p.habitat_t + p.command_t + p.sensors_t + p.weapons_t;
+  const payload = p.habitat_t + p.command_t + p.sensors_t + p.weapons_t + p.cargo_t;
   const inert = propulsion + structure;
   const dry = inert + payload;
   const propellant = bp.propellant.capacity_t;
@@ -207,7 +219,7 @@ export function inertialRatingsFromBlueprint(bp: ShipBlueprint): InertialRatings
   };
 }
 
-/** The main engine and verniers draw from the same blueprint hydrogen load. */
+/** Main engine and verniers share the blueprint's mass budget; propellant species are not tracked. */
 export function vernierRatingsFromBlueprint(bp: ShipBlueprint): VernierRatings {
   const ratings = inertialRatingsFromBlueprint(bp);
   const rcs = bp.thruster.rcs;

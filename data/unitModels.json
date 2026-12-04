@@ -9,12 +9,24 @@
     "hotHydrogen": {
       "name": "Hot-hydrogen thruster cluster",
       "description": "The verniers draw hydrogen from the main tank for lateral motion and attitude control."
+    },
+    "hotWater": {
+      "name": "Hot-water vernier cluster",
+      "description": "A dedicated solid-core thermal heater supplies the clean-water verniers independently of the main salt-water reaction. The installation includes heater, feed valves and attitude nozzles."
     }
   },
   "tank": {
     "cryogenicAlLi": {
       "name": "Al-Li cryogenic tank",
       "description": "The insulated tank stores liquid hydrogen for the main engine and verniers."
+    },
+    "brineCells": {
+      "name": "Separated brine and water tank cells",
+      "description": "Neutron-absorbing separated cells store the nuclear salt-water solution and a clean-water vernier allocation. Feed control keeps the stored solution subcritical."
+    },
+    "fusionCryogenic": {
+      "name": "Fusion reaction-mass and fuel tankage",
+      "description": "Insulated cells hold hydrogen reaction mass and the separately allocated fusion fuel and ignition supplies."
     }
   },
   "computer": {
@@ -27,6 +39,10 @@
     "bimodalBrayton": {
       "name": "Bimodal Brayton turbo-alternator",
       "description": "The turbo-alternator converts heat from the drive reactor into electricity for the ship's equipment."
+    },
+    "auxiliaryFissionBrayton": {
+      "name": "Auxiliary fission Brayton plant",
+      "description": "An auxiliary fission reactor drives the turbo-alternator while the main drive is idle. The installation includes electrical distribution and ship-service radiators."
     }
   },
   "bay": {

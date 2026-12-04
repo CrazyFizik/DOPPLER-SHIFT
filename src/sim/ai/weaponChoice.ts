@@ -12,6 +12,7 @@ import type { SpaceShip } from '../ship/spaceShip';
 import type { TrackView } from '../ship/view';
 import { TORPEDOES, TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import type { Vec2 } from '../vec';
+import { eTrackSource, eEmitterKind } from '../sensors/enums';
 
 const DEG = Math.PI / 180;
 
@@ -26,7 +27,7 @@ export function erf(x: number): number {
 
 /** The contact transmits now: a radar, a LOCK or a jammer heard on ESM (an IFF burst is too short to home on). */
 export function transmitting(track: TrackView): boolean {
-  return (track.emitter === 'radar' || track.emitter === 'fc' || track.emitter === 'jammer') && track.sources.includes('E');
+  return (track.emitter === eEmitterKind.Radar || track.emitter === eEmitterKind.FireControl || track.emitter === eEmitterKind.Jammer) && track.sources.includes(eTrackSource.Esm);
 }
 
 /** The chance a torpedo of this type finds this contact, 0–1. */

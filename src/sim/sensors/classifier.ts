@@ -1,9 +1,9 @@
 // The evidence classifier (contact-picture study §5.6): what a track is, from what the CMS has
 // measured of it, never from what it is. Each track's posterior over a fixed set of hypotheses
 // (noise, a rock, debris, chaff, a flare, each torpedo type, each ship design of each navy) is the
-// prior plus one log-likelihood per feature. The features are recomputed from the track's own
-// statistics on every pass (its mean cross-section, its demonstrated acceleration, its IR spectrum
-// and radiant heat, the emitters heard on it, IFF and a launch declaration), so nothing is counted
+// prior plus one log-likelihood per feature. New observations and the periodic refresh recompute
+// the features from the track's own statistics (its mean cross-section, demonstrated acceleration,
+// IR spectrum and radiant heat, emitters, IFF and a launch declaration), so nothing is counted
 // twice and a track that has swapped echoes drifts to its new contact as its statistics do.
 //
 // The likelihood tables are derived from the blueprints and the equipment catalogue at load: a
@@ -17,36 +17,30 @@
 // fingerprints matched against the hull library, together with the radar's evidence of the class.
 import { massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { FLEET_PROJECTS } from '../fleetBlueprints';
-import { FLEET_CLASSES, rankOf, StandardIdentity, type FleetClass, type IffReply, type Rank, type Side } from '../ship/registry';
+import { FLEET_CLASSES, rankOf, type IffReply } from '../ship/registry';
+import { radiatorIntensityRange } from '../ship/electricalBudget';
+import { equipmentEmissions } from '../ship/electromagneticSignature';
 
-export { StandardIdentity };
 import { TORPEDOES, TORPEDO_TYPES } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
-import { modelDistance, unitDistance, type Emission, type EmitterEstimate, type EmitterKind, type EmitterParams } from './emission';
+import { carrierVariance, modelDistance, pulseModelDistance, unitDistance, type Emission, type EmitterEstimate, type EmitterParams } from './emission';
 import { FIRE_CONTROL, RADARS } from './radarBlueprints';
 import { SENSOR_TUNING } from './tuning';
-import { firmSpectrum, trackPosition, type SpectralGroup, type Track } from './tracker';
+import { firmSpectrum, type Track } from './tracker';
 import type { Vec2 } from '../vec';
-
-/** The first rung of the ladder. Serialized values are the display codes. */
-export enum Category {
-  Vessel = 'VESSEL',
-  Ordnance = 'ORDNANCE',
-  Decoy = 'DECOY',
-  Rock = 'ROCK',
-  Debris = 'DEBRIS',
-}
+import { eNavy, eStandardIdentity, type eFleetClass, type eRank, eSide } from '../ship/enums';
+import { eEmitterKind, eSpectralGroup, eTrackStatus, eTrackSource, eCategory } from './enums';
 
 /** One entry of the hull library: a hull's identity and its emitters as intelligence recorded them. */
 export interface HullFile {
   reply: IffReply;
   blueprintId: string;
-  emitters: readonly { kind: EmitterKind; params: EmitterParams }[];
+  emitters: readonly { kind: eEmitterKind; params: EmitterParams }[];
 }
 
 /** What the classifier needs besides the track: whose CMS this is, and its hull library. */
 export interface ClassifierContext {
-  side: Side;
+  side: eSide;
   library: readonly HullFile[];
   time: number;
   /** Where the observer is, and how well its IRST and ESM work (0: not at all): for what they should have caught. */
@@ -56,23 +50,23 @@ export interface ClassifierContext {
 }
 
 /** An emitter model a hypothesis may carry, and whether it has parameters to match (a noise jammer has none). */
-type Models = Partial<Record<EmitterKind, readonly Emission[]>>;
+type Models = Partial<Record<eEmitterKind, readonly Emission[]>>;
 
 interface Hypothesis {
-  category: Category | null;
+  category: eCategory | null;
   /** The class rung's label: a fleet class's name, a torpedo's code, Rock, Debris, Chaff, Flare. */
   label: string;
-  fleetClass?: FleetClass;
-  rank?: Rank;
-  side?: Side;
+  fleetClass?: eFleetClass;
+  rank?: eRank;
+  side?: eSide;
   blueprintId?: string;
   /** Cross-section on a log scale: a normal (mean, spread) or an even spread [lo, hi]; null: no echo. */
   rcs: { mean: number; spread: number } | { lo: number; hi: number } | null;
   /** The highest acceleration it can show, km/s². */
   maxAccel: number;
   /** What IRST reads of it when it shows any IR. */
-  spectrum: SpectralGroup | null;
-  /** Radiator heat (relative to a full Kestrel plume, log scale), ships only: its hotel load, and with every emitter on. */
+  spectrum: eSpectralGroup | null;
+  /** Radiator heat (relative to the fixed IR power reference, log scale), ships only: hotel load through every emitter on. */
   radiators?: { lo: number; hi: number };
   /** Its IR radiant intensity when not under power, if it shows any (log scale): a ship's radiators, a flare, a motor. */
   heat?: { lo: number; hi: number };
@@ -103,45 +97,44 @@ export function hullRcs(bp: ShipBlueprint): number {
   return (massBudget(bp).wet / massBudget(KESTREL_BLUEPRINT).wet) ** (2 / 3);
 }
 
-function shipHypothesis(bp: ShipBlueprint, side: Side, lnPrior: number, aspect: { mean: number; spread: number }): Hypothesis {
+function shipHypothesis(bp: ShipBlueprint, side: eSide, lnPrior: number, aspect: { mean: number; spread: number }): Hypothesis {
   const mass = massBudget(bp);
   const suite = bp.ew;
-  const ir = SENSOR_TUNING.ir;
-  const hotel = ir.hotelShare * bp.powerPlant.electric_MW;
-  const draws = bp.radar.emission.draw_MW + bp.radar.fireControl.emission.draw_MW + (suite.jammerPower > 0 ? suite.emission.draw_MW : 0);
+  const [cold, hot] = radiatorIntensityRange(bp);
   const emitters: Models = {
-    radar: [bp.radar.emission],
-    iff: [SENSOR_TUNING.iff.interrogator[side]],
-    xpdr: [SENSOR_TUNING.iff.transponder],
+    [eEmitterKind.Radar]: [bp.radar.emission],
+    [eEmitterKind.Iff]: [SENSOR_TUNING.iff.interrogator[side]],
+    [eEmitterKind.Transponder]: [SENSOR_TUNING.iff.transponder],
+    [eEmitterKind.Equipment]: equipmentEmissions(bp),
   };
-  if (bp.radar.fireControl.emission.prf_kHz > 0) emitters.fc = [bp.radar.fireControl.emission];
-  if (suite.jammerPower > 0) emitters.jammer = [suite.emission];
+  if (bp.radar.fireControl.emission.prf_kHz > 0) emitters[eEmitterKind.FireControl] = [bp.radar.fireControl.emission];
+  if (suite.jammerPower > 0) emitters[eEmitterKind.Jammer] = [suite.emission];
   const hypothesis: Hypothesis = {
-    category: Category.Vessel, label: FLEET_CLASSES[bp.fleetClass].name, fleetClass: bp.fleetClass, rank: rankOf(mass.wet), side,
+    category: eCategory.Vessel, label: FLEET_CLASSES[bp.fleetClass].name, fleetClass: bp.fleetClass, rank: rankOf(mass.wet), side,
     blueprintId: bp.id,
     rcs: { mean: ln(hullRcs(bp)) + aspect.mean, spread: Math.hypot(aspect.spread, SENSOR_TUNING.classifier.rcsSpread) },
     // Its drive at full thrust with empty tanks: the most it can show.
     maxAccel: bp.thruster.engine.thrust_kN / mass.dry / 1_000,
-    spectrum: 'ship',
-    radiators: { lo: ln(Math.max(1e-9, hotel * ir.radiator_perMW)), hi: ln(Math.max(1e-9, (hotel + draws) * ir.radiator_perMW)) },
+    spectrum: eSpectralGroup.Ship,
+    radiators: { lo: ln(Math.max(1e-9, cold)), hi: ln(Math.max(1e-9, hot)) },
     emitters, lnPrior,
   };
   return { ...hypothesis, heat: hypothesis.radiators };
 }
 
 /** The ship designs the CMS knows of, by navy: both fleet registers, and the other hulls in service. */
-function knownDesigns(): { bp: ShipBlueprint; side: Side }[] {
-  const designs: { bp: ShipBlueprint; side: Side }[] = [];
+function knownDesigns(): { bp: ShipBlueprint; side: eSide }[] {
+  const designs: { bp: ShipBlueprint; side: eSide }[] = [];
   const seen = new Set<string>();
-  const add = (bp: ShipBlueprint, side: Side) => {
+  const add = (bp: ShipBlueprint, side: eSide) => {
     if (seen.has(`${side}:${bp.id}`)) return;
     seen.add(`${side}:${bp.id}`);
     designs.push({ bp, side });
   };
-  for (const projects of Object.values(FLEET_PROJECTS.imperial)) for (const bp of projects) add(bp, 'blue');
-  for (const projects of Object.values(FLEET_PROJECTS.royal)) for (const bp of projects) add(bp, 'red');
-  add(RAIDER_BLUEPRINT, 'red');
-  add(TRADER_BLUEPRINT, 'neutral');
+  for (const projects of Object.values(FLEET_PROJECTS[eNavy.Imperial])) for (const bp of projects) add(bp, eSide.Blue);
+  for (const projects of Object.values(FLEET_PROJECTS[eNavy.Royal])) for (const bp of projects) add(bp, eSide.Red);
+  add(RAIDER_BLUEPRINT, eSide.Red);
+  add(TRADER_BLUEPRINT, eSide.Neutral);
   return designs;
 }
 
@@ -151,7 +144,7 @@ function buildHypotheses(): Hypothesis[] {
   const aspect = aspectSpread();
   const out: Hypothesis[] = [];
   const designs = knownDesigns();
-  const sides: Side[] = ['blue', 'red', 'neutral'];
+  const sides: eSide[] = [eSide.Blue, eSide.Red, eSide.Neutral];
   for (const side of sides) {
     const ofSide = designs.filter((design) => design.side === side);
     for (const { bp } of ofSide) out.push(shipHypothesis(bp, side, ln(prior.vessel / sides.length / ofSide.length), aspect));
@@ -159,20 +152,20 @@ function buildHypotheses(): Hypothesis[] {
   for (const type of TORPEDO_TYPES) {
     const spec = TORPEDOES[type];
     out.push({
-      category: Category.Ordnance, label: spec.code, rcs: { mean: ln(spec.rcs), spread: c.rcsSpread }, maxAccel: spec.motor.accel_kms2,
-      spectrum: 'motor', heat: { lo: ln(spec.ir * c.faded), hi: ln(spec.ir) }, emitters: spec.seeker.emission.prf_kHz > 0 ? { seeker: [spec.seeker.emission] } : {},
+      category: eCategory.Ordnance, label: spec.code, rcs: { mean: ln(spec.rcs), spread: c.rcsSpread }, maxAccel: spec.motor.accel_kms2,
+      spectrum: eSpectralGroup.Motor, heat: { lo: ln(spec.ir * c.faded), hi: ln(spec.ir) }, emitters: spec.seeker.emission.prf_kHz > 0 ? { [eEmitterKind.Seeker]: [spec.seeker.emission] } : {},
       lnPrior: ln(prior.ordnance / TORPEDO_TYPES.length),
     });
   }
   const chaff = SENSOR_TUNING.chaff;
   // Chaff fades from its load's cross-section, a flare from its heat, toward nothing over their lives.
-  out.push({ category: Category.Decoy, label: 'Chaff', rcs: { lo: ln(chaff.rcsMin * c.faded), hi: ln(chaff.rcsMax) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.chaff) });
+  out.push({ category: eCategory.Decoy, label: 'Chaff', rcs: { lo: ln(chaff.rcsMin * c.faded), hi: ln(chaff.rcsMax) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.chaff) });
   const flare = SENSOR_TUNING.flare;
-  out.push({ category: Category.Decoy, label: 'Flare', rcs: null, maxAccel: 0, spectrum: 'flare', heat: { lo: ln(flare.ir * c.faded), hi: ln(flare.ir) }, emitters: {}, lnPrior: ln(prior.flare) });
-  out.push({ category: Category.Rock, label: 'Rock', rcs: { lo: ln(c.rock.rcsMin), hi: ln(c.rock.rcsMax) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.rock) });
+  out.push({ category: eCategory.Decoy, label: 'Flare', rcs: null, maxAccel: 0, spectrum: eSpectralGroup.Flare, heat: { lo: ln(flare.ir * c.faded), hi: ln(flare.ir) }, emitters: {}, lnPrior: ln(prior.flare) });
+  out.push({ category: eCategory.Rock, label: 'Rock', rcs: { lo: ln(c.rock.rcsMin), hi: ln(c.rock.rcsMax) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.rock) });
   // A wreck's fragments: a share of a hull's cross-section, from the smallest design to the largest.
   const hulls = designs.map(({ bp }) => hullRcs(bp) * WEAPON_TUNING.debris.rcsShare);
-  out.push({ category: Category.Debris, label: 'Debris', rcs: { lo: ln(Math.min(...hulls) * SENSOR_TUNING.rcs.nose / SENSOR_TUNING.rcs.beam), hi: ln(Math.max(...hulls)) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.debris) });
+  out.push({ category: eCategory.Debris, label: 'Debris', rcs: { lo: ln(Math.min(...hulls) * SENSOR_TUNING.rcs.nose / SENSOR_TUNING.rcs.beam), hi: ln(Math.max(...hulls)) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.debris) });
   // Noise: whatever fits nothing else. It is never shown; it only keeps the rungs honest.
   out.push({ category: null, label: 'Noise', rcs: { lo: ln(c.flatRcs.lo), hi: ln(c.flatRcs.hi) }, maxAccel: Infinity, spectrum: null, emitters: {}, lnPrior: ln(prior.noise) });
   return out;
@@ -184,8 +177,8 @@ function allHypotheses(): Hypothesis[] {
 }
 
 /** The catalogue's distinct models of each kind, for the flat (outlier) density of its parameters. */
-let catalogueSpan: { prf: number; pulse: number } | undefined;
-function paramSpan(): { prf: number; pulse: number } {
+let catalogueSpan: { carrier: number; prf: number; pulse: number } | undefined;
+function paramSpan(): { carrier: number; prf: number; pulse: number } {
   if (catalogueSpan) return catalogueSpan;
   const pulsed: Emission[] = [
     ...Object.values(RADARS).map((radar) => radar.emission), ...Object.values(FIRE_CONTROL).map((fc) => fc.emission),
@@ -193,7 +186,8 @@ function paramSpan(): { prf: number; pulse: number } {
     ...TORPEDO_TYPES.map((type) => TORPEDOES[type].seeker.emission),
   ].filter((emission) => emission.prf_kHz > 0);
   const span = (values: number[]) => Math.max(1, ln(Math.max(...values) / Math.min(...values)));
-  return (catalogueSpan = { prf: span(pulsed.map((e) => e.prf_kHz)), pulse: span(pulsed.map((e) => e.pulse_us)) });
+  const carriers = [...pulsed.map(e => e.band_GHz), ...knownDesigns().flatMap(({ bp }) => equipmentEmissions(bp).map(e => e.band_GHz))];
+  return (catalogueSpan = { carrier: span(carriers), prf: span(pulsed.map((e) => e.prf_kHz)), pulse: span(pulsed.map((e) => e.pulse_us)) });
 }
 
 /** ln((1 − ε)·e^model + ε·e^flat): a feature's likelihood with its outlier share. */
@@ -225,7 +219,7 @@ function lnDensity(x: number, sigma: number, model: { mean: number; spread: numb
 }
 
 /** The feature log-likelihoods of one track, one entry per hypothesis, with a line of evidence for each feature that spoke. */
-function likelihoods(track: Track, context: ClassifierContext): { ll: number[]; lines: string[] } {
+function likelihoods(track: Track, context: ClassifierContext, emitters: readonly EmitterEvidence[]): { ll: number[]; lines: string[] } {
   const c = SENSOR_TUNING.classifier;
   const list = allHypotheses();
   const ll = list.map((h) => h.lnPrior);
@@ -259,9 +253,9 @@ function likelihoods(track: Track, context: ClassifierContext): { ll: number[]; 
   const spectrum = firmSpectrum(track);
   if (spectrum) {
     add((h) => mixture(h.spectrum === spectrum ? 0 : -Infinity, -ln(3), c.epsilon.ir));
-    lines.push(`IR ${spectrum === 'ship' ? (track.plumeAt !== undefined ? 'drive' : 'radiators') : spectrum === 'motor' ? 'chemical motor' : 'flare'}`);
+    lines.push(`IR ${spectrum === eSpectralGroup.Ship ? (track.plumeAt !== undefined ? 'drive' : 'radiators') : spectrum === eSpectralGroup.Motor ? 'chemical motor' : 'flare'}`);
   }
-  const irSeen = track.sourceSeen.I !== undefined && context.time - track.sourceSeen.I <= ir.smoothing_s;
+  const irSeen = track.sourceSeen[eTrackSource.Infrared] !== undefined && context.time - track.sourceSeen[eTrackSource.Infrared] <= ir.smoothing_s;
   if (irSeen) {
     // Something warm: a rock, a wreck's fragment or chaff is cold.
     if (!spectrum) {
@@ -278,12 +272,10 @@ function likelihoods(track: Track, context: ClassifierContext): { ll: number[]; 
       lines.push(`HEAT ${(track.irRadiant * 1e4).toFixed(1)}e-4`);
     }
   } else if (ranged && context.irst > 0) {
-    // Absence: IRST looks at the whole sky every update. If over its smoothing time it never saw
-    // this contact, a ship whose coolest radiators would have shown at this range is unlikely.
-    // P(no look in n) = exp(−n·SNR) for IR detection, with the outlier share for a baffle or a fluke.
-    const at = trackPosition(track, context.time)!;
-    const range = Math.max(1, Math.hypot(at.x - context.origin.x, at.y - context.origin.y));
-    const exposure = (ir.smoothing_s / ir.update_s) * (ir.rangeRef_km / range) ** 2 * context.irst;
+    // P(no detection) = exp(−Σ SNR): only actual, clear receiver opportunities count, at the
+    // range estimated then. Repairing IRST or moving closer cannot manufacture earlier looks.
+    const exposure = (track.irAbsence?.misses ?? []).reduce((sum, look) =>
+      sum + (context.time - look.time < ir.smoothing_s ? look.exposure : 0), 0);
     let telling = false;
     add((h) => {
       if (!h.radiators) return 0;
@@ -294,10 +286,13 @@ function likelihoods(track: Track, context: ClassifierContext): { ll: number[]; 
     if (telling) lines.push('IR none');
   }
 
-  // Each emitter heard: its parameters against the models each hypothesis carries.
-  for (const estimate of track.emitters ?? []) {
-    add((h) => emitterLikelihood(h, estimate));
-    lines.push(emitterLine(estimate));
+  // Each deliberate emitter is independent evidence. Module tones are a correlated spectrum:
+  // average their log likelihoods so adding harmonics cannot multiply confidence without bound.
+  const equipment = emitters.filter(evidence => evidence.estimate.kind === eEmitterKind.Equipment);
+  if (equipment.length > 0) add(h => equipment.reduce((sum, evidence) => sum + emitterLikelihood(h, evidence), 0) / equipment.length);
+  for (const evidence of emitters) {
+    if (evidence.estimate.kind !== eEmitterKind.Equipment) add((h) => emitterLikelihood(h, evidence));
+    lines.push(emitterLine(evidence));
   }
 
   // IFF: a reply names the hull it claims (a secure one from our navy cannot be faked); silence to
@@ -335,25 +330,27 @@ function nameOf(emission: Emission): string | undefined {
   return modelNames.get(emission);
 }
 
-const KIND_MODELS = (): Record<EmitterKind, Emission[]> => ({
-  radar: Object.values(RADARS).map((radar) => radar.emission),
-  fc: Object.values(FIRE_CONTROL).map((fc) => fc.emission).filter((e) => e.prf_kHz > 0),
-  jammer: [],
-  iff: Object.values(SENSOR_TUNING.iff.interrogator),
-  xpdr: [SENSOR_TUNING.iff.transponder],
-  seeker: TORPEDO_TYPES.map((type) => TORPEDOES[type].seeker.emission).filter((e) => e.prf_kHz > 0),
+const KIND_MODELS = (): Record<eEmitterKind, Emission[]> => ({
+  [eEmitterKind.Radar]: Object.values(RADARS).map((radar) => radar.emission),
+  [eEmitterKind.FireControl]: Object.values(FIRE_CONTROL).map((fc) => fc.emission).filter((e) => e.prf_kHz > 0),
+  [eEmitterKind.Jammer]: [],
+  [eEmitterKind.Iff]: Object.values(SENSOR_TUNING.iff.interrogator),
+  [eEmitterKind.Transponder]: [SENSOR_TUNING.iff.transponder],
+  [eEmitterKind.Seeker]: TORPEDO_TYPES.map((type) => TORPEDOES[type].seeker.emission).filter((e) => e.prf_kHz > 0),
+  [eEmitterKind.Equipment]: knownDesigns().flatMap(({ bp }) => [...equipmentEmissions(bp)]),
 });
-let kindModels: Record<EmitterKind, Emission[]> | undefined;
+let kindModels: Record<eEmitterKind, Emission[]> | undefined;
 
 /** "RADAR 1.20 kHz · 20.0 µs → patrol set": what ESM measured, and the model it fits, if one does. */
-function emitterLine(estimate: EmitterEstimate): string {
+function emitterLine(evidence: EmitterEvidence): string {
+  const estimate = evidence.estimate;
   const kind = estimate.kind.toUpperCase();
-  if (estimate.prf_kHz === 0) return `${kind} noise`;
+  if (estimate.prf_kHz === 0) return `${kind} ${estimate.carrier_GHz.toFixed(3)} GHz${estimate.kind === eEmitterKind.Equipment ? ' tone' : ' noise'}`;
   const models = (kindModels ??= KIND_MODELS())[estimate.kind];
   let best: Emission | undefined;
   let bestD: number = SENSOR_TUNING.esm.paramGate;
   for (const model of models) {
-    const d = modelDistance(estimate, model);
+    const d = emitterDistance(evidence, model);
     if (d <= bestD) {
       best = model;
       bestD = d;
@@ -364,25 +361,102 @@ function emitterLine(estimate: EmitterEstimate): string {
 }
 
 /**
- * An emitter's likelihood under a hypothesis: the density of its measured PRF and pulse width
- * under the best of the hypothesis's models of that kind (the units' tolerance and the estimate's
- * own error), against an even spread over the catalogue's span for an outlier. A hypothesis with
- * no emitter of that kind takes only the outlier share. A noise jammer has no parameters: its
- * presence is the evidence.
+ * Shared calculations for one estimate during one classifier pass. Catalogue models are shared
+ * by many design hypotheses; the estimate itself remains mutable, so nothing survives the pass.
  */
-function emitterLikelihood(h: Hypothesis, estimate: EmitterEstimate): number {
+interface EmitterEvidence {
+  estimate: EmitterEstimate;
+  flat: number;
+  norm: number;
+  absent: number;
+  fingerprintPrf: number;
+  fingerprintPulse: number;
+  distances: Map<Emission, number>;
+  pulseDistances: Map<Emission, number>;
+  singleLikelihoods: Map<Emission, number>;
+  score: (model: Emission) => number;
+}
+
+function emitterEvidence(estimate: EmitterEstimate): EmitterEvidence {
   const c = SENSOR_TUNING.classifier;
-  const models = h.emitters[estimate.kind];
-  if (estimate.prf_kHz === 0 || estimate.pulse_us === 0) return mixture(models ? 0 : -Infinity, 0, c.epsilon.esm);
+  const pulsed = estimate.prf_kHz > 0 && estimate.pulse_us > 0;
   const span = paramSpan();
-  const flat = -ln(span.prf * span.pulse);
-  if (!models) return mixture(-Infinity, flat, c.epsilon.esm);
+  const flat = -ln(span.carrier * (pulsed ? span.prf * span.pulse : 1));
   const tol = SENSOR_TUNING.esm.fingerprint;
   const own = 1 / estimate.weight;
-  const norm = -ln(2 * Math.PI) - 0.5 * ln((own + tol.prf ** 2) * (own + tol.pulse ** 2));
+  const norm = -0.5 * ln(2 * Math.PI * (carrierVariance(estimate) + tol.carrier ** 2))
+    + (pulsed ? -ln(2 * Math.PI) - 0.5 * ln((own + tol.prf ** 2) * (own + tol.pulse ** 2)) : 0);
+  const evidence: EmitterEvidence = { estimate, flat, norm, absent: mixture(-Infinity, flat, c.epsilon.esm),
+    fingerprintPrf: 0.5 * ln((own + tol.prf ** 2) / own), fingerprintPulse: 0.5 * ln((own + tol.pulse ** 2) / own),
+    distances: new Map(), pulseDistances: new Map(), singleLikelihoods: new Map(),
+    score: model => norm - 0.5 * emitterDistance(evidence, model) };
+  return evidence;
+}
+
+function emitterDistance(evidence: EmitterEvidence, model: Emission): number {
+  const known = evidence.distances.get(model);
+  if (known !== undefined) return known;
+  const distance = modelDistance(evidence.estimate, model);
+  evidence.distances.set(model, distance);
+  return distance;
+}
+
+const sortedEquipment = new WeakMap<readonly Emission[], readonly Emission[] | null>();
+
+/**
+ * Exact maximum for fixed equipment tones; exported for the full-scan equivalence regression.
+ * `score` must use a common norm/variance and the model's carrier distance. For a positive
+ * measured carrier, relative error is monotone on either side, so only its two neighbours can
+ * win. Other input shapes take the original scan. Only immutable catalogue lists are indexed.
+ */
+export function bestEquipmentModelFit(models: readonly Emission[], carrier: number, score: (model: Emission) => number): number {
+  let sorted = sortedEquipment.get(models);
+  if (sorted === undefined) {
+    sorted = Object.isFrozen(models) && models.every(model => Object.isFrozen(model)
+      && Number.isFinite(model.band_GHz) && model.band_GHz > 0 && model.prf_kHz === 0 && model.pulse_us === 0)
+      ? [...models].sort((a, b) => a.band_GHz - b.band_GHz) : null;
+    // Mutable callers may change their model list between passes; do not retain their shape.
+    if (Object.isFrozen(models) && models.every(model => Object.isFrozen(model))) sortedEquipment.set(models, sorted);
+  }
   let best = -Infinity;
-  for (const model of models) best = Math.max(best, norm - 0.5 * modelDistance(estimate, model));
-  return mixture(best, flat, c.epsilon.esm);
+  if (sorted && carrier > 0 && Number.isFinite(carrier)) {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (sorted[mid].band_GHz < carrier) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) best = Math.max(best, score(sorted[lo - 1]));
+    if (lo < sorted.length) best = Math.max(best, score(sorted[lo]));
+  } else {
+    for (const model of models) best = Math.max(best, score(model));
+  }
+  return best;
+}
+
+/**
+ * An emitter's likelihood under a hypothesis: the density of its carrier and any pulse timing
+ * under the best of the hypothesis's models of that kind (the units' tolerance and the estimate's
+ * own error), against an even spread over the catalogue's span for an outlier. A hypothesis with
+ * no emitter of that kind takes only the outlier share. Continuous tones and noise carry only
+ * a frequency; a radar's carrier uses its latest sample error, independently of the pulse dwell.
+ */
+function emitterLikelihood(h: Hypothesis, evidence: EmitterEvidence): number {
+  const models = h.emitters[evidence.estimate.kind];
+  if (!models) return evidence.absent;
+  if (models.length === 1) {
+    const known = evidence.singleLikelihoods.get(models[0]);
+    if (known !== undefined) return known;
+  }
+  let best = -Infinity;
+  if (evidence.estimate.kind === eEmitterKind.Equipment) {
+    best = bestEquipmentModelFit(models, evidence.estimate.carrier_GHz, evidence.score);
+  } else {
+    for (const model of models) best = Math.max(best, evidence.norm - 0.5 * emitterDistance(evidence, model));
+  }
+  const result = mixture(best, evidence.flat, SENSOR_TUNING.classifier.epsilon.esm);
+  if (models.length === 1) evidence.singleLikelihoods.set(models[0], result);
+  return result;
 }
 
 /** A track's posterior, normalised (log-sum-exp). */
@@ -429,17 +503,21 @@ function filesOf(library: readonly HullFile[], h: Hypothesis): readonly HullFile
  * error) over the model's (the units' tolerance as well), per axis, for every emitter the file
  * records and ESM has heard. Undefined when no such emitter has been heard.
  */
-function fingerprintRatio(h: Hypothesis, file: HullFile, emitters: readonly EmitterEstimate[]): number | undefined {
-  const tol = SENSOR_TUNING.esm.fingerprint;
+function fingerprintRatio(h: Hypothesis, file: HullFile, emitters: readonly EmitterEvidence[]): number | undefined {
   let lr: number | undefined;
-  for (const estimate of emitters) {
+  for (const evidence of emitters) {
+    const estimate = evidence.estimate;
     if (estimate.prf_kHz === 0) continue;
     const unit = file.emitters.find((emitter) => emitter.kind === estimate.kind);
     const model = h.emitters[estimate.kind]?.[0];
     if (!unit || !model) continue;
-    const own = 1 / estimate.weight;
-    lr = (lr ?? 0) + 0.5 * ln((own + tol.prf ** 2) / own) + 0.5 * ln((own + tol.pulse ** 2) / own)
-      - 0.5 * (unitDistance(estimate, unit.params) - modelDistance(estimate, model));
+    let distance = evidence.pulseDistances.get(model);
+    if (distance === undefined) {
+      distance = pulseModelDistance(estimate, model);
+      evidence.pulseDistances.set(model, distance);
+    }
+    lr = (lr ?? 0) + evidence.fingerprintPrf + evidence.fingerprintPulse
+      - 0.5 * (unitDistance(estimate, unit.params) - distance);
   }
   return lr;
 }
@@ -450,12 +528,11 @@ function fingerprintRatio(h: Hypothesis, file: HullFile, emitters: readonly Emit
  * lacks), so a fingerprint that matches a known hull favours its design too. Returns ln F per
  * hypothesis, and each hull's share of its design's posterior, LR·(1 − q)/n / F.
  */
-function hullFactors(track: Track, library: readonly HullFile[]): { lnF: number[]; shares: { index: number; file: HullFile; share: number }[] } {
+function hullFactors(emitters: readonly EmitterEvidence[], library: readonly HullFile[]): { lnF: number[]; shares: { index: number; file: HullFile; share: number }[] } {
   const q = SENSOR_TUNING.classifier.hullUnlisted;
   const list = allHypotheses();
   const lnF = list.map(() => 0);
   const shares: { index: number; file: HullFile; share: number }[] = [];
-  const emitters = track.emitters ?? [];
   if (emitters.length === 0) return { lnF, shares };
   for (let i = 0; i < list.length; i++) {
     const h = list[i];
@@ -473,7 +550,7 @@ function hullFactors(track: Track, library: readonly HullFile[]): { lnF: number[
 }
 
 /** The categories whose objects never transmit: an ESM intercept on their bearing is of something else. */
-const SILENT: readonly (Category | null)[] = [Category.Rock, Category.Debris, Category.Decoy, null];
+const SILENT: readonly (eCategory | null)[] = [eCategory.Rock, eCategory.Debris, eCategory.Decoy, null];
 
 /**
  * Classify one track: its posterior, the ladder's rungs it has reached, its standard identity, and
@@ -482,14 +559,25 @@ const SILENT: readonly (Category | null)[] = [Category.Rock, Category.Debris, Ca
  */
 export function classifyTrack(track: Track, context: ClassifierContext): void {
   const c = SENSOR_TUNING.classifier;
-  if (track.status === 'lost') return;
+  if (track.status === eTrackStatus.Lost) return;
   // A track still to be proven is PENDING. ACQ and BRG take range-free evidence only (§5.8).
-  if (track.status === 'tentative') {
-    track.identity = StandardIdentity.Pending;
+  if (track.status === eTrackStatus.Tentative) {
+    track.identity = eStandardIdentity.Pending;
+    track.classified = undefined;
     return;
   }
-  const { ll, lines } = likelihoods(track, context);
-  const hulls = hullFactors(track, context.library);
+  // The posterior moves only with evidence: it is recomputed when the track took a plot or its
+  // IFF answer, declaration, library or receiver effectiveness changed. Observer movement and
+  // time alone (an absence or a silence) refresh within `refresh_s`, not on every moving tick.
+  const stamp = track.classified;
+  if (stamp && stamp.time >= track.lastUpdate && stamp.iff === track.iff && stamp.declared === track.declaredSide
+    && stamp.library === context.library && stamp.irst === context.irst && stamp.esm === context.esm
+    && context.time - stamp.time < c.refresh_s) return;
+  track.classified = { time: context.time, iff: track.iff, declared: track.declaredSide,
+    library: context.library, irst: context.irst, esm: context.esm };
+  const emitters = (track.emitters ?? []).map(emitterEvidence);
+  const { ll, lines } = likelihoods(track, context, emitters);
+  const hulls = hullFactors(emitters, context.library);
   for (let i = 0; i < ll.length; i++) ll[i] += hulls.lnF[i];
   const p = posterior(ll);
   const list = allHypotheses();
@@ -500,9 +588,9 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   const shown = category && category.p >= show ? category : undefined;
   track.category = shown?.value;
   track.categorySure = !!shown && shown.p >= firm;
-  // Rank and navy belong to a vessel. The class rung follows the category; a class whose designs
+  // eRank and navy belong to a vessel. The class rung follows the category; a class whose designs
   // span two ranks (a light and a heavy corvette) shows before its rank does.
-  const vessel = shown?.value === Category.Vessel;
+  const vessel = shown?.value === eCategory.Vessel;
   const rank = vessel ? best(p, (h) => h.rank) : undefined;
   track.rankGuess = rank && rank.p >= show ? rank.value : undefined;
   track.rankSure = !!track.rankGuess && rank!.p >= firm;
@@ -528,28 +616,28 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   for (let i = 0; i < list.length; i++) if (SILENT.includes(list[i].category)) silent += p[i];
   track.silent = silent >= firm;
   // Its LOCK on us is hostile behaviour, whatever its navy.
-  const lockedUs = track.emitters?.some((estimate) => estimate.kind === 'fc') ?? false;
+  const lockedUs = track.emitters?.some((estimate) => estimate.kind === eEmitterKind.FireControl) ?? false;
   if (lockedUs) lines.push('LOCK ON US');
   track.identity = standardIdentity(track, context, p, lockedUs);
   track.clues = lines;
 }
 
-function standardIdentity(track: Track, context: ClassifierContext, p: readonly number[], lockedUs: boolean): StandardIdentity {
+function standardIdentity(track: Track, context: ClassifierContext, p: readonly number[], lockedUs: boolean): eStandardIdentity {
   const c = SENSOR_TUNING.classifier;
   const reply = track.iff ?? (track.iff === null ? undefined : track.lastIff);
-  if (reply && reply.side === context.side) return StandardIdentity.Friend;
-  if (lockedUs) return StandardIdentity.Hostile;
+  if (reply && reply.side === context.side) return eStandardIdentity.Friend;
+  if (lockedUs) return eStandardIdentity.Hostile;
   const list = allHypotheses();
-  const of = (side: Side) => list.reduce((sum, h, i) => sum + (h.side === side ? p[i] : 0), 0);
-  const enemies = (['blue', 'red'] as Side[]).filter((side) => side !== context.side && context.side !== 'neutral');
+  const of = (side: eSide) => list.reduce((sum, h, i) => sum + (h.side === side ? p[i] : 0), 0);
+  const enemies = [eSide.Blue, eSide.Red].filter((side) => side !== context.side && context.side !== eSide.Neutral);
   const hostile = enemies.reduce((sum, side) => sum + of(side), 0);
-  if (context.side !== 'neutral') {
-    if (hostile >= c.firm) return StandardIdentity.Hostile;
-    if (hostile >= c.show) return StandardIdentity.Suspect;
-    if (of(context.side) >= c.show) return StandardIdentity.AssumedFriend;
+  if (context.side !== eSide.Neutral) {
+    if (hostile >= c.firm) return eStandardIdentity.Hostile;
+    if (hostile >= c.show) return eStandardIdentity.Suspect;
+    if (of(context.side) >= c.show) return eStandardIdentity.AssumedFriend;
   }
-  if (of('neutral') >= c.firm) return StandardIdentity.Neutral;
+  if (of(eSide.Neutral) >= c.firm) return eStandardIdentity.Neutral;
   // A round of unknown origin coming our way is a suspect.
-  if (track.category === Category.Ordnance) return StandardIdentity.Suspect;
-  return StandardIdentity.Unknown;
+  if (track.category === eCategory.Ordnance) return eStandardIdentity.Suspect;
+  return eStandardIdentity.Unknown;
 }

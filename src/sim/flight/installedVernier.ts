@@ -1,20 +1,22 @@
-import { atGoal, tolerances, ZERO, type Goal, type PilotKind } from './flightPilot';
+import { atGoal, tolerances, ZERO, type Goal } from './flightPilot';
 import { add, length, scale } from '../vec';
 import type { HullState, HullStep } from './hull';
 import { ConstantMassVernier, VariableMassVernier, RCS_CHANNEL_SHARE, type VernierModel, type VernierCommand } from './vernier/dynamics';
-import type { IntegrationMethod } from '../physics/integrator';
+
 import type { VernierView } from './vernier/pilot';
 import { VernierBangBangPilot } from './vernier/bangBang';
 import { VernierReactivePilot } from './vernier/reactive';
 import { VernierZemPilot } from './vernier/zem';
 import { resolveVernierActuation } from './vernier/actuator';
+import { ePilotKind } from './enums';
+import type { eIntegrationMethod } from '../physics/enums';
 
-export function createVernierPilot(kind: PilotKind) {
-  if (kind === 'bangBang') {
+export function createVernierPilot(kind: ePilotKind) {
+  if (kind === ePilotKind.BangBang) {
     return new VernierBangBangPilot();
   }
-  if (kind === 'reactive') return new VernierReactivePilot();
-  if (kind !== 'zem') throw new RangeError('Unsupported vernier pilot: ' + kind);
+  if (kind === ePilotKind.Reactive) return new VernierReactivePilot();
+  if (kind !== ePilotKind.Zem) throw new RangeError('Unsupported vernier pilot: ' + kind);
   return new VernierZemPilot();
 }
 
@@ -25,11 +27,11 @@ export function createVernierPilot(kind: PilotKind) {
 export class VernierFlight {
   constructor(readonly propulsion: VernierModel, readonly pilot: VernierZemPilot | VernierBangBangPilot | VernierReactivePilot) {}
 
-  get integrationMethod(): IntegrationMethod {
+  get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
   }
 
-  withIntegrationMethod(method: IntegrationMethod): VernierFlight {
+  withIntegrationMethod(method: eIntegrationMethod): VernierFlight {
     const drive = this.propulsion;
     let propulsion: VernierModel;
     if (drive instanceof ConstantMassVernier) {
@@ -124,12 +126,12 @@ export class VernierFlight {
     return this.propulsion.step(s, { ...command, dampRotation: true }, dt);
   }
 
-  /** Optimistic upper bound: spend all hydrogen through the more efficient nozzle. */
+  /** Optimistic upper bound: spend all propellant through the more efficient nozzle. */
   translationBudget(s: HullState): number {
     return Math.max(this.propulsion.deltaVLeft(s.propellant), this.propulsion.rcsDeltaVLeft(s.propellant));
   }
 
-  withPilot(kind: PilotKind): VernierFlight {
+  withPilot(kind: ePilotKind): VernierFlight {
     return new VernierFlight(this.propulsion, createVernierPilot(kind));
   }
 

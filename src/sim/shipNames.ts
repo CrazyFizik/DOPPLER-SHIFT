@@ -11,33 +11,25 @@
 // so it can key dictionaries; the registry maps each name to its ship.
 import names from '../../data/names.json';
 import { checkOneOf, dataError } from './data';
-import { HullType } from './ship/registry';
+import { eHullType, eSizeTag, eNameStyle } from './ship/enums';
 
-/** Name pools indexed by hull scale and registered mass. */
-export enum SizeTag {
-  SmallStarShip = 'SmallStarShip',
-  MediumStarShip = 'MediumStarShip',
-  LargeStarShip = 'LargeStarShip',
-  LightStarCruiser = 'LightStarCruiser',
-  HeavyStarCruiser = 'HeavyStarCruiser',
-}
 /** Name pools go by size tag. */
-export type NameGroup = SizeTag;
-const TAGS = Object.values(SizeTag);
+export type NameGroup = eSizeTag;
+const TAGS = Object.values(eSizeTag);
 
 /** The least registered mass of each tag above SmallStarShip, t (data/names.json floors_t). */
-export const SIZE_FLOOR: Readonly<Record<Exclude<SizeTag, SizeTag.SmallStarShip>, number>> = names.floors_t;
+export const SIZE_FLOOR: Readonly<Record<Exclude<eSizeTag, eSizeTag.SmallStarShip>, number>> = names.floors_t;
 
 /**
  * Each hull scale has its own mass thresholds. Both scales use the small-ship pool below
  * their first threshold.
  */
-export function sizeTag(mass_t: number, hull: HullType): SizeTag {
-  if (hull === HullType.Starcruiser && mass_t >= SIZE_FLOOR.HeavyStarCruiser) return SizeTag.HeavyStarCruiser;
-  if (hull === HullType.Starcruiser && mass_t >= SIZE_FLOOR.LightStarCruiser) return SizeTag.LightStarCruiser;
-  if (hull === HullType.Starship && mass_t >= SIZE_FLOOR.LargeStarShip) return SizeTag.LargeStarShip;
-  if (hull === HullType.Starship && mass_t >= SIZE_FLOOR.MediumStarShip) return SizeTag.MediumStarShip;
-  return SizeTag.SmallStarShip;
+export function sizeTag(mass_t: number, hull: eHullType): eSizeTag {
+  if (hull === eHullType.Starcruiser && mass_t >= SIZE_FLOOR[eSizeTag.HeavyStarCruiser]) return eSizeTag.HeavyStarCruiser;
+  if (hull === eHullType.Starcruiser && mass_t >= SIZE_FLOOR[eSizeTag.LightStarCruiser]) return eSizeTag.LightStarCruiser;
+  if (hull === eHullType.Starship && mass_t >= SIZE_FLOOR[eSizeTag.LargeStarShip]) return eSizeTag.LargeStarShip;
+  if (hull === eHullType.Starship && mass_t >= SIZE_FLOOR[eSizeTag.MediumStarShip]) return eSizeTag.MediumStarShip;
+  return eSizeTag.SmallStarShip;
 }
 
 /** [transliterated, English] pairs by size tag. */
@@ -56,9 +48,6 @@ export const SHIP_NAMES: Readonly<Record<NameGroup, readonly (readonly [string, 
   return groups as Record<NameGroup, [string, string][]>;
 })();
 
-/** Which rendering a fleet uses: transliterated (Imperial) or English (Royal). */
-export type NameStyle = 'transliterated' | 'english';
-
 const ROMAN: readonly [number, string][] = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
 function roman(n: number): string {
   let out = '';
@@ -76,12 +65,12 @@ export class NameRegistry {
   constructor(private readonly random: () => number) {}
 
   /** A name no ship has been given yet, for ship `id`. */
-  draw(style: NameStyle, group: NameGroup, id: number): string {
+  draw(style: eNameStyle, group: NameGroup, id: number): string {
     const key = `${style}:${group}`;
     let pool = this.pools.get(key);
     if (!pool || pool.length === 0) {
       this.rounds.set(key, (this.rounds.get(key) ?? 0) + (pool ? 1 : 0));
-      pool = SHIP_NAMES[group].map(([own, english]) => (style === 'english' ? english : own));
+      pool = SHIP_NAMES[group].map(([own, english]) => (style === eNameStyle.English ? english : own));
       this.pools.set(key, pool);
     }
     const i = Math.floor(this.random() * pool.length);

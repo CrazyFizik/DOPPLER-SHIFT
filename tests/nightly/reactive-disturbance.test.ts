@@ -1,13 +1,14 @@
 import { expect, test } from 'vitest';
-import { createFlight, type FlightModelId } from '../src/sim/flight/installed';
-import { KESTREL } from '../src/sim/blueprints';
-import { SIM_DT } from '../src/sim/clock';
-import type { HullState } from '../src/sim/flight/hull';
-import { goalFrame, tolerances, type Goal } from '../src/sim/flight/flightPilot';
-import { createRng } from '../src/sim/rng';
-import { add, length, scale, sub, vec, type Vec2 } from '../src/sim/vec';
+import { createFlight } from '../../src/sim/flight/installed';
+import { KESTREL } from '../../src/sim/blueprints';
+import { SIM_DT } from '../../src/sim/clock';
+import type { HullState } from '../../src/sim/flight/hull';
+import { goalFrame, tolerances, type Goal } from '../../src/sim/flight/flightPilot';
+import { createRng } from '../../src/sim/rng';
+import { add, length, scale, sub, vec, type Vec2 } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 
-const models: FlightModelId[] = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
+const models: eFlightModelId[] = [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModelId.M6, eFlightModelId.M7, eFlightModelId.M8];
 
 function orders(n: number, seed: number) {
   const rng = createRng(seed);
@@ -22,8 +23,8 @@ function orders(n: number, seed: number) {
 }
 
 /** Check the actual terminal state and return its tick. */
-function fly(model: FlightModelId, start: HullState, goal: Goal, kick?: { at: number; dv: Vec2 }) {
-  const flight = createFlight(model, 'reactive');
+function fly(model: eFlightModelId, start: HullState, goal: Goal, kick?: { at: number; dv: Vec2 }) {
+  const flight = createFlight(model, ePilotKind.Reactive);
   const q = goal.vel ?? vec(0, 0);
   let s = start;
   for (let k = 0; k < 200_000; k++) {

@@ -4,6 +4,7 @@ import { drawPlot, formatPlotDistance, gridSpacingKm } from '../src/render/plot'
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
+import { eSide } from '../src/sim/ship/enums';
 
 const camera: Camera = { center: { x: 0, y: 0 }, kmPerPx: 1, widthPx: 800, heightPx: 600, followOffset: null };
 
@@ -32,7 +33,7 @@ test('the grid is fixed to the sector: a distant panned view labels sector coord
     beginPath() {}, stroke() {}, fillRect() {}, moveTo() {}, lineTo() {}, arc() {},
     fillText(label: string) { labels.push(label); },
   };
-  drawPlot(ctx as unknown as CanvasRenderingContext2D, { ...camera, center: { x: 100000, y: 0 } }, shipView(createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm())), [], null);
+  drawPlot(ctx as unknown as CanvasRenderingContext2D, { ...camera, center: { x: 100000, y: 0 } }, shipView(createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm())), [], null);
   // Labels sit on sector multiples of the grid step, the sector origin included.
   const step = gridSpacingKm(camera);
   expect(labels).toContain('100,000');

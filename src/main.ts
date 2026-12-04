@@ -1,16 +1,4 @@
-import {
-  createFlightForecast,
-  createFlightState,
-  createDefaultFlight,
-  flightDeltaV,
-  flightMassTonnes,
-  routeBudget,
-  setFlightStep,
-  setPilot,
-  setIntegrationMethod,
-  type PilotKind,
-  type FlightState,
-} from './sim/ship/flightState';
+import { createFlightForecast, createFlightState, createDefaultFlight, flightDeltaV, flightMassTonnes, routeBudget, setFlightStep, setPilot, setIntegrationMethod, type FlightState } from './sim/ship/flightState';
 import { TORPEDO_TYPES, type TorpedoType } from './sim/weapons/torpedoBlueprints';
 import { attachInput, commandBindings, panDirection, type InputHandlers } from './input/input';
 import { radarSwitchOrders } from './input/bridgeRadar';
@@ -37,7 +25,7 @@ import { shipView } from './sim/ship/view';
 import { encounterTime } from './sim/ship/encounter';
 import { createDuelControls } from './ui/duelControls';
 import { SENSOR_TUNING } from './sim/sensors/tuning';
-import type { FlightModelId } from './sim/flight/installed';
+
 import { KESTREL_BLUEPRINT } from './sim/blueprints';
 import { advanceClock, createClock, TICKS_PER_SECOND, type SimulationRate } from './sim/clock';
 import { angleOf, length, sub, toBearingDeg, type Vec2 } from './sim/vec';
@@ -47,39 +35,41 @@ import { createBridgeStations } from './ui/bridgeStations';
 import { createSupportStations } from './ui/supportStations';
 import { createWeaponScope } from './render/weaponScope';
 import { MIN_RADAR_RANGE_KM } from './sim/sensors/radar';
-import type { IntegrationMethod } from './sim/physics/integrator';
+import { type ePilotKind, eFuelFeasibility, eFlightModelId } from './sim/flight/enums';
+import type { eIntegrationMethod } from './sim/physics/enums';
+import { ePowerState } from './sim/ship/enums';
 
 const FORECAST_MINUTES = 15;
 const TRACK_STEPS_PER_FRAME = 2400;
 const INITIAL_CHART_WIDTH_KM = 8_000;
 /** Space and the on-screen button use the same repeat interval in real time at either warp. */
 
-let model: FlightModelId = 'm8';
+let model: eFlightModelId = eFlightModelId.M8;
 
 const canvas = document.getElementById('plot') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const points = {
-  m1: createFlightState('m1'),
-  m2: createFlightState('m2'),
-  m3: createFlightState('m3'),
-  m4: createFlightState('m4'),
-  m5: createFlightState('m5'),
-  m6: createFlightState('m6'),
-  m7: createFlightState('m7'),
-  m8: createDefaultFlight(),
+  [eFlightModelId.M1]: createFlightState(eFlightModelId.M1),
+  [eFlightModelId.M2]: createFlightState(eFlightModelId.M2),
+  [eFlightModelId.M3]: createFlightState(eFlightModelId.M3),
+  [eFlightModelId.M4]: createFlightState(eFlightModelId.M4),
+  [eFlightModelId.M5]: createFlightState(eFlightModelId.M5),
+  [eFlightModelId.M6]: createFlightState(eFlightModelId.M6),
+  [eFlightModelId.M7]: createFlightState(eFlightModelId.M7),
+  [eFlightModelId.M8]: createDefaultFlight(),
 };
 // Player helms fly through the last waypoint until the captain selects a stop.
 for (const flight of Object.values(points)) flight.keepCourse = true;
 const clock = createClock();
 const pointForecasts = {
-  m1: createFlightForecast(),
-  m2: createFlightForecast(),
-  m3: createFlightForecast(),
-  m4: createFlightForecast(),
-  m5: createFlightForecast(),
-  m6: createFlightForecast(),
-  m7: createFlightForecast(),
-  m8: createFlightForecast(),
+  [eFlightModelId.M1]: createFlightForecast(),
+  [eFlightModelId.M2]: createFlightForecast(),
+  [eFlightModelId.M3]: createFlightForecast(),
+  [eFlightModelId.M4]: createFlightForecast(),
+  [eFlightModelId.M5]: createFlightForecast(),
+  [eFlightModelId.M6]: createFlightForecast(),
+  [eFlightModelId.M7]: createFlightForecast(),
+  [eFlightModelId.M8]: createFlightForecast(),
 };
 // Each page load is a new run: the seed comes from the wall clock here, outside the simulation.
 const run = createSectorRun(points[model], Date.now() >>> 0);
@@ -116,7 +106,7 @@ function toggleBridgeRadar(control: 'radar' | 'fireControl'): void {
   for (const order of radarSwitchOrders(stations.active, control, player.sensors.radar)) issueOrder(order);
 }
 
-function selectModel(chosen: FlightModelId): void {
+function selectModel(chosen: eFlightModelId): void {
   model = chosen;
   player.helm = points[model];
   syncFlightUnits(player);
@@ -124,12 +114,12 @@ function selectModel(chosen: FlightModelId): void {
   settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
 }
 
-function selectPilot(kind: PilotKind): void {
+function selectPilot(kind: ePilotKind): void {
   setPilot(points[model], kind);
   settings.update(model, kind, points[model].flight.integrationMethod);
 }
 
-function selectIntegration(method: IntegrationMethod): void {
+function selectIntegration(method: eIntegrationMethod): void {
   setIntegrationMethod(points[model], method);
   settings.update(model, points[model].flight.pilot.kind, method);
 }
@@ -316,11 +306,11 @@ function routeFuelText(point: FlightState, budget: ReturnType<typeof routeBudget
   const issue = budget.firstIssue;
   if (issue) {
     if (issue.index === point.route.index) return ''; // The active leg has its own status line.
-    const reason = issue.feasibility === 'insufficientDeltaV' ? 'INSUFFICIENT ΔV' : 'PLAN UNVERIFIED';
+    const reason = issue.feasibility === eFuelFeasibility.InsufficientDeltaV ? 'INSUFFICIENT ΔV' : 'PLAN UNVERIFIED';
     return `LEG ${issue.index + 1} · ${reason}`;
   }
   if (point.route.points.length < 2 || budget.remainingAtEnd == null) return '';
-  if (point.model === 'm7' || point.model === 'm8') {
+  if (point.model === eFlightModelId.M7 || point.model === eFlightModelId.M8) {
     return `EST. AT ROUTE END · ${budget.remainingAtEnd.toFixed(1)} t H₂`;
   }
   return `EST. AT ROUTE END · ${budget.remainingAtEnd.toFixed(1)} t PROP`;
@@ -370,7 +360,7 @@ function frame(now: number): void {
     let target = route && !route.finished ? route.points[route.index] : null;
     if (!route && point.orderKind === 'stop' && forecast.stopped) target = forecast.end.s.pos;
     // No power, no plot: the chart goes dark until the reactor restarts or the plant is back.
-    if (view.power === 'scram' || view.power === 'down') drawPowerLoss(ctx, cam.widthPx, cam.heightPx, view.power);
+    if (view.power === ePowerState.Scram || view.power === ePowerState.Down) drawPowerLoss(ctx, cam.widthPx, cam.heightPx, view.power);
     else {
       const pathClock = run.simulationRate === TICKS_PER_SECOND && encounter.timeTicks === point.tick
         ? undefined : { start: encounter.timeTicks, step: TICKS_PER_SECOND / run.simulationRate };
@@ -398,7 +388,7 @@ function frame(now: number): void {
   }
   const dvFull = flightDeltaV(point, KESTREL_BLUEPRINT.propellant.capacity_t);
   let verniers: HudModel['verniers'];
-  if (model === 'm7' || model === 'm8') {
+  if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
     verniers = {
       translation: point.rcsTranslation,
       torque: point.rcsTorque,

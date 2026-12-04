@@ -5,10 +5,11 @@ import { VernierFlight } from '../src/sim/flight/installedVernier';
 import { SIM_DT } from '../src/sim/clock';
 import { atGoal } from '../src/sim/flight/flightPilot';
 import { scale, sub, vec } from '../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
-for (const pilot of ['zem', 'bangBang'] as const) {
+for (const pilot of [ePilotKind.Zem, ePilotKind.BangBang] as const) {
   test('M8 ' + pilot + ' certifies the physical mixed-flow endpoint instead of its trapezoidal approximation', () => {
-    const ship = createFlightState('m8', pilot);
+    const ship = createFlightState(eFlightModelId.M8, pilot);
     const flight = ship.flight;
     if (!(flight instanceof VernierFlight)) {
       throw new Error('Missing M8 drive');
@@ -28,7 +29,7 @@ for (const pilot of ['zem', 'bangBang'] as const) {
     expect(flight.estimate(state, goal, SIM_DT).ticks).toBe(1);
     const live = flight.step(state, goal, SIM_DT);
     expect(atGoal(flight.view(live.state), { ...goal, pos: step.state.pos }, SIM_DT)).toBe(true);
-    const retry = createFlight('m8', pilot);
+    const retry = createFlight(eFlightModelId.M8, pilot);
     expect(retry.estimate(state, falseGoal, SIM_DT).ticks).toBeGreaterThan(1);
   });
 }

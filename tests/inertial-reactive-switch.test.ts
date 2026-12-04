@@ -4,9 +4,10 @@ import { KESTREL } from '../src/sim/blueprints';
 import { SIM_DT as dt } from '../src/sim/clock';
 import { atGoal } from '../src/sim/flight/flightPilot';
 import { add, fromAngle, scale, sub, vec, wrapAngle } from '../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
-test.each(['m5', 'm6'] as const)('%s reactive pilot makes one flip on an aligned 500 m transfer', (model) => {
-  const flight = createFlight(model, 'reactive');
+test.each([eFlightModelId.M5, eFlightModelId.M6] as const)('%s reactive pilot makes one flip on an aligned 500 m transfer', (model) => {
+  const flight = createFlight(model, ePilotKind.Reactive);
   let state = { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: KESTREL.propellantCapacity };
   const goal = { pos: vec(0.5, 0) };
   expect(flight.estimate(state, goal, dt)).toEqual({ ticks: Infinity, deltaV: Infinity });
@@ -20,9 +21,13 @@ test.each(['m5', 'm6'] as const)('%s reactive pilot makes one flip on an aligned
   expect(atGoal(flight.view(state), goal, dt)).toBe(true);
 });
 
-test.each(['m5', 'm6'] as const)('%s keeps an unpriced GO TO under feedback until dry', (model) => {
-  const flight = createFlight(model, 'reactive');
-  const state = { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: 0.001 };
+test.each([eFlightModelId.M5, eFlightModelId.M6] as const)('%s keeps an unpriced GO TO under feedback until dry', (model) => {
+  const flight = createFlight(model, ePilotKind.Reactive);
+  // Fund only half a full-thrust tick, regardless of the fitted engine's exhaust velocity.
+  const { thrust, exhaustVelocity } = flight.propulsion.ratings;
+  const flow = thrust / exhaustVelocity / 1000; // tonnes per second from kN and km/s.
+  const fuel = 0.5 * flow * dt;
+  const state = { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: fuel };
   const goal = { pos: vec(0.5, 0) };
   const quote = flight.estimate(state, goal, dt);
   expect(quote).toEqual({ ticks: Infinity, deltaV: Infinity });
@@ -37,7 +42,7 @@ test.each([
   { wait: 0, slew: 0.5, fuel: KESTREL.propellantCapacity },
   { wait: 1, slew: 1, fuel: KESTREL.propellantCapacity },
 ])('M6 reacquires the moving slot created by a single pulse with $wait dark ticks and slew $slew αdt²', ({ wait, slew, fuel }) => {
-  const flight = createFlight('m6', 'reactive');
+  const flight = createFlight(eFlightModelId.M6, ePilotKind.Reactive);
   if (!(flight instanceof InertialFlight)) throw new Error('Expected an inertial hull');
   const start = { pos: vec(0, 0), vel: vec(0.000003, -0.000005), heading: 0, angVel: 0, propellant: fuel };
   const view = flight.view(start);

@@ -6,16 +6,18 @@ import { applyOrder, createSpaceShip, PlayerHelm, rangedTrack } from '../src/sim
 import { updateTracker } from '../src/sim/sensors/tracker';
 import type { RadarPlot } from '../src/sim/sensors/radar';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
+import { eRangeSensor } from '../src/sim/sensors/enums';
+import { eSide } from '../src/sim/ship/enums';
 
 function plot(objectId: number, x: number): RadarPlot {
   return {
-    kind: 'radar', objectId, pos: { x, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000, bearing: 0, range: x,
+    kind: eRangeSensor.Radar, objectId, pos: { x, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000, bearing: 0, range: x,
     errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 1,
   };
 }
 
 test('CLEAR erases the contacts no sensor holds and keeps the held ones and the lock', () => {
-  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   const tracker = ship.sensors.tracker;
   const own = { x: 0, y: 0 };
   // Long enough a steady echo for TRK: an ACQ that goes silent is dropped, not dead-reckoned.

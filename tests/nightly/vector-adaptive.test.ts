@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
-import { SIM_DT } from '../src/sim/clock';
-import type { VectorView } from '../src/sim/flight/flightPilot';
-import { rocketBrakingDistance } from '../src/sim/flight/rocketBrake';
-import { VectorBangBangPilot } from '../src/sim/flight/vector/bangBang';
-import { ConstantMassPoint, VariableMassPoint, type VectorState } from '../src/sim/flight/vector/dynamics';
-import { VectorZemPilot } from '../src/sim/flight/vector/zem';
-import { length, sub, vec } from '../src/sim/vec';
+import { SIM_DT } from '../../src/sim/clock';
+import type { VectorView } from '../../src/sim/flight/flightPilot';
+import { rocketBrakingDistance } from '../../src/sim/flight/rocketBrake';
+import { VectorBangBangPilot } from '../../src/sim/flight/vector/bangBang';
+import { ConstantMassPoint, VariableMassPoint, type VectorState } from '../../src/sim/flight/vector/dynamics';
+import { VectorZemPilot } from '../../src/sim/flight/vector/zem';
+import { length, sub, vec } from '../../src/sim/vec';
 
 const drive = { thrust: 3500, exhaustVelocity: 35 };
 const fullTank = 1030;

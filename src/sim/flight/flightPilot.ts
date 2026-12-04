@@ -1,5 +1,7 @@
 import { add, dot, length, normalize, scale, sub, vec, type Vec2 } from '../vec';
-import type { IntegrationMethod } from '../physics/integrator';
+import type { eIntegrationMethod } from '../physics/enums';
+import type { ePilotKind } from './enums';
+
 export type { VectorCommand } from './flightModel';
 
 /**
@@ -45,7 +47,7 @@ export function copyGoal(goal: Goal): Goal {
 
 export interface VectorView {
   /** Numerical plant method; scheduled guidance is calibrated for semi-implicit Euler. */
-  integrationMethod?: IntegrationMethod;
+  integrationMethod?: eIntegrationMethod;
   pos: Vec2;
   vel: Vec2;
   /** Available full-thrust acceleration, km/s². */
@@ -67,8 +69,6 @@ export interface LegEstimate {
   deltaV: number;
 }
 
-export type PilotKind = 'zem' | 'bangBang' | 'reactive';
-
 /** Hull data available when assigning a plotted leg. Explicit velocity orders bypass this policy. */
 export type RouteView = VectorView & { turnRate?: number; angularAccel?: number; rcsAccel?: number };
 
@@ -84,7 +84,7 @@ export function endpointRouteVelocity(incoming: Vec2, outgoing: Vec2 | undefined
  * branches ongoing guidance for the plotter. hasArrived is the installed law's completion
  * predicate. Use atGoal independently when comparing terminal position and velocity. */
 export abstract class FlightPilot<View, Command> {
-  abstract readonly kind: PilotKind;
+  abstract readonly kind: ePilotKind;
   /** A scheduled pilot chooses a finite arrival horizon or reports no plan. A reactive
    * pilot can keep controlling with no horizon; Infinity then means an unknown ETA.
    * Current unscheduled pilots also use relaxed anchor/course completion. A future

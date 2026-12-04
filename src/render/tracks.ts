@@ -3,13 +3,15 @@
 // the selected track's uncertainty, bearing sectors and fading radar echo trails. Everything comes
 // from the ShipView: the plot shows no truth.
 import type { ShipView, TrackView } from '../sim/ship/view';
-import { TrackMode, type TrackSource } from '../sim/sensors/tracker';
-import { trackRelation, type Relation } from '../sim/ship/registry';
+
+import { trackRelation } from '../sim/ship/registry';
 import { add, fromAngle, type Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import { appendVisibleLeg } from './trackExtension';
 import type { ContactSelection } from '../game/contactSelection';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
+import { eTrackMode, eTrackSource, eTrackStatus, eAssessment, eEmitterKind } from '../sim/sensors/enums';
+import { eRelation } from '../sim/ship/enums';
 
 /** A matured track's velocity vector points this far ahead, s (ten game minutes). */
 const VECTOR_LEAD_S = 600;
@@ -32,7 +34,6 @@ export const SYMBOLS = {
   historyDots: 3,
 } as const;
 
-
 /** A diagonal cross: a position no sensor holds (DR, DATUM). */
 function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
   ctx.beginPath();
@@ -44,8 +45,8 @@ function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
 }
 
 export const CONTACT_COLORS = {
-  hostile: '#ff766d', friendly: '#78b5ff', neutral: '#d8dadd', unknown: '#83a48b', ownTorpedo: '#ffd36a',
-} as const satisfies Record<Relation | 'ownTorpedo', string>;
+  [eRelation.Hostile]: '#ff766d', [eRelation.Friendly]: '#78b5ff', [eRelation.Neutral]: '#d8dadd', [eRelation.Unknown]: '#83a48b', ownTorpedo: '#ffd36a',
+} as const satisfies Record<eRelation | 'ownTorpedo', string>;
 
 /**
  * Bearing colours by the sensor that gives them (docs/_doppler_shift/sensors/instrument-ui.md,
@@ -53,25 +54,25 @@ export const CONTACT_COLORS = {
  * give ranges and draw no line of their own. Both stay at least ΔE 38 (CIELAB) from every other
  * plot colour: contact affiliations, RWR lines, task marks, our ship, its vectors and its flame.
  */
-export const SOURCE_COLORS = { E: '#ff4fd8', I: '#a98bff' } as const satisfies Partial<Record<TrackSource, string>>;
+export const SOURCE_COLORS = { [eTrackSource.Esm]: '#ff4fd8', [eTrackSource.Infrared]: '#a98bff' } as const satisfies Partial<Record<eTrackSource, string>>;
 
 /** The colour of a contact's bearing line: its sensor's, ESM first; the affiliation colour if neither holds it. */
-export function bearingColor(track: Pick<TrackView, 'sources'>, relation: Relation): string {
-  if (track.sources.includes('E')) return SOURCE_COLORS.E;
-  if (track.sources.includes('I')) return SOURCE_COLORS.I;
+export function bearingColor(track: Pick<TrackView, 'sources'>, relation: eRelation): string {
+  if (track.sources.includes(eTrackSource.Esm)) return SOURCE_COLORS[eTrackSource.Esm];
+  if (track.sources.includes(eTrackSource.Infrared)) return SOURCE_COLORS[eTrackSource.Infrared];
   return CONTACT_COLORS[relation];
 }
 
-function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: Relation, size: number): void {
+function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, size: number): void {
   ctx.beginPath();
-  if (shape === 'friendly') {
+  if (shape === eRelation.Friendly) {
     ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
-  } else if (shape === 'neutral') {
+  } else if (shape === eRelation.Neutral) {
     ctx.moveTo(p.x, p.y - size);
     ctx.lineTo(p.x + size, p.y + size);
     ctx.lineTo(p.x - size, p.y + size);
     ctx.closePath();
-  } else if (shape === 'hostile') {
+  } else if (shape === eRelation.Hostile) {
     ctx.moveTo(p.x, p.y - size);
     ctx.lineTo(p.x + size, p.y);
     ctx.lineTo(p.x, p.y + size);
@@ -82,7 +83,7 @@ function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: Relation, siz
   }
 }
 
-export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: Relation, size: number): void {
+export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, size: number): void {
   symbolPath(ctx, p, shape, size);
   ctx.stroke();
 }
@@ -157,21 +158,21 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   }
   const p = worldToScreen(cam, track.pos);
   // A tentative track is a single plot so far: it shows as that raw plot, not as a symbol.
-  if (track.status === 'tentative') {
+  if (track.status === eTrackStatus.Tentative) {
     ctx.restore();
     return;
   }
   // A forgotten contact is gone from the plot.
-  if (track.status === 'lost') {
+  if (track.status === eTrackStatus.Lost) {
     ctx.restore();
     return;
   }
-  const mode = track.mode ?? (track.status === 'coasting' ? TrackMode.DeadReckoning : TrackMode.Tracking);
+  const mode = track.mode ?? (track.status === eTrackStatus.Coasting ? eTrackMode.DeadReckoning : eTrackMode.Tracking);
   // A short label: the number and the identity only (mode, sources and age are on the contact
   // card); KIA says so. Labels are placed after every symbol, so none covers another.
   const label = (tag?: string) => {
     let text = `T${String(track.number).padStart(2, '0')}`;
-    if (track.emitter === 'jammer') text += ' JAM';
+    if (track.emitter === eEmitterKind.Jammer) text += ' JAM';
     // A current IFF reply; else the hull its fingerprint names ("?" until firm); else the last reply (*).
     if (track.iff) text += ` ${track.iff.prefix} ${track.iff.pennant}`;
     else if (track.hull) text += ` ${track.hull.pennant}${track.hullSure ? '' : '?'}`;
@@ -179,10 +180,10 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     if (tag) text += ` ${tag}`;
     const distance = Math.hypot(track.pos!.x - view.own.pos.x, track.pos!.y - view.own.pos.y);
     queueLabel(text, p, String(ctx.fillStyle), ctx.globalAlpha,
-      (selected ? 4 : 0) + (relation === 'hostile' ? 2 : 0) + (mode === TrackMode.DeadReckoning || mode === TrackMode.Datum ? -1 : 0) + 1 / (1 + distance));
+      (selected ? 4 : 0) + (relation === eRelation.Hostile ? 2 : 0) + (mode === eTrackMode.DeadReckoning || mode === eTrackMode.Datum ? -1 : 0) + 1 / (1 + distance));
   };
   // KIA (MIL-STD-2525 "destroyed"): the symbol gives way to a cross, like a datum: nothing to fight.
-  if (track.assessment === 'KIA') {
+  if (track.assessment === eAssessment.Kia) {
     ctx.globalAlpha = SYMBOLS.dim;
     ctx.lineWidth = 2;
     drawCross(ctx, p, SYMBOLS.size_px);
@@ -190,12 +191,12 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.restore();
     return;
   }
-  if (mode === TrackMode.Datum) {
+  if (mode === eTrackMode.Datum) {
     drawDatum(ctx, cam, track, p, selected);
     ctx.restore();
     return;
   }
-  if (mode === TrackMode.DeadReckoning) {
+  if (mode === eTrackMode.DeadReckoning) {
     // A virtual target: a cross moving with the last velocity, dots where it was dead-reckoned.
     ctx.globalAlpha = SYMBOLS.dim;
     drawCross(ctx, p, SYMBOLS.size_px * 0.8);
@@ -213,8 +214,8 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.restore();
     return;
   }
-  const firm = mode === TrackMode.Tracking;
-  if (mode === TrackMode.Passive) {
+  const firm = mode === eTrackMode.Tracking;
+  if (mode === eTrackMode.Passive) {
     // Held by a bearing: a faint line from our ship to the contact says so.
     const from = worldToScreen(cam, view.own.pos);
     ctx.globalAlpha = 0.3;
@@ -227,7 +228,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.setLineDash([]);
     ctx.strokeStyle = CONTACT_COLORS[relation];
   }
-  const liveRange = (mode === TrackMode.Acquiring || firm) && track.assessment !== 'MIA';
+  const liveRange = (mode === eTrackMode.Acquiring || firm) && track.assessment !== eAssessment.Mia;
   const brightness = liveRange ? (firm ? 1 : 0.9) : SYMBOLS.dim;
   symbolPath(ctx, p, relation, SYMBOLS.size_px);
   if (liveRange) {
@@ -240,7 +241,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   ctx.stroke();
   // MIA (MIL-STD-2525 "damaged"): one slash across the symbol. A HIT is not marked: the burst
   // shows it, and the contact card says so.
-  if (track.assessment === 'MIA') {
+  if (track.assessment === eAssessment.Mia) {
     const s = SYMBOLS.size_px + 3;
     ctx.beginPath();
     ctx.moveTo(p.x - s, p.y + s);

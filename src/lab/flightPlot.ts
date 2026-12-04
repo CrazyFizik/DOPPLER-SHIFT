@@ -1,10 +1,11 @@
 import { createFlight, type InstalledFlight } from '../sim/flight/installed';
 import { SIM_DT } from '../sim/clock';
-import type { PilotKind } from '../sim/flight/flightPilot';
+
 import type { HullState } from '../sim/flight/hull';
 import { add, length, scale, sub, vec, type Vec2 } from '../sim/vec';
 import { comparisonLegComplete, comparisonLegGoal, goalAt, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
-import type { IntegrationMethod } from '../sim/physics/integrator';
+import { ePilotKind } from '../sim/flight/enums';
+import type { eIntegrationMethod } from '../sim/physics/enums';
 
 /** The preview and live plot observe the same waypoint boundary as the comparison workers. */
 class PlotFlight {
@@ -14,12 +15,12 @@ class PlotFlight {
   leg = 0;
   readonly legGoals: ComparisonGoal[] = [];
 
-  constructor(readonly route: ComparisonRoute, pilot: PilotKind) {
+  constructor(readonly route: ComparisonRoute, pilot: ePilotKind) {
     this.flight = createFlight(route.model, pilot, route.integrationMethod);
     this.state = route.state;
   }
 
-  withIntegrationMethod(method: IntegrationMethod): PlotFlight {
+  withIntegrationMethod(method: eIntegrationMethod): PlotFlight {
     const next = new PlotFlight({ ...this.route, integrationMethod: method }, this.flight.pilot.kind);
     next.state = this.state;
     next.ticks = this.ticks;
@@ -69,7 +70,7 @@ export class FlightPlot {
   private forecast: Vec2[];
   private kmPerPx = 1;
 
-  constructor(private readonly canvas: HTMLCanvasElement, route: ComparisonRoute, pilot: PilotKind) {
+  constructor(private readonly canvas: HTMLCanvasElement, route: ComparisonRoute, pilot: ePilotKind) {
     this.ctx = canvas.getContext('2d')!;
     this.live = new PlotFlight(route, pilot);
     this.preview = new PlotFlight(route, pilot);
@@ -78,7 +79,7 @@ export class FlightPlot {
   }
 
   /** Preserve live motion and trail; the forecast starts again at that same state. */
-  setIntegrationMethod(method: IntegrationMethod): void {
+  setIntegrationMethod(method: eIntegrationMethod): void {
     if (this.live.flight.integrationMethod === method) {
       return;
     }
@@ -176,7 +177,7 @@ export class FlightPlot {
     this.line(this.trail, '#9fd08a', this.oldestSample);
     const elapsed = this.live.ticks * SIM_DT;
     const goals = this.live.route.goals;
-    const reactivePlot = this.live.route.keepCourse !== undefined && this.live.flight.pilot.kind === 'reactive';
+    const reactivePlot = this.live.route.keepCourse !== undefined && this.live.flight.pilot.kind === ePilotKind.Reactive;
     for (let i = 0; i < goals.length; i++) {
       const resolved = this.resolvedGoals[i];
       const goal = goalAt(resolved ?? goals[i], elapsed);

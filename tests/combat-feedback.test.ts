@@ -8,13 +8,16 @@ import { updateTracker } from '../src/sim/sensors/tracker';
 import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/combatReport';
 import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
+import { eSeekerMode } from '../src/sim/weapons/enums';
+import { eSide } from '../src/sim/ship/enums';
+import { eRangeSensor } from '../src/sim/sensors/enums';
 
 test('successful launches start at W01 even with a partial magazine and retain their sequence after restock', () => {
-  const ship = createSpaceShip(1, { side: 'red', hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
   const encounter = createEncounter(1, [ship]);
   for (const time of [-120, -60, 0]) {
     updateTracker(ship.sensors.tracker, [{
-      kind: 'radar', objectId: 2, pos: { x: 8000, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0, range: 8000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
+      kind: eRangeSensor.Radar, objectId: 2, pos: { x: 8000, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0, range: 8000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
     }], [], time, ship.helm.s.pos);
   }
   const track = ship.sensors.tracker.tracks[0].number;
@@ -29,14 +32,14 @@ test('successful launches start at W01 even with a partial magazine and retain t
 });
 
 test('miss and expiry give each owner one distinct terminal report at the exact game tick', () => {
-  const owner = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   // A hostile 100 km down the line: the first round's active seeker holds it while opening past.
-  const target = createSpaceShip(2, { side: 'red', hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
+  const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
   target.helm.s = { ...target.helm.s, pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 } };
   const encounter = createEncounter(1, [owner, target]);
   const shot: Torpedo = {
     id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 },
-    vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: 'active', closest: null, burning: false, launched: 0,
+    vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: eSeekerMode.Active, closest: null, burning: false, launched: 0,
     aim: { pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 }, time: 0 },
   };
   encounter.torpedoes.push(shot, {

@@ -1,10 +1,11 @@
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 /** Compatibility model facades: existing desired-motion callers compose an actuator
  * allocation with the independent low-level physics kernel. */
 import { FlightModel, type FlightStep, type VectorCommand } from '../flightModel';
 import { ConstantMassLaw, RocketMassLaw, type MassLaw } from '../massLaws';
 import { allocateVectorActuation } from './actuator';
 import { stepVectorPhysics, type VectorState } from './physics';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export type { VectorCommand } from '../flightModel';
 export type { VectorState } from './physics';
@@ -23,7 +24,7 @@ export class ConstantMassPoint extends FlightModel<VectorState, VectorCommand> {
   readonly exhaustVelocity: number;
   private readonly massLaw: ConstantMassLaw;
 
-  constructor(readonly ratings: DriveRatings & { mass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: DriveRatings & { mass: number }, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.thrust = ratings.thrust;
     this.exhaustVelocity = ratings.exhaustVelocity;
@@ -62,7 +63,7 @@ export class VariableMassPoint extends FlightModel<VectorState, VectorCommand> {
   readonly exhaustVelocity: number;
   private readonly massLaw: RocketMassLaw;
 
-  constructor(readonly ratings: DriveRatings & { dryMass: number }, readonly integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  constructor(readonly ratings: DriveRatings & { dryMass: number }, readonly integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
     super();
     this.thrust = ratings.thrust;
     this.exhaustVelocity = ratings.exhaustVelocity;
@@ -103,7 +104,7 @@ function stepVector(
   command: VectorCommand,
   dt: number,
   exhaustVelocity: number,
-  method: IntegrationMethod,
+  method: eIntegrationMethod,
 ): FlightStep<VectorState> {
   const { actuation, saturation } = allocateVectorActuation(state, command, dt, fullFlow, massLaw, exhaustVelocity);
   const next = stepVectorPhysics(state, actuation, dt, massLaw, method);

@@ -4,6 +4,7 @@ import { stepAxialPhysics } from '../src/sim/flight/axial/physics';
 import { ConstantMassLaw, RocketMassLaw } from '../src/sim/flight/massLaws';
 import { INTEGRATION_METHODS } from '../src/sim/physics/integrator';
 import { vec, wrapAngle } from '../src/sim/vec';
+import { eIntegrationMethod } from '../src/sim/physics/enums';
 
 test('fully funded vector and axial ticks keep the exact requested duration', function () {
   // (0.7 * 0.1) / 0.7 rounds below 0.1. Only depletion may shorten a tick.
@@ -24,7 +25,7 @@ test('vector physical force uses each selected position quadrature', function ()
     const next = stepVectorPhysics(state, { force: vec(1.2, 1.6), fuelFlow: 1 }, 2,
       new ConstantMassLaw(4, 2), method);
     let weight = 0.5;
-    if (method === 'semiImplicitEuler' || method === 'backwardEuler') weight = 1;
+    if (method === eIntegrationMethod.SemiImplicitEuler || method === eIntegrationMethod.BackwardEuler) weight = 1;
     expect(next.fuelUsed).toBe(2);
     expect(next.state.vel.x).toBeCloseTo(0.85, 14);
     expect(next.state.vel.y).toBeCloseTo(0.3, 14);

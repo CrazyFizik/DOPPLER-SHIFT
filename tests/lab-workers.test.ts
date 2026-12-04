@@ -1,8 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { RouteComparison, type TrialRequest } from '../src/lab/routeComparison';
 import type { ComparisonRoute, FlightComparisonResult } from '../src/lab/flightComparison';
-import type { PilotKind } from '../src/sim/flight/flightPilot';
+
 import { vec } from '../src/sim/vec';
+import { ePilotKind, eFlightModelId } from '../src/sim/flight/enums';
 
 class TrialWorker {
   static instances: TrialWorker[] = [];
@@ -22,7 +23,7 @@ class TrialWorker {
     this.terminated = true;
   }
 
-  deliver(pilot: PilotKind): void {
+  deliver(pilot: ePilotKind): void {
     this.onmessage?.({ data: { pilot, status: 'arrived', leg: 1, elapsedSeconds: 10,
       deltaV: 1, positionError: 0, velocityError: 0 } });
   }
@@ -36,7 +37,7 @@ afterEach(function () {
 test('all three trials start together and late messages from a replaced route cannot fill its table', function () {
   vi.stubGlobal('Worker', TrialWorker);
   const route: ComparisonRoute = {
-    model: 'm3', state: { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: 1 },
+    model: eFlightModelId.M3, state: { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: 1 },
     goals: [{ pos: vec(1, 0), arrive: vec(0, 0) }], startTick: 0,
   };
   const comparison = new RouteComparison();
@@ -47,17 +48,17 @@ test('all three trials start together and late messages from a replaced route ca
   expect(oldBang.request).toEqual({ route, pilot: 'bangBang' });
   expect(oldReactive.request).toEqual({ route, pilot: 'reactive' });
 
-  comparison.setRoute({ ...route, model: 'm4' });
+  comparison.setRoute({ ...route, model: eFlightModelId.M4 });
   expect(oldZem.terminated && oldBang.terminated && oldReactive.terminated).toBe(true);
   comparison.runOrCancel();
   const [, , , zem, bang, reactive] = TrialWorker.instances;
-  bang.deliver('bangBang');
-  oldZem.deliver('zem');
+  bang.deliver(ePilotKind.BangBang);
+  oldZem.deliver(ePilotKind.Zem);
   expect(comparison.state.phase).toBe('running');
   expect(Object.keys(comparison.state.results)).toEqual(['bangBang']);
-  zem.deliver('zem');
+  zem.deliver(ePilotKind.Zem);
   expect(comparison.state.phase).toBe('running');
-  reactive.deliver('reactive');
+  reactive.deliver(ePilotKind.Reactive);
   expect(comparison.state.phase).toBe('complete');
   expect(comparison.state.route?.model).toBe('m4');
   expect(Object.keys(comparison.state.results).sort()).toEqual(['bangBang', 'reactive', 'zem']);
@@ -66,7 +67,7 @@ test('all three trials start together and late messages from a replaced route ca
 test('vernier trials run all three installed controllers against the same captured hydrogen supply', function () {
   vi.stubGlobal('Worker', TrialWorker);
   const route: ComparisonRoute = {
-    model: 'm8', state: { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: 5 },
+    model: eFlightModelId.M8, state: { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: 5 },
     goals: [{ pos: vec(1, 0), arrive: vec(0, 0) }], startTick: 0,
   };
   const comparison = new RouteComparison();
@@ -81,8 +82,8 @@ test('vernier trials run all three installed controllers against the same captur
   expect(zem.request?.pilot).toBe('zem');
   expect(bang.request?.pilot).toBe('bangBang');
   expect(reactive.request?.pilot).toBe('reactive');
-  zem.deliver('zem');
-  bang.deliver('bangBang');
-  reactive.deliver('reactive');
+  zem.deliver(ePilotKind.Zem);
+  bang.deliver(ePilotKind.BangBang);
+  reactive.deliver(ePilotKind.Reactive);
   expect(comparison.state.phase).toBe('complete');
 });

@@ -1,11 +1,9 @@
 import { add, angleOf, dot, length, normalize, scale, sub, wrapAngle, type Vec2 } from '../../vec';
-import {
-  FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal,
-  tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView,
-} from '../flightPilot';
+import { FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView } from '../flightPilot';
 import { fitsOneTick } from '../vector/oneTick';
 import { directionalAcceleration, type VernierCommand } from './dynamics';
 import type { VernierView } from './pilot';
+import { ePilotKind } from '../enums';
 
 type Turn = {
   turnRate?: number;
@@ -131,12 +129,12 @@ function oneTick(view: VernierView, goal: Goal, frame: GoalFrame, dt: number): V
  * A stopping-range curve supplies a closing-speed target; bounded velocity matching
  * requests a world acceleration and the independent actuator allocates main/RCS force.
  * VIA anchors release at their braking-range handoff, STOP meets position and velocity,
- * and COURSE acquires the final line and exit velocity. The shared hydrogen tank also
+ * and COURSE acquires the final line and exit velocity. The shared propellant tank also
  * pays for attitude. Only a physical one-tick finish or dry coast receives a finite ETA.
  * The half-authority approach profile is an explicit control-allocation policy, not
  * a time-optimality theorem; there is no trajectory search or future-flight replay. */
 export class VernierReactivePilot extends FlightPilot<VernierView, VernierCommand> {
-  readonly kind = 'reactive';
+  readonly kind = ePilotKind.Reactive;
   override readonly schedulesArrival = false;
   goal: Goal | null = null;
   arrived = false;

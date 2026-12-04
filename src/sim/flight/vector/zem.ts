@@ -1,10 +1,8 @@
 import { add, dot, length, scale, sub, type Vec2 } from '../../vec';
 import { rocketBrakeEstimate, tryRocketBrake } from '../rocketBrake';
 import { fitsOneTick } from './oneTick';
-import {
-  clampLength, copyGoal, deadbeat, estimateCoast, FlightPilot, goalFrame, sameGoal, roundingBound, THRUST_MARGIN, velocityOnly, ZERO,
-  endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView, atGoal
-} from '../flightPilot';
+import { clampLength, copyGoal, deadbeat, estimateCoast, FlightPilot, goalFrame, sameGoal, roundingBound, THRUST_MARGIN, velocityOnly, ZERO, endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView, atGoal } from '../flightPilot';
+import { ePilotKind } from '../enums';
 
 /** Convert the SIE endpoint to the unchanged trapezoidal moment coordinates. */
 function numericalFrame(view: VectorView, goal: Goal, dt: number): GoalFrame {
@@ -206,7 +204,7 @@ export function estimatedDeltaV(frame: GoalFrame, ticks: number, dt: number): nu
  * tick. Recompute feedback from measured position and velocity; M2 may shorten its deadline
  * when the lighter hull can afford it. The objective measures squared effort, not tank draw. */
 export class VectorZemPilot extends FlightPilot<VectorView, VectorCommand> {
-  readonly kind = 'zem';
+  readonly kind = ePilotKind.Zem;
   readonly schedulesArrival = true;
 
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {

@@ -4,13 +4,14 @@
 import { HUNTER_TUNING } from '../sim/ai/hunter';
 import { massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
 import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
-import { FLEET_CLASSES, type FleetClass } from '../sim/ship/registry';
+import { FLEET_CLASSES } from '../sim/ship/registry';
 import { EW_SUITES } from '../sim/sensors/ewBlueprints';
 import { RADARS } from '../sim/sensors/radarBlueprints';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { PDS_SETS } from '../sim/weapons/pdsBlueprints';
 import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../sim/weapons/tuning';
+import { eFleetClass } from '../sim/ship/enums';
 
 type Row = Record<string, unknown>;
 
@@ -50,14 +51,15 @@ function table(title: string, source: string, rows: Readonly<Record<string, obje
 
 function shipRows(designs: readonly ShipBlueprint[]): Record<string, Row> {
   return Object.fromEntries(designs.map(bp => [bp.id, {
-    type: FLEET_CLASSES[bp.fleetClass].prefix, 'full-load t': massBudget(bp).wet, tubes: bp.tubes, loadout: bp.loadout,
+    type: FLEET_CLASSES[bp.fleetClass].prefix, 'full-load t': massBudget(bp).wet, 'cargo t': bp.payload.cargo_t,
+    tubes: bp.tubes, loadout: bp.loadout,
     radar: bp.radar.id, ew: bp.ew.id, pds: bp.pds.id,
   }]));
 }
 
 export function parameterTables(): string {
   const t = SENSOR_TUNING;
-  const shipTypes = Object.fromEntries((Object.keys(FLEET_CLASSES) as FleetClass[]).map(type => {
+  const shipTypes = Object.fromEntries(Object.values(eFleetClass).map(type => {
     const { prefix, name, group } = FLEET_CLASSES[type];
     return [prefix, { type: name, 'pennant group': group,
       'Imperial projects': FLEET_PROJECTS.imperial[type].length, 'Royal projects': FLEET_PROJECTS.royal[type].length }];

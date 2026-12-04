@@ -4,6 +4,8 @@ import { allUnits, powerState, unitsInSection, type ShipUnits } from '../sim/shi
 import type { ShipView } from '../sim/ship/view';
 import { length } from '../sim/vec';
 import { turnRateText, type HudModel } from './hud';
+import { HULL_SECTIONS } from '../sim/ship/subsystem';
+import { eUnitStatus, ePowerState } from '../sim/ship/enums';
 
 const tonnes = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const standardGravity = 0.00980665; // km/s²
@@ -128,7 +130,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         deckFrames.clear();
         unitCells = [];
         const structure = units.hull.structure;
-        const sections = Object.keys(structure.spec.sectionShare) as SubSystem['spec']['section'][];
+        const sections = HULL_SECTIONS.filter(section => Object.hasOwn(structure.spec.sectionShare, section));
         // The hull's frame is not one unit: each section shows its own share as its STRUCTURE row.
         decks.replaceChildren(...sections.map(section => {
           const deck = document.createElement('section');
@@ -196,7 +198,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       for (const [section, { row, state, bar }] of deckFrames) {
         const max = structure.spec.maxPoints * (structure.spec.sectionShare[section] ?? 0);
         const left = max > 0 ? Math.max(0, (structure.sections[section] ?? max) / max) : 1;
-        const status = left === 0 ? 'destroyed' : left < 1 ? 'damaged' : 'online';
+        const status = left === 0 ? eUnitStatus.Destroyed : left < 1 ? eUnitStatus.Damaged : eUnitStatus.Online;
         if (row.dataset.status !== status) row.dataset.status = status;
         setText(state, `${status.toUpperCase()} ${Math.ceil(100 * left)}%`);
         const width = `${Math.ceil(100 * left)}%`;
@@ -209,10 +211,10 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       }
       for (const { unit, row, state, bar } of unitCells) {
         // An unpowered unit shows grey, as OFFLINE, and says why.
-        const status = unit.powered ? unit.status : 'offline';
+        const status = unit.powered ? unit.status : eUnitStatus.Offline;
         if (row.dataset.status !== status) row.dataset.status = status;
         // The drive reactor shut down is a SCRAM: it says so where OFFLINE would.
-        const word = unit === units.flight.mainEngine && unit.status === 'offline' ? 'SCRAM'
+        const word = unit === units.flight.mainEngine && unit.status === eUnitStatus.Offline ? 'SCRAM'
           : unit.powered ? unit.status.toUpperCase() : 'NO POWER';
         setText(state, `${word} ${Math.round(unit.health * 100)}%`);
         const width = `${Math.round(unit.health * 100)}%`;
@@ -220,11 +222,11 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
       }
       for (const { unit, value } of entries) {
         let status = unit.powered ? unit.status.toUpperCase() : 'NO POWER';
-        if (unit === units.flight.computer && unit.status !== 'online') {
+        if (unit === units.flight.computer && unit.status !== eUnitStatus.Online) {
           status += unit.effectiveness() === 0 ? ' · COAST ONLY' : ' · STOP / COAST ONLY';
         }
         setText(value, `${tonnes.format(unit.installedMass())} t · ${status} · ${Math.round(unit.health * 100)}%`);
-        value.classList.toggle('warn', unit.status !== 'online' || !unit.powered);
+        value.classList.toggle('warn', unit.status !== eUnitStatus.Online || !unit.powered);
       }
 
       setText(speed, `${length(view.own.vel).toFixed(3)} km/s`);
@@ -249,8 +251,8 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         setText(torque, `${Math.round(100 * verniers.torque)} / ${limit} %`);
       }
       const power = powerState(units);
-      setText(reactor, `${units.energy.powerPlant.spec.electric_MW} MW${power === 'scram' ? ' · REACTOR SCRAM' : power === 'down' ? ' · POWER DOWN' : ''}`);
-      reactor.classList.toggle('warn', power !== 'on');
+      setText(reactor, `${units.energy.powerPlant.spec.electric_MW} MW${power === ePowerState.Scram ? ' · REACTOR SCRAM' : power === ePowerState.Down ? ' · POWER DOWN' : ''}`);
+      reactor.classList.toggle('warn', power !== ePowerState.On);
     },
   };
 }

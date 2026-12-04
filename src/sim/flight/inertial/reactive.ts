@@ -1,12 +1,10 @@
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, vec, type Vec2 } from '../../vec';
-import {
-  atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, FlightPilot, goalFrame, roundingBound, sameGoal,
-  tolerances, ZERO, type Goal, type LegEstimate, type RouteView, type VectorView,
-} from '../flightPilot';
+import { atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, FlightPilot, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type LegEstimate, type RouteView, type VectorView } from '../flightPilot';
 import { rocketBrakingDistance } from '../rocketBrake';
 import { inertialAlignsAtEntry, inertialCoastTicks } from './actuator';
 import type { InertialCommand, InertialView } from './dynamics';
 import { inertialBrakeEstimate, inertialRocketBrake } from './rocketBrake';
+import { ePilotKind } from '../enums';
 
 const full = 1 - roundingBound(4);
 const coast: InertialCommand = { accel: ZERO, dampRotation: true };
@@ -120,7 +118,7 @@ function settle(view: InertialView, axis: Vec2, error: number, velocity: number,
  * authority approach and sequential terminal axes trade minimum time for affordable feedback.
  * Inner waypoints are reactive anchors, not certified position/velocity endpoints. */
 export class InertialReactivePilot extends FlightPilot<InertialView, InertialCommand> {
-  readonly kind = 'reactive';
+  readonly kind = ePilotKind.Reactive;
   override readonly schedulesArrival = false;
   goal: Goal | null = null;
   ticksLeft = 0;

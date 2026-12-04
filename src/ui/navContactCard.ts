@@ -1,14 +1,17 @@
-import type { ContactSelection } from '../game/contactSelection';
+import { hasRadialEstimate, type ContactSelection } from '../game/contactSelection';
 import { CONTACT_COLORS } from '../render/tracks';
 import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
-import { TrackMode } from '../sim/sensors/tracker';
+import { eSeekerMode, eGuidanceLaw } from '../sim/weapons/enums';
+import { eRelation } from '../sim/ship/enums';
+import { eTrackMode, eTrackSource, eTrackStatus, eAssessment } from '../sim/sensors/enums';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const marks = { friendly: '○', neutral: '△', hostile: '◇', unknown: '□' } as const;
-const SEEKER_NAMES = { semiActive: 'semi-active', active: 'active', antiRadiation: 'anti-radiation', infrared: 'infrared', searching: 'searching' } as const;
+const marks = { [eRelation.Friendly]: '○', [eRelation.Neutral]: '△', [eRelation.Hostile]: '◇', [eRelation.Unknown]: '□' } as const satisfies Record<eRelation, string>;
+const SEEKER_NAMES = { [eSeekerMode.SemiActive]: 'semi-active', [eSeekerMode.Active]: 'active',
+  [eSeekerMode.AntiRadiation]: 'anti-radiation', [eSeekerMode.Infrared]: 'infrared' } as const satisfies Record<eSeekerMode, string>;
 
 interface Readout {
   label: string;
@@ -21,7 +24,7 @@ interface Readout {
 }
 
 /** Track sources: radar, passive radar, ESM, infrared. */
-const SOURCES = ['R', 'P', 'E', 'I'] as const;
+const SOURCES = [eTrackSource.Radar, eTrackSource.Passive, eTrackSource.Esm, eTrackSource.Infrared] as const;
 
 function clock(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
@@ -50,7 +53,7 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
       { label: 'RNG', value: kilometres.format(length(offset)) + ' km' },
       { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' · Lost') },
       { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' s' },
-      { label: 'PHASE', value: (own.seekerOn ? 'Terminal · ' + SEEKER_NAMES[own.mode ?? 'searching'] : 'Midcourse') + (own.law === 'pursuit' ? ' · PP' : ' · PN') },
+      { label: 'PHASE', value: (own.seekerOn ? 'Terminal · ' + (own.mode === null ? 'searching' : SEEKER_NAMES[own.mode]) : 'Midcourse') + (own.law === eGuidanceLaw.Pursuit ? ' · PP' : ' · PN') },
       { label: 'FUSE', value: own.armed ? 'Armed' : 'Safe' },
       { label: 'SPD', value: length(own.vel).toFixed(2) + ' km/s' },
     ];
@@ -79,16 +82,18 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
     { label: 'NAME', wide: true, stale: !track.iff && !track.hull && !!reply, value: name },
     // Class and rank (I–IV): what the ship is and what it is worth. A current reply gives both;
     // else the classifier's ladder; else what the last reply claimed.
-    { label: 'CLS', wide: true, value: track.iff ? replyClass(track.iff) : track.classGuess || !reply ? ladder : replyClass(reply) },
+    { label: 'CLS', wide: true, stale: !track.iff && !track.classGuess && !!reply,
+      value: track.iff ? replyClass(track.iff) : track.classGuess || !reply ? ladder : replyClass(reply) },
     // Standard identity: friend, hostile, suspect… (PENDING until the CMS holds the track).
     { label: 'ID', wide: true, value: track.identity ?? 'PENDING' },
     { label: 'BRG', wide: true, value: bearing(offset ? angleOf(offset) : track.bearing) },
     { label: 'RNG', wide: true, value: offset ? kilometres.format(length(offset)) + ' km' : '—' },
   ];
-  const datum = track.mode === TrackMode.Datum;
+  const datum = track.mode === eTrackMode.Datum;
   // Signed radial velocity: minus closes, plus opens.
-  if (!datum && (offset || track.sources.includes('E'))) {
-    fields.push({ label: 'RV', wide: true, value: (track.radial < 0 ? '−' : '+') + Math.abs(track.radial).toFixed(2) + ' km/s' });
+  if (hasRadialEstimate(track)) {
+    fields.push({ label: track.radialEstimated ? 'RV EST' : 'RV', wide: true,
+      value: (track.radial < 0 ? '−' : '+') + Math.abs(track.radial).toFixed(2) + ' km/s' });
   }
   if (offset && track.mature && !datum) {
     // Course and speed; the closest point of approach is a WEAPON station number.
@@ -97,13 +102,13 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
     fields.push({ label: 'SPD', wide: true, value: speed.toFixed(2) + ' km/s' });
   }
   // What holds it now, and for PSV and DR how long since the last range (DR: since any contact).
-  const mode = track.mode ?? (track.status === 'confirmed' ? TrackMode.Tracking : TrackMode.DeadReckoning);
+  const mode = track.mode ?? (track.status === eTrackStatus.Confirmed ? eTrackMode.Tracking : eTrackMode.DeadReckoning);
   let lcd: string = mode;
-  if (mode === TrackMode.Passive) lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
-  else if (mode === TrackMode.DeadReckoning || mode === TrackMode.Datum || mode === TrackMode.Lost) lcd = `${mode} ${clock(track.age)}`;
+  if (mode === eTrackMode.Passive) lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
+  else if (mode === eTrackMode.DeadReckoning || mode === eTrackMode.Datum || mode === eTrackMode.Lost) lcd = `${mode} ${clock(track.age)}`;
   // Battle damage assessment in the same fixed row: HIT beside the mode; MIA (silent and cold
   // since the hit) and KIA (seen to blow) in its place.
-  if (track.assessment === 'HIT') lcd = `${mode} · HIT`;
+  if (track.assessment === eAssessment.Hit) lcd = `${mode} · HIT`;
   else if (track.assessment) lcd = track.assessment;
   fields.push({ label: 'LCD', wide: true, value: lcd });
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.

@@ -1,8 +1,5 @@
 import { add, angleOf, dot, length, scale, sub } from '../../vec';
-import {
-  atGoal, coastArrivalTicks, copyGoal, deadbeat, estimateCoast, goalFrame, onTrack, sameGoal, tolerances, THRUST_MARGIN,
-  type Goal, type GoalFrame, type LegEstimate, type VectorView,
-} from '../flightPilot';
+import { atGoal, coastArrivalTicks, copyGoal, deadbeat, estimateCoast, goalFrame, onTrack, sameGoal, tolerances, THRUST_MARGIN, type Goal, type GoalFrame, type LegEstimate, type VectorView } from '../flightPilot';
 import { attitudeCoastTicks } from '../attitude';
 import { bangBangPeak, planBangBang, planDeltaV, primaryAxis } from '../vector/bangBang';
 import { estimatedDeltaV, zemArrivalTicks, zemProfile } from '../vector/zem';
@@ -11,6 +8,7 @@ import { rocketBrakeEstimate, tryRocketBrake } from '../rocketBrake';
 import { fixedAxisTicks } from './fixedAxis';
 import { directionalAcceleration, type VernierCommand } from './dynamics';
 import { bangImpulse, bangProfile, estimateBangBurns } from './twoBurns';
+import { ePilotKind } from '../enums';
 
 export interface VernierView extends VectorView {
   heading: number;
@@ -20,7 +18,7 @@ export interface VernierView extends VectorView {
   angularAccel: number;
   /** Effective maximum from the dedicated translation channel, in km/s². */
   rcsAccel: number;
-  /** Seconds of hydrogen at maximum simultaneous main and RCS flow. */
+  /** Seconds of propellant at maximum simultaneous main and RCS flow. */
   fullFlowSeconds?: number;
   /** Apply one candidate command and test both boundaries against the moved waypoint. */
   reachesInOneTick?: (accel: VernierCommand['accel'], goal: Goal, dt: number) => boolean;
@@ -37,7 +35,7 @@ export function vernierControlFrame(view: VectorView, goal: Goal, dt: number): G
   return { ...frame, r: sub(frame.r, scale(sub(frame.u, frame.w), dt / 2)) };
 }
 
-type ReferenceLaw = 'zem' | 'bangBang';
+type ReferenceLaw = ePilotKind.Zem | ePilotKind.BangBang;
 
 /** Price an isotropic reference from the supplied measurements, without another pilot.
  * Vernier owns the coast/STOP policy and chooses which rating forms this surrogate.
@@ -48,7 +46,7 @@ function estimateReference(law: ReferenceLaw, view: VectorView, goal: Goal, dt: 
     return { ticks: 0, deltaV: 0 };
   }
   let noDrive = view.accel <= 0;
-  if (law === 'bangBang') {
+  if (law === ePilotKind.BangBang) {
     noDrive = !(view.accel > 0);
   }
   if (noDrive) {
@@ -59,7 +57,7 @@ function estimateReference(law: ReferenceLaw, view: VectorView, goal: Goal, dt: 
     return rocketBrakeEstimate(view, goal, dt, brake);
   }
   const frame = vernierControlFrame(view, goal, dt);
-  if (law === 'zem') {
+  if (law === ePilotKind.Zem) {
     const ticks = zemArrivalTicks(frame, minimumTicks, dt, view.accel);
     if (!Number.isFinite(ticks)) {
       return { ticks, deltaV: Infinity };
@@ -71,7 +69,7 @@ function estimateReference(law: ReferenceLaw, view: VectorView, goal: Goal, dt: 
 }
 
 /** Estimate whole ticks and translational Δv. The reference budgets slew time and
- * assumes the current thrust ratings. Hydrogen spent on rotation is measured by the hull. */
+ * assumes the current thrust ratings. Propellant spent on rotation is measured by the hull. */
 export function estimateLeg(view: VernierView, goal: Goal, dt: number, law: ReferenceLaw): LegEstimate {
   const coast = coastArrivalTicks(view, goal, dt);
   if (coast !== null) {
@@ -138,14 +136,14 @@ export function estimateLeg(view: VernierView, goal: Goal, dt: number, law: Refe
       // The uniform push must land on the point within the plan rule, like every other plan.
       if (onTrack(miss, 0, tolerances(view, goal, dt))) {
         if (length(mean) <= limit) {
-          if (law === 'bangBang') {
+          if (law === ePilotKind.BangBang) {
             return { ticks: tick, deltaV: bangImpulse(bangProfile(view, frame, tick, dt), dt) };
           }
           return { ticks: tick, deltaV: length(sub(frame.u, frame.w)) };
         }
         // Arbitrarily padding a uniform flyby can reverse the first burn.
         // Try a rising ZEM profile with the same bearing throughout the slew.
-        if (law === 'zem') {
+        if (law === ePilotKind.Zem) {
           const ramp = rampFromRest(view, frame, dt, limit, tick);
           if (ramp && ramp.ticks < guaranteed.ticks) {
             return ramp;
@@ -156,7 +154,7 @@ export function estimateLeg(view: VernierView, goal: Goal, dt: number, law: Refe
     }
   }
 
-  if (law === 'bangBang') {
+  if (law === ePilotKind.BangBang) {
     return estimateBangBurns(view, frame, ideal.ticks, guaranteed.ticks, dt);
   }
   const limits = { rate: view.turnRate, accel: view.angularAccel, positionWeight: 1 };
@@ -215,7 +213,7 @@ function rampFromRest(view: VernierView, frame: GoalFrame, dt: number, initialLi
 }
 
 function profilePeak(law: ReferenceLaw, frame: GoalFrame, ticks: number, dt: number): number {
-  if (law === 'zem') {
+  if (law === ePilotKind.Zem) {
     const ends = zemProfile(frame, ticks, dt);
     return Math.max(length(ends.first), length(ends.last));
   }

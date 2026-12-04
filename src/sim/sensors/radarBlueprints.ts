@@ -18,6 +18,8 @@ export interface FireControlBlueprint {
   description: string;
   mass_t: number;
   range_km: number;
+  /** Relative RF transmit power of this FC model, independent of the search set fitted beside it. */
+  power: number;
   /** What its LOCK transmits (§5.2.1): heard by the target's ESM and RWR. */
   emission: Emission;
 }

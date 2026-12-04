@@ -5,6 +5,7 @@ import { SIM_DT as dt } from '../src/sim/clock';
 import { atGoal, ZERO, type Goal } from '../src/sim/flight/flightPilot';
 import { InertialReactivePilot } from '../src/sim/flight/inertial/reactive';
 import { add, dot, length, sub, vec } from '../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
 test('inertial pass speed prices torque as well as the yaw-rate cap', () => {
   const pilot = new InertialReactivePilot(), incoming = vec(100, 0), outgoing = vec(0, 100);
@@ -15,7 +16,7 @@ test('inertial pass speed prices torque as well as the yaw-rate cap', () => {
 });
 
 test('M6 slows to the geometric speed before releasing a near reversal', () => {
-  const flight = createFlight('m6', 'reactive');
+  const flight = createFlight(eFlightModelId.M6, ePilotKind.Reactive);
   const A = vec(50, 0), angle = 179.5 * Math.PI / 180;
   const outgoing = vec(50 * Math.cos(angle), 50 * Math.sin(angle));
   let s = { pos: ZERO, vel: ZERO, heading: Math.PI / 2, angVel: 0, propellant: KESTREL.propellantCapacity };
@@ -34,9 +35,9 @@ test('M6 slows to the geometric speed before releasing a near reversal', () => {
   throw new Error('Near reversal did not hand off');
 });
 
-for (const model of ['m5', 'm6'] as const) {
+for (const model of [eFlightModelId.M5, eFlightModelId.M6] as const) {
   test(model + ' reactive finish uses the two SIE nodal impulses', () => {
-    const installed = createFlight(model, 'reactive');
+    const installed = createFlight(model, ePilotKind.Reactive);
     const initial = { pos: ZERO, vel: ZERO, heading: Math.PI, angVel: 0, propellant: KESTREL.propellantCapacity };
     const acceleration = installed.view(initial).accel;
     let state = { ...initial, vel: vec(0.75 * acceleration * dt, 0) };
@@ -51,7 +52,7 @@ for (const model of ['m5', 'm6'] as const) {
   });
 
   test.each(['STOP', 'COURSE', 'oblique kick'])(model + ' reactive flight completes %s', mode => {
-    const installed = createFlight(model, 'reactive');
+    const installed = createFlight(model, ePilotKind.Reactive);
     if (!(installed instanceof InertialFlight)) throw new Error(model);
     const pilot = installed.pilot;
     expect(pilot).toBeInstanceOf(InertialReactivePilot);

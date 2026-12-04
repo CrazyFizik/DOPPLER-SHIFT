@@ -2,25 +2,27 @@
 import { expect, test } from 'vitest';
 import shipData from '../data/ships.json';
 import { checkShape } from '../src/sim/data';
-import { NameRegistry, SHIP_NAMES, SizeTag, sizeTag } from '../src/sim/shipNames';
+import { NameRegistry, SHIP_NAMES, sizeTag } from '../src/sim/shipNames';
 import { createRng } from '../src/sim/rng';
 import { KESTREL, SHIPS, massBudget, readShipBlueprints } from '../src/sim/blueprints';
 import { fleetProject } from '../src/sim/fleetBlueprints';
-import { HullType, rankOf } from '../src/sim/ship/registry';
+import { rankOf } from '../src/sim/ship/registry';
+import { eSizeTag, eNameStyle, eNavy, eHullType, eFleetClass, eService } from '../src/sim/ship/enums';
 
 test('ship blueprints resolve component keys and determine rank from registered mass', () => {
-  expect(rankOf(massBudget(fleetProject('royal', 'patrolShip', 1)).wet)).toBe('III');
+  expect(rankOf(massBudget(fleetProject(eNavy.Royal, eFleetClass.PatrolShip, 1)).wet)).toBe('III');
   expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['burevestnik', 'lancer', 'sovereign', 'collier']));
   expect(SHIPS.burevestnik.radar.id).toBe('corvette');
   expect(SHIPS.raider.radar.id).toBe('patrol');
-  expect(fleetProject('royal', SHIPS.sovereign.fleetClass, 1)).toBe(SHIPS.sovereign);
+  expect(fleetProject(eNavy.Royal, SHIPS.sovereign.fleetClass, 1)).toBe(SHIPS.sovereign);
   expect(massBudget(SHIPS.burevestnik).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
 });
 
 test('changing a declared ship type preserves its physical mass and rank', () => {
   const base = shipData.ships.burevestnik;
   const hull = { ...base, propellant: { ...base.propellant, capacity_t: 4000 - massBudget(SHIPS.burevestnik).dry } };
-  const ships = readShipBlueprints({ foo: { ...hull, fleetClass: 'frigate' }, bar: { ...hull, fleetClass: 'destroyer' } });
+  const ships = readShipBlueprints({ foo: { ...hull, fleetClass: eFleetClass.Frigate, service: eService.Independent },
+    bar: { ...hull, fleetClass: eFleetClass.Destroyer, service: eService.Formation } });
   expect(ships.foo.fleetClass).toBe('frigate');
   expect(ships.bar.fleetClass).toBe('destroyer');
   expect(massBudget(ships.foo)).toEqual(massBudget(ships.bar));
@@ -39,25 +41,25 @@ test('a data error names the file and the path', () => {
 });
 
 test('name pools use the mass thresholds of the registered hull scale', () => {
-  expect(sizeTag(1_249, HullType.Starship)).toBe('SmallStarShip');
-  expect(sizeTag(1_250, HullType.Starship)).toBe('MediumStarShip');
-  expect(sizeTag(3_499, HullType.Starship)).toBe('MediumStarShip');
-  expect(sizeTag(3_500, HullType.Starship)).toBe('LargeStarShip');
-  expect(sizeTag(7_499, HullType.Starcruiser)).toBe('SmallStarShip');
-  expect(sizeTag(7_500, HullType.Starcruiser)).toBe('LightStarCruiser');
-  expect(sizeTag(24_999, HullType.Starcruiser)).toBe('LightStarCruiser');
-  expect(sizeTag(25_000, HullType.Starcruiser)).toBe('HeavyStarCruiser');
-  expect(sizeTag(25_000, HullType.Starship)).toBe('LargeStarShip');
+  expect(sizeTag(1_249, eHullType.Starship)).toBe('SmallStarShip');
+  expect(sizeTag(1_250, eHullType.Starship)).toBe('MediumStarShip');
+  expect(sizeTag(3_499, eHullType.Starship)).toBe('MediumStarShip');
+  expect(sizeTag(3_500, eHullType.Starship)).toBe('LargeStarShip');
+  expect(sizeTag(7_499, eHullType.Starcruiser)).toBe('SmallStarShip');
+  expect(sizeTag(7_500, eHullType.Starcruiser)).toBe('LightStarCruiser');
+  expect(sizeTag(24_999, eHullType.Starcruiser)).toBe('LightStarCruiser');
+  expect(sizeTag(25_000, eHullType.Starcruiser)).toBe('HeavyStarCruiser');
+  expect(sizeTag(25_000, eHullType.Starship)).toBe('LargeStarShip');
 });
 
 test('names are drawn at random from the size tag pool, never twice; a used-up pool restarts with numerals', () => {
   const names = new NameRegistry(createRng(3));
   const size = SHIP_NAMES.HeavyStarCruiser.length;
-  const drawn = Array.from({ length: size + 3 }, (_, i) => names.draw('english', SizeTag.HeavyStarCruiser, i));
+  const drawn = Array.from({ length: size + 3 }, (_, i) => names.draw(eNameStyle.English, eSizeTag.HeavyStarCruiser, i));
   expect(new Set(drawn).size).toBe(drawn.length);
   expect(drawn.slice(size).every(name => / II$/.test(name))).toBe(true);
   expect(names.owner(drawn[5])).toBe(5);
   // The Imperial rendering is the transliterated one.
-  const imperial = new NameRegistry(createRng(1)).draw('transliterated', SizeTag.HeavyStarCruiser, 1);
+  const imperial = new NameRegistry(createRng(1)).draw(eNameStyle.Transliterated, eSizeTag.HeavyStarCruiser, 1);
   expect(SHIP_NAMES.HeavyStarCruiser.some(([own]) => own === imperial)).toBe(true);
 });

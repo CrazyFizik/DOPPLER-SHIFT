@@ -1,14 +1,15 @@
 import { dot, fromAngle, length, type Vec2 } from '../../vec';
-import type { GoalFrame, PilotKind } from '../flightPilot';
+import type { GoalFrame } from '../flightPilot';
 import { bangBangForTicks } from '../vector/bangBang';
 import { zemProfile } from '../vector/zem';
 import type { VernierView } from './pilot';
+import { ePilotKind } from '../enums';
 
 /** A hull equipped only with a fixed main engine has forward thrust. The fastest spherical transfer
  * may finish with negative axial acceleration even though a later one-way burn
  * fits. Its first fitting whole tick is at a root of an axial endpoint constraint,
  * or at the lateral drift's unique crossing time. */
-export function fixedAxisTicks(k: GoalFrame, view: VernierView, first: number, dt: number, law: PilotKind): number {
+export function fixedAxisTicks(k: GoalFrame, view: VernierView, first: number, dt: number, law: ePilotKind): number {
   const axis = fromAngle(view.heading);
   const across = { x: -axis.y, y: axis.x };
   const start = dot(k.w, axis);
@@ -65,7 +66,7 @@ export function fixedAxisTicks(k: GoalFrame, view: VernierView, first: number, d
   let earliest = Infinity;
   for (const tick of boundaries) {
     const ends = zemProfile(k, tick, dt);
-    if (law === 'bangBang' && tick >= 2) {
+    if (law === ePilotKind.BangBang && tick >= 2) {
       const plan = bangBangForTicks(k, axis, tick, dt);
       const burn = plan.axes[0];
       function forward(a: number): boolean {

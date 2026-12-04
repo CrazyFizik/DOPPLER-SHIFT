@@ -2,26 +2,21 @@
 // snapshot after flight. Sensors read only this: radar cross-section, infrared, and the emitters
 // it carries (radar on a channel, noise jammer, DRFM false targets).
 import { angleOf, sub, wrapAngle, type Vec2 } from '../vec';
-import type { EmitterKind, EmitterParams } from './emission';
+import type { EmitterParams } from './emission';
 import { SENSOR_TUNING } from './tuning';
+import type { eEmitterKind, eBroadcastRole, eObjectKind, eSpectralClass } from './enums';
 
 /**
  * One transmission on the air this tick (contact-picture study §5.2): what ESM hears. Its power
  * sets how far it is heard; its parameters are the transmitting unit's own (model and fingerprint).
  */
 export interface Transmission {
-  kind: EmitterKind;
+  kind: eEmitterKind;
   power: number;
   params: EmitterParams;
   /** An addressed emission (a LOCK): only this receiver's ESM hears it. */
   receiverId?: number;
 }
-
-/**
- * The spectrum of the brightest heat source (§5.2): a hot-hydrogen nuclear drive, a chemical
- * motor, a flare's black body, or a ship's cool radiators.
- */
-export type SpectralClass = 'ntr' | 'chemical' | 'flare' | 'radiator';
 
 /** One DRFM false target: offsets from the jamming ship, as our radar would measure them. */
 export interface DrfmGhost {
@@ -34,9 +29,9 @@ export interface DrfmGhost {
 
 export interface Signature {
   /** Public game label carried by an active radio transmission. Silent objects reveal no label. */
-  broadcastRole?: 'NAV' | 'SHIP';
+  broadcastRole?: eBroadcastRole;
   id: number;
-  kind: 'ship' | 'asteroid' | 'beacon' | 'jammerBuoy' | 'chaff' | 'flare' | 'torpedo' | 'debris';
+  kind: eObjectKind;
   pos: Vec2;
   vel: Vec2;
   heading: number;
@@ -47,7 +42,7 @@ export interface Signature {
   /** Infrared relative to a full main-drive plume: the plume, or a flare, plus the radiators. */
   ir: number;
   /** The spectrum of its brightest heat source; null for a cold object. */
-  irClass?: SpectralClass | null;
+  irClass?: eSpectralClass | null;
   /** Everything it transmits this tick (ESM). */
   transmissions?: Transmission[];
   /** Main-drive throttle, 0–1: our own plume closes the stern cone (baffles). */

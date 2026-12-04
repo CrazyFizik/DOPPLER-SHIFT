@@ -1,14 +1,15 @@
 import { expect, test } from 'vitest';
-import { comparisonLegGoal, comparePilotRoute, plotComparisonRoute } from '../src/lab/flightComparison';
+import { comparisonLegGoal, comparePilotRoute, plotComparisonRoute } from '../../src/lab/flightComparison';
 import {
   addRoutePoint, createFlightState, goToPoint, flightDeltaV, flightMaxAccel, stepFlightState, toggleKeepCourse,
-} from '../src/sim/ship/flightState';
-import { SIM_DT } from '../src/sim/clock';
-import { atGoal, type PilotKind } from '../src/sim/flight/flightPilot';
-import { length, sub, vec } from '../src/sim/vec';
+} from '../../src/sim/ship/flightState';
+import { SIM_DT } from '../../src/sim/clock';
+import { atGoal } from '../../src/sim/flight/flightPilot';
+import { length, sub, vec } from '../../src/sim/vec';
+import { ePilotKind, eFlightModelId } from '../../src/sim/flight/enums';
 
 test('appending plotted waypoints and changing COURSE preserves the trial start and freezes M4 pass velocities', function () {
-  const live = createFlightState('m4');
+  const live = createFlightState(eFlightModelId.M4);
   const acceleration = flightMaxAccel(live);
   goToPoint(live, vec(2, 0));
   const first = plotComparisonRoute(live.model, live.s, live.tick, live.route!.points, false);
@@ -31,7 +32,7 @@ test('appending plotted waypoints and changing COURSE preserves the trial start 
 });
 
 test('a fresh experiment can start from motion partway through a flight', function () {
-  const live = createFlightState('m4');
+  const live = createFlightState(eFlightModelId.M4);
   live.s.pos = vec(3, 0);
   live.s.vel = vec(0.05, 0.01);
   live.tick = 700;
@@ -42,8 +43,8 @@ test('a fresh experiment can start from motion partway through a flight', functi
   expect(edited.goals.map(function (goal) { return goal.pos.x; })).toEqual([5, 9]);
 });
 
-test.each(['zem', 'bangBang', 'reactive'] as const)('%s comparison measures the executed M3 route, including the final pass', function (pilot: PilotKind) {
-  const live = createFlightState('m3', pilot);
+test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('%s comparison measures the executed M3 route, including the final pass', function (pilot: ePilotKind) {
+  const live = createFlightState(eFlightModelId.M3, pilot);
   toggleKeepCourse(live);
   goToPoint(live, vec(1, 0));
   addRoutePoint(live, vec(2, 0.25));
@@ -74,33 +75,33 @@ test.each(['zem', 'bangBang', 'reactive'] as const)('%s comparison measures the 
 });
 
 test('reports a measured tick limit and distinguishes an empty tank from a free fly-through', function () {
-  const live = createFlightState('m4');
+  const live = createFlightState(eFlightModelId.M4);
   goToPoint(live, vec(5, 0));
   const trial = plotComparisonRoute(live.model, live.s, live.tick, live.route!.points, false);
-  const limited = comparePilotRoute(trial, 'zem', 3);
+  const limited = comparePilotRoute(trial, ePilotKind.Zem, 3);
   expect(limited.status).toBe('limit');
   expect(limited.elapsedSeconds).toBe(3 * SIM_DT);
   trial.state.propellant = 0;
-  const dry = comparePilotRoute(trial, 'zem');
+  const dry = comparePilotRoute(trial, ePilotKind.Zem);
   expect(dry.status).toBe('dry');
   expect(dry.elapsedSeconds).toBe(0);
   expect(dry.positionError).toBe(5);
   expect(dry.deltaV).toBe(0);
   trial.state.vel = vec(1, 0);
   trial.goals[0].arrive = vec(1, 0);
-  const pass = comparePilotRoute(trial, 'zem');
+  const pass = comparePilotRoute(trial, ePilotKind.Zem);
   expect(pass.status).toBe('arrived');
   expect(pass.elapsedSeconds).toBe(5);
   expect(pass.deltaV).toBe(0);
 });
 
 test('a plotted reactive diversion inside its first braking radius hands off on the same tick in the lab and game', () => {
-  const ship = createFlightState('m2', 'reactive');
+  const ship = createFlightState(eFlightModelId.M2, ePilotKind.Reactive);
   ship.s.vel = vec(0.3, 0);
   goToPoint(ship, vec(1, 0));
   addRoutePoint(ship, vec(50, 10));
   const route = plotComparisonRoute(ship.model, ship.s, 0, ship.route!.points, false);
-  const result = comparePilotRoute(route, 'reactive', 100_000);
+  const result = comparePilotRoute(route, ePilotKind.Reactive, 100_000);
   expect(result.status).toBe('arrived');
   do {
     stepFlightState(ship, SIM_DT);
@@ -111,13 +112,13 @@ test('a plotted reactive diversion inside its first braking radius hands off on 
 
 test('a verified coast can reach its waypoint after more than one simulated day', function () {
   const seconds = 24 * 60 * 60 + 1;
-  const live = createFlightState('m3');
+  const live = createFlightState(eFlightModelId.M3);
   live.s.propellant = 0;
   live.s.vel = vec(1, 0);
   goToPoint(live, vec(seconds, 0));
   const trial = plotComparisonRoute(live.model, live.s, live.tick, live.route!.points, false);
   trial.goals[0].arrive = vec(1, 0);
-  const result = comparePilotRoute(trial, 'zem');
+  const result = comparePilotRoute(trial, ePilotKind.Zem);
   expect(result.status).toBe('arrived');
   expect(result.elapsedSeconds).toBe(seconds);
   expect(result.deltaV).toBe(0);
@@ -125,13 +126,13 @@ test('a verified coast can reach its waypoint after more than one simulated day'
 }, 120_000);
 
 test('an empty ship passes a moving waypoint at the relative closest approach', function () {
-  const ship = createFlightState('m2');
+  const ship = createFlightState(eFlightModelId.M2);
   ship.s.propellant = 0;
   ship.s.vel = vec(1, 0);
   const route = plotComparisonRoute(ship.model, ship.s, 0, [vec(3, 0)], false);
   route.goals[0].vel = vec(-0.5, 0);
   route.goals[0].arrive = ship.s.vel;
-  const result = comparePilotRoute(route, 'zem');
+  const result = comparePilotRoute(route, ePilotKind.Zem);
   expect(result.status).toBe('arrived');
   expect(result.elapsedSeconds).toBe(2);
   expect(result.positionError).toBeLessThan(1e-12);
@@ -139,10 +140,10 @@ test('an empty ship passes a moving waypoint at the relative closest approach', 
 });
 
 test('changing trial hull preserves the captured hydrogen and motion', function () {
-  const captured = createFlightState('m6').s;
+  const captured = createFlightState(eFlightModelId.M6).s;
   captured.pos = vec(7, 9);
   captured.propellant /= 2;
-  for (const model of ['m7', 'm8', 'm6'] as const) {
+  for (const model of [eFlightModelId.M7, eFlightModelId.M8, eFlightModelId.M6] as const) {
     const trial = plotComparisonRoute(model, captured, 900, [vec(9, 10)], false);
     expect(trial.state).toEqual(captured);
     expect(trial.state.pos).not.toBe(captured.pos);
@@ -150,8 +151,8 @@ test('changing trial hull preserves the captured hydrogen and motion', function 
   }
 });
 
-for (const model of ['m7', 'm8'] as const) {
-  test.each(['zem', 'bangBang', 'reactive'] as const)(model + ' lab reconciles %s fuel use with the live ship', function (pilot) {
+for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
+  test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)(model + ' lab reconciles %s fuel use with the live ship', function (pilot) {
     const live = createFlightState(model, pilot);
     const point = vec(2, 1);
     goToPoint(live, point);
@@ -179,9 +180,9 @@ for (const model of ['m7', 'm8'] as const) {
   });
 }
 test('a trial with the retired rocket ID cannot be reported as an M6 flight', function () {
-  const route = plotComparisonRoute('m6', createFlightState('m6').s, 0, [vec(0, 0)], false);
+  const route = plotComparisonRoute(eFlightModelId.M6, createFlightState(eFlightModelId.M6).s, 0, [vec(0, 0)], false);
   // A worker receives plain data. TypeScript cannot check the incoming model ID.
   // @ts-expect-error Supply the retired ID to exercise that boundary.
   route.model = 'rocket';
-  expect(function () { comparePilotRoute(route, 'zem'); }).toThrow(RangeError);
+  expect(function () { comparePilotRoute(route, ePilotKind.Zem); }).toThrow(RangeError);
 });

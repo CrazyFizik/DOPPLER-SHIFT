@@ -9,13 +9,16 @@ import { identityLabel, pennantOf, rankOf } from '../src/sim/ship/registry';
 import { shipView } from '../src/sim/ship/view';
 import { AUTOPILOT_TIER } from '../src/sim/flight/installed';
 import { vec } from '../src/sim/vec';
+import { eStreamPurpose } from '../src/sim/enums';
+import { eSide, eFleetClass } from '../src/sim/ship/enums';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
-test('the Kestrel units add up to its mass budget: 515 t dry, 1,235 t wet', () => {
-  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createFlightState('m8', 'reactive'), new PlayerHelm());
+test('the Burevestnik units add up to its mass budget: 400 t dry, 1,220 t wet', () => {
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.Reactive), new PlayerHelm());
   const dry = allUnits(ship.units).reduce((sum, unit) => sum + unit.installedMass(), 0);
   expect(dry).toBe(massBudget(KESTREL_BLUEPRINT).dry);
   expect(shipMass(ship)).toBe(massBudget(KESTREL_BLUEPRINT).wet);
-  expect(shipMass(ship)).toBe(1235);
+  expect(shipMass(ship)).toBe(1220);
 });
 
 /** An AI stand-in: gives its script's orders on their ticks. */
@@ -29,9 +32,9 @@ class Scripted implements Controller {
 
 test('the same orders give the same motion to a player ship and an AI-controlled ship', () => {
   const helm = new PlayerHelm();
-  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createFlightState('m8', 'reactive'), helm);
+  const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.Reactive), helm);
   const orders: Order[] = [{ kind: 'goTo', point: vec(40, 30) }, { kind: 'addPoint', point: vec(80, 0) }];
-  const ai = createSpaceShip(2, { side: 'red', hullNumber: 12 }, createFlightState('m8', 'reactive'), new Scripted(new Map([[0, orders]])));
+  const ai = createSpaceShip(2, { side: eSide.Red, hullNumber: 12 }, createFlightState(eFlightModelId.M8, ePilotKind.Reactive), new Scripted(new Map([[0, orders]])));
   const encounter = createEncounter(7, [ai, player]);
   for (const order of orders) helm.push(order);
   for (let k = 0; k < 6000; k++) stepEncounter(encounter, SIM_DT);
@@ -42,14 +45,14 @@ test('the same orders give the same motion to a player ship and an AI-controlled
 });
 
 test('a 15-minute forecast leaves the units, the ship and every random stream untouched', () => {
-  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createFlightState('m8', 'reactive'), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.Reactive), new PlayerHelm());
   const encounter = createEncounter(3, [ship]);
   (ship.controller as PlayerHelm).push({ kind: 'goTo', point: vec(60, -20) });
   stepEncounter(encounter, SIM_DT);
-  const radar = streamFor(encounter, 1, 'radar');
+  const radar = streamFor(encounter, 1, eStreamPurpose.Radar);
   radar();
   const reference = createEncounter(3, []);
-  const referenceRadar = streamFor(reference, 1, 'radar');
+  const referenceRadar = streamFor(reference, 1, eStreamPurpose.Radar);
   referenceRadar();
   const body = structuredClone(ship.helm.s);
   const conditions = allUnits(ship.units).map((unit) => ({ ...unit.condition }));
@@ -62,16 +65,16 @@ test('a 15-minute forecast leaves the units, the ship and every random stream un
 test('random streams are per ship and purpose: a new consumer shifts no one else', () => {
   const a = createEncounter(11, []);
   const b = createEncounter(11, []);
-  const first = [streamFor(a, 1, 'radar')(), streamFor(a, 1, 'radar')()];
-  streamFor(b, 2, 'ai')();
-  streamFor(b, 1, 'esm')();
-  const second = [streamFor(b, 1, 'radar')(), streamFor(b, 1, 'radar')()];
+  const first = [streamFor(a, 1, eStreamPurpose.Radar)(), streamFor(a, 1, eStreamPurpose.Radar)()];
+  streamFor(b, 2, eStreamPurpose.Ai)();
+  streamFor(b, 1, eStreamPurpose.Esm)();
+  const second = [streamFor(b, 1, eStreamPurpose.Radar)(), streamFor(b, 1, eStreamPurpose.Radar)()];
   expect(second).toEqual(first);
-  expect(streamFor(a, 1, 'esm')()).not.toBe(streamFor(a, 2, 'esm')());
+  expect(streamFor(a, 1, eStreamPurpose.Esm)()).not.toBe(streamFor(a, 2, eStreamPurpose.Esm)());
 });
 
 test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its transponder answers IFF', () => {
-  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   expect(identityLabel(ship.identity)).toBe('Burevestnik · FS · F11 · III');
   expect(interrogate(ship)).toEqual({ name: 'Burevestnik', fleetClass: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
   ship.transponder.on = false;
@@ -84,7 +87,7 @@ test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its t
 
 test('the reply uses the registered name and hull class even when the rank and pennant group match Kestrel', () => {
   const frigate = createSpaceShip(2, {
-    name: 'Patrol & Survey', side: 'blue', hullNumber: 18, blueprint: { ...KESTREL_BLUEPRINT, fleetClass: 'frigate' },
+    name: 'Patrol & Survey', side: eSide.Blue, hullNumber: 18, blueprint: { ...KESTREL_BLUEPRINT, fleetClass: eFleetClass.Frigate },
   }, new PlayerHelm());
   expect(frigate.identity.rank).toBe('III');
   expect(interrogate(frigate)).toEqual({ name: 'Patrol & Survey', fleetClass: 'frigate', side: 'blue', pennant: 'F18', prefix: 'FF', rank: 'III' });
@@ -98,7 +101,7 @@ test('registered mass yields ranks IV, III, II and I at the band edges', () => {
   expect(rankOf(1500)).toBe('II');
   expect(rankOf(4999)).toBe('II');
   expect(rankOf(5000)).toBe('I');
-  expect(pennantOf('battlecruiser', 72)).toBe('R72');
+  expect(pennantOf(eFleetClass.Battlecruiser, 72)).toBe('R72');
 });
 
 test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () => {
@@ -109,15 +112,15 @@ test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () 
 });
 
 test('a ship sails with the types aboard in its tubes in turn: Burevestnik has FAST in tube 1 and ARM in tube 2', () => {
-  const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   expect(ship.weapons.tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['fast', 'fast'], ['arm', 'arm']]);
   expect(ship.weapons.stores).toEqual({ fast: (ship.blueprint.loadout.fast ?? 0) - 1, arm: (ship.blueprint.loadout.arm ?? 0) - 1 });
 });
 
 test('IFF: an open transponder answers anyone; dark, a navy answers only its own side', () => {
-  const ship = createSpaceShip(1, { side: 'red', hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
-  expect(interrogate(ship, 'blue')?.name).toBe(ship.identity.name);
+  const ship = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
+  expect(interrogate(ship, eSide.Blue)?.name).toBe(ship.identity.name);
   ship.transponder.on = false;
-  expect(interrogate(ship, 'blue')).toBeNull();
-  expect(interrogate(ship, 'red')?.name).toBe(ship.identity.name);
+  expect(interrogate(ship, eSide.Blue)).toBeNull();
+  expect(interrogate(ship, eSide.Red)?.name).toBe(ship.identity.name);
 });

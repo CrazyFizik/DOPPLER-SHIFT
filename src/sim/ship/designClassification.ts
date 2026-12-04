@@ -1,171 +1,86 @@
-/**
- * Reference estimates for comparing hull designs. Displacement supplies the design mass rating, and power is measured in engine units.
- * The longer of the two plan dimensions in metres is the hull span. Speed and range are indices.
- * Fleet registration uses the class explicitly assigned by the commissioned blueprint.
- */
-
-export enum DesignShipType { None = 0, Starfighter = 1, Starship = 2, Starcruiser = 4 }
-
-/** Operating ranges from local patrol to sustained deployment. */
-export enum OperatingRange {
-  BrownWater = 0, // Boats, gunboats and harbour minesweepers.
-  GreenWater = 1, // Corvettes, small ships, missile boats and seagoing minesweepers.
-  BlueWater = 2, // Cruisers, frigates, large ships, guard ships and patrol ships.
-}
-
-/** Four design ranks in descending order of capability. */
-export enum DesignRank { I = 1, II = 2, III = 3, IV = 4 }
-
-/** Size ratings for boats, ships and cruisers. */
-export enum DesignSize { None = 0, Tiny = 50, Small = 500, Medium = 1250, Large = 3500, Light = 7500, Heavy = 25000 }
-
-/** The displacement estimate assigns one of the five combatant flags. */
-export enum DesignFlag {
-  Y = 0, // Yard vessel.
-  P = 1, // Patrol boat.
-  F = 2, // Escort destroyer, frigate, corvette or sloop.
-  D = 4, // Destroyer.
-  C = 8, // Cruiser.
-  R = 16, // Carrier.
-  A = 32, // Auxiliary.
-  M = 64, // Minesweeper.
-  L = 128, // Assault ship.
-  H = 256, // Survey vessel.
-  K = 512, // Reserved K flag.
-  S = 1024, // Special.
-  X = 2048, // Experimental ship.
-  G = 4096, // Guided missile.
-}
-
-/** Hull categories. Lengths and tonnages in the comments describe illustrative vessels. */
-export enum DesignHull {
-  Unknown = 0,
-  PatrolVessel = 1, // PP.
-  PatrolCraft = 2, // PC, 35–55 m, 70–140 t.
-  TorpedoBoat = 3, // PT, 20–30 m, 100–250 t.
-  MissileBoat = 4, // PTG, 30–60 m, 250–500 t.
-  PatrolBoat = 5, // PB, 20–45 m, 100–500 t.
-  PatrolShip = 6, // PG, 45–85 m, 500–1,500 t.
-  Corvette = 11, // FS, 60–100 m, 1,000–2,500 t.
-  Frigate = 13, // FF, 75–150 m, 2,500–7,500 t.
-  Destroyer = 14, // DD, 95–140 m, 5,000–15,000 t.
-  Cruiser = 15, // CC, 140+ m, 10,000+ t.
-  Carrier = 21, // CV.
-  Battleship = 32, // BB.
-}
-
-/** Numeric designations for hull and equipment roles. */
-export enum DesignPrefix {
-  IX = 0,
-  PP = 1, // Patrol vessel.
-  PC = 2, // Patrol craft.
-  PT = 3, // Missile or torpedo boat.
-  PB = 5, // Patrol boat.
-  PG = 6, // Patrol ship or light corvette.
-  FS = 11, // Corvette or light frigate.
-  FFL = 12, // Light frigate.
-  FF = 13, // Frigate.
-  DD = 14, // Destroyer or heavy frigate.
-  CL = 15, // Light cruiser.
-  CG = 16, // Missile cruiser.
-  CV = 21, // Carrier.
-  BC = 31, // Battlecruiser.
-  BB = 32, // Battleship.
-  AA = 30, // Auxiliary ship.
-  MM = 40, // Mine warfare vessel.
-  LL = 50, // Assault ship.
-  LC = 60, // Landing craft.
-  YY = 70, // Service craft.
-  TM = 80, // Merchant ship.
-  TU = 90, // Fishing vessel.
-}
-
-/** Operating licence associated with a design. */
-export enum OperatingLicense { Private = 0, Military = 1, Royal = 2 }
-/** Design roles for defence, attack and support. */
-export enum DesignRole { Patrol = 0, Escort = 1, Interceptor = 2, Destroyer = 3, Scout = 4, Support = 5 }
+import { eOperatingRange, eDesignRank, eDesignFlag, eDesignShipType, eDesignHull, eDesignPrefix, eDesignSize, eOperatingLicense } from './designEnums';
 
 // Use single precision for reproducible threshold and rounding decisions.
 const float = Math.fround;
 
-export function estimateOperatingRange(range: number): OperatingRange {
+export function estimateOperatingRange(range: number): eOperatingRange {
   range = float(range);
-  if (range >= 1500) return OperatingRange.BlueWater;
-  if (range >= 100) return OperatingRange.GreenWater;
-  return OperatingRange.BrownWater;
+  if (range >= 1500) return eOperatingRange.BlueWater;
+  if (range >= 100) return eOperatingRange.GreenWater;
+  return eOperatingRange.BrownWater;
 }
 
-export function estimateRank(displacement: number, range = OperatingRange.BlueWater): DesignRank {
+export function estimateRank(displacement: number, range = eOperatingRange.BlueWater): eDesignRank {
   displacement = float(displacement);
-  if (displacement >= 5000 && range >= OperatingRange.BlueWater) return DesignRank.I;
-  if (displacement >= 1500 && range >= OperatingRange.BlueWater) return DesignRank.II;
-  if (displacement >= 500 && range >= OperatingRange.GreenWater) return DesignRank.III;
-  return DesignRank.IV;
+  if (displacement >= 5000 && range >= eOperatingRange.BlueWater) return eDesignRank.I;
+  if (displacement >= 1500 && range >= eOperatingRange.BlueWater) return eDesignRank.II;
+  if (displacement >= 500 && range >= eOperatingRange.GreenWater) return eDesignRank.III;
+  return eDesignRank.IV;
 }
 
-export function estimateFlag(displacement: number): DesignFlag {
+export function estimateFlag(displacement: number): eDesignFlag {
   displacement = float(displacement);
-  if (displacement >= 30000) return DesignFlag.R;
-  if (displacement >= 15000) return DesignFlag.C;
-  if (displacement >= 7500) return DesignFlag.D;
-  if (displacement >= 500) return DesignFlag.F;
-  return DesignFlag.P;
+  if (displacement >= 30000) return eDesignFlag.R;
+  if (displacement >= 15000) return eDesignFlag.C;
+  if (displacement >= 7500) return eDesignFlag.D;
+  if (displacement >= 500) return eDesignFlag.F;
+  return eDesignFlag.P;
 }
 
-export function estimateShipType(displacement: number, range = OperatingRange.BlueWater): DesignShipType {
+export function estimateShipType(displacement: number, range = eOperatingRange.BlueWater): eDesignShipType {
   displacement = float(displacement);
-  if (displacement >= 8000 && range >= OperatingRange.BlueWater) return DesignShipType.Starcruiser;
-  if (displacement >= 500 && range >= OperatingRange.GreenWater) return DesignShipType.Starship;
-  return DesignShipType.Starfighter;
+  if (displacement >= 8000 && range >= eOperatingRange.BlueWater) return eDesignShipType.Starcruiser;
+  if (displacement >= 500 && range >= eOperatingRange.GreenWater) return eDesignShipType.Starship;
+  return eDesignShipType.Starfighter;
 }
 
 /** Several hulls can meet these conditions. The first matching hull has priority. */
-export function estimateHull(displacement: number, size = 150, speedIndex = 25, range = OperatingRange.BlueWater): DesignHull {
+export function estimateHull(displacement: number, size = 150, speedIndex = 25, range = eOperatingRange.BlueWater): eDesignHull {
   displacement = float(displacement);
   speedIndex = float(speedIndex);
-  if (displacement >= 8000 && range >= OperatingRange.BlueWater && size >= 150) return DesignHull.Cruiser;
-  if (displacement >= 6000 && range >= OperatingRange.BlueWater && size >= 95 && size <= 140) return DesignHull.Destroyer;
-  if (displacement >= 3000 && range >= OperatingRange.BlueWater && size >= 75 && size <= 150) return DesignHull.Frigate;
-  if (displacement >= 1000 && range >= OperatingRange.GreenWater && size >= 60 && size <= 100) return DesignHull.Corvette;
-  if (displacement >= 500 && range >= OperatingRange.GreenWater && size >= 45 && size <= 85) return DesignHull.PatrolShip;
-  if (displacement >= 200 && range >= OperatingRange.BrownWater && size <= 60 && speedIndex >= 25) return DesignHull.MissileBoat;
-  if (displacement >= 100 && range >= OperatingRange.BrownWater && size <= 30 && speedIndex >= 35) return DesignHull.TorpedoBoat;
-  if (displacement >= 100 && range >= OperatingRange.BrownWater && size <= 45) return DesignHull.PatrolBoat;
-  if (displacement >= 70 && range >= OperatingRange.BrownWater && size <= 55) return DesignHull.PatrolCraft;
-  return DesignHull.PatrolVessel;
+  if (displacement >= 8000 && range >= eOperatingRange.BlueWater && size >= 150) return eDesignHull.Cruiser;
+  if (displacement >= 6000 && range >= eOperatingRange.BlueWater && size >= 95 && size <= 140) return eDesignHull.Destroyer;
+  if (displacement >= 3000 && range >= eOperatingRange.BlueWater && size >= 75 && size <= 150) return eDesignHull.Frigate;
+  if (displacement >= 1000 && range >= eOperatingRange.GreenWater && size >= 60 && size <= 100) return eDesignHull.Corvette;
+  if (displacement >= 500 && range >= eOperatingRange.GreenWater && size >= 45 && size <= 85) return eDesignHull.PatrolShip;
+  if (displacement >= 200 && range >= eOperatingRange.BrownWater && size <= 60 && speedIndex >= 25) return eDesignHull.MissileBoat;
+  if (displacement >= 100 && range >= eOperatingRange.BrownWater && size <= 30 && speedIndex >= 35) return eDesignHull.TorpedoBoat;
+  if (displacement >= 100 && range >= eOperatingRange.BrownWater && size <= 45) return eDesignHull.PatrolBoat;
+  if (displacement >= 70 && range >= eOperatingRange.BrownWater && size <= 55) return eDesignHull.PatrolCraft;
+  return eDesignHull.PatrolVessel;
 }
 
-export function estimatePrefix(displacement: number, hull: DesignHull): DesignPrefix {
+export function estimatePrefix(displacement: number, hull: eDesignHull): eDesignPrefix {
   displacement = float(displacement);
-  if (displacement >= 25000 && hull === DesignHull.Cruiser) return DesignPrefix.BC;
-  if (displacement >= 15000 && hull === DesignHull.Cruiser) return DesignPrefix.CG;
-  if (displacement >= 6500 && hull === DesignHull.Cruiser) return DesignPrefix.CL;
-  if (displacement >= 6000 && hull === DesignHull.Destroyer) return DesignPrefix.DD;
-  if (displacement >= 3000 && hull === DesignHull.Frigate) return DesignPrefix.FF;
-  if (displacement >= 1000 && hull === DesignHull.Corvette) return DesignPrefix.FS;
-  if (displacement >= 500 && hull >= DesignHull.PatrolShip) return DesignPrefix.PG;
-  if (displacement >= 200 && hull === DesignHull.MissileBoat) return DesignPrefix.PT;
-  if (displacement >= 100 && hull === DesignHull.TorpedoBoat) return DesignPrefix.PT;
-  if (displacement >= 100 && hull === DesignHull.PatrolBoat) return DesignPrefix.PB;
-  if (hull === DesignHull.PatrolCraft) return DesignPrefix.PC;
-  return DesignPrefix.PP;
+  if (displacement >= 25000 && hull === eDesignHull.Cruiser) return eDesignPrefix.BC;
+  if (displacement >= 15000 && hull === eDesignHull.Cruiser) return eDesignPrefix.CG;
+  if (displacement >= 6500 && hull === eDesignHull.Cruiser) return eDesignPrefix.CL;
+  if (displacement >= 6000 && hull === eDesignHull.Destroyer) return eDesignPrefix.DD;
+  if (displacement >= 3000 && hull === eDesignHull.Frigate) return eDesignPrefix.FF;
+  if (displacement >= 1000 && hull === eDesignHull.Corvette) return eDesignPrefix.FS;
+  if (displacement >= 500 && hull >= eDesignHull.PatrolShip) return eDesignPrefix.PG;
+  if (displacement >= 200 && hull === eDesignHull.MissileBoat) return eDesignPrefix.PT;
+  if (displacement >= 100 && hull === eDesignHull.TorpedoBoat) return eDesignPrefix.PT;
+  if (displacement >= 100 && hull === eDesignHull.PatrolBoat) return eDesignPrefix.PB;
+  if (hull === eDesignHull.PatrolCraft) return eDesignPrefix.PC;
+  return eDesignPrefix.PP;
 }
 
-export function estimateSize(displacement: number, shipType: DesignShipType): DesignSize {
+export function estimateSize(displacement: number, shipType: eDesignShipType): eDesignSize {
   displacement = float(displacement);
-  if (displacement >= DesignSize.Heavy && shipType === DesignShipType.Starcruiser) return DesignSize.Heavy;
-  if (displacement >= DesignSize.Light && shipType === DesignShipType.Starcruiser) return DesignSize.Light;
-  if (displacement >= DesignSize.Large && shipType === DesignShipType.Starship) return DesignSize.Large;
-  if (displacement >= DesignSize.Medium && shipType === DesignShipType.Starship) return DesignSize.Medium;
-  return DesignSize.Small;
+  if (displacement >= eDesignSize.Heavy && shipType === eDesignShipType.Starcruiser) return eDesignSize.Heavy;
+  if (displacement >= eDesignSize.Light && shipType === eDesignShipType.Starcruiser) return eDesignSize.Light;
+  if (displacement >= eDesignSize.Large && shipType === eDesignShipType.Starship) return eDesignSize.Large;
+  if (displacement >= eDesignSize.Medium && shipType === eDesignShipType.Starship) return eDesignSize.Medium;
+  return eDesignSize.Small;
 }
 
-export function estimateLicense(hull: DesignHull): OperatingLicense {
+export function estimateLicense(hull: eDesignHull): eOperatingLicense {
   switch (hull) {
-    case DesignHull.Cruiser: return OperatingLicense.Royal;
-    case DesignHull.Frigate: case DesignHull.Corvette: case DesignHull.Destroyer:
-    case DesignHull.MissileBoat: case DesignHull.TorpedoBoat: return OperatingLicense.Military;
-    default: return OperatingLicense.Private;
+    case eDesignHull.Cruiser: return eOperatingLicense.Royal;
+    case eDesignHull.Frigate: case eDesignHull.Corvette: case eDesignHull.Destroyer:
+    case eDesignHull.MissileBoat: case eDesignHull.TorpedoBoat: return eOperatingLicense.Military;
+    default: return eOperatingLicense.Private;
   }
 }
 
@@ -181,17 +96,17 @@ export interface HullDesignInputs {
 }
 
 export interface AssignedDesignTags {
-  shipType: DesignShipType;
-  hull: DesignHull;
-  sizeType: DesignSize;
-  prefix: DesignPrefix;
-  license: OperatingLicense;
+  shipType: eDesignShipType;
+  hull: eDesignHull;
+  sizeType: eDesignSize;
+  prefix: eDesignPrefix;
+  license: eOperatingLicense;
 }
 
 /** Default assignments for a new design. An author can supply existing tags. */
 export const DEFAULT_DESIGN_TAGS: Readonly<AssignedDesignTags> = Object.freeze({
-  shipType: DesignShipType.Starfighter, hull: DesignHull.PatrolBoat, sizeType: DesignSize.Small,
-  prefix: DesignPrefix.PB, license: OperatingLicense.Private,
+  shipType: eDesignShipType.Starfighter, hull: eDesignHull.PatrolBoat, sizeType: eDesignSize.Small,
+  prefix: eDesignPrefix.PB, license: eOperatingLicense.Private,
 });
 
 /** Round halfway values to the nearest even integer. */
@@ -212,18 +127,18 @@ export function classifyHullDesign(ship: HullDesignInputs, assigned: Readonly<As
   const rangeIndex = float(ratio * ratio);
   const range = estimateOperatingRange(rangeIndex);
   const span_m = Math.max(...ship.planDimensions_m);
-  const shipType = forced || assigned.shipType === DesignShipType.None ? estimateShipType(displacement, range) : assigned.shipType;
-  const hull = forced || assigned.hull === DesignHull.Unknown ? estimateHull(displacement, span_m, speedIndex, range) : assigned.hull;
-  const sizeType = forced || assigned.sizeType === DesignSize.None ? estimateSize(displacement, shipType) : assigned.sizeType;
-  const prefix = forced || assigned.prefix === DesignPrefix.IX ? estimatePrefix(displacement, hull) : assigned.prefix;
-  const license = forced || assigned.license === OperatingLicense.Private ? estimateLicense(hull) : assigned.license;
+  const shipType = forced || assigned.shipType === eDesignShipType.None ? estimateShipType(displacement, range) : assigned.shipType;
+  const hull = forced || assigned.hull === eDesignHull.Unknown ? estimateHull(displacement, span_m, speedIndex, range) : assigned.hull;
+  const sizeType = forced || assigned.sizeType === eDesignSize.None ? estimateSize(displacement, shipType) : assigned.sizeType;
+  const prefix = forced || assigned.prefix === eDesignPrefix.IX ? estimatePrefix(displacement, hull) : assigned.prefix;
+  const license = forced || assigned.license === eOperatingLicense.Private ? estimateLicense(hull) : assigned.license;
   return {
     span_m, speedIndex, rangeIndex, range, rank: estimateRank(displacement, range), flag: estimateFlag(displacement),
-    shipType, hull, sizeType, prefix, license, modelDesignation: `${DesignPrefix[prefix]}-${ship.techLevel}${ship.level}`,
+    shipType, hull, sizeType, prefix, license, modelDesignation: `${eDesignPrefix[prefix]}-${ship.techLevel}${ship.level}`,
   };
 }
 
 /** A zero-based design index starts at pennant number ten. */
-export function designPennantNumber(flag: DesignFlag, number: number): string {
-  return `${DesignFlag[flag]}${number + 10}`;
+export function designPennantNumber(flag: eDesignFlag, number: number): string {
+  return `${eDesignFlag[flag]}${number + 10}`;
 }

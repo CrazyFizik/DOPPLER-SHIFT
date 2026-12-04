@@ -1,11 +1,13 @@
 import { dataError } from '../data';
-import { SENSOR_UNITS, type SensorUnitKey } from '../sensors/sensorSuite';
+import { SENSOR_UNITS } from '../sensors/sensorSuite';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { PdsBlueprint } from '../weapons/pdsBlueprints';
 import type { RadarBlueprint } from '../sensors/radarBlueprints';
 import { massBudget, type ShipBlueprint } from '../blueprints';
-import { HULL_SECTIONS, SubSystem, type Section, type UnitSpec } from './subsystem';
+import { HULL_SECTIONS, SubSystem, type UnitSpec } from './subsystem';
 import { HULL_LAYOUTS, sizedModel, type HullLayout, type InstallationId, type SizedUnitRole } from './equipment';
+import { eSensorUnitKey } from '../sensors/enums';
+import { type eSection, eUnitStatus, ePowerState } from './enums';
 
 // Every installed subsystem owns its condition and resolves its model and placement from data.
 
@@ -36,8 +38,9 @@ export class FlightComputer extends SubSystem {
 }
 
 /**
- * The power plant: a Brayton turbo-alternator on the drive reactor (a bimodal NTR), feeding the
- * whole ship. While it is out, every other unit is unpowered and does nothing; only the distress
+ * The ship-service generator and radiators, using drive heat or an auxiliary fission reactor.
+ * The current damage model retains a shared SCRAM interlock for both arrangements. While the
+ * plant is out, every other unit is unpowered and does nothing; only the distress
  * beacon, on its own battery, still calls. The crew restarts it after a hit like any unit; a
  * destroyed plant waits for a tug or a repair tender.
  */
@@ -85,7 +88,7 @@ export class PointDefence extends SubSystem<UnitSpec & { set: PdsBlueprint }> {
   }
 }
 
-/** The blueprint's weapons entry: torpedo tubes and magazine (point defence is its own unit). */
+/** Cargo, service stores, handling gear, tubes and magazine; point defence is its own unit. */
 export class MissionBay extends SubSystem {
   copy(): MissionBay {
     return this.copyStateTo(new MissionBay(this.spec));
@@ -103,13 +106,13 @@ interface StructureSpec extends UnitSpec {
    * Each section's mass limit, t: the fittings it is built to carry. For now the installed mass
    * with room for heavier fittings (SECTION_MARGIN); a refit stays within it.
    */
-  sectionCapacity_t: Readonly<Partial<Record<Section, number>>>;
+  sectionCapacity_t: Readonly<Partial<Record<eSection, number>>>;
   /** Each section's share of the frame (sum 1), by its mass limit: its strength and its size as a target. */
-  sectionShare: Readonly<Partial<Record<Section, number>>>;
+  sectionShare: Readonly<Partial<Record<eSection, number>>>;
 }
 
 export class Structure extends SubSystem<StructureSpec> {
-  sections: Partial<Record<Section, number>> = {};
+  sections: Partial<Record<eSection, number>> = {};
 
   constructor(spec: Readonly<StructureSpec>) {
     super(spec);
@@ -119,7 +122,7 @@ export class Structure extends SubSystem<StructureSpec> {
   restoreFrames(): void {
     this.sections = {};
     for (const [section, share] of Object.entries(this.spec.sectionShare)) {
-      this.sections[section as Section] = this.spec.maxPoints * share;
+      this.sections[section as eSection] = this.spec.maxPoints * share;
     }
   }
 
@@ -129,7 +132,7 @@ export class Structure extends SubSystem<StructureSpec> {
 
   set hitPoints(points: number) {
     const health = Math.max(0, Math.min(1, points / this.spec.maxPoints));
-    this.condition = { health, status: health === 0 ? 'destroyed' : health < 1 ? 'damaged' : 'online' };
+    this.condition = { health, status: health === 0 ? eUnitStatus.Destroyed : health < 1 ? eUnitStatus.Damaged : eUnitStatus.Online };
   }
 
   copy(): Structure {
@@ -170,12 +173,12 @@ function sizedSpec(layout: HullLayout, role: SizedUnitRole, systemType: string, 
   return unitSpec(layout, role, systemType, { id: modelId, name: prefix + model.name, description: model.description }, mass_t);
 }
 
-function sensorUnits(layout: HullLayout, mass_t: number): Record<SensorUnitKey, SensorUnit> {
-  const sensor = (role: SensorUnitKey) => {
+function sensorUnits(layout: HullLayout, mass_t: number): Record<eSensorUnitKey, SensorUnit> {
+  const sensor = (role: eSensorUnitKey) => {
     const model = SENSOR_UNITS[layout[role].model!];
     return new SensorUnit(unitSpec(layout, role, model.systemType, { ...model, name: model.model }, mass_t * model.share));
   };
-  return { cms: sensor('cms'), esm: sensor('esm'), irst: sensor('irst'), pcl: sensor('pcl') };
+  return { [eSensorUnitKey.Cms]: sensor(eSensorUnitKey.Cms), [eSensorUnitKey.Esm]: sensor(eSensorUnitKey.Esm), [eSensorUnitKey.Irst]: sensor(eSensorUnitKey.Irst), [eSensorUnitKey.Pcl]: sensor(eSensorUnitKey.Pcl) };
 }
 
 /** Room above a section's installed mass for heavier fittings: its mass limit is 20 % above it. */
@@ -186,7 +189,7 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   const layout = HULL_LAYOUTS[bp.layout];
   const fitted = fittedUnits(bp, layout);
   // Each section's mass limit, from what it carries; the frame is shared in proportion.
-  const capacity: Partial<Record<Section, number>> = {};
+  const capacity: Partial<Record<eSection, number>> = {};
   for (const group of Object.values(fitted)) {
     for (const unit of Object.values(group) as SubSystem[]) {
       if (!unit.installed) continue;
@@ -195,7 +198,7 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   }
   const total = Object.values(capacity).reduce((sum, mass) => sum + (mass ?? 0), 0);
   // Bow to stern, in hull order.
-  const share: Partial<Record<Section, number>> = {};
+  const share: Partial<Record<eSection, number>> = {};
   for (const section of HULL_SECTIONS) {
     if (capacity[section]) share[section] = capacity[section] / total;
   }
@@ -211,9 +214,10 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
   const t = bp.thruster;
   const fc = bp.radar.fireControl;
   const sensorMass = bp.payload.sensors_t - bp.radar.mass_t - fc.mass_t - bp.ew.mass_t;
-  const bayMass = bp.payload.weapons_t - bp.pds.mass_t;
+  const bayMass = bp.payload.weapons_t + bp.payload.cargo_t - bp.pds.mass_t;
   if (sensorMass < 0) dataError('ships.json', `${bp.id}.payload.sensors_t`, 'fitted avionics exceed the mass budget');
-  if (bayMass < 0) dataError('ships.json', `${bp.id}.payload.weapons_t`, 'fitted point defence exceeds the mass budget');
+  if (bp.payload.weapons_t < bp.pds.mass_t)
+    dataError('ships.json', `${bp.id}.payload.weapons_t`, 'fitted point defence exceeds the weapons mass budget');
   return {
     flight: {
       mainEngine: new MainEngine({ ...unitSpec(layout, 'mainEngine', 'Main engine', t.engine, t.engine.mass_t),
@@ -249,7 +253,7 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
 interface InstallationIndex {
   all: readonly SubSystem[];
   byId: ReadonlyMap<InstallationId, SubSystem>;
-  bySection: ReadonlyMap<Section, readonly SubSystem[]>;
+  bySection: ReadonlyMap<eSection, readonly SubSystem[]>;
 }
 
 // Only the installation references are indexed. Condition and power stay on each live unit.
@@ -259,7 +263,7 @@ function installationIndex(units: ShipUnits): InstallationIndex {
   if (cached) return cached;
   const all: SubSystem[] = [];
   const byId = new Map<InstallationId, SubSystem>();
-  const bySection = new Map<Section, SubSystem[]>();
+  const bySection = new Map<eSection, SubSystem[]>();
   for (const group of Object.values(units)) {
     for (const unit of Object.values(group) as SubSystem[]) {
       if (!unit.installed) continue;
@@ -285,26 +289,20 @@ export function unitById(units: ShipUnits, id: InstallationId): SubSystem | unde
 }
 
 const emptySection: readonly SubSystem[] = Object.freeze([]);
-export function unitsInSection(units: ShipUnits, section: Section): readonly SubSystem[] {
+export function unitsInSection(units: ShipUnits, section: eSection): readonly SubSystem[] {
   return installationIndex(units).bySection.get(section) ?? emptySection;
 }
 
-/**
- * The ship's power: ON; SCRAM, the drive reactor shut down (its unit OFFLINE after a hit or a
- * fault), so the power plant on it has no heat and there is no thrust either; DOWN, the power plant
- * itself OFFLINE or DESTROYED. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
- */
-export type PowerState = 'on' | 'scram' | 'down';
-
-export function powerState(units: ShipUnits): PowerState {
-  if (units.flight.mainEngine.status === 'offline') return 'scram';
+export function powerState(units: ShipUnits): ePowerState {
+  // Shared safety shutdown is a gameplay abstraction, including independently heated plants.
+  if (units.flight.mainEngine.status === eUnitStatus.Offline) return ePowerState.Scram;
   const plant = units.energy.powerPlant;
-  return plant.status === 'offline' || plant.status === 'destroyed' ? 'down' : 'on';
+  return plant.status === eUnitStatus.Offline || plant.status === eUnitStatus.Destroyed ? ePowerState.Down : ePowerState.On;
 }
 
 /** Whether the ship has power: without it every unit but the frame is dark (the SOS beacon has its own battery). */
 export function powerAvailable(units: ShipUnits): boolean {
-  return powerState(units) === 'on';
+  return powerState(units) === ePowerState.On;
 }
 
 export function copyUnits(units: ShipUnits): ShipUnits {

@@ -1,7 +1,8 @@
-import { integrateMechanical, DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { integrateMechanical, DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 import { zeroSmallLinearVelocity } from '../../physics/rest';
 import { wrapAngle, type Vec2 } from '../../vec';
 import type { MassLaw } from '../massLaws';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 /** km, km/s, radians and tonnes. M3/M4 use a kinematic drive rather than torque dynamics. */
 export interface AxialState {
@@ -24,7 +25,7 @@ export interface AxialActuation {
  * SIE samples the entry bearing; BE samples the exit bearing. Depletion splits the burn
  * from the coast, while the uncharged kinematic rotation continues through the full tick. */
 export function stepAxialPhysics(state: AxialState, actuation: AxialActuation, dt: number, massLaw: MassLaw,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
   const requestedFuel = actuation.fuelFlow * dt;
   const used = Math.min(state.propellant, requestedFuel);
   let burnTime = 0;

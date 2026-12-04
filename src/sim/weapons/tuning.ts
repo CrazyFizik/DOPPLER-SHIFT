@@ -1,53 +1,66 @@
+import { eSeekerMode, eGuidanceLaw, ePastEstimate } from './enums';
+
 // Weapon tuning (docs/design/doppler-shift.md §5), in one plain object. Times in game seconds,
 // distances in km, accelerations in km/s².
-import type { SeekerMode } from './torpedoBlueprints';
 
-/** Torpedo steering laws (torpedo.ts). */
-export type GuidanceLaw = 'proportional' | 'pursuit';
+const GUIDANCE_LAWS: Readonly<Record<eSeekerMode, eGuidanceLaw>> = {
+  [eSeekerMode.SemiActive]: eGuidanceLaw.Proportional,
+  [eSeekerMode.Active]: eGuidanceLaw.Proportional,
+  [eSeekerMode.AntiRadiation]: eGuidanceLaw.Proportional,
+  [eSeekerMode.Infrared]: eGuidanceLaw.Proportional,
+};
 
-/**
- * What a round with no target in its seeker does once it has passed its estimate of the target:
- *   seek   turn back and keep steering for the estimate, searching around it;
- *   coast  stop steering and fly straight on, searching ahead; it steers again on a new target.
- */
-export type PastEstimate = 'seek' | 'coast';
+interface GuidanceTuning {
+  lostLifetime_s: number;
+  fuelOut_s: number;
+  laws: Readonly<Record<eSeekerMode, eGuidanceLaw>>;
+  pursuitTime_s: number;
+  pastEstimate: ePastEstimate;
+  navigationConstant: number;
+  midcourseReserve: number;
+  terminalReserve: number;
+  bearingAim_km: number;
+}
+
+/** Shared guidance settings keep configurable enum fields open to every declared member. */
+const GUIDANCE_TUNING: Readonly<GuidanceTuning> = {
+  /**
+   * A torpedo that held a target and lost it disarms and is lost if it has no fresh fix in this
+   * time, s: its life runs from the last fix, not from the launch. Half an hour covers a target
+   * that cuts its drive for a long coast and burns again, and keeps a round that lost its target
+   * from drifting across the sector indefinitely.
+   */
+  lostLifetime_s: 1800,
+  /**
+   * A torpedo whose Δv is spent coasts this long, its fuse still armed, then disarms, s: a round
+   * that spent its last Δv on terminal corrections still reaches a target it is closing on.
+   */
+  fuelOut_s: 120,
+  /**
+   * The steering law of each seeker mode; the midcourse flies proportional navigation. The
+   * infrared seeker measures a bearing only, but the rate of that bearing is all proportional
+   * navigation needs: pure pursuit (turn the velocity onto the line of sight) lagged every
+   * crossing target and missed it after the lock, so infrared flies PN too. Pursuit stays a
+   * law a mode can be given here.
+   */
+  laws: GUIDANCE_LAWS,
+  /** Pure pursuit turns the velocity across the line of sight away with this time constant, s. */
+  pursuitTime_s: 5,
+  /** A round past its estimate with no target in its seeker (ePastEstimate). */
+  pastEstimate: ePastEstimate.Seek,
+  /** Proportional navigation constant. */
+  navigationConstant: 4,
+  /** Shares of the Δv kept back: by the midcourse for the terminal phase, by the terminal
+   * phase for its last corrections. */
+  midcourseReserve: 0.3,
+  terminalReserve: 0.15,
+  /** A torpedo fired at a bearing-only contact first aims this far along the bearing, km. */
+  bearingAim_km: 20_000,
+};
 
 export const WEAPON_TUNING = {
   /** Torpedo guidance shared by every type (each type's numbers: torpedoBlueprints.ts). */
-  guidance: {
-    /**
-     * A torpedo that held a target and lost it disarms and is lost if it has no fresh fix in this
-     * time, s: its life runs from the last fix, not from the launch. Half an hour covers a target
-     * that cuts its drive for a long coast and burns again, and keeps a round that lost its target
-     * from drifting across the sector indefinitely.
-     */
-    lostLifetime_s: 1800,
-    /**
-     * A torpedo whose Δv is spent coasts this long, its fuse still armed, then disarms, s: a round
-     * that spent its last Δv on terminal corrections still reaches a target it is closing on.
-     */
-    fuelOut_s: 120,
-    /**
-     * The steering law of each seeker mode; the midcourse flies proportional navigation. The
-     * infrared seeker measures a bearing only, but the rate of that bearing is all proportional
-     * navigation needs: pure pursuit (turn the velocity onto the line of sight) lagged every
-     * crossing target and missed it after the lock, so infrared flies PN too. Pursuit stays a
-     * law a mode can be given here.
-     */
-    laws: { semiActive: 'proportional', active: 'proportional', antiRadiation: 'proportional', infrared: 'proportional' } as Readonly<Record<SeekerMode, GuidanceLaw>>,
-    /** Pure pursuit turns the velocity across the line of sight away with this time constant, s. */
-    pursuitTime_s: 5,
-    /** A round past its estimate with no target in its seeker (PastEstimate). */
-    pastEstimate: 'seek' as PastEstimate,
-    /** Proportional navigation constant. */
-    navigationConstant: 4,
-    /** Shares of the Δv kept back: by the midcourse for the terminal phase, by the terminal
-     * phase for its last corrections. */
-    midcourseReserve: 0.3,
-    terminalReserve: 0.15,
-    /** A torpedo fired at a bearing-only contact first aims this far along the bearing, km. */
-    bearingAim_km: 20_000,
-  },
+  guidance: GUIDANCE_TUNING,
   /**
    * The fuse arms once the round is first this many of its fragment radii from its launcher (or
    * the launcher is gone), and stays armed: its own burst cannot reach the ship that fired it.

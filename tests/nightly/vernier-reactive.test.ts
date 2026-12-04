@@ -1,15 +1,16 @@
 import { expect, test } from 'vitest';
-import { createFlight } from '../src/sim/flight/installed';
-import { VernierFlight } from '../src/sim/flight/installedVernier';
-import { addRoutePoint, createFlightState, goToPoint, stepFlightState, toggleKeepCourse } from '../src/sim/ship/flightState';
-import { SIM_DT } from '../src/sim/clock';
-import { atGoal, tolerances } from '../src/sim/flight/flightPilot';
-import { VernierReactivePilot } from '../src/sim/flight/vernier/reactive';
-import { add, dot, normalize, length, scale, sub, vec } from '../src/sim/vec';
+import { createFlight } from '../../src/sim/flight/installed';
+import { VernierFlight } from '../../src/sim/flight/installedVernier';
+import { addRoutePoint, createFlightState, goToPoint, stepFlightState, toggleKeepCourse } from '../../src/sim/ship/flightState';
+import { SIM_DT } from '../../src/sim/clock';
+import { atGoal, tolerances } from '../../src/sim/flight/flightPilot';
+import { VernierReactivePilot } from '../../src/sim/flight/vernier/reactive';
+import { add, dot, normalize, length, scale, sub, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 
-for (const model of ['m7', 'm8'] as const) {
+for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
   test(model + ' acquires a moving course line at the commanded relative velocity', () => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const flight = ship.flight;
     const drift = vec(0.01, -0.02), exit = vec(0.02, 0.006), axis = normalize(exit);
     const goal = { pos: vec(1, 0.4), vel: drift, arrive: add(drift, exit) };
@@ -29,7 +30,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test.each(['STOP', 'COURSE'] as const)(model + ' turns before A, then holds %s using the shared tank', mode => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const a = vec(-86, -88), b = vec(151, -74), out = normalize(sub(b, a));
     goToPoint(ship, a);
     addRoutePoint(ship, b);
@@ -58,7 +59,7 @@ for (const model of ['m7', 'm8'] as const) {
     expect(ship.s.angVel).toBe(0);
   });
   test(model + ' reports a provably unfunded velocity change before burning the shared tank', () => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const state = { ...ship.s, propellant: 0.001 };
     const goal = { pos: vec(0, 1), arrive: vec(0, 0.1) };
     expect(ship.flight.estimate(state, goal, SIM_DT).deltaV).toBe(Infinity);
@@ -68,7 +69,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' recognizes a dry course and detects a sideways displacement', () => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const state = { ...ship.s, propellant: 0, vel: vec(1, 0) };
     const goal = { pos: vec(1, 0), arrive: state.vel };
     const next = ship.flight.step(state, goal, SIM_DT).state;
@@ -80,7 +81,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' certifies one funded partial impulse below a full tick of rated flow', () => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const state = { ...ship.s, heading: 0, propellant: 0.001 };
     const impulse = vec(0.00001, 0);
     // A partial Euler impulse is applied before the whole tick's drift.
@@ -92,7 +93,7 @@ for (const model of ['m7', 'm8'] as const) {
 }
 
 test('M8 prices the real mixed-flow impulse centroid for a moving one-tick waypoint', () => {
-  const ship = createFlightState('m8', 'reactive');
+  const ship = createFlightState(eFlightModelId.M8, ePilotKind.Reactive);
   const flight = ship.flight;
   if (!(flight instanceof VernierFlight)) throw new Error('Missing M8 drive');
   const state = { ...ship.s, heading: 0 };
@@ -111,7 +112,7 @@ test('M8 prices the real mixed-flow impulse centroid for a moving one-tick waypo
   expect(flight.estimate(state, goal, SIM_DT).ticks).toBe(1);
   const live = flight.step(state, goal, SIM_DT);
   expect(atGoal(flight.view(live.state), { ...goal, pos: step.state.pos }, SIM_DT)).toBe(true);
-  const retry = createFlight('m8', 'reactive');
+  const retry = createFlight(eFlightModelId.M8, ePilotKind.Reactive);
   const ticks = retry.estimate(state, falseGoal, SIM_DT).ticks;
   expect(ticks).toBe(Infinity);
 });

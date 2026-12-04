@@ -10,8 +10,9 @@
 // phase. Only the fuse bursts; a round that misses, has spent its Δv for a while, or has outlived
 // its last fix on the target disarms and is lost (encounter.ts).
 import { add, length, scale, sub, type Vec2 } from '../vec';
-import { TORPEDOES, type SeekerMode, type TorpedoType } from './torpedoBlueprints';
-import { WEAPON_TUNING, type GuidanceLaw } from './tuning';
+import { TORPEDOES, type TorpedoType } from './torpedoBlueprints';
+import { WEAPON_TUNING } from './tuning';
+import { type eSeekerMode, eGuidanceLaw } from './enums';
 
 export interface Torpedo {
   id: number;
@@ -22,7 +23,7 @@ export interface Torpedo {
   trackNumber: number;
   type: TorpedoType;
   /** The seeker mode in use once the terminal phase is open (null: still searching, or midcourse). */
-  mode: SeekerMode | null;
+  mode: eSeekerMode | null;
   /** Distance to the nearest hostile ship last tick, km: the fuse bursts on the way out of a near miss. */
   closest: number | null;
   pos: Vec2;
@@ -52,8 +53,8 @@ export interface AimPoint {
 }
 
 /** The steering law in use: the seeker mode's once the terminal phase is open. */
-export function guidanceLaw(torpedo: Torpedo): GuidanceLaw {
-  return torpedo.seekerOn && torpedo.mode !== null ? WEAPON_TUNING.guidance.laws[torpedo.mode] : 'proportional';
+export function guidanceLaw(torpedo: Torpedo): eGuidanceLaw {
+  return torpedo.seekerOn && torpedo.mode !== null ? WEAPON_TUNING.guidance.laws[torpedo.mode] : eGuidanceLaw.Proportional;
 }
 
 /** Steering and boost: this tick's acceleration toward an aim point. */
@@ -71,7 +72,7 @@ export function guidance(torpedo: Torpedo, aim: AimPoint, terminal: boolean): Ve
   const across = { x: -los.y, y: los.x };
   // Pure pursuit damps the torpedo's own velocity across the line of sight; it knows the bearing
   // and its own motion, not the target's, so a crossing target leaves it in a tail chase.
-  let lateral = guidanceLaw(torpedo) === 'pursuit'
+  let lateral = guidanceLaw(torpedo) === eGuidanceLaw.Pursuit
     ? -(torpedo.vel.x * across.x + torpedo.vel.y * across.y) / n.pursuitTime_s
     : n.navigationConstant * Math.max(closing, 0.5) * losRate;
   lateral = Math.max(-motor.accel_kms2, Math.min(motor.accel_kms2, lateral));

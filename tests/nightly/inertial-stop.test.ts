@@ -1,37 +1,46 @@
-import { KESTREL } from '../src/sim/blueprints';
+import { KESTREL } from '../../src/sim/blueprints';
 import { expect, test } from 'vitest';
-import { addRoutePoint, createFlightState, goToPoint, flightWorldView, stepFlightState, orderStop } from '../src/sim/ship/flightState';
-import { comparePilotRoute, plotComparisonRoute } from '../src/lab/flightComparison';
-import { SIM_DT } from '../src/sim/clock';
-import { length, sub, vec } from '../src/sim/vec';
+import { addRoutePoint, createFlightState, goToPoint, flightWorldView, stepFlightState, orderStop } from '../../src/sim/ship/flightState';
+import { comparePilotRoute, plotComparisonRoute } from '../../src/lab/flightComparison';
+import { SIM_DT } from '../../src/sim/clock';
+import { length, sub, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 
 // Equal SIE impulses d = speed/N leave m_N = m_0 (1 - d/Ve)^N.
-// Counts are the independently evaluated entry-thrust limits for these fixtures.
-function fundedFuel(model: 'm5' | 'm6', speed: number, count: number): number {
-  if (model === 'm5') {
-    return (KESTREL.dryMass + KESTREL.propellantCapacity) * speed / 35;
+// The entry-thrust bound determines the equal-impulse count, independently of the pilot.
+function fundedFuel(model: eFlightModelId.M5 | eFlightModelId.M6, speed: number): number {
+  if (model === eFlightModelId.M5) {
+    return (KESTREL.dryMass + KESTREL.propellantCapacity) * speed / KESTREL.exhaustVelocity;
   }
-  return 515 * Math.expm1(-count * Math.log1p(-speed / (count * 35)));
+  let count = Math.ceil(speed * KESTREL.dryMass * Math.exp(speed / KESTREL.exhaustVelocity) / (KESTREL.maxThrust / 1000 * SIM_DT));
+  let fuel = KESTREL.dryMass * Math.expm1(-count * Math.log1p(-speed / (count * KESTREL.exhaustVelocity)));
+  // Discrete impulse accounting can move an exact integer boundary by one tick.
+  while (speed * (KESTREL.dryMass + fuel) > count * KESTREL.maxThrust / 1000 * SIM_DT) {
+    count++;
+    fuel = KESTREL.dryMass * Math.expm1(-count * Math.log1p(-speed / (count * KESTREL.exhaustVelocity)));
+  }
+  return fuel;
 }
 
-function residualSpeed(model: 'm5' | 'm6', fuel: number, speed: number, count: number): number {
-  if (model === 'm5') {
-    return Math.max(0, speed - 35 * fuel / (KESTREL.dryMass + KESTREL.propellantCapacity));
+function residualSpeed(model: eFlightModelId.M5 | eFlightModelId.M6, fuel: number, speed: number, count: number): number {
+  if (model === eFlightModelId.M5) {
+    return Math.max(0, speed - KESTREL.exhaustVelocity * fuel / (KESTREL.dryMass + KESTREL.propellantCapacity));
   }
   const impulse = speed / count;
-  const logRatio = Math.log1p(-impulse / 35);
-  const full = Math.min(count, Math.floor(Math.log(515 / (515 + fuel)) / logRatio));
-  const mass = (515 + fuel) * Math.exp(full * logRatio);
-  const lastImpulse = 35 * Math.max(0, mass - 515) / mass;
+  const logRatio = Math.log1p(-impulse / KESTREL.exhaustVelocity);
+  const full = Math.min(count, Math.floor(Math.log(KESTREL.dryMass / (KESTREL.dryMass + fuel)) / logRatio));
+  const mass = (KESTREL.dryMass + fuel) * Math.exp(full * logRatio);
+  const lastImpulse = KESTREL.exhaustVelocity * Math.max(0, mass - KESTREL.dryMass) / mass;
   return Math.max(0, speed - full * impulse - lastImpulse);
 }
 
-test.each(['zem', 'bangBang', 'reactive'] as const)('M6 %s does not certify a continuum-funded tank for a discrete STOP', function (kind) {
-  const ship = createFlightState('m6', kind);
+test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('M6 %s does not certify a continuum-funded tank for a discrete STOP', function (kind) {
+  const ship = createFlightState(eFlightModelId.M6, kind);
   ship.s.heading = Math.PI;
   ship.s.vel = vec(0.001, 0);
-  ship.s.propellant = 515 * Math.expm1(0.001 / 35);
-  expect(Math.ceil(0.001 / (ship.flight.propulsion.accelNow(ship.s.propellant) * SIM_DT))).toBe(9);
+  ship.s.propellant = KESTREL.dryMass * Math.expm1(0.001 / KESTREL.exhaustVelocity);
+  expect(Math.ceil(0.001 / (ship.flight.propulsion.accelNow(ship.s.propellant) * SIM_DT)))
+    .toBe(Math.ceil(0.001 * (KESTREL.dryMass + ship.s.propellant) / (KESTREL.maxThrust / 1000 * SIM_DT)));
   orderStop(ship);
   const goal = { pos: ship.route!.points[0] };
   expect(ship.flight.estimate(ship.s, goal, SIM_DT).ticks).toBe(Infinity);
@@ -40,9 +49,9 @@ test.each(['zem', 'bangBang', 'reactive'] as const)('M6 %s does not certify a co
   expect(length(ship.s.vel)).toBeLessThan(0.001);
 });
 
-for (const model of ['m5', 'm6'] as const) {
-  test.each(['zem', 'bangBang', 'reactive'] as const)(`${model} %s distinguishes the last funded STOP from a one-kilogram shortfall`, function (kind) {
-    const required = fundedFuel(model, 1, 9085);
+for (const model of [eFlightModelId.M5, eFlightModelId.M6] as const) {
+  test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)(`${model} %s distinguishes the last funded STOP from a one-kilogram shortfall`, function (kind) {
+    const required = fundedFuel(model, 1);
     for (const shortage of [0, 0.001]) {
       const ship = createFlightState(model, kind);
       ship.s.propellant = required - shortage;
@@ -74,7 +83,7 @@ for (const model of ['m5', 'm6'] as const) {
 
   test(`${model} completes a funded reversal waypoint before flagging its unfunded return leg`, function () {
     const ship = createFlightState(model);
-    ship.s.propellant = fundedFuel(model, 1, 9085);
+    ship.s.propellant = fundedFuel(model, 1);
     ship.s.heading = Math.PI;
     ship.s.vel = vec(1, 0);
     orderStop(ship);
@@ -90,13 +99,13 @@ for (const model of ['m5', 'm6'] as const) {
   });
 }
 
-test.each(['zem', 'bangBang', 'reactive'] as const)('M6 %s retains the STOP ignition tick if its spinning nose becomes ready one tick early', function (kind) {
+test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('M6 %s retains the STOP ignition tick if its spinning nose becomes ready one tick early', function (kind) {
   for (const spin of [Math.PI / 30, -Math.PI / 30]) {
-    const ship = createFlightState('m6', kind);
+    const ship = createFlightState(eFlightModelId.M6, kind);
     ship.s.heading = 0;
     ship.s.angVel = spin;
     ship.s.vel = vec(0.5, 0);
-    ship.s.propellant = fundedFuel('m6', 0.5, 4478);
+    ship.s.propellant = fundedFuel(eFlightModelId.M6, 0.5);
     orderStop(ship);
     const target = ship.route!.points[0];
     const budget = ship.flight.estimate(ship.s, { pos: target }, SIM_DT).ticks;

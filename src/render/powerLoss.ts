@@ -1,18 +1,19 @@
+import { ePowerState } from '../sim/ship/enums';
+
 // A display with no power: the NAV plot and the WPN scope go dark while the ship has none, and one
 // big framed word pulses in the middle until the power is back (the word alone: no extra text). SCRAM (the drive reactor down: no
 // thrust, no power) is the most dangerous state and burns red; POWER DOWN (the power plant lost)
 // burns orange. powerState() already puts a SCRAM ahead of a POWER DOWN.
-import type { PowerState } from '../sim/ship/units';
 
 const DARK = '#020403';
 const LOSS = {
-  scram: { word: 'SCRAM', color: '255, 59, 48' },
-  down: { word: 'POWER DOWN', color: '255, 140, 0' },
+  [ePowerState.Scram]: { word: 'SCRAM', color: '255, 59, 48' },
+  [ePowerState.Down]: { word: 'POWER DOWN', color: '255, 140, 0' },
 } as const;
 /** One pulse of the warning, ms. */
 const PULSE_MS = 1_000;
 
-export function drawPowerLoss(ctx: CanvasRenderingContext2D, width: number, height: number, power: Exclude<PowerState, 'on'>,
+export function drawPowerLoss(ctx: CanvasRenderingContext2D, width: number, height: number, power: Exclude<ePowerState, ePowerState.On>,
   now = performance.now()): void {
   ctx.fillStyle = DARK;
   ctx.fillRect(0, 0, width, height);

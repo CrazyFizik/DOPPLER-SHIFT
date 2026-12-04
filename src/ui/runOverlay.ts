@@ -1,4 +1,5 @@
 import type { SectorRun } from '../game/sector';
+import { eMissionStatus } from '../game/enums';
 
 function clock(seconds: number): string {
   const whole = Math.floor(seconds);
@@ -35,7 +36,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
     set('time', clock(run.survived_s));
     set('score', String(run.score));
     set('kills', String(run.kills));
-    set('tasks', String(run.missions.filter(mission => mission.status === 'done').length));
+    set('tasks', String(run.missions.filter(mission => mission.status === eMissionStatus.Done).length));
     panel.hidden = false;
     panel.querySelector<HTMLButtonElement>('#run-new')!.focus();
   };

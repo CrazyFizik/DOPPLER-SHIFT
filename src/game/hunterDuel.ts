@@ -4,15 +4,15 @@ import { createEncounter, type Encounter } from '../sim/ship/encounter';
 import type { Environment } from '../sim/environment';
 import { createDefaultFlight } from '../sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../sim/ship/spaceShip';
-
-export type DuelStatus = 'active' | 'resolving' | 'victory' | 'defeat' | 'mutual-loss' | 'disarmed';
+import { eSide } from '../sim/ship/enums';
+import { eDuelStatus } from './enums';
 
 export interface HunterDuel {
   playerHelm: PlayerHelm;
   player: SpaceShip;
   raider: SpaceShip;
   encounter: Encounter;
-  status: DuelStatus;
+  status: eDuelStatus;
   /** Encounter IDs of the torpedoes still in flight when the mission entered resolution. */
   readonly roundsAtResolution: Set<number>;
 }
@@ -24,7 +24,7 @@ export interface HunterDuel {
  */
 export function createOpenDuel(flight = createDefaultFlight(), environment: Environment): HunterDuel {
   const playerHelm = new PlayerHelm();
-  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, flight, playerHelm);
+  const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, flight, playerHelm);
   player.transponder.on = false;
-  return { playerHelm, player, raider: player, encounter: createEncounter(1, [player], environment), status: 'active', roundsAtResolution: new Set() };
+  return { playerHelm, player, raider: player, encounter: createEncounter(1, [player], environment), status: eDuelStatus.Active, roundsAtResolution: new Set() };
 }

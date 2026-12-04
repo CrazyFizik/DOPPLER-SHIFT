@@ -4,6 +4,7 @@ import { SIM_DT } from '../src/sim/clock';
 import { RateLimitedReactivePilot } from '../src/sim/flight/axial/reactive';
 import { atGoal } from '../src/sim/flight/flightPilot';
 import { dot, length, normalize, scale, sub, vec } from '../src/sim/vec';
+import { ePilotKind, eFlightModelId } from '../src/sim/flight/enums';
 
 const A = vec(-86, -88);
 const B = vec(151, -74);
@@ -19,9 +20,9 @@ test('the axial corner speed pays for a finite slew and degenerates to a stop at
   expect(length(pilot.routeVelocity(incoming, vec(0, 0), accel))).toBe(0);
 });
 
-for (const model of ['m3', 'm4'] as const) {
+for (const model of [eFlightModelId.M3, eFlightModelId.M4] as const) {
   test.each(['STOP', 'COURSE'] as const)(model + ' releases the oblique anchor while closing and holds the final %s', mode => {
-    const ship = createFlightState(model, 'reactive');
+    const ship = createFlightState(model, ePilotKind.Reactive);
     const incoming = normalize(A), outgoing = normalize(sub(B, A));
     if (mode === 'COURSE') toggleKeepCourse(ship);
     goToPoint(ship, A);
@@ -51,7 +52,6 @@ for (const model of ['m3', 'm4'] as const) {
   });
 }
 
-
 test('SIE axial feedback uses available entry-axis thrust while turning toward the desired correction', () => {
   const pilot = new RateLimitedReactivePilot();
   const view = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 4, turnRate: Math.PI / 30, accel: 0.002 };
@@ -61,7 +61,6 @@ test('SIE axial feedback uses available entry-axis thrust while turning toward t
   expect(command.accel.x).toBeCloseTo(command.accel.y, 14);
   expect(length(command.accel)).toBeLessThanOrEqual(view.accel);
 });
-
 
 test('a fixed-axis reactive finish waits for entry alignment instead of creating side thrust', () => {
   const pilot = new RateLimitedReactivePilot();

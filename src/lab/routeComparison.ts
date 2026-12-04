@@ -1,22 +1,23 @@
 import type { ComparisonRoute, FlightComparisonResult } from './flightComparison';
-import type { PilotKind } from '../sim/flight/flightPilot';
+
 import { PILOT_KINDS } from '../sim/flight/installed';
+import type { ePilotKind } from '../sim/flight/enums';
 
 export interface ComparisonState {
   readonly route: ComparisonRoute | null;
   readonly phase: 'ready' | 'running' | 'complete' | 'failed';
-  readonly results: Readonly<Partial<Record<PilotKind, FlightComparisonResult>>>;
+  readonly results: Readonly<Partial<Record<ePilotKind, FlightComparisonResult>>>;
 }
 
 export interface TrialRequest {
   route: ComparisonRoute;
-  pilot: PilotKind;
+  pilot: ePilotKind;
 }
 
 /** Each pilot gets an independent copy of the same order in its own worker. */
 export class RouteComparison {
   state: ComparisonState = { route: null, phase: 'ready', results: {} };
-  private readonly workers = new Map<PilotKind, Worker>();
+  private readonly workers = new Map<ePilotKind, Worker>();
 
   setRoute(route: ComparisonRoute): void {
     this.cancel();
@@ -49,7 +50,7 @@ export class RouteComparison {
     }
   }
 
-  private start(route: ComparisonRoute, pilot: PilotKind): void {
+  private start(route: ComparisonRoute, pilot: ePilotKind): void {
     const worker = new Worker(new URL('./routeComparison.worker.ts', import.meta.url), { type: 'module' });
     this.workers.set(pilot, worker);
     const comparison = this;

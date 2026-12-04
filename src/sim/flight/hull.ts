@@ -11,7 +11,7 @@ export interface HullState {
   angVel: number;
 }
 
-/** Hydrogen actually consumed during one step, in tonnes. */
+/** Propellant actually consumed during one step, in tonnes. */
 export interface FuelUsed {
   main: number;
   rcsTranslation: number;

@@ -7,6 +7,7 @@ import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, shipMass, type SpaceShip } from '../src/sim/ship/spaceShip';
 import { HULL_SECTIONS } from '../src/sim/ship/subsystem';
 import { allUnits, unitById, unitsInSection } from '../src/sim/ship/units';
+import { eSide } from '../src/sim/ship/enums';
 
 function expectCommissioned(ship: SpaceShip, design: ShipBlueprint): void {
   expect(ship.blueprint).toBe(design);
@@ -32,7 +33,7 @@ test('sector creation honours a prepared Imperial hull and the ordinary opening 
 });
 
 test('commissioning sister ships gives every combat design independently owned installations in its fitted sections', () => {
-  for (const [side, roster] of [['blue', FLEET_COMBAT_PROJECTS.imperial], ['red', FLEET_COMBAT_PROJECTS.royal]] as const) {
+  for (const [side, roster] of [[eSide.Blue, FLEET_COMBAT_PROJECTS.imperial], [eSide.Red, FLEET_COMBAT_PROJECTS.royal]] as const) {
     for (const design of COMBAT_SLOTS.flatMap(slot => roster[slot])) {
       const first = createSpaceShip(1, { side, hullNumber: 11, blueprint: design }, new PlayerHelm());
       const sister = createSpaceShip(2, { side, hullNumber: 12, blueprint: design }, new PlayerHelm());
@@ -58,7 +59,7 @@ test('the director commissions both Royal patrol designs, the civilian trader an
   const observed = new Set<ShipBlueprint>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
-    const patrol = run.duel.encounter.ships.find(ship => ship.identity.side === 'red')!;
+    const patrol = run.duel.encounter.ships.find(ship => ship.identity.side === eSide.Red)!;
     observed.add(patrol.blueprint);
     expectCommissioned(patrol, SHIPS[patrol.blueprint.id]);
     expect(patrol.helm.s.propellant).toBe(patrol.blueprint.propellant.capacity_t);
@@ -68,7 +69,7 @@ test('the director commissions both Royal patrol designs, the civilian trader an
   const run = createSectorRun();
   run.nextNeutral_s = 1;
   advanceSectorFrame(run, 1);
-  const trader = run.duel.encounter.ships.find(ship => ship.identity.side === 'neutral')!;
+  const trader = run.duel.encounter.ships.find(ship => ship.identity.side === eSide.Neutral)!;
   expectCommissioned(trader, SHIPS.trader);
   sendSos(run);
   const tug = run.duel.encounter.ships.find(ship => ship.id === run.tugShipId)!;
@@ -77,6 +78,6 @@ test('the director commissions both Royal patrol designs, the civilian trader an
 });
 
 test('ship construction rejects a prepared flight for a different design', () => {
-  expect(() => createSpaceShip(1, { side: 'red', hullNumber: 20, blueprint: SHIPS.lancer },
+  expect(() => createSpaceShip(1, { side: eSide.Red, hullNumber: 20, blueprint: SHIPS.lancer },
     createDefaultFlight(SHIPS.burevestnik), new PlayerHelm())).toThrow(/same blueprint/);
 });

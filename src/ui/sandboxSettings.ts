@@ -1,15 +1,17 @@
 import { HIT_EFFECT_NAMES, HIT_EFFECTS, setHitEffect } from './hitEffects';
-import { AUTOPILOT_TIER, pilotLabel, PILOT_KINDS, type FlightModelId } from '../sim/flight/installed';
+import { AUTOPILOT_TIER, pilotLabel, PILOT_KINDS } from '../sim/flight/installed';
 import { createParameterDialog } from './parameterTable';
-import type { PilotKind } from '../sim/flight/flightPilot';
+
 import { bindButtons } from './bindButtons';
 import { openPicker, type Choice } from './flightPicker';
 import { DYNAMICS_FAMILIES, familyOf, massLawOf } from './sandboxModels';
-import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS, type IntegrationMethod } from '../sim/physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS } from '../sim/physics/integrator';
 import { SIMULATION_RATES, type SimulationRate } from '../sim/clock';
 import './sandboxSettings.css';
+import type { eFlightModelId, ePilotKind } from '../sim/flight/enums';
+import type { eIntegrationMethod } from '../sim/physics/enums';
 
-function integrationLabel(method: IntegrationMethod): string {
+function integrationLabel(method: eIntegrationMethod): string {
   const label = INTEGRATION_METHOD_LABELS[method];
   if (method === DEFAULT_INTEGRATION_METHOD) {
     return label;
@@ -140,15 +142,15 @@ export class SandboxSettings {
     topbar.append(this.launcher);
   }
 
-  update(model: FlightModelId, pilot: PilotKind, method: IntegrationMethod): void {
+  update(model: eFlightModelId, pilot: ePilotKind, method: eIntegrationMethod): void {
     this.modelName.textContent = model.toUpperCase() + ' · ' + familyOf(model).name;
     this.massLaw.textContent = massLawOf(model).toUpperCase();
     this.pilotName.textContent = `TIER ${AUTOPILOT_TIER[pilot]} · ${pilotLabel(model, pilot)}`;
     this.integrationName.textContent = integrationLabel(method);
   }
 
-  openModels(current: FlightModelId, select: (model: FlightModelId) => void): void {
-    const choices: Choice<FlightModelId>[] = [];
+  openModels(current: eFlightModelId, select: (model: eFlightModelId) => void): void {
+    const choices: Choice<eFlightModelId>[] = [];
     const mass = massLawOf(current);
     for (const family of DYNAMICS_FAMILIES) {
       const codes = family.constant.toUpperCase() + '/' + family.variable.toUpperCase();
@@ -157,23 +159,23 @@ export class SandboxSettings {
     openPicker(this.dialog.open ? this.modelButton : this.launcher, 'Flight dynamics', choices, current, select);
   }
 
-  openMass(current: FlightModelId, select: (model: FlightModelId) => void): void {
+  openMass(current: eFlightModelId, select: (model: eFlightModelId) => void): void {
     const family = familyOf(current);
-    const choices: Choice<FlightModelId>[] = [
+    const choices: Choice<eFlightModelId>[] = [
       { value: family.constant, label: family.constant.toUpperCase() + ' · CONSTANT', shortcut: '1' },
       { value: family.variable, label: family.variable.toUpperCase() + ' · VARIABLE', shortcut: '2' },
     ];
     openPicker(this.dialog.open ? this.massButton : this.launcher, 'Mass law', choices, current, select);
   }
 
-  openPilots(model: FlightModelId, current: PilotKind, select: (pilot: PilotKind) => void): void {
+  openPilots(model: eFlightModelId, current: ePilotKind, select: (pilot: ePilotKind) => void): void {
     const choices = PILOT_KINDS.map((value, index) => ({
       value, label: `TIER ${AUTOPILOT_TIER[value]} · ${pilotLabel(model, value)}`, shortcut: String(index + 1),
     }));
     openPicker(this.dialog.open ? this.pilotButton : this.launcher, 'Autopilot', choices, current, select);
   }
 
-  openIntegration(current: IntegrationMethod, select: (method: IntegrationMethod) => void): void {
+  openIntegration(current: eIntegrationMethod, select: (method: eIntegrationMethod) => void): void {
     const choices = INTEGRATION_METHODS.map((value, index) => ({
       value, label: integrationLabel(value), shortcut: String(index + 1),
     }));

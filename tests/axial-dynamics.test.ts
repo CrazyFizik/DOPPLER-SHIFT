@@ -127,7 +127,6 @@ test('M4 integrates a full tank burn from four tonnes to one and resolves a shor
   expect(short.state.pos.x / (dt * dt)).toBeCloseTo(0.5, 8);
 });
 
-
 test('an axial command can slew toward the next impulse while delivering the current entry-bearing impulse', function () {
   const start = rest(0, 3);
   const step = m3.step(start, { accel: vec(0.1, 0), heading: drive.maxTurnRate / 2 }, 1);

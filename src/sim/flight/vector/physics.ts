@@ -1,7 +1,8 @@
-import { integrateMechanical, DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../../physics/integrator';
+import { integrateMechanical, DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 import { zeroSmallLinearVelocity } from '../../physics/rest';
 import type { Vec2 } from '../../vec';
 import type { MassLaw } from '../massLaws';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 /** Position in km, velocity in km/s and propellant in tonnes. */
 export interface VectorState {
@@ -20,7 +21,7 @@ export interface VectorActuation {
 /** Held force with mass sampled at the numerical stages. Fuel depletion is an exact
  * event boundary; the remaining time coasts. There are no navigation decisions here. */
 export function stepVectorPhysics(state: VectorState, actuation: VectorActuation, dt: number, massLaw: MassLaw,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD) {
   const requestedFuel = actuation.fuelFlow * dt;
   const used = Math.min(state.propellant, requestedFuel);
   let burnTime = 0;

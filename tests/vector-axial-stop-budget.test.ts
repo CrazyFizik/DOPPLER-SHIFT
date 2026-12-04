@@ -3,18 +3,19 @@ import { expect, test } from 'vitest';
 import { createFlightState, stepFlightState, orderStop } from '../src/sim/ship/flightState';
 import { SIM_DT } from '../src/sim/clock';
 import { vec } from '../src/sim/vec';
+import { ePilotKind, eFlightModelId } from '../src/sim/flight/enums';
 
-for (const model of ['m1', 'm2', 'm3', 'm4'] as const) {
-  test.each(['zem', 'bangBang', 'reactive'] as const)(model + ' %s certifies STOP against its discrete equal-impulse tank budget', pilot => {
+for (const model of [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eFlightModelId.M4] as const) {
+  test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)(model + ' %s certifies STOP against its discrete equal-impulse tank budget', pilot => {
     const speed = 0.001;
-    // Constant mass: one equal impulse per tick at full thrust, 3,500 kN on the wet mass.
-    let burns = Math.ceil(speed / (3.5 / (KESTREL.dryMass + KESTREL.propellantCapacity) * SIM_DT));
-    let exactFuel = (KESTREL.dryMass + KESTREL.propellantCapacity) * speed / 35;
+    // Constant mass: one equal impulse per tick at the installed main thrust on the wet mass.
+    let burns = Math.ceil(speed / (KESTREL.maxThrust / 1000 / (KESTREL.dryMass + KESTREL.propellantCapacity) * SIM_DT));
+    let exactFuel = (KESTREL.dryMass + KESTREL.propellantCapacity) * speed / KESTREL.exhaustVelocity;
     let continuumFuel = exactFuel;
-    if (model === 'm2' || model === 'm4') {
-      burns = 9;
-      exactFuel = 515 * Math.expm1(-burns * Math.log1p(-speed / (burns * 35)));
-      continuumFuel = 515 * Math.expm1(speed / 35);
+    if (model === eFlightModelId.M2 || model === eFlightModelId.M4) {
+      burns = Math.ceil(speed * KESTREL.dryMass * Math.exp(speed / KESTREL.exhaustVelocity) / (KESTREL.maxThrust / 1000 * SIM_DT));
+      exactFuel = KESTREL.dryMass * Math.expm1(-burns * Math.log1p(-speed / (burns * KESTREL.exhaustVelocity)));
+      continuumFuel = KESTREL.dryMass * Math.expm1(speed / KESTREL.exhaustVelocity);
     }
     const budgets = [{ fuel: exactFuel, funded: true }, { fuel: exactFuel - 0.001, funded: false }];
     if (continuumFuel < exactFuel) budgets.push({ fuel: continuumFuel, funded: false });

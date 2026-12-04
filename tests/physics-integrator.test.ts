@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS, integrateMechanical,
-  type IntegrationMethod, type MechanicalEquations, type MechanicalState,
-} from '../src/sim/physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS, integrateMechanical, type MechanicalEquations, type MechanicalState } from '../src/sim/physics/integrator';
+import { eIntegrationMethod } from '../src/sim/physics/enums';
 
 const oscillator: MechanicalEquations = {
   acceleration: (_time, q) => [-q[0]],
@@ -11,7 +9,7 @@ const oscillator: MechanicalEquations = {
 };
 
 function advance(initial: MechanicalState, duration: number, steps: number,
-  equations: MechanicalEquations, method: IntegrationMethod): MechanicalState {
+  equations: MechanicalEquations, method: eIntegrationMethod): MechanicalState {
   let state = initial;
   const h = duration / steps;
   for (let step = 0; step < steps; step++) {
@@ -25,9 +23,9 @@ function error(state: MechanicalState, reference: MechanicalState): number {
     ...state.v.map((value, i) => value - reference.v[i]));
 }
 
-function expectedRatio(method: IntegrationMethod): number {
-  if (method === 'rk4') return 16;
-  if (method === 'velocityVerlet') return 4;
+function expectedRatio(method: eIntegrationMethod): number {
+  if (method === eIntegrationMethod.Rk4) return 16;
+  if (method === eIntegrationMethod.VelocityVerlet) return 4;
   return 2;
 }
 
@@ -61,7 +59,7 @@ describe.each(INTEGRATION_METHODS)('%s', method => {
     const next = integrateMechanical({ q: [1, -2], v: [0.5, -0.25] }, 0, 0.2, equations, method);
     expect(next.v[0]).toBeCloseTo(1.1, 14);
     expect(next.v[1]).toBeCloseTo(-1.05, 14);
-    const firstOrder = method === 'semiImplicitEuler' || method === 'backwardEuler';
+    const firstOrder = method === eIntegrationMethod.SemiImplicitEuler || method === eIntegrationMethod.BackwardEuler;
     expect(next.q[0]).toBeCloseTo(firstOrder ? 1.22 : 1.16, 14);
     expect(next.q[1]).toBeCloseTo(firstOrder ? -2.21 : -2.13, 14);
   });
@@ -115,7 +113,7 @@ it('uses the actual implicit endpoint for backward Euler, with one model-owned s
       return [-(q[0] + h * v[0]) / (1 + h * h)];
     },
   };
-  const next = integrateMechanical({ q: [1], v: [0] }, 3, 0.5, equations, 'backwardEuler');
+  const next = integrateMechanical({ q: [1], v: [0] }, 3, 0.5, equations, eIntegrationMethod.BackwardEuler);
   expect(next).toEqual({ q: [0.8], v: [-0.4] });
   expect(next.v[0]).toBe(0.5 * -next.q[0]);
   expect(resolves).toBe(1);
@@ -123,14 +121,14 @@ it('uses the actual implicit endpoint for backward Euler, with one model-owned s
 
 it('does not silently substitute an explicit scheme when an implicit resolver is missing', () => {
   expect(() => integrateMechanical({ q: [1], v: [0] }, 0, 0.5,
-    { acceleration: () => [1] }, 'backwardEuler')).toThrow(/backwardAcceleration/);
+    { acceleration: () => [1] }, eIntegrationMethod.BackwardEuler)).toThrow(/backwardAcceleration/);
 });
 
 it('uses classical RK4 stage times for a nonautonomous acceleration', () => {
   const times: number[] = [];
   const next = integrateMechanical({ q: [1], v: [2] }, 3, 0.5, {
     acceleration: time => { times.push(time); return [time * time]; },
-  }, 'rk4');
+  }, eIntegrationMethod.Rk4);
   expect(times).toEqual([3, 3.25, 3.25, 3.5]);
   expect(next.v[0]).toBeCloseTo(2 + (3.5 ** 3 - 3 ** 3) / 3, 13);
   expect(next.q[0]).toBeCloseTo(1 + 2 * 0.5 + 9 * 0.5 ** 2 / 2 + 3 * 0.5 ** 3 / 3 + 0.5 ** 4 / 12, 13);
@@ -140,7 +138,7 @@ it('returns an unchanged copy for a zero-duration step without evaluating forces
   const state = { q: [1], v: [2] };
   const next = integrateMechanical(state, 0, 0, {
     acceleration: () => { throw new Error('A zero-duration step needs no force.'); },
-  }, 'backwardEuler');
+  }, eIntegrationMethod.BackwardEuler);
   expect(next).toEqual(state);
   expect(next.q).not.toBe(state.q);
   expect(next.v).not.toBe(state.v);

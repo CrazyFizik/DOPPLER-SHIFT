@@ -1,16 +1,17 @@
 import { expect, test } from 'vitest';
 import { addRoutePoint, orderCoast, createFlightForecast, createFlightState, goToPoint, flightDeltaV,
   flightMassTonnes, flightMaxAccel, flightWorldView, setPilot, stepFlightState, orderStop,
-  toggleKeepCourse, type FlightState } from '../src/sim/ship/flightState';
-import { PILOT_KINDS } from '../src/sim/flight/installed';
-import { SIM_DT } from '../src/sim/clock';
-import { comparePilotRoute } from '../src/lab/flightComparison';
-import { atGoal, tolerances, type PilotKind } from '../src/sim/flight/flightPilot';
-import { deg, dot, fromAngle, length, scale, sub, vec } from '../src/sim/vec';
+  toggleKeepCourse, type FlightState } from '../../src/sim/ship/flightState';
+import { PILOT_KINDS } from '../../src/sim/flight/installed';
+import { SIM_DT } from '../../src/sim/clock';
+import { comparePilotRoute } from '../../src/lab/flightComparison';
+import { atGoal, tolerances } from '../../src/sim/flight/flightPilot';
+import { deg, dot, fromAngle, length, scale, sub, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind, eOrderStatus } from '../../src/sim/flight/enums';
 
-test.each(['m1', 'm3', 'm5', 'm7'] as const)('%s rejects the retired pilot ID on install and on switching', model => {
+test.each([eFlightModelId.M1, eFlightModelId.M3, eFlightModelId.M5, eFlightModelId.M7] as const)('%s rejects the retired pilot ID on install and on switching', model => {
   const ship = createFlightState(model);
-  const retired = 'closedBangBang' as PilotKind;
+  const retired = 'closedBangBang' as ePilotKind;
   expect(() => createFlightState(model, retired)).toThrow(RangeError);
   expect(() => setPilot(ship, retired)).toThrow(RangeError);
   expect(ship.flight.pilot.kind).toBe('zem');
@@ -20,7 +21,7 @@ function flyUntilDone(ship: FlightState, seconds: number): void {
   for (let tick = 0; tick < seconds / SIM_DT; tick++) {
     stepFlightState(ship, SIM_DT);
     if ((ship.route?.finished || ship.flight.pilot.arrived || ship.orderKind === 'stop') &&
-        flightWorldView(ship, null).status === 'done') return;
+        flightWorldView(ship, null).status === eOrderStatus.Done) return;
   }
   throw new Error(ship.model + '/' + ship.flight.pilot.kind + ' still ' + flightWorldView(ship).status +
     ' at ' + JSON.stringify(ship.s));
@@ -29,14 +30,14 @@ function flyUntilDone(ship: FlightState, seconds: number): void {
 // Exercise the same selection, order and forecast paths as the flight sandbox.
 // A pilot that circles back after crossing the waypoint must fail this test
 // even if its eventual position and speed satisfy the arrival tolerances.
-for (const model of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as const) {
+for (const model of [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModelId.M6, eFlightModelId.M7, eFlightModelId.M8] as const) {
   test.each(PILOT_KINDS)(model + ' with %s obeys its actuators on the first tick of a sideways order', function (kind) {
     const ship = createFlightState(model, kind);
     const north = ship.s.heading;
     const initial = ship.flight.view(ship.s);
     goToPoint(ship, vec(100, 0));
     stepFlightState(ship, SIM_DT);
-    if (model === 'm1' || model === 'm2') {
+    if (model === eFlightModelId.M1 || model === eFlightModelId.M2) {
       expect(ship.s.vel.x).toBeGreaterThan(0);
       expect(ship.s.vel.y).toBe(0);
       return;
@@ -45,12 +46,12 @@ for (const model of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as const) {
     expect(turn).toBeGreaterThan(0);
     if (!('turnRate' in initial) || typeof initial.turnRate !== 'number') throw new Error('Missing turn rate for ' + model);
     expect(turn).toBeLessThanOrEqual(initial.turnRate * SIM_DT + Number.EPSILON);
-    if (model !== 'm3' && model !== 'm4') {
+    if (model !== eFlightModelId.M3 && model !== eFlightModelId.M4) {
       if (!('angularAccel' in initial) || typeof initial.angularAccel !== 'number') throw new Error('Missing angular acceleration for ' + model);
       expect(turn).toBeLessThanOrEqual(initial.angularAccel * SIM_DT * SIM_DT + Number.EPSILON);
     }
-    if (model === 'm7' || model === 'm8') {
-      if (kind === 'zem') {
+    if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
+      if (kind === ePilotKind.Zem) {
         // The selected axial reference schedules a real coast while preparing
         // the first burn; the extra RCS channel does not require firing it.
         expect(ship.thrust).toBe(0);
@@ -94,7 +95,7 @@ for (const model of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as const) {
     expect(ship.s).toEqual(preview.end.s);
     expect(flightWorldView(ship).status).toBe('done');
 
-    if (model === 'm2' || model === 'm4' || model === 'm6' || model === 'm8') {
+    if (model === eFlightModelId.M2 || model === eFlightModelId.M4 || model === eFlightModelId.M6 || model === eFlightModelId.M8) {
       expect(flightMassTonnes(ship)).toBeLessThan(initialMass);
       expect(flightMaxAccel(ship)).toBeGreaterThan(initialAcceleration);
     } else {
@@ -177,14 +178,14 @@ for (const model of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as const) {
       ship.s.heading = Math.PI;
       ship.s.propellant = 1;
       let speed = flightDeltaV(ship);
-      if (model === 'm2' || model === 'm4' || model === 'm6') {
+      if (model === eFlightModelId.M2 || model === eFlightModelId.M4 || model === eFlightModelId.M6) {
         const count = Math.ceil(speed / (ship.flight.propulsion.accelNow(1) * SIM_DT));
         // Equal-impulse SIE budget, independently derived from dry/wet mass.
         const drive = ship.flight.propulsion;
         const exhaust = drive.ratings.exhaustVelocity;
         speed = -count * exhaust * Math.expm1(Math.log(drive.massOf(0) / drive.massOf(1)) / count);
       }
-      if (model === 'm8') {
+      if (model === eFlightModelId.M8) {
         // M8 direct STOP uses full main force; independently sum its Euler kicks.
         const drive = ship.flight.propulsion;
         const exhaust = drive.ratings.exhaustVelocity;

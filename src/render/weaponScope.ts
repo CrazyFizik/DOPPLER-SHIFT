@@ -6,6 +6,7 @@ import { drawTracks } from './tracks';
 import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
 import type { ContactSelection } from '../game/contactSelection';
 import { drawPowerLoss } from './powerLoss';
+import { ePowerState } from '../sim/ship/enums';
 
 const FULL_CIRCLE = 2 * Math.PI;
 /** The receiver warning sits this far down the scope canvas: below the header that floats over it, px. */
@@ -231,7 +232,7 @@ export function createWeaponScope(
       ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
       ctx.clearRect(0, 0, width, height);
       // No power, no scope: the screen goes dark until the power is back.
-      if (view.power === 'scram' || view.power === 'down') {
+      if (view.power === ePowerState.Scram || view.power === ePowerState.Down) {
         drawPowerLoss(ctx, width, height, view.power);
         camera = null;
         return;

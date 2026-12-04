@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fromAngle, length } from '../src/sim/vec';
-import { KESTREL_BLUEPRINT, vernierRatingsFromBlueprint } from '../src/sim/blueprints';
+import { KESTREL, KESTREL_BLUEPRINT, vernierRatingsFromBlueprint } from '../src/sim/blueprints';
 import {
   allocateAcceleration, ConstantMassVernier, directionalAcceleration, VariableMassVernier,
   type VernierRatings, type VernierState,
@@ -82,10 +82,10 @@ describe('M7 and M8', () => {
     });
   }
 
-  it('feeds every actuator from the entire blueprint hydrogen capacity', () => {
+  it('feeds every actuator from the entire blueprint propellant capacity', () => {
     const derived = vernierRatingsFromBlueprint(KESTREL_BLUEPRINT);
     expect(derived.propellantCapacity).toBe(KESTREL_BLUEPRINT.propellant.capacity_t);
-    expect(derived.propellantCapacity).toBe(720);
+    expect(derived.propellantCapacity).toBe(KESTREL.propellantCapacity);
   });
 
   it('keeps the M7 wet mass and inertia while the same fuel use increases M8 authority', () => {

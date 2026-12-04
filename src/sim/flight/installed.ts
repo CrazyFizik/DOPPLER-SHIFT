@@ -3,7 +3,7 @@ import { ConstantMassVernier, VariableMassVernier } from './vernier/dynamics';
 import { createVernierPilot, VernierFlight } from './installedVernier';
 export { VernierFlight } from './installedVernier';
 import { angleOf, type Vec2 } from '../vec';
-import { ZERO, type Goal, type LegEstimate, type PilotKind, type VectorView } from './flightPilot';
+import { ZERO, type Goal, type LegEstimate, type VectorView } from './flightPilot';
 import type { HullState, HullStep } from './hull';
 import { inertialCoastTicks } from './inertial/actuator';
 import { ConstantMassInertial, VariableMassInertial, type InertialCommand, type InertialView } from './inertial/dynamics';
@@ -14,35 +14,34 @@ import { ConstantMassPoint, VariableMassPoint } from './vector/dynamics';
 import { VectorBangBangPilot } from './vector/bangBang';
 import { VectorReactivePilot } from './vector/reactive';
 import { VectorZemPilot } from './vector/zem';
-import { DEFAULT_INTEGRATION_METHOD, type IntegrationMethod } from '../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD } from '../physics/integrator';
 
 import { ConstantMassAxial, VariableMassAxial, rateLimitedCoastTicks, type AxialCommand, type RateLimitedView } from './axial/dynamics';
 import { RateLimitedZemPilot } from './axial/zem';
 import { RateLimitedBangBangPilot } from './axial/bangBang';
 import { RateLimitedReactivePilot } from './axial/reactive';
+import { ePilotKind, eAutopilotTier, eFlightModelId } from './enums';
+import type { eIntegrationMethod } from '../physics/enums';
 
-export type FlightModelId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7' | 'm8';
+export const PILOT_KINDS = [ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const satisfies readonly ePilotKind[];
 
-export const PILOT_KINDS = ['zem', 'bangBang', 'reactive'] as const satisfies readonly PilotKind[];
+export const AUTOPILOT_TIER: Readonly<Record<ePilotKind, eAutopilotTier>> = {
+  [ePilotKind.Reactive]: eAutopilotTier.I,
+  [ePilotKind.BangBang]: eAutopilotTier.II,
+  [ePilotKind.Zem]: eAutopilotTier.III,
+};
 
-/**
- * Autopilot grades, as in ΔV (game-autopilots/delta-v.md): Tier I the Reactive Pilot (braking-curve
- * feedback), Tier II bang-bang (a time-optimal schedule), Tier III ZEM/ZEV (an exact least-effort plan).
- */
-export type AutopilotTier = 'I' | 'II' | 'III';
-export const AUTOPILOT_TIER: Readonly<Record<PilotKind, AutopilotTier>> = { reactive: 'I', bangBang: 'II', zem: 'III' };
-
-export function pilotLabel(model: FlightModelId, pilot: PilotKind): string {
-  if (pilot === 'reactive') return 'Reactive Pilot';
-  if (pilot === 'zem') {
-    if (model === 'm7' || model === 'm8') return 'VERNIER ZEM/ZEV';
+export function pilotLabel(model: eFlightModelId, pilot: ePilotKind): string {
+  if (pilot === ePilotKind.Reactive) return 'Reactive Pilot';
+  if (pilot === ePilotKind.Zem) {
+    if (model === eFlightModelId.M7 || model === eFlightModelId.M8) return 'VERNIER ZEM/ZEV';
     return 'ZEM/ZEV';
   }
-  if (model === 'm3' || model === 'm4') {
+  if (model === eFlightModelId.M3 || model === eFlightModelId.M4) {
     return 'AXIAL BANG-BANG';
   }
-  if (model === 'm7' || model === 'm8') return 'VERNIER BANG-BANG';
-  if (model === 'm5' || model === 'm6') {
+  if (model === eFlightModelId.M7 || model === eFlightModelId.M8) return 'VERNIER BANG-BANG';
+  if (model === eFlightModelId.M5 || model === eFlightModelId.M6) {
     return 'INERTIAL BANG-BANG';
   }
   return 'VECTOR BANG-BANG';
@@ -51,23 +50,23 @@ export function pilotLabel(model: FlightModelId, pilot: PilotKind): string {
 type PointDynamics = ConstantMassPoint | VariableMassPoint;
 type VectorPilot = VectorZemPilot | VectorBangBangPilot | VectorReactivePilot;
 
-function createVectorPilot(kind: PilotKind): VectorPilot {
-  if (kind === 'bangBang') {
+function createVectorPilot(kind: ePilotKind): VectorPilot {
+  if (kind === ePilotKind.BangBang) {
     return new VectorBangBangPilot();
   }
-  if (kind === 'reactive') return new VectorReactivePilot();
-  if (kind !== 'zem') throw new RangeError('Unsupported vector pilot: ' + kind);
+  if (kind === ePilotKind.Reactive) return new VectorReactivePilot();
+  if (kind !== ePilotKind.Zem) throw new RangeError('Unsupported vector pilot: ' + kind);
   return new VectorZemPilot();
 }
 
 type InertialPilot = InertialZemPilot | InertialBangBangPilot | InertialReactivePilot;
 
-function createInertialPilot(kind: PilotKind): InertialPilot {
-  if (kind === 'bangBang') {
+function createInertialPilot(kind: ePilotKind): InertialPilot {
+  if (kind === ePilotKind.BangBang) {
     return new InertialBangBangPilot();
   }
-  if (kind === 'reactive') return new InertialReactivePilot();
-  if (kind !== 'zem') throw new RangeError('Unsupported inertial pilot: ' + kind);
+  if (kind === ePilotKind.Reactive) return new InertialReactivePilot();
+  if (kind !== ePilotKind.Zem) throw new RangeError('Unsupported inertial pilot: ' + kind);
   return new InertialZemPilot();
 }
 
@@ -75,11 +74,11 @@ function createInertialPilot(kind: PilotKind): InertialPilot {
 export class VectorFlight {
   constructor(readonly propulsion: PointDynamics, readonly pilot: VectorPilot) {}
 
-  get integrationMethod(): IntegrationMethod {
+  get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
   }
 
-  withIntegrationMethod(method: IntegrationMethod): VectorFlight {
+  withIntegrationMethod(method: eIntegrationMethod): VectorFlight {
     const drive = this.propulsion;
     let propulsion: PointDynamics;
     if (drive instanceof ConstantMassPoint) {
@@ -120,7 +119,7 @@ export class VectorFlight {
     };
   }
 
-  withPilot(kind: PilotKind): VectorFlight {
+  withPilot(kind: ePilotKind): VectorFlight {
     return new VectorFlight(this.propulsion, createVectorPilot(kind));
   }
 
@@ -132,12 +131,12 @@ export class VectorFlight {
 type RateLimitedModel = ConstantMassAxial | VariableMassAxial;
 type RateLimitedPilot = RateLimitedZemPilot | RateLimitedBangBangPilot | RateLimitedReactivePilot;
 
-function createRateLimitedPilot(kind: PilotKind): RateLimitedPilot {
-  if (kind === 'bangBang') {
+function createRateLimitedPilot(kind: ePilotKind): RateLimitedPilot {
+  if (kind === ePilotKind.BangBang) {
     return new RateLimitedBangBangPilot();
   }
-  if (kind === 'reactive') return new RateLimitedReactivePilot();
-  if (kind !== 'zem') throw new RangeError('Unsupported axial pilot: ' + kind);
+  if (kind === ePilotKind.Reactive) return new RateLimitedReactivePilot();
+  if (kind !== ePilotKind.Zem) throw new RangeError('Unsupported axial pilot: ' + kind);
   return new RateLimitedZemPilot();
 }
 
@@ -145,11 +144,11 @@ function createRateLimitedPilot(kind: PilotKind): RateLimitedPilot {
 export class RateLimitedFlight {
   constructor(readonly propulsion: RateLimitedModel, readonly pilot: RateLimitedPilot) {}
 
-  get integrationMethod(): IntegrationMethod {
+  get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
   }
 
-  withIntegrationMethod(method: IntegrationMethod): RateLimitedFlight {
+  withIntegrationMethod(method: eIntegrationMethod): RateLimitedFlight {
     const drive = this.propulsion;
     let propulsion: RateLimitedModel;
     if (drive instanceof ConstantMassAxial) {
@@ -187,7 +186,7 @@ export class RateLimitedFlight {
     };
   }
 
-  withPilot(kind: PilotKind): RateLimitedFlight {
+  withPilot(kind: ePilotKind): RateLimitedFlight {
     return new RateLimitedFlight(this.propulsion, createRateLimitedPilot(kind));
   }
 
@@ -201,11 +200,11 @@ type InertialModel = ConstantMassInertial | VariableMassInertial;
 export class InertialFlight {
   constructor(readonly propulsion: InertialModel, readonly pilot: InertialPilot) {}
 
-  get integrationMethod(): IntegrationMethod {
+  get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
   }
 
-  withIntegrationMethod(method: IntegrationMethod): InertialFlight {
+  withIntegrationMethod(method: eIntegrationMethod): InertialFlight {
     const drive = this.propulsion;
     let propulsion: InertialModel;
     if (drive instanceof ConstantMassInertial) {
@@ -245,7 +244,7 @@ export class InertialFlight {
     return this.propulsion.step(s, command, dt);
   }
 
-  withPilot(kind: PilotKind): InertialFlight {
+  withPilot(kind: ePilotKind): InertialFlight {
     return new InertialFlight(this.propulsion, createInertialPilot(kind));
   }
 
@@ -264,43 +263,43 @@ export function routeAcceleration(flight: InstalledFlight, s: HullState): number
   return flight.propulsion.accelNow(s.propellant);
 }
 
-export function createFlight(model: 'm1' | 'm2', kind: PilotKind, method?: IntegrationMethod): VectorFlight;
-export function createFlight(model: 'm3' | 'm4', kind: PilotKind, method?: IntegrationMethod): RateLimitedFlight;
-export function createFlight(model: 'm5' | 'm6', kind: PilotKind, method?: IntegrationMethod): InertialFlight;
-export function createFlight(model: 'm7' | 'm8', kind: PilotKind, method?: IntegrationMethod): VernierFlight;
-export function createFlight(model: FlightModelId, kind: PilotKind, method?: IntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint): InstalledFlight;
-export function createFlight(model: FlightModelId, kind: PilotKind,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT): InstalledFlight {
-  if (model === 'm7' || model === 'm8') {
+export function createFlight(model: eFlightModelId.M1 | eFlightModelId.M2, kind: ePilotKind, method?: eIntegrationMethod): VectorFlight;
+export function createFlight(model: eFlightModelId.M3 | eFlightModelId.M4, kind: ePilotKind, method?: eIntegrationMethod): RateLimitedFlight;
+export function createFlight(model: eFlightModelId.M5 | eFlightModelId.M6, kind: ePilotKind, method?: eIntegrationMethod): InertialFlight;
+export function createFlight(model: eFlightModelId.M7 | eFlightModelId.M8, kind: ePilotKind, method?: eIntegrationMethod): VernierFlight;
+export function createFlight(model: eFlightModelId, kind: ePilotKind, method?: eIntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint): InstalledFlight;
+export function createFlight(model: eFlightModelId, kind: ePilotKind,
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT): InstalledFlight {
+  if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
     const ratings = vernierRatingsFromBlueprint(blueprint);
     ratings.thrust *= main;
     ratings.rcsThrust *= rcs;
     ratings.maxTorque *= rcs;
-    if (model === 'm7') return new VernierFlight(new ConstantMassVernier(ratings, method), createVernierPilot(kind));
+    if (model === eFlightModelId.M7) return new VernierFlight(new ConstantMassVernier(ratings, method), createVernierPilot(kind));
     return new VernierFlight(new VariableMassVernier(ratings, method), createVernierPilot(kind));
   }
-  if (model === 'm5' || model === 'm6') {
+  if (model === eFlightModelId.M5 || model === eFlightModelId.M6) {
     const ratings = inertialRatingsFromBlueprint(blueprint);
     ratings.thrust *= main;
     ratings.maxTorque *= rcs;
-    const propulsion = model === 'm5' ? new ConstantMassInertial(ratings, method) : new VariableMassInertial(ratings, method);
+    const propulsion = model === eFlightModelId.M5 ? new ConstantMassInertial(ratings, method) : new VariableMassInertial(ratings, method);
     return new InertialFlight(propulsion, createInertialPilot(kind));
   }
   const spec = specFromBlueprint(blueprint);
   const { dryMass, exhaustVelocity } = spec;
   const mass = dryMass + spec.propellantCapacity;
   const thrust = spec.maxThrust * main;
-  if (model === 'm1') {
+  if (model === eFlightModelId.M1) {
     return new VectorFlight(new ConstantMassPoint({ mass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
   }
-  if (model === 'm2') {
+  if (model === eFlightModelId.M2) {
     return new VectorFlight(new VariableMassPoint({ dryMass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
   }
   const maxTurnRate = spec.maxAngRate * rcs;
-  if (model === 'm3') {
+  if (model === eFlightModelId.M3) {
     return new RateLimitedFlight(new ConstantMassAxial({ mass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
   }
-  if (model === 'm4') {
+  if (model === eFlightModelId.M4) {
     return new RateLimitedFlight(new VariableMassAxial({ dryMass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
   }
   throw new RangeError('Unknown flight model: ' + model);

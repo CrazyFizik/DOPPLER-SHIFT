@@ -7,6 +7,7 @@ import type { HullState } from '../src/sim/flight/hull';
 import type { VernierCommand } from '../src/sim/flight/vernier/dynamics';
 import { VernierZemPilot } from '../src/sim/flight/vernier/zem';
 import { length, vec } from '../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
 const dt = SIM_DT;
 
@@ -28,9 +29,9 @@ function flyToDeadline(flight: VernierFlight, initial: HullState, goal: Goal) {
   return { state, farthest, estimate };
 }
 
-for (const model of ['m7', 'm8'] as const) {
+for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
   test(model + ' ZEM reaches a 1 km stop on its first ETA without crossing the point', () => {
-    const flight = createFlight(model, 'zem');
+    const flight = createFlight(model, ePilotKind.Zem);
     const initial = start();
     const goal = { pos: vec(1, 0) };
     const result = flyToDeadline(flight, initial, goal);
@@ -44,7 +45,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' ZEM keeps the short RCS stop faster than an unnecessary main-engine reversal', () => {
-    const flight = createFlight(model, 'zem');
+    const flight = createFlight(model, ePilotKind.Zem);
     const initial = start();
     const goal = { pos: vec(0.001, 0) };
     const rcs = flight.view(initial).rcsAccel;
@@ -57,7 +58,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' preserves the active ZEM plan when cloned during a turn', () => {
-    const flight = createFlight(model, 'zem');
+    const flight = createFlight(model, ePilotKind.Zem);
     const goal = { pos: vec(1, 0) };
     let state = start();
     const deadline = flight.estimate(state, goal, dt).ticks;
@@ -81,7 +82,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' replaces an interrupted ZEM plan with the same plan as a fresh pilot', () => {
-    const flight = createFlight(model, 'zem');
+    const flight = createFlight(model, ePilotKind.Zem);
     const first = { pos: vec(1, 0) };
     let state = start();
     const deadline = flight.estimate(state, first, dt).ticks;
@@ -91,7 +92,7 @@ for (const model of ['m7', 'm8'] as const) {
     }
     expect(Math.abs(state.angVel)).toBeGreaterThan(0);
     const second = { pos: vec(-1, 0.5) };
-    const fresh = flight.withPilot('zem');
+    const fresh = flight.withPilot(ePilotKind.Zem);
     expect(flight.estimate(state, second, dt)).toEqual(fresh.estimate(state, second, dt));
     expect(flight.step(state, second, dt)).toEqual(fresh.step(state, second, dt));
     expect(flight.pilot.ticksLeft).toBe(fresh.pilot.ticksLeft);
@@ -117,9 +118,9 @@ class FixedCommandPilot extends VernierZemPilot {
   }
 }
 
-for (const model of ['m7', 'm8'] as const) {
+for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
   test(model + ' forwards independent pointing when translation is zero', () => {
-    const drive = createFlight(model, 'zem').propulsion;
+    const drive = createFlight(model, ePilotKind.Zem).propulsion;
     const command = { accel: vec(0, 0), targetHeading: Math.PI / 2, pointingTicks: 60, spin: 0 };
     const flight = new VernierFlight(drive, new FixedCommandPilot(command));
     const initial = start();
@@ -131,7 +132,7 @@ for (const model of ['m7', 'm8'] as const) {
   });
 
   test(model + ' coasts translation while pointing toward a future acceleration', () => {
-    const drive = createFlight(model, 'zem').propulsion;
+    const drive = createFlight(model, ePilotKind.Zem).propulsion;
     const initial = start();
     const command = { accel: vec(0, drive.accelNow(initial.propellant)), ticks: 60 };
     const flight = new VernierFlight(drive, new FixedCommandPilot(command));

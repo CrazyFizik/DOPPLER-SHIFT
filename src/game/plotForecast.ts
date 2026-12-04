@@ -14,7 +14,7 @@ export function flightTrackExtension(forecast: TrackForecast<FlightState>): Trac
   const drift = { velocity, waypoints: [], exitVelocity: velocity };
   if (!hasFlightPropellant(s) || route?.finished) return drift;
   // A vernier STOP brakes without a destination marker. Only the flown preview
-  // can locate its endpoint while the jets still have hydrogen.
+  // can locate its endpoint while the jets still have propellant.
   if (!route) return orderKind === 'stop' ? null : drift;
   if (orderKind === 'stop') {
     const available = flight.propulsion.deltaVLeft(s.propellant);

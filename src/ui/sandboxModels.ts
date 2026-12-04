@@ -1,29 +1,29 @@
-import type { FlightModelId } from '../sim/flight/installed';
+import { eFlightModelId } from '../sim/flight/enums';
 
 type MassLawId = 'constant' | 'variable';
 
 interface DynamicsFamily {
   readonly name: string;
   readonly shortcut: string;
-  readonly constant: FlightModelId;
-  readonly variable: FlightModelId;
+  readonly constant: eFlightModelId;
+  readonly variable: eFlightModelId;
 }
 
 export const DYNAMICS_FAMILIES: readonly DynamicsFamily[] = [
-  { name: 'VECTOR', shortcut: '1', constant: 'm1', variable: 'm2' },
-  { name: 'RATE-LIMITED AXIAL', shortcut: '3', constant: 'm3', variable: 'm4' },
-  { name: 'INERTIAL AXIAL', shortcut: '5', constant: 'm5', variable: 'm6' },
-  { name: 'AXIAL + VERNIERS', shortcut: '7', constant: 'm7', variable: 'm8' },
+  { name: 'VECTOR', shortcut: '1', constant: eFlightModelId.M1, variable: eFlightModelId.M2 },
+  { name: 'RATE-LIMITED AXIAL', shortcut: '3', constant: eFlightModelId.M3, variable: eFlightModelId.M4 },
+  { name: 'INERTIAL AXIAL', shortcut: '5', constant: eFlightModelId.M5, variable: eFlightModelId.M6 },
+  { name: 'AXIAL + VERNIERS', shortcut: '7', constant: eFlightModelId.M7, variable: eFlightModelId.M8 },
 ];
 
-export function familyOf(model: FlightModelId): DynamicsFamily {
+export function familyOf(model: eFlightModelId): DynamicsFamily {
   for (const family of DYNAMICS_FAMILIES) {
     if (family.constant === model || family.variable === model) return family;
   }
   throw new Error('Unknown sandbox model: ' + model);
 }
 
-export function massLawOf(model: FlightModelId): MassLawId {
+export function massLawOf(model: eFlightModelId): MassLawId {
   if (familyOf(model).constant === model) return 'constant';
   return 'variable';
 }

@@ -1,15 +1,16 @@
 import { fromAngle, length, scale, wrapAngle, type Vec2 } from '../../vec';
-import { DEFAULT_INTEGRATION_METHOD, integrateMechanical, type IntegrationMethod, type MechanicalState } from '../../physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD, integrateMechanical, type MechanicalState } from '../../physics/integrator';
 import { zeroSmallAngularVelocity, zeroSmallLinearVelocity } from '../../physics/rest';
 import type { FlightStep } from '../flightModel';
 import type { FuelUsed } from '../hull';
+import type { eIntegrationMethod } from '../../physics/enums';
 
 export interface VernierState {
   pos: Vec2;
   vel: Vec2;
   heading: number;
   angVel: number;
-  /** Hydrogen shared by all three channels, tonnes. */
+  /** Propellant shared by all three channels, tonnes. */
   propellant: number;
 }
 
@@ -75,7 +76,7 @@ export interface VernierStep extends FlightStep<VernierState> {
  */
 export function stepVernierPhysics(
   state: VernierState, input: VernierActuation, dt: number, parameters: VernierPhysicsParameters,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD,
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD,
 ): VernierStep {
   const mainFlow = input.mainForce / parameters.mainExhaustVelocity;
   const jetFlow = length(input.rcsForce) / parameters.rcsExhaustVelocity;

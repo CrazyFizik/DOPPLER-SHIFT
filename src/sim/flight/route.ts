@@ -1,5 +1,6 @@
 import { add, length, normalize, sub, type Vec2 } from '../vec';
-import { endpointRouteVelocity, roundingBound, ZERO, type FlightPilot, type Goal, type PilotKind, type RouteView, type VectorView } from './flightPilot';
+import { endpointRouteVelocity, roundingBound, ZERO, type FlightPilot, type Goal, type RouteView, type VectorView } from './flightPilot';
+import { ePilotKind } from './enums';
 
 // The route owns point order and leg-entry acceleration. Each installed pilot assigns
 // its passage speed from the incoming and outgoing displacements.
@@ -15,7 +16,7 @@ export interface Route {
   /** Full-thrust acceleration at leg entry fixes its requested pass velocity as mass changes. */
   legAccel: number | null;
   /** A copy of a flight may share this immutable order until either copy enters a new leg. */
-  legOrder?: { index: number; next?: Vec2; stop: boolean; pilot: PilotKind; goal: Goal };
+  legOrder?: { index: number; next?: Vec2; stop: boolean; pilot: ePilotKind; goal: Goal };
 }
 
 export function createRoute(start: Vec2, points: Vec2[]): Route {
@@ -47,7 +48,7 @@ export function routeGoal(route: Route, currentAccel: number, stopAtEnd = true, 
     goal.via = true;
     // At zero authority every geometric speed is zero. A true reversal or repeated point
     // requests a stop; an ordinary bend can still hand off on its ballistic crossing.
-    if (pilot?.kind === 'reactive' && acceleration === 0 && length(incoming) > 0 && length(outgoing) > 0
+    if (pilot?.kind === ePilotKind.Reactive && acceleration === 0 && length(incoming) > 0 && length(outgoing) > 0
         && length(add(normalize(incoming), normalize(outgoing))) > 2 * roundingBound(4)) goal.ballisticVia = true;
   }
   return goal;

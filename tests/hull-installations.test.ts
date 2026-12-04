@@ -4,6 +4,7 @@ import { SubSystem } from '../src/sim/ship/subsystem';
 import { allUnits, copyUnits, unitById, unitsFromBlueprint, unitsInSection } from '../src/sim/ship/units';
 import { engineModel, hullLayoutId, resolveHullLayout } from '../src/sim/ship/equipment';
 import hullLayouts from '../data/hullLayouts.json';
+import { eUnitStatus } from '../src/sim/ship/enums';
 
 test('a fresh hull has full independent frames for each fitted section before its first tick', () => {
   const first = unitsFromBlueprint(KESTREL_BLUEPRINT).hull.structure;
@@ -51,7 +52,10 @@ test('every fitted item on the corvette identifies its installation and equipmen
   expect(units.flight.mainEngine.spec.description).toBe(KESTREL_BLUEPRINT.thruster.engine.description);
   expect(units.avionics.fireControl.spec.description).toBe(KESTREL_BLUEPRINT.radar.fireControl.description);
   expect(new Set(installed.map(unit => unit.spec.installationId)).size).toBe(installed.length);
-  expect(units.flight.mainEngine.spec.modelId).toBe('openCore3500');
+  expect(units.flight.mainEngine.spec.modelId).toBe('nswr3500');
+  expect(installed.find(unit => unit.spec.installationId === 'rcs')?.spec.modelId).toBe('hotWater');
+  expect(installed.find(unit => unit.spec.installationId === 'tank')?.spec.modelId).toBe('brineCells');
+  expect(installed.find(unit => unit.spec.installationId === 'powerPlant')?.spec.modelId).toBe('auxiliaryFissionBrayton');
   expect(units.avionics.radar.spec.installationId).toBe('radar');
   expect(units.avionics.fireControl.spec.installationId).toBe('fireControl');
 });
@@ -71,7 +75,7 @@ test('changing only the hull layout changes installation sections and carries al
 test('the same radar model fitted to two hulls has independent condition and power', () => {
   const first = unitsFromBlueprint(KESTREL_BLUEPRINT);
   const second = unitsFromBlueprint(KESTREL_BLUEPRINT);
-  first.avionics.radar.condition = { status: 'damaged', health: 0.4 };
+  first.avionics.radar.condition = { status: eUnitStatus.Damaged, health: 0.4 };
   first.avionics.radar.powered = false;
   expect(second.avionics.radar.status).toBe('online');
   expect(second.avionics.radar.powered).toBe(true);

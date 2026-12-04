@@ -1,4 +1,5 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+import { availableParallelism } from 'node:os';
 
 export default defineConfig(function ({ mode }) {
   if (mode === 'lab') {
@@ -7,19 +8,24 @@ export default defineConfig(function ({ mode }) {
       build: { outDir: 'build/lab', rollupOptions: { input: 'lab.html' } },
     };
   }
+  const nightly = 'tests/nightly/**/*.test.ts';
+  const extended = mode === 'all' || mode === 'nightly';
   return {
     base: './',
     test: {
-      include: ['tests/**/*.test.ts'],
-      setupFiles: ['tests/setup/yieldWorker.ts'],
+      // New tests are fast by default. Long replays live explicitly in nightly/;
+      // --mode all is the complete release gate, --mode nightly its slow subset.
+      include: mode === 'nightly' ? [nightly] : ['tests/**/*.test.ts'],
+      exclude: [...configDefaults.exclude, ...(extended ? [] : [nightly])],
+      runner: 'tests/setup/yieldWorker.ts',
       environment: 'node',
-      // Flight replays are CPU-bound. Leave room for Vitest to receive worker
-      // results even when the host advertises many logical processors.
-      maxWorkers: 4,
-      // The simulation tests are deterministic: a time limit only guards against a hang. Heavy
-      // flight and duel replays take 3-10 s alone but slowed past 30 s on a loaded machine (the
-      // game running beside four workers), failing now and then without a fault.
-      testTimeout: 120_000,
+      pool: extended ? 'forks' : 'threads',
+      // Short files benefit from parallel startup. Bound long CPU-heavy replays
+      // more tightly; the runner drains task-update replies before each replay.
+      maxWorkers: Math.min(availableParallelism(), extended ? 2 : 4),
+      // Deterministic replay time varies with CPU load. Timeouts guard against
+      // hangs; the extended suite retains its original allowance for long flights.
+      testTimeout: extended ? 120_000 : 30_000,
     },
   };
 });

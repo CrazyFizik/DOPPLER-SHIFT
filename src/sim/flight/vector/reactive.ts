@@ -1,9 +1,7 @@
 import { add, dot, length, normalize, scale, sub, type Vec2 } from '../../vec';
-import {
-  FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal,
-  tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView,
-} from '../flightPilot';
+import { FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView } from '../flightPilot';
 import { rocketBrakeEstimate, tryRocketBrake } from '../rocketBrake';
+import { ePilotKind } from '../enums';
 
 // Reserve half the acceleration for correcting the measured velocity vector while following
 // the speed envelope. A gate uses the full available brake, as in Naev's autonav.
@@ -73,7 +71,7 @@ function pursue(frame: GoalFrame, view: VectorView, goal: Goal, dt: number, onCo
  * STOP. Other powered routes remain unscheduled; ordinary waypoint estimates in
  * the scheduled pilots have a different contract from this STOP certificate. */
 export class VectorReactivePilot extends FlightPilot<VectorView, VectorCommand> {
-  readonly kind = 'reactive';
+  readonly kind = ePilotKind.Reactive;
   override readonly schedulesArrival = false;
   goal: Goal | null = null;
   arrived = false;

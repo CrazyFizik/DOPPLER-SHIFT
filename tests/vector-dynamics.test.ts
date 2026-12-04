@@ -86,12 +86,12 @@ test('Kestrel ratings give the M1 and M2 tank budgets and preserve small impulse
   const tank = KESTREL.propellantCapacity;
   const constant = new ConstantMassPoint({ ...drive, mass: KESTREL.dryMass + tank });
   const rocket = new VariableMassPoint({ ...drive, dryMass: KESTREL.dryMass });
-  const fullFlow = 0.1; // 3,500 kN and 35 km/s, in tonnes/s.
-  expect(constant.accelNow(tank)).toBeCloseTo(3.5 / (KESTREL.dryMass + tank), 15);
-  expect(constant.deltaVLeft(tank)).toBeCloseTo(35 * tank / (KESTREL.dryMass + tank), 12);
+  const fullFlow = KESTREL.maxThrust / (1000 * KESTREL.exhaustVelocity); // tonnes/s
+  expect(constant.accelNow(tank)).toBeCloseTo(KESTREL.maxThrust / (1000 * (KESTREL.dryMass + tank)), 15);
+  expect(constant.deltaVLeft(tank)).toBeCloseTo(KESTREL.exhaustVelocity * tank / (KESTREL.dryMass + tank), 12);
   expect(rocket.massOf(tank)).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
-  expect(rocket.massOf(0)).toBe(515);
-  expect(rocket.deltaVLeft(tank)).toBeCloseTo(35 * Math.log((KESTREL.dryMass + tank) / KESTREL.dryMass), 12);
+  expect(rocket.massOf(0)).toBe(KESTREL.dryMass);
+  expect(rocket.deltaVLeft(tank)).toBeCloseTo(KESTREL.exhaustVelocity * Math.log((KESTREL.dryMass + tank) / KESTREL.dryMass), 12);
 
   const initial = { ...atRest(tank), vel: vec(0.2, 0) };
   const A = constant.accelNow(tank);
@@ -104,7 +104,7 @@ test('Kestrel ratings give the M1 and M2 tank budgets and preserve small impulse
   const deltaV = 0.25 * rocket.accelNow(tank) * SIM_DT;
   const small = rocket.step(atRest(tank), { accel: vec(deltaV / SIM_DT, 0) }, SIM_DT);
   expect(small.state.vel.x).toBeCloseTo(deltaV, 16);
-  expect(tank - small.state.propellant).toBeCloseTo((KESTREL.dryMass + KESTREL.propellantCapacity) * deltaV / 35, 10);
+  expect(tank - small.state.propellant).toBeCloseTo((KESTREL.dryMass + KESTREL.propellantCapacity) * deltaV / KESTREL.exhaustVelocity, 10);
 
   const quarterTankTick = fullFlow * SIM_DT / 4;
   const cutoff = rocket.step(atRest(quarterTankTick), { accel: vec(1, 0) }, SIM_DT);

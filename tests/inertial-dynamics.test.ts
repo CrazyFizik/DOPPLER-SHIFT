@@ -35,14 +35,15 @@ test('without slew authority the inertial hull can burn only on its existing hea
 });
 
 test('Kestrel wet handling matches the installed rating, and only M6 sheds tank inertia', function () {
-  const dryInertia = 515_000 * 160 ** 2 / 12;
-  const fullFuelInertia = KESTREL.propellantCapacity * 1000 * (130 ** 2 + 3 * 6 ** 2) / 12;
+  const geometry = KESTREL_BLUEPRINT.massGeometry;
+  const dryInertia = KESTREL.dryMass * 1000 * geometry.dryLength_m ** 2 / 12;
+  const fullFuelInertia = KESTREL.propellantCapacity * 1000 * (geometry.tankLength_m ** 2 + 3 * geometry.tankRadius_m ** 2) / 12;
   const wetInertia = dryInertia + fullFuelInertia;
-  const torque = wetInertia * deg(1);
+  const torque = wetInertia * KESTREL.maxAngAccel;
   for (const model of [m5, m6]) {
     expect(model.inertiaOf(KESTREL.propellantCapacity)).toBeCloseTo(wetInertia, 5);
-    expect(model.angularAccelNow(KESTREL.propellantCapacity)).toBeCloseTo(deg(1), 14);
-    expect(model.maxTurnRate).toBe(deg(6));
+    expect(model.angularAccelNow(KESTREL.propellantCapacity)).toBeCloseTo(KESTREL.maxAngAccel, 14);
+    expect(model.maxTurnRate).toBe(KESTREL.maxAngRate);
   }
   for (const fuel of [0, 515, KESTREL.propellantCapacity]) {
     const remainingInertia = dryInertia + fullFuelInertia * fuel / KESTREL.propellantCapacity;

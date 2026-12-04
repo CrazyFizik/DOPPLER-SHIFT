@@ -1,9 +1,12 @@
-export const INTEGRATION_METHODS = ['semiImplicitEuler', 'backwardEuler', 'velocityVerlet', 'rk4'] as const;
-export type IntegrationMethod = typeof INTEGRATION_METHODS[number];
-export const DEFAULT_INTEGRATION_METHOD: IntegrationMethod = 'semiImplicitEuler';
-export const INTEGRATION_METHOD_LABELS: Readonly<Record<IntegrationMethod, string>> = {
-  semiImplicitEuler: 'Semi-implicit Euler', backwardEuler: 'Backward Euler',
-  velocityVerlet: 'Velocity Verlet', rk4: 'Runge–Kutta 4',
+import { eIntegrationMethod } from './enums';
+
+/** Explicit display order; changing it changes the numbered settings shortcuts. */
+export const INTEGRATION_METHODS = [eIntegrationMethod.SemiImplicitEuler, eIntegrationMethod.BackwardEuler,
+  eIntegrationMethod.VelocityVerlet, eIntegrationMethod.Rk4] as const;
+export const DEFAULT_INTEGRATION_METHOD = eIntegrationMethod.SemiImplicitEuler;
+export const INTEGRATION_METHOD_LABELS: Readonly<Record<eIntegrationMethod, string>> = {
+  [eIntegrationMethod.SemiImplicitEuler]: 'Semi-implicit Euler', [eIntegrationMethod.BackwardEuler]: 'Backward Euler',
+  [eIntegrationMethod.VelocityVerlet]: 'Velocity Verlet', [eIntegrationMethod.Rk4]: 'Runge–Kutta 4',
 };
 
 /** Mathematical coordinates and their time derivatives, with equal dimensions.
@@ -27,12 +30,12 @@ export interface MechanicalEquations {
  * The caller splits fuel exhaustion and other discontinuities before this call.
  * Physical actuator inputs remain held throughout every stage of the interval. */
 export function integrateMechanical(state: MechanicalState, time: number, dt: number,
-  equations: MechanicalEquations, method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD): MechanicalState {
+  equations: MechanicalEquations, method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD): MechanicalState {
   const { q, v } = state;
   if (dt === 0) {
     return { q: [...q], v: [...v] };
   }
-  if (method === 'backwardEuler') {
+  if (method === eIntegrationMethod.BackwardEuler) {
     if (equations.backwardAcceleration === undefined) {
       throw new Error('backwardEuler requires the model\'s backwardAcceleration endpoint resolver.');
     }
@@ -42,11 +45,11 @@ export function integrateMechanical(state: MechanicalState, time: number, dt: nu
   }
 
   const a1 = equations.acceleration(time, q);
-  if (method === 'semiImplicitEuler') {
+  if (method === eIntegrationMethod.SemiImplicitEuler) {
     const nextV = v.map((value, i) => value + dt * a1[i]);
     return { q: q.map((value, i) => value + dt * nextV[i]), v: nextV };
   }
-  if (method === 'velocityVerlet') {
+  if (method === eIntegrationMethod.VelocityVerlet) {
     const nextQ = q.map((value, i) => value + dt * v[i] + dt * dt * a1[i] / 2);
     const a2 = equations.acceleration(time + dt, nextQ);
     return { q: nextQ, v: v.map((value, i) => value + dt * (a1[i] + a2[i]) / 2) };

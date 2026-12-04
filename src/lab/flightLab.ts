@@ -1,14 +1,16 @@
-import { pilotLabel, PILOT_KINDS, type FlightModelId } from '../sim/flight/installed';
+import { pilotLabel, PILOT_KINDS } from '../sim/flight/installed';
 import { createFlightState } from '../sim/ship/flightState';
 import { advanceClock, createClock, SIM_DT, WARP_LEVELS } from '../sim/clock';
-import type { PilotKind } from '../sim/flight/flightPilot';
+
 import type { HullState } from '../sim/flight/hull';
 import { add, length, scale, vec, type Vec2 } from '../sim/vec';
 import { ComparisonReadout } from './comparisonReadout';
 import { goalAt, plotComparisonRoute, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
 import { FlightPlot } from './flightPlot';
 import { RouteComparison } from './routeComparison';
-import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS, type IntegrationMethod } from '../sim/physics/integrator';
+import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS } from '../sim/physics/integrator';
+import { eFlightModelId, ePilotKind } from '../sim/flight/enums';
+import type { eIntegrationMethod } from '../sim/physics/enums';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const hullSelect = document.getElementById('hull') as HTMLSelectElement;
@@ -32,9 +34,9 @@ for (const [index, level] of WARP_LEVELS.entries()) {
 }
 warpSelect.setAttribute('aria-keyshortcuts', warpKeys.join(' '));
 warpSelect.value = String(clock.warp);
-let hull: FlightModelId = 'm3';
-let pilot: PilotKind = 'zem';
-let integrationMethod: IntegrationMethod = DEFAULT_INTEGRATION_METHOD;
+let hull: eFlightModelId = eFlightModelId.M3;
+let pilot: ePilotKind = ePilotKind.Zem;
+let integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD;
 for (const method of INTEGRATION_METHODS) {
   let label = INTEGRATION_METHOD_LABELS[method];
   if (method !== DEFAULT_INTEGRATION_METHOD) {
@@ -82,7 +84,7 @@ function showWaypoints(route: ComparisonRoute): void {
   for (const [index, goal] of route.goals.entries()) {
     const item = document.createElement('li');
     let arrival = 'arrive ' + coordinates(scale(goal.arrive, 1000)) + ' m/s';
-    if (pilot === 'reactive' && route.keepCourse !== undefined) {
+    if (pilot === ePilotKind.Reactive && route.keepCourse !== undefined) {
       const plan = resolved[index];
       const hint = plan?.arrive;
       if (plan?.ballisticVia) {
@@ -185,7 +187,9 @@ function updatePilotOptions(): void {
 }
 
 function selectHull(): void {
-  hull = hullSelect.value as FlightModelId;
+  const selected = Object.values(eFlightModelId).find(model => model === hullSelect.value);
+  if (selected === undefined) throw new RangeError('Unsupported flight model: ' + hullSelect.value);
+  hull = selected;
   updatePilotOptions();
   const route = plot.live.route;
   if (plottedPoints) {
@@ -197,14 +201,18 @@ function selectHull(): void {
 }
 
 function selectPilot(): void {
-  pilot = pilotSelect.value as PilotKind;
+  const selected = PILOT_KINDS.find(kind => kind === pilotSelect.value);
+  if (selected === undefined) throw new RangeError('Unsupported pilot: ' + pilotSelect.value);
+  pilot = selected;
   restartPlot(plot.live.route);
   showWaypoints(plot.live.route);
   canvas.focus();
 }
 
 function selectIntegration(): void {
-  integrationMethod = integrationSelect.value as IntegrationMethod;
+  const selected = INTEGRATION_METHODS.find(method => method === integrationSelect.value);
+  if (selected === undefined) throw new RangeError('Unsupported integration method: ' + integrationSelect.value);
+  integrationMethod = selected;
   plot.setIntegrationMethod(integrationMethod);
   comparison.setRoute(plot.live.route);
   readout.update(comparison.state);
@@ -265,7 +273,7 @@ function frame(now: number): void {
     plot.step();
   }
   info.textContent = plot.draw();
-  if (pilot === 'reactive' && plot.resolvedGoals.length !== shownLegs) showWaypoints(plot.live.route);
+  if (pilot === ePilotKind.Reactive && plot.resolvedGoals.length !== shownLegs) showWaypoints(plot.live.route);
   readout.update(comparison.state);
   requestAnimationFrame(frame);
 }

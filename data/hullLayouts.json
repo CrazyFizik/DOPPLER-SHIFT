@@ -25,6 +25,9 @@
     "destroyer": {"pds": {"section": "fwd", "slot": 5}, "bay": {"section": "mid", "slot": 4}},
     "cruiser": {"habitat": {"section": "mid", "slot": 4}, "cms": {"section": "fwd", "slot": 5}},
     "battlecruiser": {"bay": {"section": "mid", "slot": 4}, "pds": {"section": "fwd", "slot": 5}, "ew": {"section": "mid", "slot": 6}},
-    "auxiliary": {"bay": {"section": "mid", "slot": 4, "model": "cargoBay"}, "pcl": {"section": "fwd", "slot": 5}}
+    "auxiliary": {"bay": {"section": "mid", "slot": 4, "model": "cargoBay"}, "pcl": {"section": "fwd", "slot": 5}},
+    "auxiliaryNswr": {"bay": {"section": "mid", "slot": 4, "model": "cargoBay"}, "pcl": {"section": "fwd", "slot": 5}, "rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}},
+    "corvetteNswr": {"rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}},
+    "frigateFusion": {"pcl": {"section": "mid", "slot": 4}, "ew": {"section": "fwd", "slot": 5}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}}
   }
 }

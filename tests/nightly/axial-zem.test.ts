@@ -1,12 +1,24 @@
 import { expect, test } from 'vitest';
-import { createFlight } from '../src/sim/flight/installed';
-import { createFlightState, stepFlightState, orderStop } from '../src/sim/ship/flightState';
-import { KESTREL } from '../src/sim/blueprints';
-import { SIM_DT } from '../src/sim/clock';
-import { waypointProfile } from '../src/sim/flight/axial/profile';
-import { RateLimitedZemPilot } from '../src/sim/flight/axial/zem';
-import { atGoal, goalFrame } from '../src/sim/flight/flightPilot';
-import { scale, sub, vec } from '../src/sim/vec';
+import { createFlight, RateLimitedFlight } from '../../src/sim/flight/installed';
+import { ConstantMassAxial, VariableMassAxial } from '../../src/sim/flight/axial/dynamics';
+import { createFlightState, stepFlightState, orderStop } from '../../src/sim/ship/flightState';
+import { KESTREL } from '../../src/sim/blueprints';
+import { SIM_DT } from '../../src/sim/clock';
+import { waypointProfile } from '../../src/sim/flight/axial/profile';
+import { RateLimitedZemPilot } from '../../src/sim/flight/axial/zem';
+import { atGoal, goalFrame } from '../../src/sim/flight/flightPilot';
+import { scale, sub, vec } from '../../src/sim/vec';
+import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
+
+// Numerical regression cases below were constructed for the original 35 km/s reference hull.
+// Keep their exact timing and geometry independent of changes to the playable ship blueprint.
+function referenceAxialFlight(model: eFlightModelId.M3 | eFlightModelId.M4): RateLimitedFlight {
+  const drive = { thrust: 3500, exhaustVelocity: 35, maxTurnRate: Math.PI / 30 };
+  const propulsion = model === eFlightModelId.M3
+    ? new ConstantMassAxial({ ...drive, mass: 1235 })
+    : new VariableMassAxial({ ...drive, dryMass: 515 });
+  return new RateLimitedFlight(propulsion, new RateLimitedZemPilot());
+}
 
 test('a locked nose can still complete a one-tick burn along its current heading', () => {
   const pilot = new RateLimitedZemPilot();
@@ -19,13 +31,20 @@ test('a locked nose can still complete a one-tick burn along its current heading
   expect(pilot.estimate(view, sideways, SIM_DT).deltaV).toBe(Infinity);
 });
 
-test.each(['zem', 'bangBang', 'reactive'] as const)('M4 %s recognizes its last funded STOP impulse and a one-kilogram shortfall', function (kind) {
+test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('M4 %s recognizes its last funded STOP impulse and a one-kilogram shortfall', function (kind) {
+  const impulse = KESTREL.maxThrust / 1000 * SIM_DT;
+  let count = Math.ceil(KESTREL.dryMass * Math.exp(1 / KESTREL.exhaustVelocity) / impulse);
+  let required = KESTREL.dryMass * Math.expm1(-count * Math.log1p(-1 / (count * KESTREL.exhaustVelocity)));
+  // Solve the entry-thrust limit independently of the pilot, including an integer-tick boundary.
+  while (KESTREL.dryMass + required > count * impulse) {
+    count++;
+    required = KESTREL.dryMass * Math.expm1(-count * Math.log1p(-1 / (count * KESTREL.exhaustVelocity)));
+  }
   for (const shortage of [0, 0.001]) {
-    const ship = createFlightState('m4', kind);
+    const ship = createFlightState(eFlightModelId.M4, kind);
     ship.s.vel = vec(1, 0);
     ship.s.heading = Math.PI;
-    // Equal SIE impulses: entry thrust requires N=9085 at this independently computed mass.
-    ship.s.propellant = KESTREL.dryMass * Math.expm1(-9085 * Math.log1p(-1 / (9085 * KESTREL.exhaustVelocity))) - shortage;
+    ship.s.propellant = required - shortage;
     orderStop(ship);
     const goal = { pos: ship.route!.points[0] };
     const estimate = ship.flight.estimate(ship.s, goal, SIM_DT);
@@ -38,9 +57,9 @@ test.each(['zem', 'bangBang', 'reactive'] as const)('M4 %s recognizes its last f
   }
 });
 
-test.each(['m3', 'm4'] as const)('the %s pilot flies the early braking-turn window', function (model) {
-  const flight = createFlight(model, 'zem');
-  let ship = { pos: vec(0, 0), vel: vec(1, 0), heading: 0, angVel: 0, propellant: KESTREL.propellantCapacity };
+test.each([eFlightModelId.M3, eFlightModelId.M4] as const)('the reference %s pilot flies the early braking-turn window', function (model) {
+  const flight = referenceAxialFlight(model);
+  let ship = { pos: vec(0, 0), vel: vec(1, 0), heading: 0, angVel: 0, propellant: 720 };
   const goal = { pos: vec(42.2561, 0), arrive: vec(1.001, 0) };
   const estimate = flight.estimate(ship, goal, SIM_DT);
   expect(estimate.ticks).toBe(2504);
@@ -55,9 +74,9 @@ test.each(['m3', 'm4'] as const)('the %s pilot flies the early braking-turn wind
   expect(ship.vel.y).toBeCloseTo(goal.arrive.y, 12);
 });
 
-test('a 100 km transfer from rest flies the affine guidance law with an initial quarter-turn', function () {
-  const flight = createFlight('m3', 'zem');
-  let ship = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, angVel: 0, propellant: KESTREL.propellantCapacity };
+test('a reference 100 km transfer from rest flies the affine guidance law with an initial quarter-turn', function () {
+  const flight = referenceAxialFlight(eFlightModelId.M3);
+  let ship = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, angVel: 0, propellant: 720 };
   const goal = { pos: vec(100, 0) };
   const estimate = flight.estimate(ship, goal, SIM_DT);
   expect(estimate.ticks).toBe(28511);
@@ -73,7 +92,7 @@ test('a 100 km transfer from rest flies the affine guidance law with an initial 
 });
 
 test('M4 advances a reachable arrival while fuel burns, and keeps the engine dark through its braking turn', function () {
-  const flight = createFlight('m4', 'zem');
+  const flight = createFlight(eFlightModelId.M4, ePilotKind.Zem);
   const dt = SIM_DT;
   let ship = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, angVel: 0, propellant: KESTREL.propellantCapacity };
   const goal = { pos: vec(1000, 0) };
@@ -143,7 +162,7 @@ test('a reversal next to an endpoint keeps room for the final or initial burn', 
   // Mirror both cases about the origin to exercise both nose directions.
   for (const direction of [-1, 1]) {
     for (const exit of [-0.5, -2]) {
-      const flight = createFlight('m3', 'zem');
+      const flight = createFlight(eFlightModelId.M3, ePilotKind.Zem);
       const goal = { pos: vec(-direction, 0), arrive: vec(direction * exit, 0) };
       let heading = 0;
       if (direction > 0) {
@@ -172,7 +191,7 @@ test('an early reversal can shorten the initial slew when its moments are solved
       heading += Math.PI;
     }
     expect(waypointProfile(frame, 64000, SIM_DT, heading, Math.PI / 30, 3.5 / 1545)).not.toBeNull();
-    const flight = createFlight('m3', 'zem');
+    const flight = createFlight(eFlightModelId.M3, ePilotKind.Zem);
     let ship = { pos: vec(0, 0), vel: frame.w, heading, angVel: 0, propellant: KESTREL.propellantCapacity };
     const goal = { pos: frame.r, arrive: frame.u };
     const estimate = flight.estimate(ship, goal, SIM_DT);

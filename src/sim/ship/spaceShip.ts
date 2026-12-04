@@ -3,19 +3,18 @@
 // FlightState holds what the ship needs to fly: route, order, autopilot and body. A forecast copies
 // only the FlightState, never the other units or any random stream.
 import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
-import { allUnits, powerAvailable, unitsFromBlueprint, type PowerState, type ShipUnits } from './units';
+import { allUnits, powerAvailable, unitsFromBlueprint, type ShipUnits } from './units';
 import type { Vec2 } from '../vec';
 import { addRoutePoint, createDefaultFlight, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
-import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity, type Side } from './registry';
+import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity } from './registry';
 import { createRadar, setRadarLock, setRadarRange, type RadarState } from '../sensors/radar';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { DrfmGhost } from '../sensors/signature';
 import { createTracker, type Track, type Tracker } from '../sensors/tracker';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
-import type { Section, UnitStatus } from './subsystem';
-
-export type { Side };
+import { ePowerState, type eSide, type eSection, eUnitStatus } from './enums';
+import { eTrackSource, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
 
 /** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
 export type Order =
@@ -119,14 +118,14 @@ export interface SpaceShip {
   sensors: { radar: RadarState; tracker: Tracker };
   ew: ShipEw;
   weapons: ShipWeapons;
-  lastHit: { unit: string; section: Section; status: UnitStatus } | null;
+  lastHit: { unit: string; section: eSection; status: eUnitStatus } | null;
   rwr: Rwr;
   /** The SOS beacon transmits: our position goes out on the open channel (sector.ts, hunter.ts). */
   sosBeacon: boolean;
   /** The drive's reactor went up with the ship: its main engine was destroyed (damage.ts). */
   reactorLost: boolean;
   /** The power state last reported to the bridge's log (encounter.ts): ON, SCRAM or DOWN. */
-  power: PowerState;
+  power: ePowerState;
   units: ShipUnits;
   /** What the ship needs to fly: route, order, autopilot and body. A forecast copies only this. */
   helm: FlightState;
@@ -152,7 +151,7 @@ export class PlayerHelm implements Controller {
 }
 
 export interface ShipRegistration {
-  side: Side;
+  side: eSide;
   /** The digits of the pennant number. */
   hullNumber: number;
   /** Defaults to the blueprint's class name. */
@@ -194,11 +193,11 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
     },
     get hull() { return units.hull.structure.health * WEAPON_TUNING.hull.points; },
     set hull(percent: number) { units.hull.structure.hitPoints = percent / WEAPON_TUNING.hull.points * units.hull.structure.spec.maxPoints; },
-    get destroyed() { return units.hull.structure.status === 'destroyed'; },
+    get destroyed() { return units.hull.structure.status === eUnitStatus.Destroyed; },
   };
   const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
     weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
-    sosBeacon: false, reactorLost: false, power: 'on',
+    sosBeacon: false, reactorLost: false, power: ePowerState.On,
     units, helm, controller, lastHit: null };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;
@@ -229,7 +228,7 @@ export function stockTorpedoes(ship: SpaceShip, counts: Partial<Record<TorpedoTy
  * side only (whatever the open transponder); an open transponder (XPDR) broadcasts the identity
  * to anyone. An enemy warship running dark never answers.
  */
-export function interrogate(ship: SpaceShip, by?: Side): IffReply | null {
+export function interrogate(ship: SpaceShip, by?: eSide): IffReply | null {
   if (ship.weapons.destroyed) return null;
   if (ship.transponder.on || (by !== undefined && by === ship.identity.side)) return iffReply(ship.identity);
   return null;
@@ -296,7 +295,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     // A contact no sensor holds is a remembered position coasting with no plot (DR, DATUM).
     const tracker = ship.sensors.tracker;
     // ...and every KIA: a wreck seen to blow, nothing to fight.
-    const forget = (track: Track) => (track.pos !== null && track.status === 'coasting') || track.assessment === 'KIA';
+    const forget = (track: Track) => (track.pos !== null && track.status === eTrackStatus.Coasting) || track.assessment === eAssessment.Kia;
     tracker.retainTracks((track) => {
       if (!forget(track)) return true;
       if (ship.sensors.radar.lock === track.number) setRadarLock(ship.sensors.radar, null);
@@ -316,7 +315,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
  */
 export function launchTrack(ship: SpaceShip, number: number) {
   const track = rangedTrack(ship, number);
-  return track?.status === 'confirmed' ? track : undefined;
+  return track?.status === eTrackStatus.Confirmed ? track : undefined;
 }
 
 /**
@@ -325,14 +324,14 @@ export function launchTrack(ship: SpaceShip, number: number) {
  */
 export function emitterTrack(ship: SpaceShip, number: number) {
   const track = ship.sensors.tracker.byNumber.get(number);
-  return track?.status === 'confirmed' && (track.pos !== null || track.sources.includes('E') || track.sources.includes('I'))
+  return track?.status === eTrackStatus.Confirmed && (track.pos !== null || track.sources.includes(eTrackSource.Esm) || track.sources.includes(eTrackSource.Infrared))
     ? track : undefined;
 }
 
 export function rangedTrack(ship: SpaceShip, number: number | null) {
   if (number === null) return undefined;
   const track = ship.sensors.tracker.byNumber.get(number);
-  return track && track.pos !== null && (track.status === 'confirmed' || track.status === 'coasting') ? track : undefined;
+  return track && track.pos !== null && (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting) ? track : undefined;
 }
 
 /** The radar works as well as both its own unit and the shared sensor electronics. */
@@ -342,7 +341,7 @@ export function radarEffectiveness(ship: SpaceShip): number {
 }
 
 /** One sensor-suite unit (CMS, ESM, IRST, PCL): 0 on a destroyed ship. */
-export function sensorEffectiveness(ship: SpaceShip, key: 'cms' | 'esm' | 'irst' | 'pcl'): number {
+export function sensorEffectiveness(ship: SpaceShip, key: eSensorUnitKey): number {
   return ship.weapons.destroyed ? 0 : ship.units.avionics[key].effectiveness();
 }
 

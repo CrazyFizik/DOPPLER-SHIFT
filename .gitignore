@@ -6,6 +6,11 @@ dist/
 build/
 release/
 coverage/
+scripts/_scratch/
+# Internal diagnostics belong at the development repository's tools/diagnostics/.
+# Keep accidental local copies out of the standalone public source export.
+scripts/diagnostics/
+tools/diagnostics/
 *.zip
 *.tsbuildinfo
 .vite/

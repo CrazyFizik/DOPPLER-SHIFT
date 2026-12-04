@@ -20,12 +20,36 @@
 //               hull lost, carry on with weight the share left (one spin per report)
 //   WINCHESTER  a group with no torpedoes left in any armed member is recalled
 //   SOS         every ship hears it; captains of the side decide to answer (hunter.ts)
-import { Rank, RANK_VALUE, type Side } from '../ship/registry';
+// A fleet's commander: the macro level. It forms ships into groups (a lone ship is a group of
+// one), gives each group one general order and recalls a group as a whole. Inside a group the
+// leader carries the order and every other member ESCORTS the leader over the formation's
+// datalink; captains act on the situation themselves (hunter.ts). No micro-control.
+//
+// Orders down (to a group's leader): PATROL an area, RECON a point, ATTACK a reported enemy,
+// and RECALL (the whole group flies to the fleet's rally point). Escort stations are set once,
+// when the group forms; a lost leader is replaced by the next member, which takes the group's order.
+//
+// Reports up (captains, hunter.ts): CONTACT, LOST, COMPLETE, DAMAGE, WINCHESTER; and SOS, an open
+// radio call every ship hears. The commander's picture is those reports alone:
+//
+//   CONTACT     free hunter groups within range ATTACK the reported position, nearest first,
+//               until their worth (registry.ts RANK_VALUE, summed over members) matches the
+//               contact's rank; an unidentified contact is weighed as rank II, a warship's middle
+//   LOST        free hunter groups RECON where it was last held
+//   COMPLETE    the group searches the furthest-on circle around the point (ASW datum search):
+//               the time since the last report times the fastest cruise any ship flies
+//   DAMAGE      a roulette for the reporter's group: RECALL with weight the share of the group's
+//               hull lost, carry on with weight the share left (one spin per report)
+//   WINCHESTER  a group with no torpedoes left in any armed member is recalled
+//   SOS         every ship hears it; captains of the side decide to answer (hunter.ts)
+import { RANK_VALUE } from '../ship/registry';
 import type { SpaceShip } from '../ship/spaceShip';
 import { add, fromAngle, type Vec2 } from '../vec';
 import { CRUISE_TUNING } from './cruise';
 import { AiCaptain, HUNTER_TUNING, type CaptainOrder, type Report } from './hunter';
 import { roulette } from './stateMachine/roulette';
+import { eRank, type eSide } from '../ship/enums';
+import { eGroupRole } from './enums';
 
 export const COMMAND_TUNING = {
   /** A hunter group is sent at a contact report this close to it, km: beyond that the report is stale before it arrives. */
@@ -34,12 +58,9 @@ export const COMMAND_TUNING = {
   searchPoints: 4,
 } as const;
 
-/** What a group is for: hunters answer reports; patrols keep their area; convoys guard a ship. */
-export type GroupRole = 'hunter' | 'patrol' | 'convoy';
-
 export interface Group {
   id: number;
-  role: GroupRole;
+  role: eGroupRole;
   /** The ship whose order the group follows (a convoy's guarded collier is not a member). */
   leader: number;
   /** Ships the commander orders: the leader (unless guarded) and its escorts. */
@@ -69,13 +90,13 @@ export class FleetCommand {
   private nextGroup = 1;
 
   /** `rally`: where recalled groups go. */
-  constructor(private readonly side: Side, private readonly rally: Vec2, private readonly random: () => number) {}
+  constructor(private readonly side: eSide, private readonly rally: Vec2, private readonly random: () => number) {}
 
   /**
    * Form a group and give it its order. The first ship leads, unless the group guards `guarded`;
    * every other member escorts the leader (or the guarded ship) on its offset.
    */
-  form(members: readonly SpaceShip[], role: GroupRole, task: GeneralOrder, offsets: readonly Vec2[] = [], guarded?: SpaceShip): Group {
+  form(members: readonly SpaceShip[], role: eGroupRole, task: GeneralOrder, offsets: readonly Vec2[] = [], guarded?: SpaceShip): Group {
     const group: Group = {
       id: this.nextGroup++, role, leader: guarded?.id ?? members[0].id, members: members.map((ship) => ship.id),
       guarded: guarded?.id ?? null, task, offsets: new Map(members.map((ship, i) => [ship.id, offsets[i] ?? { x: 0, y: 0 }])), recalled: false,
@@ -105,7 +126,7 @@ export class FleetCommand {
     const reports = [...own.flatMap((ship) => captain(ship).takeReports()), ...this.intercepts.splice(0)];
     const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
     const freeHunters = (near: Vec2) => this.groups.filter((group) => {
-      if (group.role !== 'hunter' || group.recalled || group.task.kind !== 'patrol') return false;
+      if (group.role !== eGroupRole.Hunter || group.recalled || group.task.kind !== 'patrol') return false;
       const leader = this.ship(group.leader);
       return leader !== undefined && distance(leader.helm.s.pos, near) <= COMMAND_TUNING.huntRange_km;
     });
@@ -119,7 +140,7 @@ export class FleetCommand {
           break;
         case 'contact': {
           this.lastReport = { pos: { ...report.pos }, time: report.time };
-          const enemy = RANK_VALUE[report.rank ?? Rank.II];
+          const enemy = RANK_VALUE[report.rank ?? eRank.II];
           let sent = 0;
           const near = freeHunters(report.pos).sort((a, b) =>
             distance(this.ship(a.leader)!.helm.s.pos, report.pos) - distance(this.ship(b.leader)!.helm.s.pos, report.pos));
@@ -193,7 +214,7 @@ export class FleetCommand {
     // The guarded ship is gone: the escorts become hunters after whoever was last reported.
     if (group.guarded !== null) {
       group.guarded = null;
-      group.role = 'hunter';
+      group.role = eGroupRole.Hunter;
       if (!group.recalled && this.lastReport) group.task = { kind: 'attack', point: this.lastReport.pos };
     }
     group.leader = group.members[0];
@@ -203,7 +224,7 @@ export class FleetCommand {
 
   /** A group's worth: the rank values of its members still in the sector. */
   private worth(group: Group): number {
-    return group.members.reduce((sum, id) => sum + RANK_VALUE[this.ship(id)?.identity.rank ?? Rank.IV], 0);
+    return group.members.reduce((sum, id) => sum + RANK_VALUE[this.ship(id)?.identity.rank ?? eRank.IV], 0);
   }
 
   /** The share of the group's hull points left, 0–1, over the members still in the sector. */

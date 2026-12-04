@@ -6,6 +6,8 @@ import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { FIRE_CONTROL, RADARS, type FireControlMark } from '../src/sim/sensors/radarBlueprints';
 import { updateTracker } from '../src/sim/sensors/tracker';
+import { eUnitStatus, eSide } from '../src/sim/ship/enums';
+import { eRangeSensor } from '../src/sim/sensors/enums';
 
 /** A corvette whose radar set carries the given fire-control mark. */
 function blueprint(mark: FireControlMark): ShipBlueprint {
@@ -18,14 +20,14 @@ function blueprint(mark: FireControlMark): ShipBlueprint {
  * target's radar warning receiver has listened.
  */
 function lockAt(range: number, mark: FireControlMark = 'mk2', targetEsm = true) {
-  const locker = createSpaceShip(1, { side: 'red', hullNumber: 72, blueprint: blueprint(mark) }, new PlayerHelm());
-  const target = createSpaceShip(2, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const locker = createSpaceShip(1, { side: eSide.Red, hullNumber: 72, blueprint: blueprint(mark) }, new PlayerHelm());
+  const target = createSpaceShip(2, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   locker.helm.s = { ...locker.helm.s, pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
   target.helm.s = { ...target.helm.s, pos: { x: range, y: 0 }, vel: { x: 0, y: 0 } };
-  if (!targetEsm) target.units.avionics.esm.condition = { status: 'offline', health: 0 };
+  if (!targetEsm) target.units.avionics.esm.condition = { status: eUnitStatus.Offline, health: 0 };
   for (const time of [-120, -60, 0]) {
     updateTracker(locker.sensors.tracker, [{
-      kind: 'radar', objectId: target.id, pos: { x: range, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
+      kind: eRangeSensor.Radar, objectId: target.id, pos: { x: range, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
       range, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
     }], [], time, locker.helm.s.pos);
   }
@@ -88,8 +90,8 @@ test('without its ESM receiver the target hears no LOCK, though it is held', () 
 });
 
 test('without its fire-control radar a ship cannot LOCK, though its search radar works', () => {
-  const locker = createSpaceShip(1, { side: 'red', hullNumber: 72, blueprint: blueprint('mk2') }, new PlayerHelm());
-  locker.units.avionics.fireControl.condition = { status: 'offline', health: 0 };
+  const locker = createSpaceShip(1, { side: eSide.Red, hullNumber: 72, blueprint: blueprint('mk2') }, new PlayerHelm());
+  locker.units.avionics.fireControl.condition = { status: eUnitStatus.Offline, health: 0 };
   applyOrder(locker, { kind: 'radar', on: true });
   applyOrder(locker, { kind: 'fireControl', on: true });
   expect(locker.sensors.radar.on).toBe(true);

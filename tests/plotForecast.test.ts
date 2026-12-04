@@ -1,11 +1,13 @@
+import { KESTREL } from '../src/sim/blueprints';
 import { expect, test } from 'vitest';
 import { addRoutePoint, createFlightForecast, createFlightState, goToPoint, orderStop, toggleKeepCourse } from '../src/sim/ship/flightState';
 import { flightTrackExtension, forecastTargetVelocity } from '../src/game/plotForecast';
 import { SIM_DT } from '../src/sim/clock';
 import { vec } from '../src/sim/vec';
+import { eFlightModelId } from '../src/sim/flight/enums';
 
 test('the estimate starts on the last published sample and skips waypoints already flown by the copy', function () {
-  const ship = createFlightState('m1');
+  const ship = createFlightState(eFlightModelId.M1);
   goToPoint(ship, vec(1, 0));
   addRoutePoint(ship, vec(1, 10000));
   toggleKeepCourse(ship);
@@ -25,7 +27,7 @@ test('the estimate starts on the last published sample and skips waypoints alrea
 });
 
 test('STOP terminates the trace at arrival while a dry moving ship projects its drift', function () {
-  const ship = createFlightState('m6');
+  const ship = createFlightState(eFlightModelId.M6);
   const track = createFlightForecast();
   expect(flightTrackExtension(track.updateWithEnd(ship, ship.version, 60))).toBeNull();
   ship.s.vel = vec(0.01, 0);
@@ -43,11 +45,11 @@ test('STOP terminates the trace at arrival while a dry moving ship projects its 
 });
 
 test('a funded long STOP still ends at its marker after 15 minutes of simulated braking', function () {
-  const ship = createFlightState('m6');
+  const ship = createFlightState(eFlightModelId.M6);
   ship.s.vel = vec(10, 0);
   ship.s.heading = Math.PI;
-  const count = Math.ceil(10 * 515 * Math.exp(10 / 35) / (3.5 / 60));
-  ship.s.propellant = 515 * Math.expm1(-count * Math.log1p(-10 / (count * 35)));
+  const count = Math.ceil(10 * KESTREL.dryMass * Math.exp(10 / KESTREL.exhaustVelocity) / (KESTREL.maxThrust / 1000 / 60));
+  ship.s.propellant = KESTREL.dryMass * Math.expm1(-count * Math.log1p(-10 / (count * KESTREL.exhaustVelocity)));
   orderStop(ship);
   const track = createFlightForecast();
   const funded = track.updateWithEnd(ship, ship.version, 54000);
@@ -61,7 +63,7 @@ test('a funded long STOP still ends at its marker after 15 minutes of simulated 
 });
 
 test('a powered vernier STOP beyond the preview does not draw a ballistic ray until cutoff', function () {
-  const ship = createFlightState('m8');
+  const ship = createFlightState(eFlightModelId.M8);
   ship.s.vel = vec(4, 0);
   ship.s.heading = Math.PI;
   orderStop(ship);

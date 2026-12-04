@@ -1,43 +1,19 @@
-// Passive sensors: they always work and give nothing away (docs/sensors/sensor-model.md §4, §5).
-//   Passive radar — the echoes of other radars' pulses: a radar on anywhere lights every target
-//                   for us too. Bistatic SNR = SNR_ref · R_ref⁴ / (R_it² · R_tr²) · P · σ · loss.
+// Passive receivers need no deliberate transmission (§4, §5); equipment leakage is modeled
+// separately by the ship snapshot, and receiver effectiveness determines their availability.
+//   Passive radar — other radars' echoes, ranged only when the illuminator is independently known.
+//                   Bistatic SNR = SNR_ref · R_ref⁴ / (R_it² · R_tr²) · P · σ · loss.
 //   ESM           — the emitters themselves: radars and jammers, a bearing and the emitter type.
 //   Wide-field IR — plumes and flares, deliberately half-blind: a coarse bearing every 10 s.
-import { angleOf, fromAngle, length, sub, wrapAngle, type Vec2 } from '../vec';
+import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, wrapAngle, type Vec2 } from '../vec';
 import type { RadarPlot } from './radar';
-import {
-  crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, radialVelocity, SNR_REF, thresholdFor,
-  type Signature, type SpectralClass,
-} from './signature';
-import { measureParams, type EmitterKind, type MeasuredParams } from './emission';
-import { hasRecentSource, trackPosition, trackUncertainty, tracksOnBearing, type Track } from './tracker';
+import { crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, radialVelocity, SNR_REF, thresholdFor, type Signature } from './signature';
+import { measureParams } from './emission';
+import { hasRecentSource, trackPosition, trackUncertainty, trackVelocity, trackVelocityVariance, tracksOnBearing, type BearingCache, type Track } from './tracker';
+import type { BearingPlot, VelocityProjection } from './observation';
 import { SENSOR_TUNING } from './tuning';
+import { eSpectralClass, eBroadcastRole, eBearingSensor, eRangeSensor, eTrackSource } from './enums';
 
-export type { EmitterKind } from './emission';
-
-export interface BearingPlot {
-  broadcastRole?: Signature['broadcastRole'];
-  kind: 'esm' | 'ir';
-  /** The object behind the plot: the truth side channel for tests and the dev view. The CMS never reads it. */
-  objectId: number;
-  bearing: number;
-  /** Bearing error, radians. */
-  err: number;
-  /** ESM: the carrier Doppler, roughly; IR: none (0). km/s, positive opening. */
-  radial: number;
-  origin: Vec2;
-  emitter: EmitterKind | 'plume';
-  /** The intercept's or the heat source's SNR (a hand-built plot may leave it out). */
-  snr?: number;
-  /** ESM: the emitter's parameters as this intercept measured them (§5.2.1). */
-  params?: MeasuredParams;
-  /**
-   * IR: the received intensity, relative to a full Kestrel plume at the IRST's reference range
-   * (SNR 1), with its measurement noise; and the spectral class as read, right or not.
-   */
-  intensity?: number;
-  spectral?: SpectralClass;
-}
+export { type BearingPlot } from './observation';
 
 /** Bistatic SNR of target T lit by illuminator I and heard at receiver R. */
 export function bistaticSnr(illuminatorToTarget: number, targetToReceiver: number, power: number, sigmaRatio: number): number {
@@ -51,8 +27,8 @@ export function bistaticSnr(illuminatorToTarget: number, targetToReceiver: numbe
  * seen by our own radar now, whose predicted bearing falls in the gate. None, or several on that
  * bearing: the illuminator's position is not known.
  */
-function illuminatorTrack(tracks: readonly Track[], origin: Vec2, bearing: number, err: number, time: number): Track | undefined {
-  const found = tracksOnBearing(tracks, origin, bearing, err, time, (track) => track.pos !== null && hasRecentSource(track, 'R', time));
+function illuminatorTrack(tracks: readonly Track[], origin: Vec2, bearing: number, err: number, time: number, cache: BearingCache): Track | undefined {
+  const found = tracksOnBearing(tracks, origin, bearing, err, time, (track) => track.pos !== null && hasRecentSource(track, eTrackSource.Radar, time), cache);
   return found.length === 1 ? found[0] : undefined;
 }
 
@@ -73,9 +49,10 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
   const t = SENSOR_TUNING.radar;
   const threshold = thresholdFor(t.pfa);
   const plots: RadarPlot[] = [];
+  const cache: BearingCache = new Map();
   for (const illuminator of others) {
     if (!illuminator.radar || illuminator.radar.power <= 0) continue;
-    const charted = illuminator.broadcastRole === 'NAV';
+    const charted = illuminator.broadcastRole === eBroadcastRole.Nav;
     let held: Track | undefined;
     if (!charted) {
       // The direct pulse, as our receiver hears it: a bearing with the ESM's error.
@@ -84,11 +61,11 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
       if (snr < 1) continue;
       const esm = SENSOR_TUNING.esm;
       const err = Math.hypot(esm.bearingFloor_deg, esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
-      held = illuminatorTrack(tracks, own.pos, wrapAngle(angleOf(direct) + err * gaussian(random)), err, time);
+      held = illuminatorTrack(tracks, own.pos, wrapAngle(angleOf(direct) + err * gaussian(random)), err, time, cache);
       if (!held) continue;
     }
     const chance = dt / Math.max(illuminator.radar.frame_s, SENSOR_TUNING.passive.integration_s);
-    let belief: { offset: Vec2; distance: number; err: number } | undefined;
+    let belief: { offset: Vec2; distance: number; err: number; velocity: Vec2; velocityVariance: number } | undefined;
     for (const target of others) {
       // Each illuminator lights every target once per its search frame; the receiver needs its
       // integration time to place an echo, so a fast-scanning illuminator does not flood it.
@@ -116,7 +93,9 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
       const u = fromAngle(bearing, 1);
       if (!belief) {
         const offset = sub(held ? trackPosition(held, time)! : illuminator.pos, own.pos);
-        belief = { offset, distance: length(offset), err: held ? trackUncertainty(held, time) : 0 };
+        belief = { offset, distance: length(offset), err: held ? trackUncertainty(held, time) : 0,
+          velocity: held ? trackVelocity(held) : illuminator.vel,
+          velocityVariance: held ? trackVelocityVariance(held, time) : 0 };
       }
       const a = belief.offset;
       const k = delay + belief.distance;
@@ -139,13 +118,55 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
         errBearing * measured * (a.x * across.x + a.y * across.y) / slack,
         belief.err * length(gradA),
       );
-      const errRadial = pcl.velocityResolution_kms / Math.sqrt(2 * snr);
       const pos = fromAngle(bearing, measured);
+      // Coherent PCL measures the echo's path-rate relative to the direct signal, not receiver RV:
+      // Δdot = (n_IT+n_RT)·v_T − (n_IT+n_RI)·v_I − (n_RT−n_RI)·v_R.
+      const nIt = normalize(sub(target.pos, illuminator.pos));
+      const nRt = normalize(offset);
+      const nRi = normalize(sub(illuminator.pos, own.pos));
+      const rateError = pcl.velocityResolution_kms / Math.sqrt(2 * snr);
+      const pathRate = dot(add(nIt, nRt), target.vel) - dot(add(nIt, nRi), illuminator.vel)
+        - dot(sub(nRt, nRi), own.vel) + rateError * gaussian(random);
+      // Correct using only the held illuminator estimate (or a charted transmitter's ephemeris).
+      const toTargetEstimate = sub(pos, belief.offset);
+      const pathEstimate = length(toTargetEstimate);
+      const it = normalize(toTargetEstimate);
+      const ri = normalize(belief.offset);
+      const projectionAxis = add(it, u);
+      const gain = length(projectionAxis);
+      let velocityProjection: VelocityProjection | undefined;
+      if (gain > 1e-6 && pathEstimate > 1 && belief.distance > 1) {
+        const illuminatorAxis = add(it, ri);
+        const receiverAxis = sub(u, ri);
+        const positionError = Math.hypot(errAlong, measured * errBearing);
+        const angularError = positionError / pathEstimate + positionError / measured
+          + belief.err / pathEstimate + belief.err / belief.distance;
+        const value = (pathRate + dot(illuminatorAxis, belief.velocity) + dot(receiverAxis, own.vel)) / gain;
+        // A unique independent radar track may supply motion uncertainty, never a truth tag. If
+        // unknown, use the nominal speed spread expanded by the measured component, not a speed cap.
+        const measuredPosition = add(own.pos, pos);
+        const independent = tracksOnBearing(tracks, own.pos, bearing, errBearing, time, candidate => {
+          if (candidate.pos === null || !hasRecentSource(candidate, eTrackSource.Radar, time)) return false;
+          const at = trackPosition(candidate, time)!;
+          const sigma = Math.hypot(trackUncertainty(candidate, time), positionError);
+          return length(sub(at, measuredPosition)) <= Math.sqrt(SENSOR_TUNING.tracker.gatePosition) * sigma;
+        }, cache);
+        const heldMotion = independent.length === 1 ? independent[0] : undefined;
+        const speed = Math.max(SENSOR_TUNING.tracker.unobservedSpeedSigma_kms, Math.abs(value),
+          heldMotion ? length(trackVelocity(heldMotion)) + 3 * Math.sqrt(2 * trackVelocityVariance(heldMotion, time)) : 0);
+        const geometryError = angularError * (speed + length(belief.velocity) + length(own.vel));
+        velocityProjection = {
+          axis: scale(projectionAxis, 1 / gain),
+          value,
+          error: Math.hypot(rateError, Math.sqrt(belief.velocityVariance) * length(illuminatorAxis), geometryError) / gain,
+        };
+      }
       plots.push({
-        kind: 'passive', objectId: target.id, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
-        radial: radialVelocity(own, target) + errRadial * gaussian(random), errRadial,
-        bearing, range: measured, errAlong, errCross: measured * errBearing, snr, amplitude, perRcs,
-        accuracy_km: Math.hypot(pcl.accuracy_km, range * pcl.bearingAccuracy_deg * DEG), refinement: pcl.refinement,
+        kind: eRangeSensor.Passive, objectId: target.id, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
+        velocityProjection,
+        bearing, range: measured, errAlong, errCross: measured * errBearing, snr, amplitude,
+        perRcs: bistaticSnr(Math.max(1, pathEstimate), measured, illuminator.radar.power * effectiveness, 1),
+        accuracy_km: Math.hypot(pcl.accuracy_km, measured * pcl.bearingAccuracy_deg * DEG), refinement: pcl.refinement,
       });
     }
   }
@@ -175,7 +196,7 @@ export function stepEsm(own: Signature, others: readonly Signature[], effectiven
       if (snr < 1) continue;
       const err = Math.hypot(esm.bearingFloor_deg, esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
       plots.push({
-        kind: 'esm', objectId: emitter.id, broadcastRole: emitter.broadcastRole, bearing: wrapAngle(bearing + err * gaussian(random)), err,
+        kind: eBearingSensor.Esm, objectId: emitter.id, broadcastRole: emitter.broadcastRole, bearing: wrapAngle(bearing + err * gaussian(random)), err,
         radial: radialVelocity(own, emitter) + esm.radialSigma_kms * gaussian(random), origin: { ...own.pos }, emitter: transmission.kind,
         snr, params: measureParams(transmission.params, snr, random),
       });
@@ -185,7 +206,7 @@ export function stepEsm(own: Signature, others: readonly Signature[], effectiven
 }
 
 /** The spectral classes IRST tells apart; a misread falls on one of the others. */
-const SPECTRA: readonly SpectralClass[] = ['ntr', 'chemical', 'flare', 'radiator'];
+const SPECTRA: readonly eSpectralClass[] = [eSpectralClass.Ntr, eSpectralClass.Fusion, eSpectralClass.Chemical, eSpectralClass.Flare, eSpectralClass.Radiator];
 
 /** Wide-field IR: plumes and flares, Pd = 1 − exp(−SNR), SNR = I·(R_ir/R)², a fixed coarse bearing (§5). */
 export function stepInfrared(own: Signature, others: readonly Signature[], effectiveness: number,
@@ -202,10 +223,10 @@ export function stepInfrared(own: Signature, others: readonly Signature[], effec
     const ir = SENSOR_TUNING.ir;
     // The intensity as received, with its noise; the spectrum read right more often the brighter it is.
     const intensity = Math.max(0, snr * (1 + ir.intensitySigma / Math.sqrt(snr) * gaussian(random)));
-    const truth = source.irClass ?? 'radiator';
+    const truth = source.irClass ?? eSpectralClass.Radiator;
     const spectral = random() < 1 - Math.exp(-snr / ir.spectralSnr) ? truth : SPECTRA[Math.floor(random() * SPECTRA.length)];
     plots.push({
-      kind: 'ir', objectId: source.id, bearing: wrapAngle(bearing + err * gaussian(random)), err, radial: 0,
+      kind: eBearingSensor.Ir, objectId: source.id, bearing: wrapAngle(bearing + err * gaussian(random)), err, radial: 0,
       origin: { ...own.pos }, emitter: 'plume', snr, intensity, spectral,
     });
   }

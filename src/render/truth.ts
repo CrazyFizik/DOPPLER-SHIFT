@@ -8,6 +8,7 @@ import type { SpaceShip } from '../sim/ship/spaceShip';
 import { shownPosition, trackPosition } from '../sim/sensors/tracker';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
+import { eTrackStatus } from '../sim/sensors/enums';
 
 /** White with a cyan cast: apart from every contact, task and bearing colour. */
 const TRUTH_COLOR = '#c8fbff';
@@ -65,7 +66,7 @@ export function drawTruth(ctx: CanvasRenderingContext2D, cam: Camera, encounter:
   ctx.globalAlpha = 0.55;
   ctx.setLineDash([2, 3]);
   for (const track of observer.sensors.tracker.tracks) {
-    if (track.status === 'lost' || track.pos === null) continue;
+    if (track.status === eTrackStatus.Lost || track.pos === null) continue;
     const object = truth.get(track.key);
     const at = shownPosition(track, time) ?? trackPosition(track, time);
     if (!object || !at) continue;
@@ -87,7 +88,7 @@ export function drawTruth(ctx: CanvasRenderingContext2D, cam: Camera, encounter:
   // Which tracks claim each object: several numbers on one object are duplicates.
   const claims = new Map<number, number[]>();
   for (const track of observer.sensors.tracker.tracks) {
-    if (track.status === 'lost' || track.status === 'tentative' || track.pos === null || !truth.has(track.key)) continue;
+    if (track.status === eTrackStatus.Lost || track.status === eTrackStatus.Tentative || track.pos === null || !truth.has(track.key)) continue;
     claims.set(track.key, [...(claims.get(track.key) ?? []), track.number]);
   }
   for (const [key, numbers] of claims) {

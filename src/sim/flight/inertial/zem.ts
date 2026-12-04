@@ -1,13 +1,11 @@
 import { add, angleOf, dot, length, scale, sub, wrapAngle, type Vec2 } from '../../vec';
-import {
-  clampLength, coastArrivalTicks, copyGoal, deadbeat, FLOAT32_EPSILON, goalFrame, onTrack, sameGoal, tolerances, velocityOnly, ZERO,
-  type Goal, type GoalFrame, type LegEstimate, FlightPilot, atGoal, type VectorView, endpointRouteVelocity
-} from '../flightPilot';
+import { clampLength, coastArrivalTicks, copyGoal, deadbeat, FLOAT32_EPSILON, goalFrame, onTrack, sameGoal, tolerances, velocityOnly, ZERO, type Goal, type GoalFrame, type LegEstimate, FlightPilot, atGoal, type VectorView, endpointRouteVelocity } from '../flightPilot';
 import { attitudeCoastTicks, attitudeTracks, attitudeTurnsIn } from '../attitude';
 import { inertialBrakeEstimate, inertialRocketBrake } from './rocketBrake';
 import { fitsOneTick } from '../vector/oneTick';
 import type { InertialCommand, InertialView } from './dynamics';
 import { inertialAlignsAtEntry, inertialAttitudeLimits, inertialCoastTicks } from './actuator';
+import { ePilotKind } from '../enums';
 
 function limits(view: InertialView) {
   return inertialAttitudeLimits(view);
@@ -714,7 +712,7 @@ function arcDeltaV(p: Profile, arc: Gap, dt: number): number {
  * can move the deadline later; increased thrust and torque authority on M6 can move it earlier.
  */
 export class InertialZemPilot extends FlightPilot<InertialView, InertialCommand> {
-  readonly kind = 'zem';
+  readonly kind = ePilotKind.Zem;
   readonly schedulesArrival = true;
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {
     return endpointRouteVelocity(incoming, outgoing, accel);

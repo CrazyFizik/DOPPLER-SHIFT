@@ -1,10 +1,8 @@
 import { add, dot, length, normalize, scale, sub, type Vec2 } from '../../vec';
 import { rocketBrakeEstimate, tryRocketBrake } from '../rocketBrake';
 import { fitsOneTick } from './oneTick';
-import {
-  THRUST_MARGIN, FlightPilot, clampLength, copyGoal, deadbeat, estimateCoast, goalFrame, roundingBound, sameGoal, velocityOnly, ZERO,
-  endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView, atGoal
-} from '../flightPilot';
+import { THRUST_MARGIN, FlightPilot, clampLength, copyGoal, deadbeat, estimateCoast, goalFrame, roundingBound, sameGoal, velocityOnly, ZERO, endpointRouteVelocity, type Goal, type GoalFrame, type LegEstimate, type VectorCommand, type VectorView, atGoal } from '../flightPilot';
+import { ePilotKind } from '../enums';
 
 /** Convert the SIE endpoint to the unchanged trapezoidal moment coordinates. */
 function numericalFrame(view: VectorView, goal: Goal, dt: number): GoalFrame {
@@ -316,7 +314,7 @@ export function planDeltaV(plan: BangBangPlan): number {
  * Keeping that basis makes estimates reproducible and permits terminal feedback, but other
  * bases can arrive earlier. M2 can shorten the deadline as available thrust per tonne grows. */
 export class VectorBangBangPilot extends FlightPilot<VectorView, VectorCommand> {
-  readonly kind = 'bangBang';
+  readonly kind = ePilotKind.BangBang;
   readonly schedulesArrival = true;
 
   routeVelocity(incoming: Vec2, outgoing: Vec2 | undefined, accel: number): Vec2 {
