@@ -85,12 +85,12 @@ test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its t
 test('the reply uses the registered name and hull class even when the rank and pennant group match Kestrel', () => {
   const frigate = createSpaceShip(2, {
     name: 'Patrol & Survey', side: 'blue', hullNumber: 18, blueprint: { ...KESTREL_BLUEPRINT, fleetClass: 'frigate' },
-  }, createDefaultFlight(), new PlayerHelm());
+  }, new PlayerHelm());
   expect(frigate.identity.rank).toBe('III');
   expect(interrogate(frigate)).toEqual({ name: 'Patrol & Survey', fleetClass: 'frigate', side: 'blue', pennant: 'F18', prefix: 'FF', rank: 'III' });
 });
 
-test('rank follows registered mass as P22 CalculateRate: IV, III, II and I at the band edges', () => {
+test('registered mass yields ranks IV, III, II and I at the band edges', () => {
   expect(rankOf(50)).toBe('IV');
   expect(rankOf(499)).toBe('IV');
   expect(rankOf(500)).toBe('III');

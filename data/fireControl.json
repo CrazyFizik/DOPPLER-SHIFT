@@ -1,22 +1,50 @@
 {
   "none": {
     "name": "None",
+    "description": "This design carries no fire-control radar.",
     "mass_t": 0,
-    "range_km": 0
+    "range_km": 0,
+    "emission": {
+      "band_GHz": 0,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 0
+    }
   },
   "mk1": {
     "name": "Mk I",
+    "description": "The compact fire-control set follows a selected ranged contact within its instrument limits.",
     "mass_t": 1.5,
-    "range_km": 15000
+    "range_km": 15000,
+    "emission": {
+      "band_GHz": 16.0,
+      "prf_kHz": 10.0,
+      "pulse_us": 1.0,
+      "draw_MW": 0.5
+    }
   },
   "mk2": {
     "name": "Mk II",
+    "description": "The corvette's fire-control set holds a selected track independently of the search switch.",
     "mass_t": 2,
-    "range_km": 20000
+    "range_km": 20000,
+    "emission": {
+      "band_GHz": 15.5,
+      "prf_kHz": 8.0,
+      "pulse_us": 2.0,
+      "draw_MW": 1.0
+    }
   },
   "mk3": {
     "name": "Mk III",
+    "description": "The long-range fire-control set follows a selected track on larger combatants.",
     "mass_t": 3,
-    "range_km": 30000
+    "range_km": 30000,
+    "emission": {
+      "band_GHz": 15.0,
+      "prf_kHz": 6.0,
+      "pulse_us": 4.0,
+      "draw_MW": 2.0
+    }
   }
 }

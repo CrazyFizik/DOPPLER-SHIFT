@@ -1,5 +1,5 @@
 // Route orders, prediction and plotter telemetry for the flight-model ladder.
-import { KESTREL } from '../blueprints';
+import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { SIM_DT, TICKS_PER_SECOND } from '../clock';
 import { type HullState } from '../flight/hull';
 import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal, type PilotKind } from '../flight/flightPilot';
@@ -16,6 +16,7 @@ export type { PilotKind };
 export type FuelFeasibility = 'feasible' | 'insufficientDeltaV' | 'unverified';
 
 export interface FlightState {
+  readonly blueprint: ShipBlueprint;
   model: FlightModelId;
   flight: InstalledFlight;
   s: HullState;
@@ -45,10 +46,11 @@ export interface FlightState {
 }
 
 export function createFlightState(model: FlightModelId = 'm1', pilot: PilotKind = 'zem',
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD): FlightState {
-  const flight = createFlight(model, pilot, method);
-  const s: HullState = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, propellant: KESTREL.propellantCapacity, angVel: 0 };
+  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD, blueprint = KESTREL_BLUEPRINT): FlightState {
+  const flight = createFlight(model, pilot, method, 1, 1, blueprint);
+  const s: HullState = { pos: vec(0, 0), vel: vec(0, 0), heading: Math.PI / 2, propellant: blueprint.propellant.capacity_t, angVel: 0 };
   return {
+    blueprint,
     model,
     flight,
     s,
@@ -70,9 +72,9 @@ export function createFlightState(model: FlightModelId = 'm1', pilot: PilotKind 
   };
 }
 
-/** The game ship: the M8 Kestrel with its Tier II bang-bang autopilot. */
-export function createDefaultFlight(): FlightState {
-  return createFlightState('m8', 'bangBang');
+/** Game ships use M8 dynamics and Tier II bang-bang guidance with their fitted propulsion. */
+export function createDefaultFlight(blueprint = KESTREL_BLUEPRINT): FlightState {
+  return createFlightState('m8', 'bangBang', DEFAULT_INTEGRATION_METHOD, blueprint);
 }
 
 function resetPilot(ship: FlightState): void {
@@ -84,7 +86,7 @@ export function setFlightEffectiveness(ship: FlightState, main: number, rcs: num
   if (main === ship.mainEffectiveness && rcs === ship.rcsEffectiveness) return;
   ship.mainEffectiveness = main;
   ship.rcsEffectiveness = rcs;
-  ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod, main, rcs);
+  ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod, main, rcs, ship.blueprint);
   if (ship.route) {
     ship.route.legAccel = null;
     ship.route.legOrder = undefined;
@@ -420,7 +422,7 @@ export function flightWorldView(ship: FlightState, budget = routeBudget(ship)): 
   return {
     actualVernierThrust: ship.rcsVector,
     time: ship.timeTicks * SIM_DT,
-    propellantCapacity: KESTREL.propellantCapacity,
+    propellantCapacity: ship.blueprint.propellant.capacity_t,
     own: { ...ship.s, angVel: ship.angVel },
     throttle: ship.thrust,
     saturation: ship.saturation,

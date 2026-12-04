@@ -20,7 +20,7 @@
 //               hull lost, carry on with weight the share left (one spin per report)
 //   WINCHESTER  a group with no torpedoes left in any armed member is recalled
 //   SOS         every ship hears it; captains of the side decide to answer (hunter.ts)
-import { RANK_VALUE, type Side } from '../ship/registry';
+import { Rank, RANK_VALUE, type Side } from '../ship/registry';
 import type { SpaceShip } from '../ship/spaceShip';
 import { add, fromAngle, type Vec2 } from '../vec';
 import { CRUISE_TUNING } from './cruise';
@@ -119,7 +119,7 @@ export class FleetCommand {
           break;
         case 'contact': {
           this.lastReport = { pos: { ...report.pos }, time: report.time };
-          const enemy = RANK_VALUE[report.rank ?? 'II'];
+          const enemy = RANK_VALUE[report.rank ?? Rank.II];
           let sent = 0;
           const near = freeHunters(report.pos).sort((a, b) =>
             distance(this.ship(a.leader)!.helm.s.pos, report.pos) - distance(this.ship(b.leader)!.helm.s.pos, report.pos));
@@ -203,7 +203,7 @@ export class FleetCommand {
 
   /** A group's worth: the rank values of its members still in the sector. */
   private worth(group: Group): number {
-    return group.members.reduce((sum, id) => sum + RANK_VALUE[this.ship(id)?.identity.rank ?? 'IV'], 0);
+    return group.members.reduce((sum, id) => sum + RANK_VALUE[this.ship(id)?.identity.rank ?? Rank.IV], 0);
   }
 
   /** The share of the group's hull points left, 0–1, over the members still in the sector. */

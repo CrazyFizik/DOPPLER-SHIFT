@@ -52,7 +52,7 @@ test('the damage display keeps its own hit snapshot and cached contacts remain s
   const target = ship();
   for (const time of [-120, -60, 0]) {
     updateTracker(target.sensors.tracker, [{
-      kind: 'radar', objectId: 2, pos: { x: 100, y: 0 }, radial: 0, bearing: 0,
+      kind: 'radar', objectId: 2, pos: { x: 100, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
       range: 100, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
     }], [], time, target.helm.s.pos);
   }
@@ -156,7 +156,7 @@ test('an impaired bay reloads more slowly while an offline bay keeps its magazin
     const encounter = createEncounter(2, [target]);
     for (const time of [-120, -60, 0]) {
       updateTracker(target.sensors.tracker, [{
-        kind: 'radar', objectId: 2, pos: { x: 100, y: 0 }, radial: 0, bearing: 0,
+        kind: 'radar', objectId: 2, pos: { x: 100, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
         range: 100, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
       }], [], time, target.helm.s.pos);
     }
@@ -222,7 +222,7 @@ test('an offline CMS takes down fire control, not the search radar, the ESM or t
 });
 
 test('a merchant fit has decoys but nothing that transmits', () => {
-  const trader = createSpaceShip(3, { side: 'neutral', hullNumber: 31, blueprint: TRADER_BLUEPRINT }, createDefaultFlight(), new PlayerHelm());
+  const trader = createSpaceShip(3, { side: 'neutral', hullNumber: 31, blueprint: TRADER_BLUEPRINT }, new PlayerHelm());
   applyOrder(trader, { kind: 'jammer', on: true });
   applyOrder(trader, { kind: 'drfm' });
   expect(trader.ew.jammer).toBe(false);

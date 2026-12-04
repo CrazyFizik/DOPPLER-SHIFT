@@ -1,4 +1,4 @@
-import { inertialRatingsFromBlueprint, vernierRatingsFromBlueprint, KESTREL, KESTREL_BLUEPRINT } from '../blueprints';
+import { inertialRatingsFromBlueprint, vernierRatingsFromBlueprint, specFromBlueprint, KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { ConstantMassVernier, VariableMassVernier } from './vernier/dynamics';
 import { createVernierPilot, VernierFlight } from './installedVernier';
 export { VernierFlight } from './installedVernier';
@@ -268,44 +268,40 @@ export function createFlight(model: 'm1' | 'm2', kind: PilotKind, method?: Integ
 export function createFlight(model: 'm3' | 'm4', kind: PilotKind, method?: IntegrationMethod): RateLimitedFlight;
 export function createFlight(model: 'm5' | 'm6', kind: PilotKind, method?: IntegrationMethod): InertialFlight;
 export function createFlight(model: 'm7' | 'm8', kind: PilotKind, method?: IntegrationMethod): VernierFlight;
-export function createFlight(model: FlightModelId, kind: PilotKind, method?: IntegrationMethod, main?: number, rcs?: number): InstalledFlight;
+export function createFlight(model: FlightModelId, kind: PilotKind, method?: IntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint): InstalledFlight;
 export function createFlight(model: FlightModelId, kind: PilotKind,
-  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1): InstalledFlight {
-  const thrust = KESTREL.maxThrust * main;
-  const exhaustVelocity = KESTREL.exhaustVelocity;
-  if (model === 'm1') {
-    const mass = KESTREL.dryMass + KESTREL.propellantCapacity;
-    return new VectorFlight(new ConstantMassPoint({ mass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
-  }
-  if (model === 'm2') {
-    const dryMass = KESTREL.dryMass;
-    return new VectorFlight(new VariableMassPoint({ dryMass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
-  }
-  const maxTurnRate = KESTREL.maxAngRate * rcs;
-  if (model === 'm3') {
-    const mass = KESTREL.dryMass + KESTREL.propellantCapacity;
-    return new RateLimitedFlight(new ConstantMassAxial({ mass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
-  }
-  if (model === 'm4') {
-    const dryMass = KESTREL.dryMass;
-    return new RateLimitedFlight(new VariableMassAxial({ dryMass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
-  }
+  method: IntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT): InstalledFlight {
   if (model === 'm7' || model === 'm8') {
-    const ratings = vernierRatingsFromBlueprint(KESTREL_BLUEPRINT);
+    const ratings = vernierRatingsFromBlueprint(blueprint);
     ratings.thrust *= main;
     ratings.rcsThrust *= rcs;
     ratings.maxTorque *= rcs;
     if (model === 'm7') return new VernierFlight(new ConstantMassVernier(ratings, method), createVernierPilot(kind));
     return new VernierFlight(new VariableMassVernier(ratings, method), createVernierPilot(kind));
   }
-  const ratings = inertialRatingsFromBlueprint(KESTREL_BLUEPRINT);
-  ratings.thrust *= main;
-  ratings.maxTorque *= rcs;
-  if (model === 'm5') {
-    return new InertialFlight(new ConstantMassInertial(ratings, method), createInertialPilot(kind));
+  if (model === 'm5' || model === 'm6') {
+    const ratings = inertialRatingsFromBlueprint(blueprint);
+    ratings.thrust *= main;
+    ratings.maxTorque *= rcs;
+    const propulsion = model === 'm5' ? new ConstantMassInertial(ratings, method) : new VariableMassInertial(ratings, method);
+    return new InertialFlight(propulsion, createInertialPilot(kind));
   }
-  if (model === 'm6') {
-    return new InertialFlight(new VariableMassInertial(ratings, method), createInertialPilot(kind));
+  const spec = specFromBlueprint(blueprint);
+  const { dryMass, exhaustVelocity } = spec;
+  const mass = dryMass + spec.propellantCapacity;
+  const thrust = spec.maxThrust * main;
+  if (model === 'm1') {
+    return new VectorFlight(new ConstantMassPoint({ mass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
+  }
+  if (model === 'm2') {
+    return new VectorFlight(new VariableMassPoint({ dryMass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
+  }
+  const maxTurnRate = spec.maxAngRate * rcs;
+  if (model === 'm3') {
+    return new RateLimitedFlight(new ConstantMassAxial({ mass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
+  }
+  if (model === 'm4') {
+    return new RateLimitedFlight(new VariableMassAxial({ dryMass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
   }
   throw new RangeError('Unknown flight model: ' + model);
 }

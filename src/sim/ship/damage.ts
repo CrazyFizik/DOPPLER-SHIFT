@@ -7,7 +7,7 @@
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
 import type { Section, SubSystem, UnitCondition } from './subsystem';
-import { allUnits, powerAvailable } from './units';
+import { allUnits, powerAvailable, unitById, unitsInSection } from './units';
 import type { Vec2 } from '../vec';
 
 export const DAMAGE_TUNING = {
@@ -66,9 +66,7 @@ export function sectionMax(ship: SpaceShip, section: Section): number {
 
 /** Every section's frame at full strength. */
 export function resetSections(ship: SpaceShip): void {
-  const structure = ship.units.hull.structure;
-  structure.sections = {};
-  for (const section of Object.keys(structure.spec.sectionShare) as Section[]) structure.sections[section] = sectionMax(ship, section);
+  ship.units.hull.structure.restoreFrames();
 }
 
 /** What is left of a section's frame, 0–1. */
@@ -155,9 +153,9 @@ export function stepUnitRepairs(ship: SpaceShip, time: number, dt: number, rando
 /** Conditions of units switched off from the ENG board, to restore when they are switched back on. */
 const switchedOff = new WeakMap<SubSystem, UnitCondition>();
 
-/** A unit the ENG board can switch: any but the hull structure. */
+/** ENG can switch equipment installed on this ship. Its structural frames are passive. */
 export function switchable(ship: SpaceShip, unit: SubSystem): boolean {
-  return unit !== ship.units.hull.structure;
+  return unit !== ship.units.hull.structure && unitById(ship.units, unit.spec.installationId) === unit;
 }
 
 /** Whether the ENG board has switched this unit off. */
@@ -221,7 +219,7 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
   if (!ship.weapons.destroyed) {
     const exposure = 1 - sectionHealth(ship, section);
     const breached = exposure >= 1 && !wasBreached;
-    const units = allUnits(ship.units).filter((unit) => unit !== structure && unit.spec.section === section && unit.spec.mass_t > 0
+    const units = unitsInSection(ship.units, section).filter((unit) => unit !== structure && unit.spec.mass_t > 0
       && unit.status !== 'destroyed');
     const mass = units.reduce((sum, unit) => sum + unit.spec.mass_t, 0);
     let worst = 1;

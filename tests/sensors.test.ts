@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { ShipTypeCode } from '../src/sim/ship/registry';
 import { bearingColor, CONTACT_COLORS, drawTracks, SOURCE_COLORS } from '../src/render/tracks';
 import { RWR_COLORS } from '../src/render/receiverWarning';
 import { MISSION_COLOR } from '../src/render/missionMarks';
@@ -13,7 +14,7 @@ import { applyOrder, createSpaceShip, PlayerHelm, type Order, type SpaceShip } f
 import { stepEsm, stepInfrared } from '../src/sim/sensors/passive';
 import { createRadar, stepRadar, lockInterval, type RadarPlot } from '../src/sim/sensors/radar';
 import { detectionProbability, esmSnr, radarSnr, thresholdFor, type Signature } from '../src/sim/sensors/signature';
-import { createTracker, updateTracker } from '../src/sim/sensors/tracker';
+import { createTracker, trackMode, TrackMode, updateTracker, type Track } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { sub } from '../src/sim/vec';
 import { REFERENCE_RADAR } from './fixtures/radar';
@@ -25,6 +26,12 @@ const T = thresholdFor(SENSOR_TUNING.radar.pfa);
 const at = (id: number, x: number, y: number, extra: Partial<Signature> = {}): Signature => ({
   id, kind: 'ship', pos: { x, y }, vel: { x: 0, y: 0 }, heading: Math.PI / 2, rcs: 1, aspectDependent: true, ir: 0,
   throttle: 0, radar: null, jammer: 0, drfm: null, ...extra,
+});
+
+/** A search radar on the air, as ESM hears it: the reference corvette set at `power`. */
+const searching = (power = 1): Partial<Signature> => ({
+  radar: { power, channel: 0, frame_s: SCAN },
+  transmissions: [{ kind: 'radar', power, params: { carrier_GHz: 9.4, prf_kHz: 1.2, pulse_us: 20 } }],
 });
 
 /** Run a lone radar for some frames against fixed signatures; return its plots. */
@@ -132,7 +139,7 @@ test('the navigation MTI switch filters the search plot even when fire control m
 
 test('a radar is heard three times farther than it sees, not through our own plume, and plumes show on IR', () => {
   expect(esmSnr(3 * R_REF, 1)).toBeCloseTo(1, 12);
-  const emitter = at(2, 0, -50_000, { radar: { power: 1, channel: 0, frame_s: SCAN } });
+  const emitter = at(2, 0, -50_000, searching());
   const facingAway = at(1, 0, 0, { heading: Math.PI / 2 });
   expect(stepEsm(facingAway, [emitter], 1, createRng(1))).toHaveLength(1);
   expect(stepEsm({ ...facingAway, throttle: 1 }, [emitter], 1, createRng(1))).toHaveLength(0);
@@ -155,14 +162,28 @@ function duel(seed = 9): { encounter: Encounter; player: SpaceShip; raider: Spac
   return { encounter, player, raider, step, order: (o) => (player.controller as PlayerHelm).push(o) };
 }
 
+/** Step a frame at a time until the CMS tracks the contact (ACQ → TRK), at most `frames` frames. */
+function untilTracked(step: (seconds: number) => void, find: () => Track | undefined, frames = 40): Track {
+  for (let i = 0; i < frames && (find()?.acquiring ?? true); i++) step(SCAN);
+  const track = find()!;
+  expect(trackMode(track, Infinity)).not.toBe(TrackMode.Acquiring);
+  return track;
+}
+
 test('radar confirms a target in three frames; ESM adds its bearing; IFF names it only when it answers', () => {
   const { player, raider, step, order } = duel();
   order({ kind: 'radar', on: true });
   step(4 * SCAN);
   let track = player.sensors.tracker.tracks.find((t) => t.key === raider.id)!;
   expect(track.status).toBe('confirmed');
-  expect(track.sources).toEqual(['R']);
+  // Its radar is off: nothing on ESM. (Its radiators may already show faintly on IR.)
+  expect(track.sources[0]).toBe('R');
+  expect(track.sources).not.toContain('E');
+  // ACQ: something may be there. IFF asks it at once; silence says only that it is not ours.
+  expect(track.acquiring).toBe(true);
   expect(track.iff).toBeNull();
+  // A steady echo takes it to TRK.
+  track = untilTracked(step, () => player.sensors.tracker.tracks.find((t) => t.key === raider.id));
   const truth = raider.helm.s.pos;
   expect(Math.hypot(track.pos!.x - truth.x, track.pos!.y - truth.y)).toBeLessThan(3 * Math.hypot(track.errAlong, track.errCross));
   raider.sensors.radar.on = true;
@@ -182,7 +203,8 @@ test('passive radar ranges a third ship only by an illuminator whose position we
   raider.sensors.radar.on = true;
   raider.sensors.radar.channel = 1;
   const third = createSpaceShip(3, { side: 'red', hullNumber: 73 }, createFlightState('m8', 'bangBang'), { orders: () => [] });
-  third.helm.s = { ...third.helm.s, pos: { x: 9_000, y: 4_000 } };
+  // Well off the baseline: an echo right behind the illuminator's direct pulse gives no range.
+  third.helm.s = { ...third.helm.s, pos: { x: 12_000, y: 1_500 } };
   const encounter = createEncounter(4, [player, raider, third]);
   const step = (seconds: number) => { for (let k = 0; k < Math.round(seconds / SIM_DT); k++) stepEncounter(encounter, SIM_DT); };
   // Heard only as a bearing (ESM), the raider gives us no ranges: an echo's delay is only a sum of legs.
@@ -190,19 +212,22 @@ test('passive radar ranges a third ship only by an illuminator whose position we
   expect(player.sensors.radar.on).toBe(false);
   expect(player.sensors.tracker.tracks.find((t) => t.key === raider.id)?.pos).toBeNull();
   expect(player.sensors.tracker.tracks.find((t) => t.key === third.id)?.sources ?? []).not.toContain('P');
-  // While our own radar sees the raider, its pulses range the third ship for us.
-  const now = encounter.tick * SIM_DT;
-  for (const time of [now - 120, now - 60, now]) {
+  // While our own radar sees the raider, its pulses range the third ship for us: it lights it once
+  // a frame, and our receiver needs its integration time, so give it several minutes.
+  for (let look = 0; look < 10; look++) {
+    const time = encounter.tick * SIM_DT;
+    const offset = { x: raider.helm.s.pos.x - player.helm.s.pos.x, y: raider.helm.s.pos.y - player.helm.s.pos.y };
     updateTracker(player.sensors.tracker, [{
-      kind: 'radar', objectId: raider.id, pos: { ...raider.helm.s.pos }, radial: 0, bearing: Math.atan2(5_000, 12_000),
-      range: 13_000, errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 0.1,
+      kind: 'radar', objectId: raider.id, pos: { ...raider.helm.s.pos }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000,
+      bearing: Math.atan2(offset.y, offset.x), range: Math.hypot(offset.x, offset.y), errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 0.1,
     }], [], time, player.helm.s.pos);
+    step(60);
   }
-  step(100);
-  expect(player.sensors.tracker.tracks.find((t) => t.key === third.id)?.sources).toContain('P');
+  expect(player.sensors.tracker.tracks.some((t) => t.key === third.id && t.sources.includes('P'))).toBe(true);
   // Once our radar no longer sees it, the raider is not a known illuminator: the echoes stop ranging.
+  // (The third ship's radiators may still give IRST a bearing: no range.)
   step(300);
-  expect(player.sensors.tracker.tracks.find((t) => t.key === third.id && t.status !== 'lost')).toBeUndefined();
+  expect(player.sensors.tracker.tracks.find((t) => t.key === third.id && t.status !== 'lost' && t.pos !== null)).toBeUndefined();
 });
 
 test('a confirmed passive contact cannot query IFF; radar shutdown preserves only the last signed reply', () => {
@@ -216,7 +241,8 @@ test('a confirmed passive contact cannot query IFF; radar shutdown preserves onl
   expect(contact().iff).toBeUndefined();
   expect(contact().lastIff).toBeUndefined();
   order({ kind: 'radar', on: true });
-  step(3 * SCAN);
+  // The radar track takes over the ESM track and its number; IFF asks it once confirmed.
+  step(4 * SCAN);
   const reply = { name: 'East Reach Raider', fleetClass: 'corvette', side: 'red', pennant: 'F72', prefix: 'FS', rank: 'III' };
   expect(contact().iff).toEqual(reply);
   order({ kind: 'radar', on: false });
@@ -255,7 +281,9 @@ test('only the designated receiver hears fire control on ESM, without range or i
   const lastHeard = contactOn(raider).lastBearing;
   expect(lastHeard).toBeGreaterThan(lastAtTarget);
   const heard = shipView(raider).tracks.find(t => t.number === contactOn(raider).number);
-  expect(heard).toMatchObject({ pos: null, sources: ['E'], emitter: 'radar', iff: undefined, lastIff: undefined });
+  // Heard as a fire-control set by its pulse pattern.
+  expect(heard).toMatchObject({ pos: null, emitter: 'fc', iff: undefined, lastIff: undefined });
+  expect(heard!.sources).toContain('E');
   expect(raider.rwr.radarSignal).toBe(true);
   expect(contactOn(observer).lastBearing).toBe(lastAtObserver);
   expect(observer.rwr).toMatchObject({ lock: false, radarSignal: false });
@@ -339,7 +367,7 @@ test('a kit fades from release: the flare over its life, the chaff over its long
 test('a bearing-only track turns smoothly: its bearing error shrinks with the smoothing time', () => {
   const tracker = createTracker();
   const random = createRng(3);
-  const emitter = at(2, 50_000, 0, { radar: { power: 1, channel: 0, frame_s: SCAN } });
+  const emitter = at(2, 50_000, 0, searching());
   const own = at(1, 0, 0, { heading: 0 });
   const bearings: number[] = [];
   for (let k = 1; k <= 1200; k++) {
@@ -379,7 +407,7 @@ test.each([
   for (const [radial, signed] of [[-0.75, '−0.75'], [0.75, '+0.75']] as const) {
     const track: TrackView = { number: 1, pos: { x: 10, y: 5 }, vel: { x: 0, y: 0 }, radial, sources: ['R'],
       status: 'confirmed', errAlong: 0, errCross: 0, bearing: 0, origin: { x: 0, y: 0 }, age: 0,
-      uncertainty: 0, mature: false, iff: side ? { side, name: 'Relay Tender', fleetClass: 'corvette', prefix: 'FS', pennant: 'F31' } : null };
+      uncertainty: 0, mature: false, iff: side ? { side, name: 'Relay Tender', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F31' } : null };
     const observed = { ...view, tracks: [track] };
     const strokes: string[] = [];
     const ctx = { strokeStyle: '', save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, rect() {},
@@ -436,7 +464,7 @@ test('a bearing takes the colour of the sensor that gives it, never an affiliati
 
 test('track numbers stay short: a new contact takes the smallest free number, never one a round in flight follows', () => {
   const tracker = createTracker();
-  const plot = (objectId: number) => ({ kind: 'radar' as const, objectId, pos: { x: 100 * objectId, y: 0 }, radial: 0, bearing: 0,
+  const plot = (objectId: number) => ({ kind: 'radar' as const, objectId, pos: { x: 100 * objectId, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
     range: 100 * objectId, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02 });
   updateTracker(tracker, [plot(1), plot(2), plot(3)], [], 0, { x: 0, y: 0 });
   expect(tracker.tracks.map((t) => t.number)).toEqual([1, 2, 3]);
@@ -455,17 +483,19 @@ test('a contact recovered before its old LOST entry expires keeps its new number
   const tracker = createTracker();
   const origin = { x: 0, y: 0 };
   const plot: RadarPlot = {
-    kind: 'radar', objectId: 7, pos: { x: 4_000, y: 0 }, radial: 0, bearing: 0,
+    kind: 'radar', objectId: 7, pos: { x: 4_000, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0,
     range: 4_000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
   };
-  const lostAt = SENSOR_TUNING.tracker.lost_s + 121;
-  for (const time of [0, 60, 120]) updateTracker(tracker, [plot], [], time, origin);
+  // A steady echo long enough for TRK: only a tracked contact is remembered after its echo goes.
+  const lostAt = SENSOR_TUNING.tracker.lost_s + 221;
+  for (let time = 0; time <= 220; time += 10) updateTracker(tracker, [plot], [], time, origin);
   updateTracker(tracker, [], [], lostAt, origin);
   updateTracker(tracker, [plot], [], lostAt + 1, origin);
   expect(tracker.tracks.map(({ number, status }) => [number, status])).toEqual([[1, 'lost'], [2, 'tentative']]);
 
   const expiredAt = lostAt + SENSOR_TUNING.tracker.lostShown_s + 1;
   for (const time of [expiredAt - 120, expiredAt - 60, expiredAt]) updateTracker(tracker, [plot], [], time, origin);
-  updateTracker(tracker, [{ ...plot, objectId: 8 }], [], expiredAt + 1, origin);
+  // Another echo elsewhere, outside the track's gates, starts a track of its own.
+  updateTracker(tracker, [{ ...plot, objectId: 8, pos: { x: 0, y: 4_000 }, bearing: Math.PI / 2 }], [], expiredAt + 1, origin);
   expect(tracker.tracks.map(({ key, number, status }) => [key, number, status])).toEqual([[7, 2, 'confirmed'], [8, 1, 'tentative']]);
 });

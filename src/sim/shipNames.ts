@@ -1,9 +1,6 @@
-// Ship names (data/names.json, from the owner's P22 Space Battle: ShipNames.cs). As in P22, a
-// ship draws from the names of its size tag (CalculateSizeType): registered mass on the star
-// ship or star cruiser scale of its hull (ship/registry.ts). The size tag is an internal feature
-// for naming, independent of the rank. Each name is kept as transliterated and in English: the
-// Imperial Fleet sails under the transliterated names (Gangut, Peresvet, Almaz); the Royal Fleet
-// under the English ones (HMS Victory, HMS Glory, HMS Emerald).
+// A ship draws a name from data/names.json using its registered mass and hull scale.
+// The Imperial Fleet uses transliterated names (Gangut, Peresvet, Almaz).
+// The Royal Fleet uses English names (HMS Victory, HMS Glory, HMS Emerald).
 //   HeavyStarCruiser  battles, allegories      LightStarCruiser  legends, gods, gemstones, peoples
 //   LargeStarShip     adjectives               MediumStarShip    adjectives
 //   SmallStarShip     birds, animals, marine life, nature, insects, Slavic gods
@@ -14,28 +11,33 @@
 // so it can key dictionaries; the registry maps each name to its ship.
 import names from '../../data/names.json';
 import { checkOneOf, dataError } from './data';
-import type { HullType } from './ship/registry';
+import { HullType } from './ship/registry';
 
-/** P22's size tags (eSizeTag), which pick the name list. */
-export type SizeTag = 'SmallStarShip' | 'MediumStarShip' | 'LargeStarShip' | 'LightStarCruiser' | 'HeavyStarCruiser';
+/** Name pools indexed by hull scale and registered mass. */
+export enum SizeTag {
+  SmallStarShip = 'SmallStarShip',
+  MediumStarShip = 'MediumStarShip',
+  LargeStarShip = 'LargeStarShip',
+  LightStarCruiser = 'LightStarCruiser',
+  HeavyStarCruiser = 'HeavyStarCruiser',
+}
 /** Name pools go by size tag. */
 export type NameGroup = SizeTag;
-const TAGS: readonly SizeTag[] = ['SmallStarShip', 'MediumStarShip', 'LargeStarShip', 'LightStarCruiser', 'HeavyStarCruiser'];
+const TAGS = Object.values(SizeTag);
 
 /** The least registered mass of each tag above SmallStarShip, t (data/names.json floors_t). */
-export const SIZE_FLOOR: Readonly<Record<Exclude<SizeTag, 'SmallStarShip'>, number>> = names.floors_t;
+export const SIZE_FLOOR: Readonly<Record<Exclude<SizeTag, SizeTag.SmallStarShip>, number>> = names.floors_t;
 
 /**
- * P22's CalculateSizeType: star cruisers are heavy from the heavy floor, light from the light
- * floor; star ships large from the large floor, medium from the medium floor; everything else
- * (a light star cruiser included, as in P22) is a small star ship.
+ * Each hull scale has its own mass thresholds. Both scales use the small-ship pool below
+ * their first threshold.
  */
 export function sizeTag(mass_t: number, hull: HullType): SizeTag {
-  if (hull === 'starcruiser' && mass_t >= SIZE_FLOOR.HeavyStarCruiser) return 'HeavyStarCruiser';
-  if (hull === 'starcruiser' && mass_t >= SIZE_FLOOR.LightStarCruiser) return 'LightStarCruiser';
-  if (hull === 'starship' && mass_t >= SIZE_FLOOR.LargeStarShip) return 'LargeStarShip';
-  if (hull === 'starship' && mass_t >= SIZE_FLOOR.MediumStarShip) return 'MediumStarShip';
-  return 'SmallStarShip';
+  if (hull === HullType.Starcruiser && mass_t >= SIZE_FLOOR.HeavyStarCruiser) return SizeTag.HeavyStarCruiser;
+  if (hull === HullType.Starcruiser && mass_t >= SIZE_FLOOR.LightStarCruiser) return SizeTag.LightStarCruiser;
+  if (hull === HullType.Starship && mass_t >= SIZE_FLOOR.LargeStarShip) return SizeTag.LargeStarShip;
+  if (hull === HullType.Starship && mass_t >= SIZE_FLOOR.MediumStarShip) return SizeTag.MediumStarShip;
+  return SizeTag.SmallStarShip;
 }
 
 /** [transliterated, English] pairs by size tag. */

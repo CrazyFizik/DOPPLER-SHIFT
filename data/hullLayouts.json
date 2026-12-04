@@ -1,0 +1,30 @@
+{
+  "installations": {
+    "esm": {"section": "bow", "station": "SENS", "slot": 1, "model": "esm"},
+    "irst": {"section": "bow", "station": "SENS", "slot": 2, "model": "irst"},
+    "pcl": {"section": "bow", "station": "SENS", "slot": 3, "model": "pcl"},
+    "radar": {"section": "bow", "station": "SENS", "slot": 4},
+    "fireControl": {"section": "bow", "station": "WEAP", "slot": 5},
+    "ew": {"section": "bow", "station": "SENS", "slot": 6},
+    "computer": {"section": "fwd", "station": "HELM", "slot": 1, "model": "triplexGuidance"},
+    "cms": {"section": "fwd", "station": "CMD", "slot": 2, "model": "cms"},
+    "bay": {"section": "fwd", "station": "WEAP", "slot": 3, "model": "tubeLauncher"},
+    "habitat": {"section": "fwd", "station": "CMD", "slot": 4, "model": "crewModule"},
+    "pds": {"section": "mid", "station": "WEAP", "slot": 1},
+    "rcs": {"section": "mid", "station": "HELM", "slot": 2, "model": "hotHydrogen"},
+    "tank": {"section": "mid", "station": "HELM", "slot": 3, "model": "cryogenicAlLi"},
+    "structure": {"section": "mid", "station": "ENG", "slot": 5, "model": "graphiteTruss"},
+    "powerPlant": {"section": "stern", "station": "ENG", "slot": 1, "model": "bimodalBrayton"},
+    "mainEngine": {"section": "stern", "station": "HELM", "slot": 2}
+  },
+  "layouts": {
+    "corvette": {},
+    "boat": {"pds": {"section": "fwd", "slot": 5}},
+    "patrol": {"ew": {"section": "fwd", "slot": 5}},
+    "frigate": {"pcl": {"section": "mid", "slot": 4}, "ew": {"section": "fwd", "slot": 5}},
+    "destroyer": {"pds": {"section": "fwd", "slot": 5}, "bay": {"section": "mid", "slot": 4}},
+    "cruiser": {"habitat": {"section": "mid", "slot": 4}, "cms": {"section": "fwd", "slot": 5}},
+    "battlecruiser": {"bay": {"section": "mid", "slot": 4}, "pds": {"section": "fwd", "slot": 5}, "ew": {"section": "mid", "slot": 6}},
+    "auxiliary": {"bay": {"section": "mid", "slot": 4, "model": "cargoBay"}, "pcl": {"section": "fwd", "slot": 5}}
+  }
+}

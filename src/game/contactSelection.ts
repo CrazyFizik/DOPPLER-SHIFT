@@ -1,6 +1,7 @@
 import { bearingEngageable, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import type { ShipView, TrackView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
+import { TrackMode } from '../sim/sensors/tracker';
 
 /** Track numbers and own launch numbers are separate namespaces on the bridge. */
 export type ContactSelection = { kind: 'track' | 'ownTorpedo'; number: number } | null;
@@ -50,7 +51,7 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
   for (const track of view.tracks) {
     // A bearing-only track draws a line to the edge of the plot; a PSV contact (held by a bearing)
     // a line from our ship to its symbol: both select their contact.
-    if (track.pos && track.mode !== 'PSV') continue;
+    if (track.pos && track.mode !== TrackMode.Passive) continue;
     const distance = track.pos
       ? offLine(Math.atan2(track.pos.y - own.y, track.pos.x - own.x), Math.hypot(track.pos.x - own.x, track.pos.y - own.y))
       : offLine(track.bearing);
@@ -113,7 +114,7 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   // ARM (it homes on the transmitter), an infrared one any round (all fall back to infrared).
   else if (!track.pos && !track.sources.includes('E') && !track.sources.includes('I')) reason = 'No range · no bearing to follow';
   else if (track.status === 'tentative') reason = 'Select a track';
-  else if (track.mode === 'DATUM') reason = 'Datum: contact lost, only where it was';
+  else if (track.mode === TrackMode.Datum) reason = 'Datum: contact lost, only where it was';
 
   // Weapons are free: a friendly or civilian contact can be fired on (the sector fines it).
   let fireReason = reason;

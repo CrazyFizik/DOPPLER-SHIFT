@@ -4,6 +4,7 @@ import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
+import { TrackMode } from '../sim/sensors/tracker';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const marks = { friendly: '○', neutral: '△', hostile: '◇', unknown: '□' } as const;
@@ -60,23 +61,31 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
   if (!track) return null;
   const reply = track.iff ?? track.lastIff;
   const relation = trackRelation(view.identity.side, track);
+  const sure = (value: string, firm?: boolean) => (firm ? value : `${value}?`);
+  const replyClass = (claim: NonNullable<typeof reply>) => `${FLEET_CLASSES[claim.fleetClass].name}${claim.rank ? ` · ${claim.rank}` : ''}`;
+  // The hull, by what holds it: a current IFF reply, the hull its fingerprint names, the last reply.
+  const name = track.iff ? `${track.iff.pennant} ${track.iff.name}`
+    : track.hull ? sure(`${track.hull.pennant} ${track.hull.name}`, track.hullSure)
+    : reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'No reply' : 'Unknown';
+  // The classifier's ladder (§7.6): category, then rank, then class; "?" until each is firm.
+  const ladder = track.classGuess ? `${sure(track.classGuess, track.classSure)}${track.rankGuess ? ` · ${sure(track.rankGuess, track.rankSure)}` : ''}`
+    : track.rankGuess ? `${sure(track.category ?? 'VESSEL', track.categorySure)} · ${sure(track.rankGuess, track.rankSure)}`
+    : track.category ? sure(track.category, track.categorySure) : 'Unknown';
   const offset = track.pos && sub(track.pos, view.own.pos);
   // One column, as an ARPA target box: who it is, where it is, how it moves, and how fresh. The
   // track number is the card's badge; its error and the full source names are on WPN.
   const fields: Readout[] = [
     // A previous IFF reply (the contact no longer answers) is shown dimmed.
-    { label: 'NAME', wide: true, stale: !!reply && !track.iff && !track.recognised,
-      value: reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'No reply' : 'Unknown' },
-    // Class and rank (I–IV): what the ship is and what it is worth.
-    // Learned piece by piece: an IFF reply or a recognised hull gives all; else the class (from
-    // the echo or the radar's pulses) with its rank if known, else the rank alone, else nothing yet.
-    { label: 'CLS', wide: true, value: reply ? `${FLEET_CLASSES[reply.fleetClass].name}${reply.rank ? ` · ${reply.rank}` : ''}`
-      : track.classGuess ? `${track.classGuess}?${track.rankGuess ? ` · ${track.rankGuess}?` : ''}`
-      : track.rankGuess ? `Rank ${track.rankGuess}?` : 'Unknown' },
+    { label: 'NAME', wide: true, stale: !track.iff && !track.hull && !!reply, value: name },
+    // Class and rank (I–IV): what the ship is and what it is worth. A current reply gives both;
+    // else the classifier's ladder; else what the last reply claimed.
+    { label: 'CLS', wide: true, value: track.iff ? replyClass(track.iff) : track.classGuess || !reply ? ladder : replyClass(reply) },
+    // Standard identity: friend, hostile, suspect… (PENDING until the CMS holds the track).
+    { label: 'ID', wide: true, value: track.identity ?? 'PENDING' },
     { label: 'BRG', wide: true, value: bearing(offset ? angleOf(offset) : track.bearing) },
     { label: 'RNG', wide: true, value: offset ? kilometres.format(length(offset)) + ' km' : '—' },
   ];
-  const datum = track.mode === 'DATUM';
+  const datum = track.mode === TrackMode.Datum;
   // Signed radial velocity: minus closes, plus opens.
   if (!datum && (offset || track.sources.includes('E'))) {
     fields.push({ label: 'RV', wide: true, value: (track.radial < 0 ? '−' : '+') + Math.abs(track.radial).toFixed(2) + ' km/s' });
@@ -88,10 +97,10 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
     fields.push({ label: 'SPD', wide: true, value: speed.toFixed(2) + ' km/s' });
   }
   // What holds it now, and for PSV and DR how long since the last range (DR: since any contact).
-  const mode = track.mode ?? (track.status === 'confirmed' ? 'TRK' : 'DR');
+  const mode = track.mode ?? (track.status === 'confirmed' ? TrackMode.Tracking : TrackMode.DeadReckoning);
   let lcd: string = mode;
-  if (mode === 'PSV') lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
-  else if (mode === 'DR' || mode === 'DATUM' || mode === 'LOST') lcd = `${mode} ${clock(track.age)}`;
+  if (mode === TrackMode.Passive) lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
+  else if (mode === TrackMode.DeadReckoning || mode === TrackMode.Datum || mode === TrackMode.Lost) lcd = `${mode} ${clock(track.age)}`;
   // Battle damage assessment in the same fixed row: HIT beside the mode; MIA (silent and cold
   // since the hit) and KIA (seen to blow) in its place.
   if (track.assessment === 'HIT') lcd = `${mode} · HIT`;
@@ -99,6 +108,9 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
   fields.push({ label: 'LCD', wide: true, value: lcd });
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.
   fields.push({ label: 'SRC', wide: true, value: SOURCES.join(' '), lamps: SOURCES.map((letter) => ({ letter, on: track.sources.includes(letter) })) });
+  // The evidence the classifier weighed: what was measured, and what is missing. The verdict on a
+  // contact that never resolves is the player's.
+  for (const clue of track.clues ?? []) fields.push({ label: '·', wide: true, value: clue });
   return { id: marks[relation] + ' T' + id, description: relation + ' contact T' + id, color: CONTACT_COLORS[relation], fields };
 }
 

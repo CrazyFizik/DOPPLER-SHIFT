@@ -1,6 +1,7 @@
 {
   "corvette": {
     "name": "Point defence",
+    "description": "A compact automatic mount group with individual ready magazines and a shared ammunition reserve.",
     "mass_t": 4,
     "mounts": 2,
     "range_km": 80,
@@ -11,6 +12,7 @@
   },
   "boat": {
     "name": "Point defence",
+    "description": "A lightweight mount group uses smaller ready magazines for the boat's short sorties.",
     "mass_t": 2,
     "mounts": 2,
     "range_km": 60,
@@ -21,6 +23,7 @@
   },
   "frigate": {
     "name": "Point defence",
+    "description": "The frigate's mount group shares reserve ammunition across its independent ready magazines.",
     "mass_t": 8,
     "mounts": 4,
     "range_km": 80,
@@ -31,6 +34,7 @@
   },
   "destroyer": {
     "name": "Point defence",
+    "description": "The escort mount group distributes its ready ammunition among several mounts.",
     "mass_t": 12,
     "mounts": 6,
     "range_km": 100,
@@ -41,6 +45,7 @@
   },
   "cruiser": {
     "name": "Point defence",
+    "description": "A cruiser-scale mount group draws reloads from the ship's common reserve.",
     "mass_t": 16,
     "mounts": 8,
     "range_km": 100,
@@ -51,6 +56,7 @@
   },
   "battlecruiser": {
     "name": "Point defence",
+    "description": "A capital-scale mount group feeds its individual magazines from a large shared reserve.",
     "mass_t": 32,
     "mounts": 16,
     "range_km": 120,
@@ -61,6 +67,7 @@
   },
   "none": {
     "name": "No point defence",
+    "description": "This design carries no point-defence mounts.",
     "mass_t": 0,
     "mounts": 0,
     "range_km": 0,

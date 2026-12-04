@@ -15,6 +15,7 @@ import { createNavContactCard } from './navContactCard';
 import { inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
 import { warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
+import { TrackMode } from '../sim/sensors/tracker';
 
 /** Engineering and route readouts for the selected flight. */
 export interface HudModel {
@@ -47,6 +48,8 @@ export interface HudModel {
   tool?: 'plot' | 'course' | null;
   /** Guide lines to the task marks and the base are drawn (MARKS [O]). */
   guides?: boolean;
+  /** The developer truth overlay is on (TRUTH [Y]); undefined hides the button outside dev. */
+  truth?: boolean;
   selected: ContactSelection;
 }
 
@@ -103,10 +106,10 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
   });
   const contacts: ContactRow[] = rows.map(({ track, bearing, range }) => {
     // The mark after the number: ? first plot, ~ bearings only (PSV), ° virtual (DR, DATUM), × lost.
-    const mark = track.mode === 'PSV' ? '~' : track.mode === 'DR' || track.mode === 'DATUM' ? '°' : STATUS_MARK[track.status];
+    const mark = track.mode === TrackMode.Passive ? '~' : track.mode === TrackMode.DeadReckoning || track.mode === TrackMode.Datum ? '°' : STATUS_MARK[track.status];
     const number = `T${String(track.number).padStart(2, '0')}${mark}`;
     const brg = String(Math.round(toBearingDeg(bearing)) % 360).padStart(3, '0') + '°';
-    const rng = track.mode === 'DATUM' ? 'DATUM' : Number.isFinite(range) ? kmNumber.format(range) : '—';
+    const rng = track.mode === TrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? kmNumber.format(range) : '—';
     const radial = `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)}`;
     const lastPennant = track.lastIff && `${track.lastIff.pennant}*`;
     const identity = track.iff?.pennant ?? lastPennant ?? track.broadcastRole ?? (track.iff === undefined ? '—' : 'UNK');
@@ -118,7 +121,7 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
     const id = relationMarks[relation] + identity;
     return { selection: { kind: 'track', number: track.number }, range, color: CONTACT_COLORS[relation], mode: track.mode,
       identification: `${evidence} · ${identity} · ${relation}`, cells: station === 'navigation'
-        ? [number, id, track.mode === 'DATUM' ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, sources, brg, rng, radial, id] };
+        ? [number, id, track.mode === TrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, sources, brg, rng, radial, id] };
   });
   for (const torpedo of w.torpedoes) {
     const offset = sub(torpedo.pos, w.own.pos);
@@ -198,7 +201,10 @@ function targetBlock(w: ShipView, selected: ContactSelection): string {
   rows.push(dataRow('ERROR', `± ${kmNumber.format(track.uncertainty)} km`, 'One-sigma position uncertainty, growing while the track coasts', true));
   rows.push(dataRow('Vr', `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)} km/s ${track.radial < 0 ? 'CLOSING' : 'OPENING'}`));
   if (!track.mature) {
-    rows.push(dataRow('COURSE', 'TRACKING…', 'A vector needs three range plots', true));
+    const acquiring = track.mode === TrackMode.Acquiring;
+    rows.push(dataRow('COURSE', acquiring ? 'ACQUIRING…' : 'SOLVING…', acquiring
+      ? 'ACQ: the echo must hold steady in the gates before the CMS tracks it'
+      : 'TRK: course and speed show once the velocity error is under a third of the speed', true));
     return rows.join('');
   }
   const speed = length(track.vel);
@@ -393,6 +399,7 @@ export function createHud(
     </div>
     <div class="tool-group">
       ${button('o', 'OBJ', 'Objective lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
+      ${button('y', 'TRUTH', 'Developer view: every object at its true place with its id, and each track tied to the object it follows', 'id="hud-truth" hidden')}
     </div>
     <div class="tool-group">
       ${button('e', 'CLR <b data-role="ghosts"></b>', 'Forget every contact no sensor holds (DR, DATUM) and every KIA wreck', 'data-role="clear"')}
@@ -568,6 +575,7 @@ export function createHud(
   const drfmButton = station.querySelector<HTMLButtonElement>('#hud-drfm-button')!;
   const plotButton = panel.querySelector<HTMLButtonElement>('[data-order="plot"]')!;
   const guidesButton = plotTools.querySelector<HTMLButtonElement>('#hud-guides')!;
+  const truthButton = plotTools.querySelector<HTMLButtonElement>('#hud-truth')!;
   const courseToolButton = panel.querySelector<HTMLButtonElement>('[data-order="course-tool"]')!;
   const stopButton = panel.querySelector<HTMLButtonElement>('[data-order="stop"]')!;
   function updateContacts(view: ShipView, selected: ContactSelection, onNav: boolean): void {
@@ -610,7 +618,7 @@ export function createHud(
       if (node.getAttribute('aria-selected') !== String(current)) node.setAttribute('aria-selected', String(current));
       node.style.color = row.color;
       // A virtual contact (dead-reckoned or a datum) is dimmed: no sensor holds it.
-      const virtual = row.mode === 'DR' || row.mode === 'DATUM';
+      const virtual = row.mode === TrackMode.DeadReckoning || row.mode === TrackMode.Datum;
       if (node.style.opacity !== (virtual ? '0.55' : '')) node.style.opacity = virtual ? '0.55' : '';
       row.cells.forEach((value, i) => setText(node.children[i] as HTMLElement, value));
       const identityCell = node.children[onNav ? 1 : 5] as HTMLElement;
@@ -794,6 +802,8 @@ export function createHud(
       setPressed(courseButton, model.course);
       setPressed(plotButton, model.tool === 'plot');
       setPressed(guidesButton, model.guides === true);
+      truthButton.hidden = model.truth === undefined;
+      setPressed(truthButton, model.truth === true);
       setPressed(courseToolButton, model.tool === 'course');
       setText(order, model.order);
       setText(phase, `${w.phase.toUpperCase()} · ${statusLabel[w.status]}`);

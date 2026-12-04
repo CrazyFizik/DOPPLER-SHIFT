@@ -1,6 +1,6 @@
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import type { SubSystem } from '../sim/ship/subsystem';
-import { allUnits, powerState, type ShipUnits } from '../sim/ship/units';
+import { allUnits, powerState, unitsInSection, type ShipUnits } from '../sim/ship/units';
 import type { ShipView } from '../sim/ship/view';
 import { length } from '../sim/vec';
 import { turnRateText, type HudModel } from './hud';
@@ -124,24 +124,27 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         register.replaceChildren();
         entries = [];
         const total = unitList.reduce((sum, unit) => sum + unit.installedMass(), 0);
-        const order: SubSystem['spec']['section'][] = ['bow', 'fwd', 'mid', 'aft', 'stern'];
+        powerButtons.clear();
+        deckFrames.clear();
         unitCells = [];
         const structure = units.hull.structure;
+        const sections = Object.keys(structure.spec.sectionShare) as SubSystem['spec']['section'][];
         // The hull's frame is not one unit: each section shows its own share as its STRUCTURE row.
-        const fitted = unitList.filter(unit => unit !== structure);
-        decks.replaceChildren(...order.filter(section => fitted.some(unit => unit.spec.section === section)).map(section => {
+        decks.replaceChildren(...sections.map(section => {
           const deck = document.createElement('section');
           deck.className = 'deck';
           const name = document.createElement('h3');
           name.textContent = section.toUpperCase();
           const body = document.createElement('div');
           body.className = 'deck-units';
-          for (const unit of fitted.filter(candidate => candidate.spec.section === section).sort((a, b) => a.spec.slot - b.spec.slot)) {
+          const fittings = unitsInSection(units, section).filter(unit => unit !== structure);
+          for (const unit of fittings.sort((a, b) => a.spec.slot - b.spec.slot)) {
             const row = document.createElement('div');
             row.className = 'unit';
             const label = document.createElement('span');
             label.className = 'unit-name';
             label.textContent = `${unit.spec.systemType.toUpperCase()} · ${unit.spec.model} · ${tonnes.format(unit.installedMass())} t`;
+            label.title = unit.spec.description;
             const state = document.createElement('span');
             state.className = 'unit-state';
             const bar = document.createElement('i');
@@ -171,6 +174,7 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
             const label = document.createElement('span');
             label.className = 'unit-name';
             label.textContent = `STRUCTURE · ${tonnes.format(structure.installedMass() * share)} t`;
+            label.title = structure.spec.description;
             const state = document.createElement('span');
             state.className = 'unit-state';
             const bar = document.createElement('i');

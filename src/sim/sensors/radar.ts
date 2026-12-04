@@ -31,12 +31,19 @@ export interface RadarState {
   /** Public number of the track being held. A newly acquired contact needs a new lock. */
   lock: number | null;
   lockPhase: number;
+  /**
+   * The object the LOCK's beam lies on this tick (see `illuminatedObject`), null with no LOCK or
+   * nothing in the beam. It is physics, not knowledge: the object that hears the LOCK and answers it.
+   */
+  illuminated: number | null;
   /** The radar's own display: its raw plots within the afterglow, true and false alike, oldest first. */
   afterglow: { pos: Vec2; time: number }[];
+  /** The arc the search swept on its last tick, null while it is off: the tracker's missed looks. */
+  sweep?: { from: number; swept: number; blind_km: number; range_km: number; frame_s: number; beam: number } | null;
 }
 
 export function createRadar(channel = 0, spec: RadarBlueprint = RADARS.corvette): RadarState {
-  return { spec, range_km: spec.maxRange_km, on: false, fireControlOn: false, channel, mti: false, phase: 0, lock: null, lockPhase: 0, afterglow: [] };
+  return { spec, range_km: spec.maxRange_km, on: false, fireControlOn: false, channel, mti: false, phase: 0, lock: null, lockPhase: 0, illuminated: null, afterglow: [] };
 }
 
 /**
@@ -86,17 +93,33 @@ export const CHANNEL_NAMES = ['A', 'B', 'C', 'D'] as const;
 
 export interface RadarPlot {
   kind: 'radar' | 'passive';
+  /** A LOCK dwell's plot: a measurement of its own, apart from the search frame's (§7.1). */
+  lock?: true;
   /** The hidden object (or DRFM false target) behind the plot, or null for noise and clutter. */
   objectId: number | null;
   pos: Vec2;
-  /** Measured radial velocity, km/s, positive opening. */
+  /** Measured radial velocity, km/s, positive opening, and its one-sigma error. */
   radial: number;
+  errRadial: number;
   bearing: number;
   range: number;
   /** One-sigma errors along and across the line of sight, km. */
   errAlong: number;
   errCross: number;
+  /** The SNR the plot was measured at (its errors follow from it). */
   snr: number;
+  /**
+   * The received power over the noise, as the detector measured it: above the threshold T, and
+   * for a Swerling I echo of mean SNR s̄ it exceeds T by an exponential of mean 1 + s̄ (noise: of
+   * mean 1). The CMS reads the echo's strength, and so its size, from this alone (§7.1).
+   */
+  amplitude: number;
+  /**
+   * Our own radar equation at the plot's range: the mean SNR a target of the reference cross-section
+   * would give on this look (jamming noise and a LOCK's gain included). The CMS knows its own set,
+   * so (amplitude − T − 1) / perRcs estimates the echo's cross-section (§7.6).
+   */
+  perRcs: number;
   /** The sensor's accuracy at this range, km: the error no number of plots removes (§7.2.1). */
   accuracy_km: number;
   /** The sensor's refinement quality: how much of a track's offset one strong plot removes (§7.2.1). */
@@ -128,19 +151,102 @@ function jammingTowards(spec: RadarBlueprint, own: Signature, jammers: readonly 
   return noise;
 }
 
+/**
+ * False plots per km² per reference scan that interference and jamming strobes throw at `pos`
+ * (§3.5, §6), from the same rates `stepRadar` draws them with: each strobe spreads its plots over
+ * one beam width and evenly in range out to RANGE, so the density falls as 1/r. The receiver knows
+ * where its strobes are; the tracker weighs a plot there against them before it gives the plot
+ * to a track (tracker.ts, `associate`).
+ */
+export function strobeDensity(radar: RadarState, own: Signature, others: readonly Signature[], pos: Vec2): number {
+  if (!radar.on) return 0;
+  const t = SENSOR_TUNING.radar;
+  const spec = radar.spec;
+  const beam = spec.beamWidth_deg * DEG;
+  const offset = sub(pos, own.pos);
+  const range = length(offset);
+  const blind = Math.min(spec.minRange_km, radar.range_km);
+  if (range <= blind || range > radar.range_km) return 0;
+  const bearing = angleOf(offset);
+  // Plots per reference scan spread over one beam, evenly in range: per km² at this range.
+  const perArea = 1 / (beam * (radar.range_km - blind) * range);
+  const inStrobe = (other: Signature) => Math.abs(wrapAngle(angleOf(sub(other.pos, own.pos)) - bearing)) <= beam / 2;
+  const [fewest, most] = t.interferencePlots;
+  let density = 0;
+  for (const emitter of others) {
+    if (!emitter.radar || emitter.radar.channel !== radar.channel || emitter.radar.power <= 0 || !inStrobe(emitter)) continue;
+    const dx = emitter.pos.x - own.pos.x;
+    const dy = emitter.pos.y - own.pos.y;
+    const extent = Math.max(Math.abs(dx), Math.abs(dy));
+    if (extent > t.interferenceRange_km || (extent > t.interferenceRange_km / 2 && Math.hypot(dx, dy) > t.interferenceRange_km)) continue;
+    density += (fewest + most) / 2 * perArea;
+  }
+  const threshold = thresholdFor(t.pfa);
+  const framesPerScan = t.scan_s / radarFrame(radar);
+  for (const jammer of others) {
+    if (jammer.jammer <= 0 || !inStrobe(jammer)) continue;
+    const noisePfa = Math.exp(-threshold / (1 + jamToNoise(length(sub(jammer.pos, own.pos)), jammer.jammer)));
+    const cells = SENSOR_TUNING.jamming.cellsPerBeam * radar.range_km / t.maxRange_km;
+    density += cells * noisePfa * framesPerScan * perArea;
+  }
+  return density;
+}
+
+/** A target's echo before detection. */
+interface Echo {
+  id: number;
+  range: number;
+  bearing: number;
+  radial: number;
+  snr: number;
+  /** The mean SNR of a reference cross-section at this range (the same for echoes in one cell). */
+  perRcs: number;
+}
+
+/**
+ * Unresolved targets (§5.3.1): echoes closer than the set's range resolution, beam width and
+ * velocity resolution all at once fall in one cell and make one echo. Strongest first, each
+ * echo joins the first cell whose leading echo it cannot be told from.
+ */
+function resolve(spec: RadarBlueprint, echoes: Echo[]): Echo[] {
+  if (echoes.length < 2) return echoes;
+  echoes.sort((a, b) => b.snr - a.snr);
+  const beam = spec.beamWidth_deg * DEG;
+  const cells: { lead: Echo; snr: number; range: number; bearing: number; radial: number }[] = [];
+  for (const echo of echoes) {
+    const cell = cells.find(({ lead }) => Math.abs(echo.range - lead.range) <= spec.rangeResolution_km
+      && Math.abs(wrapAngle(echo.bearing - lead.bearing)) <= beam && Math.abs(echo.radial - lead.radial) <= spec.velocityResolution_kms);
+    if (!cell) {
+      cells.push({ lead: echo, snr: echo.snr, range: echo.range * echo.snr, bearing: 0, radial: echo.radial * echo.snr });
+      continue;
+    }
+    cell.snr += echo.snr;
+    cell.range += echo.range * echo.snr;
+    cell.bearing += wrapAngle(echo.bearing - cell.lead.bearing) * echo.snr;
+    cell.radial += echo.radial * echo.snr;
+  }
+  return cells.map(({ lead, snr, range, bearing, radial }) => ({
+    id: lead.id, perRcs: lead.perRcs, snr, range: range / snr, bearing: wrapAngle(lead.bearing + bearing / snr), radial: radial / snr,
+  }));
+}
+
 /** A measured plot at a true range and bearing, with errors from its SNR (§3.3). */
 function measure(spec: RadarBlueprint, own: Signature, objectId: number | null, range: number, bearing: number, radial: number,
-  snr: number, random: () => number): RadarPlot {
+  snr: number, random: () => number, perRcs: number, signal: boolean): RadarPlot {
   // Errors shrink with SNR (the set's resolution) down to its accuracy (timing and boresight limits).
   const errAlong = Math.hypot(spec.accuracy_km, spec.rangeResolution_km / Math.sqrt(2 * snr));
   const errBearing = Math.hypot(spec.bearingAccuracy_deg * DEG, spec.beamWidth_deg * DEG / (1.6 * Math.sqrt(2 * snr)));
   const measuredRange = range + errAlong * gaussian(random);
   const measuredBearing = wrapAngle(bearing + errBearing * gaussian(random));
   const pos = fromAngle(measuredBearing, measuredRange);
+  const errRadial = spec.velocityResolution_kms / Math.sqrt(2 * snr);
+  // Above the threshold an exponential has no memory: the excess is exponential with the mean of
+  // the echo's power, 1 + s̄ for a Swerling I echo, 1 for noise.
+  const amplitude = thresholdFor(SENSOR_TUNING.radar.pfa) - (signal ? 1 + snr : 1) * Math.log(Math.max(random(), Number.MIN_VALUE));
   return {
     kind: 'radar', objectId, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
-    radial: radial + spec.velocityResolution_kms / Math.sqrt(2 * snr) * gaussian(random),
-    bearing: measuredBearing, range: measuredRange, errAlong, errCross: measuredRange * errBearing, snr,
+    radial: radial + errRadial * gaussian(random), errRadial,
+    bearing: measuredBearing, range: measuredRange, errAlong, errCross: measuredRange * errBearing, snr, amplitude, perRcs,
     accuracy_km: Math.hypot(spec.accuracy_km, range * spec.bearingAccuracy_deg * DEG), refinement: spec.refinement,
   };
 }
@@ -149,8 +255,9 @@ function measure(spec: RadarBlueprint, own: Signature, objectId: number | null, 
  * A plot with no object: noise, clutter or interference. It crossed the threshold, so it carries
  * the errors of a plot at SNR = T, the weakest the detector passes.
  */
-function falsePlot(spec: RadarBlueprint, own: Signature, range: number, bearing: number, radial: number, random: () => number): RadarPlot {
-  return measure(spec, own, null, range, bearing, radial, thresholdFor(SENSOR_TUNING.radar.pfa), random);
+function falsePlot(spec: RadarBlueprint, own: Signature, range: number, bearing: number, radial: number, random: () => number,
+  perRcs: number): RadarPlot {
+  return measure(spec, own, null, range, bearing, radial, thresholdFor(SENSOR_TUNING.radar.pfa), random, perRcs, false);
 }
 
 /** The MTI notch: reject a plot moving with the debris field on its bearing (§3.4). */
@@ -162,10 +269,43 @@ function notched(radar: RadarState, own: Signature, environment: Environment, pl
   return Math.abs(plot.radial - clutter) < SENSOR_TUNING.radar.notch_kms;
 }
 
-/** One tick of the radar's frame: the plots it produces. */
+/**
+ * The object the LOCK's pencil beam lies on (§3.7). The dwell steps over the track's ±2σ around
+ * our estimate, so the beam lights whatever lies within that cone and that range window; of those,
+ * the one nearest the estimate answers. Nothing there (the track has wandered off its contact, or
+ * follows a false target) and the LOCK lights empty space: no echo, no warning, no reflection.
+ */
+export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: readonly Signature[],
+  aim: { pos: Vec2; uncertainty: number }): number | null {
+  const toAim = sub(aim.pos, own.pos);
+  const aimRange = Math.max(1, length(toAim));
+  const aimBearing = angleOf(toAim);
+  const cone = spec.beamWidth_deg * DEG / 2 + 2 * aim.uncertainty / aimRange;
+  const window = 2 * aim.uncertainty + spec.rangeResolution_km;
+  let best: number | null = null;
+  let bestMiss = Infinity;
+  for (const other of others) {
+    if (other.id === own.id || other.ownerId === own.id) continue;
+    const offset = sub(other.pos, own.pos);
+    const range = length(offset);
+    if (Math.abs(range - aimRange) > window || Math.abs(wrapAngle(angleOf(offset) - aimBearing)) > cone) continue;
+    const miss = Math.hypot(other.pos.x - aim.pos.x, other.pos.y - aim.pos.y);
+    if (miss < bestMiss) {
+      best = other.id;
+      bestMiss = miss;
+    }
+  }
+  return best;
+}
+
+/**
+ * One tick of the radar's frame: the plots it produces. `lockKey` is the object the LOCK's beam
+ * lies on (`illuminatedObject`), `lockAim` the estimate the dwell searches.
+ */
 export function stepRadar(radar: RadarState, own: Signature, others: readonly Signature[], environment: Environment,
   effectiveness: number, dt: number, random: () => number, lockKey: number | null = null,
   lockAim?: { pos: Vec2; uncertainty: number }): RadarPlot[] {
+  radar.sweep = null;
   if (!radar.on && (!radar.fireControlOn || lockKey === null)) return [];
   const t = SENSOR_TUNING.radar;
   const spec = radar.spec;
@@ -184,9 +324,13 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   const jammers = others.filter((other) => other.jammer > 0);
   const plots: RadarPlot[] = [];
 
-  // Targets: one dwell per frame each, jamming noise added to the receiver noise.
+  // Targets: one dwell per frame each, jamming noise added to the receiver noise. Echoes in one
+  // resolution cell (range, beam and Doppler: the set's own) are one echo: their power adds, and
+  // the plot sits at their power-weighted centre, under the strongest one's name (§5.3.1).
   if (radar.on) {
     radar.phase = wrapAngle(radar.phase + swept);
+    radar.sweep = { from, swept, blind_km: blind, range_km: radar.range_km, frame_s: frame, beam: spec.beamWidth_deg * DEG };
+    const echoes: Echo[] = [];
     for (const target of others) {
       const dx = target.pos.x - own.pos.x;
       const dy = target.pos.y - own.pos.y;
@@ -196,14 +340,17 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       const range = Math.hypot(dx, dy);
       if (range < blind || range > radar.range_km) continue;
       const noise = 1 + jammingTowards(spec, own, jammers, bearing);
-      const snr = radarSnr(range, power, crossSection(target, own.pos)) / noise;
       const radial = radialVelocity(own, target);
-      if (random() < detectionProbability(snr, threshold)) plots.push(measure(spec, own, target.id, range, bearing, radial, snr, random));
+      echoes.push({ id: target.id, range, bearing, radial, snr: radarSnr(range, power, crossSection(target, own.pos)) / noise, perRcs: radarSnr(range, power, 1) / noise });
       // A DRFM jammer answers our pulse with its false targets at full repeater strength.
       for (const ghost of target.drfm ?? []) {
-        const ghostSnr = radarSnr(range, power, 1) / noise;
-        if (random() >= detectionProbability(ghostSnr, threshold)) continue;
-        plots.push(measure(spec, own, ghost.key, range + ghost.range_km, bearing + ghost.bearing, radial + ghost.radial_kms, ghostSnr, random));
+        echoes.push({ id: ghost.key, range: range + ghost.range_km, bearing: bearing + ghost.bearing, radial: radial + ghost.radial_kms,
+          snr: radarSnr(range, power, 1) / noise, perRcs: radarSnr(range, power, 1) / noise });
+      }
+    }
+    for (const echo of resolve(spec, echoes)) {
+      if (random() < detectionProbability(echo.snr, threshold)) {
+        plots.push(measure(spec, own, echo.id, echo.range, echo.bearing, echo.radial, echo.snr, random, echo.perRcs, true));
       }
     }
   }
@@ -232,11 +379,11 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
         off = Math.abs(wrapAngle(angleOf(toAim) - bearing));
       }
       const positions = Math.max(1, 2 * spread / beam);
-      const snr = spec.lockGain * radarSnr(range, power, crossSection(target, own.pos))
-        / (1 + jammingTowards(spec, own, jammers, bearing)) / positions;
+      const perRcs = spec.lockGain * radarSnr(range, power, 1) / (1 + jammingTowards(spec, own, jammers, bearing)) / positions;
+      const snr = perRcs * crossSection(target, own.pos);
       const inBeam = off <= beam / 2 + spread;
       if (inBeam && range >= spec.minRange_km && random() < detectionProbability(snr, threshold)) {
-        fireControlPlot = measure(spec, own, target.id, range, bearing, radialVelocity(own, target), snr, random);
+        fireControlPlot = { ...measure(spec, own, target.id, range, bearing, radialVelocity(own, target), snr, random, perRcs, true), lock: true };
         plots.push(fireControlPlot);
       }
     }
@@ -245,7 +392,8 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
 
   // Thermal false alarms: N_cells·Pfa per frame (§3.2).
   for (let i = poisson(t.cells * t.pfa * perSecond, random); i > 0; i--) {
-    plots.push(falsePlot(spec, own, anyRange(), from + swept * random(), 0.5 * gaussian(random), random));
+    const range = anyRange();
+    plots.push(falsePlot(spec, own, range, from + swept * random(), 0.5 * gaussian(random), random, radarSnr(range, power, 1)));
   }
   // Clutter: each debris field in view throws its plots over the frame, at the field's speed (§3.4).
   for (const field of environment.fields) {
@@ -256,7 +404,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       const r = field.radius_km * Math.sqrt(random());
       const at = fromAngle(2 * Math.PI * random(), r);
       const offset = sub({ x: field.center.x + at.x, y: field.center.y + at.y }, own.pos);
-      plots.push(falsePlot(spec, own, length(offset), angleOf(offset), clutterSpeed + 0.03 * gaussian(random), random));
+      plots.push(falsePlot(spec, own, length(offset), angleOf(offset), clutterSpeed + 0.03 * gaussian(random), random, radarSnr(length(offset), power, 1)));
     }
   }
   // Mutual interference: another radar on our channel throws 4–16 plots a frame along its bearing (§3.5).
@@ -274,7 +422,8 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
     if (count === 0) continue;
     const bearing = Math.atan2(dy, dx);
     for (let i = count; i > 0; i--) {
-      plots.push(falsePlot(spec, own, anyRange(), bearing + spec.beamWidth_deg * DEG * (random() - 0.5), 1.5 * gaussian(random), random));
+      const range = anyRange();
+      plots.push(falsePlot(spec, own, range, bearing + spec.beamWidth_deg * DEG * (random() - 0.5), 1.5 * gaussian(random), random, radarSnr(range, power, 1)));
     }
   }
   // Jamming strobe: when the frame looks at a jammer, its noise crosses the threshold along the beam (§6).
@@ -285,7 +434,11 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
     const noisePfa = Math.exp(-threshold / (1 + jamToNoise(length(offset), jammer.jammer)));
     const cells = SENSOR_TUNING.jamming.cellsPerBeam * radar.range_km / t.maxRange_km;
     for (let i = poisson(cells * noisePfa, random); i > 0; i--) {
-      plots.push(falsePlot(spec, own, anyRange(), bearing + spec.beamWidth_deg * DEG * (random() - 0.5), gaussian(random), random));
+      const range = anyRange();
+      // The CMS normalises by the noise it measures (CFAR), so the strobe's plots carry the
+      // jamming in their equation, not in their amplitude.
+      const noise = 1 + jamToNoise(length(offset), jammer.jammer);
+      plots.push(falsePlot(spec, own, range, bearing + spec.beamWidth_deg * DEG * (random() - 0.5), gaussian(random), random, radarSnr(range, power, 1) / noise));
     }
   }
   return plots.filter((plot) => plot === fireControlPlot || !notched(radar, own, environment, plot));

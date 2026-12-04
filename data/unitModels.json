@@ -1,9 +1,48 @@
 {
-  "structure": "Graphite-truss spaceframe",
-  "rcs": "Hot-hydrogen thruster cluster",
-  "tank": "Al-Li cryogenic tank",
-  "computer": "Triplex guidance computer",
-  "powerPlant": "Bimodal Brayton turbo-alternator",
-  "bay": "torpedo launcher",
-  "habitat": "berth crew module"
+  "structure": {
+    "graphiteTruss": {
+      "name": "Graphite-truss spaceframe",
+      "description": "The longitudinal truss carries thrust through the hull. Its frames support the equipment in each section."
+    }
+  },
+  "rcs": {
+    "hotHydrogen": {
+      "name": "Hot-hydrogen thruster cluster",
+      "description": "The verniers draw hydrogen from the main tank for lateral motion and attitude control."
+    }
+  },
+  "tank": {
+    "cryogenicAlLi": {
+      "name": "Al-Li cryogenic tank",
+      "description": "The insulated tank stores liquid hydrogen for the main engine and verniers."
+    }
+  },
+  "computer": {
+    "triplexGuidance": {
+      "name": "Triplex guidance computer",
+      "description": "The guidance computer turns helm orders into a route, calculates braking points and commands the actuators."
+    }
+  },
+  "powerPlant": {
+    "bimodalBrayton": {
+      "name": "Bimodal Brayton turbo-alternator",
+      "description": "The turbo-alternator converts heat from the drive reactor into electricity for the ship's equipment."
+    }
+  },
+  "bay": {
+    "tubeLauncher": {
+      "name": "torpedo launcher",
+      "description": "The magazine serves the launch tubes. Each loader maintains the type selected for its tube."
+    },
+    "cargoBay": {
+      "name": "cargo bay",
+      "description": "The bay holds freight and service stores. Hulls fitted with launch tubes also house their loaders here."
+    }
+  },
+  "habitat": {
+    "crewModule": {
+      "name": "berth crew module",
+      "description": "The crew module provides berths and life support. Its capacity follows the crew complement of the hull."
+    }
+  }
 }

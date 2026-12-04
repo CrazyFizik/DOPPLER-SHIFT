@@ -1,6 +1,30 @@
 {
-  "cms": { "systemType": "Combat management system", "model": "Tactical data system", "share": 0.3 },
-  "esm": { "systemType": "ESM receiver", "model": "Wideband intercept receiver", "share": 0.25 },
-  "irst": { "systemType": "IRST", "model": "Cooled IR telescope", "share": 0.25 },
-  "pcl": { "systemType": "PCL receiver", "model": "Passive coherent locator", "share": 0.2 }
+  "cms": {
+    "role": "cms",
+    "systemType": "Combat management system",
+    "model": "Tactical data system",
+    "share": 0.3,
+    "description": "Fuses onboard sensor observations into the ship's numbered contacts and passes their estimates to the bridge."
+  },
+  "esm": {
+    "role": "esm",
+    "systemType": "ESM receiver",
+    "model": "Wideband intercept receiver",
+    "share": 0.25,
+    "description": "Listens for radio emitters and reports bearings and receiver warnings."
+  },
+  "irst": {
+    "role": "irst",
+    "systemType": "IRST",
+    "model": "Cooled IR telescope",
+    "share": 0.25,
+    "description": "Tracks bearings to heat sources such as drive plumes."
+  },
+  "pcl": {
+    "role": "pcl",
+    "systemType": "PCL receiver",
+    "model": "Passive coherent locator",
+    "share": 0.2,
+    "description": "Measures echoes from external transmitters and feeds the results to the contact tracker."
+  }
 }

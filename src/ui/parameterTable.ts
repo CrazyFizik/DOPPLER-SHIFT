@@ -2,7 +2,9 @@
 // tuning), so the table is always what the game runs with. Read-only: change the numbers in the
 // files named in each heading. Opened from SETTINGS.
 import { HUNTER_TUNING } from '../sim/ai/hunter';
-import { KESTREL_BLUEPRINT, massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
+import { massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
+import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
+import { FLEET_CLASSES, type FleetClass } from '../sim/ship/registry';
 import { EW_SUITES } from '../sim/sensors/ewBlueprints';
 import { RADARS } from '../sim/sensors/radarBlueprints';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
@@ -24,7 +26,7 @@ function table(title: string, source: string, rows: Readonly<Record<string, obje
   const flat = Object.entries(rows).map(([name, row]) => {
     const out: Row = { '': name };
     for (const [key, value] of Object.entries(row as Row)) {
-      if (key === 'id') continue;
+      if (key === 'id' || key === 'description') continue;
       if (value && typeof value === 'object' && !Array.isArray(value) && !('length' in (value as object))) {
         for (const [sub, v] of Object.entries(value as Row)) out[`${key}.${sub}`] = v;
       } else out[key] = value;
@@ -46,23 +48,30 @@ function table(title: string, source: string, rows: Readonly<Record<string, obje
   return `<section><h3>${title} <small>${source}</small></h3><div class="parameter-scroll"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></section>`;
 }
 
-function ships(): Record<string, Row> {
-  const entry = (bp: ShipBlueprint): Row => ({
-    'hit points (full-load t)': massBudget(bp).wet, tubes: bp.tubes, loadout: bp.loadout,
+function shipRows(designs: readonly ShipBlueprint[]): Record<string, Row> {
+  return Object.fromEntries(designs.map(bp => [bp.id, {
+    type: FLEET_CLASSES[bp.fleetClass].prefix, 'full-load t': massBudget(bp).wet, tubes: bp.tubes, loadout: bp.loadout,
     radar: bp.radar.id, ew: bp.ew.id, pds: bp.pds.id,
-  });
-  return { kestrel: entry(KESTREL_BLUEPRINT), raider: entry(RAIDER_BLUEPRINT), trader: entry(TRADER_BLUEPRINT) };
+  }]));
 }
 
 export function parameterTables(): string {
   const t = SENSOR_TUNING;
+  const shipTypes = Object.fromEntries((Object.keys(FLEET_CLASSES) as FleetClass[]).map(type => {
+    const { prefix, name, group } = FLEET_CLASSES[type];
+    return [prefix, { type: name, 'pennant group': group,
+      'Imperial projects': FLEET_PROJECTS.imperial[type].length, 'Royal projects': FLEET_PROJECTS.royal[type].length }];
+  }));
   return [
-    table('Ships', 'data/ships.json', ships()),
+    table('Imperial Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.imperial).flat())),
+    table('Royal Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.royal).flat())),
+    table('Other hulls', 'data/ships.json', shipRows([TRADER_BLUEPRINT, RAIDER_BLUEPRINT])),
+    table('Ship types and pennant groups', 'fleet register', shipTypes),
     table('Radar sets', 'data/radars.json', RADARS),
     table('Passive radar', 'src/sim/sensors/tuning.ts', { passive: t.passive }),
     table('Tracker', 'src/sim/sensors/tuning.ts', {
       tracker: {
-        bias_rel: t.tracker.bias_rel, bias_km: t.tracker.bias_km, biasVelocity_kms: t.tracker.biasVelocity_kms,
+        bias_rel: t.tracker.bias_rel, bias_km: t.tracker.bias_km,
         biasLook_s: t.tracker.biasLook_s, biasSnrHalf: t.tracker.biasSnrHalf, confirmPlots: t.tracker.confirmPlots,
         confirmFrames: t.tracker.confirmFrames, coast_s: t.tracker.coast_s, lost_s: t.tracker.lost_s, bearingLost_s: t.tracker.bearingLost_s,
       },

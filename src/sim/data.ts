@@ -10,6 +10,15 @@ export function dataError(file: string, path: string, message: string): never {
   throw new Error(`data/${file}: ${path}: ${message}`);
 }
 
+/** Catalogue definitions are shared by all hulls. Only installed state may change at runtime. */
+export function freezeData<T extends object>(definition: T): T {
+  if (Object.isFrozen(definition)) return definition;
+  for (const value of Object.values(definition)) {
+    if (value !== null && typeof value === 'object') freezeData(value);
+  }
+  return Object.freeze(definition);
+}
+
 function kind(value: unknown): string {
   if (Array.isArray(value)) return 'array';
   if (value === null) return 'null';

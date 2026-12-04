@@ -44,6 +44,8 @@ export interface InputHandlers {
   fireTube(index: number): void;
   /** O: MARKS — guide lines from our ship to the task marks and the base. */
   toggleGuides(): void;
+  /** Developer truth overlay on the NAV plot (dev builds and `?dev` only). */
+  toggleTruth(): void;
 }
 
 /** Held keys that pan the plot: arrows and WASD, as (x, y) directions on the screen, y up. */
@@ -73,13 +75,13 @@ const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
   ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
 
 /** Keys that leave a plot tool active: the tools themselves and the view controls. */
-const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v', 'o']);
+const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v', 'o', 'y']);
 
 /** A HUD button and its shortcut issue the same discrete command. */
 export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => void> {
@@ -90,6 +92,7 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['space', () => { h.startSalvo(); h.endSalvo(); }],
     ['v', () => h.recenter()],
     ['o', () => h.toggleGuides()],
+    ['y', () => h.toggleTruth()],
     ['m', h.openModels],
     ['b', h.openMass],
     ['p', h.openPilots],
@@ -270,6 +273,10 @@ export function attachInput(
     if (event.target !== salvoButton) endSalvo();
   });
   const page = canvas.ownerDocument;
+  /** A shortcut key pressed its button: the bridge clicks as for a pointer press (audio/combatSounds.ts). */
+  function announceKey(): void {
+    page?.dispatchEvent(new CustomEvent('bridge-key'));
+  }
   page?.addEventListener('visibilitychange', () => {
     if (page.hidden) cancelInput();
   });
@@ -289,7 +296,11 @@ export function attachInput(
         // Swallow native activation even when FIRE has no eligible contact.
         e.preventDefault();
       }
-      if (salvoSource === 'keyboard' || (!e.repeat && beginSalvo('keyboard'))) e.preventDefault();
+      if (salvoSource === 'keyboard') e.preventDefault();
+      else if (!e.repeat && beginSalvo('keyboard')) {
+        e.preventDefault();
+        announceKey();
+      }
       return;
     }
     if (PAN_KEYS.has(e.code)) {
@@ -304,6 +315,7 @@ export function attachInput(
     if (!command || !shortcutAvailable(key)) return;
     command();
     e.preventDefault();
+    announceKey();
   });
   return cancelInput;
 }

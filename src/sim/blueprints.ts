@@ -1,13 +1,14 @@
 import { EW_SUITES, type EwBlueprint } from './sensors/ewBlueprints';
 import { PDS_SETS, type PdsBlueprint } from './weapons/pdsBlueprints';
-import type { TorpedoType } from './weapons/torpedoBlueprints';
+import { TORPEDO_TYPES, type TorpedoType } from './weapons/torpedoBlueprints';
 import { RADARS, type RadarBlueprint } from './sensors/radarBlueprints';
 import { deg } from './vec';
 import type { InertialRatings } from './flight/inertial/dynamics';
 import { RCS_CHANNEL_SHARE, type VernierRatings } from './flight/vernier/dynamics';
 import { FLEET_CLASSES, type FleetClass } from './ship/registry';
+import { engineModel, hullLayoutId, type HullLayoutId } from './ship/equipment';
 import ships from '../../data/ships.json';
-import { checkOneOf, checkShape, dataError } from './data';
+import { checkOneOf, checkShape, dataError, freezeData } from './data';
 
 /**
  * Ship blueprint: every design parameter of a ship class, in human units (t, kN, km/s, MW,
@@ -26,8 +27,10 @@ export interface ShipBlueprint {
   role: string;
   /** Fleet class; the rank follows from the registered mass (ship/registry.ts). */
   fleetClass: FleetClass;
+  /** Installed equipment and its position in the structural sections. */
+  layout: HullLayoutId;
   thruster: {
-    engine: { name: string; mass_t: number; thrust_kN: number; exhaustVelocity_kms: number };
+    engine: ReturnType<typeof engineModel>;
     /** Empty propellant tanks. */
     tanks_t: number;
     rcs: {
@@ -53,7 +56,7 @@ export interface ShipBlueprint {
   ew: EwBlueprint;
   /** Torpedoes carried, by type (torpedoBlueprints.ts): the magazine when the ship sails. */
   loadout: Partial<Record<TorpedoType, number>>;
-  /** Torpedo tubes, each with its own loader: 4 on a corvette, more on bigger classes. */
+  /** Number of installed tubes, each with its own loader. */
   tubes: number;
   /** The point defence set (its mass is part of `payload.weapons_t`). */
   pds: PdsBlueprint;
@@ -61,35 +64,58 @@ export interface ShipBlueprint {
 
 type RawShip = (typeof ships.ships)[keyof typeof ships.ships];
 
+function checkMeasurements(record: object, path: string): void {
+  for (const [field, value] of Object.entries(record)) {
+    if (field === 'note' || field === 'loadout') continue;
+    const at = `${path}.${field}`;
+    if (typeof value === 'number' && (!Number.isFinite(value) || value < 0))
+      dataError('ships.json', at, 'expected a finite non-negative measurement');
+    if (value !== null && typeof value === 'object') checkMeasurements(value, at);
+  }
+}
+
 /**
  * The ships as built: data/ships.json (one entry per design; edit there). Components are named by
- * their set's key in data/radars.json, data/ew.json and data/pds.json; `royalFleet` names the
- * Royal Fleet's design for each class (fleetBlueprints.ts).
+ * model keys. The fleet registers select these designs by navy and ship type.
  */
-export const SHIPS: Readonly<Record<string, ShipBlueprint>> = (() => {
-  const raw = ships.ships as Record<string, RawShip>;
-  checkShape('ships.json', raw, raw.burevestnik, ['loadout']);
+export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Readonly<Record<string, ShipBlueprint>> {
+  checkShape('ships.json', raw, ships.ships.burevestnik, ['loadout']);
   const component = <T>(set: Readonly<Record<string, T>>, file: string, id: string, at: string): T =>
-    set[id] ?? dataError('ships.json', at, `no "${id}" in data/${file}`);
+    Object.hasOwn(set, id) ? set[id] : dataError('ships.json', at, `no "${id}" in data/${file}`);
   const built = Object.fromEntries(Object.entries(raw).map(([key, entry]) => [key, {
     ...entry,
     id: key,
+    layout: hullLayoutId(entry.layout, `${key}.layout`),
+    thruster: { ...entry.thruster, engine: engineModel(entry.thruster.engine, `${key}.thruster.engine`) },
     fleetClass: checkOneOf('ships.json', `${key}.fleetClass`, entry.fleetClass, Object.keys(FLEET_CLASSES) as FleetClass[]),
     radar: component<RadarBlueprint>(RADARS, 'radars.json', entry.radar, `${key}.radar`),
     ew: component<EwBlueprint>(EW_SUITES, 'ew.json', entry.ew, `${key}.ew`),
     pds: component<PdsBlueprint>(PDS_SETS, 'pds.json', entry.pds, `${key}.pds`),
-    loadout: entry.loadout as ShipBlueprint['loadout'],
+    loadout: (entry.loadout === undefined ? {} : entry.loadout) as ShipBlueprint['loadout'],
   } satisfies ShipBlueprint]));
-  // A design's registered mass falls in its ship type's band.
   for (const [key, ship] of Object.entries(built)) {
-    const band = FLEET_CLASSES[ship.fleetClass].mass_t;
-    const mass = massBudget(ship).wet;
-    if (band && (mass < band[0] || mass >= band[1])) {
-      dataError('ships.json', key, `${mass} t is outside the ${FLEET_CLASSES[ship.fleetClass].name.toLowerCase()} band ${band[0]}–${band[1]} t`);
+    checkMeasurements(raw[key], key);
+    if (ship.thruster.rcs.exhaustVelocity_kms <= 0) dataError('ships.json', `${key}.thruster.rcs.exhaustVelocity_kms`, 'expected a positive exhaust velocity');
+    if (ship.massGeometry.dryLength_m <= 0) dataError('ships.json', `${key}.massGeometry.dryLength_m`, 'expected a positive dry length');
+    const mass = massBudget(ship);
+    if (!(mass.dry > 0) || !Number.isFinite(mass.wet)) dataError('ships.json', key, 'expected positive dry mass and finite registered mass');
+    if (!Number.isSafeInteger(ship.payload.crew)) dataError('ships.json', `${key}.payload.crew`, 'expected a non-negative crew count');
+    if (!Number.isSafeInteger(ship.tubes) || ship.tubes < 0) dataError('ships.json', `${key}.tubes`, 'expected a non-negative tube count');
+    if (ship.loadout === null || typeof ship.loadout !== 'object' || Array.isArray(ship.loadout))
+      dataError('ships.json', `${key}.loadout`, 'expected a map of torpedo counts');
+    for (const [type, count] of Object.entries(ship.loadout)) {
+      checkOneOf('ships.json', `${key}.loadout.${type}`, type, TORPEDO_TYPES);
+      if (!Number.isSafeInteger(count) || count < 0) dataError('ships.json', `${key}.loadout.${type}`, 'expected a non-negative round count');
     }
+    if (ship.payload.sensors_t < ship.radar.mass_t + ship.radar.fireControl.mass_t + ship.ew.mass_t)
+      dataError('ships.json', `${key}.payload.sensors_t`, 'installed electronics exceed the sensor mass budget');
+    if (ship.payload.weapons_t < ship.pds.mass_t)
+      dataError('ships.json', `${key}.payload.weapons_t`, 'installed point defence exceeds the weapons mass budget');
   }
-  return built;
-})();
+  return freezeData(built);
+}
+
+export const SHIPS = readShipBlueprints(ships.ships);
 
 /** Burevestnik: the player's corvette (still KESTREL_BLUEPRINT in code). */
 export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.burevestnik;

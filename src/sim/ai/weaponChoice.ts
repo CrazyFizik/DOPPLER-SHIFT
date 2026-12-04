@@ -24,9 +24,9 @@ export function erf(x: number): number {
   return sign * (1 - poly * Math.exp(-a * a));
 }
 
-/** The contact transmits now: a radar or a jammer heard on ESM (RDR or JAM on the contact list). */
+/** The contact transmits now: a radar, a LOCK or a jammer heard on ESM (an IFF burst is too short to home on). */
 export function transmitting(track: TrackView): boolean {
-  return (track.emitter === 'radar' || track.emitter === 'jammer') && track.sources.includes('E');
+  return (track.emitter === 'radar' || track.emitter === 'fc' || track.emitter === 'jammer') && track.sources.includes('E');
 }
 
 /** The chance a torpedo of this type finds this contact, 0–1. */

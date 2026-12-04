@@ -8,12 +8,14 @@
 //         illuminator is known.
 
 import sensors from '../../../data/sensors.json';
-import { checkShape, dataError, withIds } from '../data';
+import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
 
 export type SensorUnitKey = 'cms' | 'esm' | 'irst' | 'pcl';
 
 export interface SensorUnitSpec {
   id: string;
+  role: SensorUnitKey;
+  description: string;
   /** System type: the unit's role (the damage board's name). */
   systemType: string;
   /** Model name: the make of the set (ENG). */
@@ -22,7 +24,14 @@ export interface SensorUnitSpec {
   share: number;
 }
 
-export const SENSOR_UNITS: Readonly<Record<SensorUnitKey, SensorUnitSpec>> = withIds(sensors);
 checkShape('sensors.json', sensors, sensors.cms);
-const total = Object.values(SENSOR_UNITS).reduce((sum, unit) => sum + unit.share, 0);
-if (Math.abs(total - 1) > 1e-9) dataError('sensors.json', 'share', `the shares add up to ${total}, not 1`);
+const roles = ['cms', 'esm', 'irst', 'pcl'] as const;
+export const SENSOR_UNITS: Readonly<Record<string, SensorUnitSpec>> = freezeData(Object.fromEntries(
+  Object.entries(withIds(sensors)).map(([id, model]) => {
+    const role = checkOneOf('sensors.json', `${id}.role`, model.role, roles);
+    if (!model.model.trim() || !model.description.trim() || !model.systemType.trim() || !(model.share > 0 && model.share <= 1)) {
+      dataError('sensors.json', id, 'expected model and system names and a mass share in (0, 1]');
+    }
+    return [id, { ...model, role }];
+  }),
+));

@@ -173,8 +173,8 @@ export function createWeaponScope(
     syncZoomButtons();
     announceRange();
   }
-  zoomIn.addEventListener('click', () => zoom('in'));
-  zoomOut.addEventListener('click', () => zoom('out'));
+  // The zoom buttons carry the + and - shortcuts: the HUD binds them to the zoom command, which
+  // calls zoom() here. A listener of their own would step the range twice per press.
   range.addEventListener('change', () => {
     syncZoomButtons();
     announceRange();

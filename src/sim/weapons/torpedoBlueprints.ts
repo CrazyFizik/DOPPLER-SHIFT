@@ -22,6 +22,7 @@
 
 import torpedoes from '../../../data/torpedoes.json';
 import { checkOneOf, checkShape, withIds } from '../data';
+import { checkEmission, type Emission } from '../sensors/emission';
 
 export type SeekerMode = 'semiActive' | 'active' | 'antiRadiation' | 'infrared';
 
@@ -57,6 +58,8 @@ export interface TorpedoBlueprint {
     /** An active seeker's transmitter power (it is heard as a radar). */
     activePower: number;
     activeChannel: number;
+    /** What an active seeker transmits (§5.2.1): an ESM hears a homing round by it. */
+    emission: Emission;
   };
   /** The launching ship's track steers the midcourse (false: the seeker alone, from the tube). */
   datalink: boolean;
@@ -99,6 +102,7 @@ export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof 
 checkShape('torpedoes.json', torpedoes, torpedoes.fast);
 for (const [type, spec] of Object.entries(TORPEDOES)) {
   spec.seeker.modes.forEach((mode, i) => checkOneOf('torpedoes.json', `${type}.seeker.modes[${i}]`, mode, SEEKER_MODES));
+  checkEmission('torpedoes.json', `${type}.seeker.emission`, spec.seeker.emission);
 }
 
 export type TorpedoType = keyof typeof TORPEDOES;

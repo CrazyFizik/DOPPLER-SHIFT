@@ -1,6 +1,6 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 
-/** An echo ping for an outgoing hit and a low falling alarm for hull damage. */
+/** An echo ping for an outgoing hit, a low falling alarm for hull damage and the bridge's switch clicks. */
 export function createCombatSounds(button: HTMLButtonElement) {
   let audio: AudioContext | undefined;
   let enabled = true;
@@ -20,9 +20,17 @@ export function createCombatSounds(button: HTMLButtonElement) {
     if (enabled) unlock();
   });
 
-  /** A short dry click, as a range switch on an old console (the scope's range steps). */
+  /** Clicks closer than this are one press (a button and the range step it makes both ask), s. */
+  const CLICK_GAP_S = 0.05;
+  let lastClick = -Infinity;
+  /**
+   * A short dry click, as a switch on an old console: a pressed bridge button, a shortcut key
+   * that does its work, a step of the scope's range.
+   */
   function click(): void {
     if (!enabled || document.hidden || audio?.state !== 'running') return;
+    if (audio.currentTime - lastClick < CLICK_GAP_S) return;
+    lastClick = audio.currentTime;
     const start = audio.currentTime;
     const end = start + 0.03;
     const tone = audio.createOscillator();
@@ -39,6 +47,19 @@ export function createCombatSounds(button: HTMLButtonElement) {
     tone.stop(end);
   }
   document.addEventListener('scope-range', click);
+  document.addEventListener('bridge-key', click);
+  function pressable(target: EventTarget | null): boolean {
+    const pressed = (target as Element | null)?.closest?.('button');
+    return !!pressed && !pressed.disabled && pressed.getAttribute('aria-disabled') !== 'true';
+  }
+  // A button clicks as it goes down, as FIRE acts on the press. Enter, Space and scripted
+  // activation (detail 0) have no press, so they click on activation.
+  document.addEventListener('pointerdown', (event) => {
+    if (event.button === 0 && pressable(event.target)) click();
+  }, { passive: true });
+  document.addEventListener('click', (event) => {
+    if (event.detail === 0 && pressable(event.target)) click();
+  }, true);
 
   /** Real seconds between the seeker warning's double beeps while a radar seeker homes on us. */
   const SEEKER_REPEAT_S = 1.2;

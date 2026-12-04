@@ -1,0 +1,65 @@
+{
+  "openCore3500": {
+    "name": "Open-cycle gas-core NTR",
+    "description": "The corvette's open-cycle reactor heats hydrogen for axial thrust and supplies heat to the ship's power plant.",
+    "mass_t": 200,
+    "thrust_kN": 3500,
+    "exhaustVelocity_kms": 35
+  },
+  "boat700": {
+    "name": "Gas-core boat drive",
+    "description": "A compact gas-core main engine sized for a patrol boat's propellant and thrust budget.",
+    "mass_t": 30,
+    "thrust_kN": 700,
+    "exhaustVelocity_kms": 30
+  },
+  "closedCore8000": {
+    "name": "Closed gas-core NTR",
+    "description": "A closed-core main engine for sustained frigate service, with axial thrust supplied by the ship's hydrogen tank.",
+    "mass_t": 560,
+    "thrust_kN": 8000,
+    "exhaustVelocity_kms": 33
+  },
+  "closedCore9000": {
+    "name": "Closed gas-core NTR",
+    "description": "The escort-rated closed-core engine trades some exhaust speed for higher thrust than the frigate model.",
+    "mass_t": 560,
+    "thrust_kN": 9000,
+    "exhaustVelocity_kms": 32
+  },
+  "closedCore37400": {
+    "name": "Closed gas-core NTR",
+    "description": "A cruiser-scale closed-core engine sized to accelerate a heavier propulsion bus.",
+    "mass_t": 1100,
+    "thrust_kN": 37400,
+    "exhaustVelocity_kms": 30
+  },
+  "cluster60000": {
+    "name": "Closed gas-core NTR cluster",
+    "description": "A capital-scale cluster acts as a single main propulsion unit under the helm.",
+    "mass_t": 2600,
+    "thrust_kN": 60000,
+    "exhaustVelocity_kms": 28
+  },
+  "courier950": {
+    "name": "Courier drive",
+    "description": "A compact main drive sized for higher thrust on light hulls.",
+    "mass_t": 36,
+    "thrust_kN": 950,
+    "exhaustVelocity_kms": 27
+  },
+  "survey6200": {
+    "name": "Survey drive",
+    "description": "A high-exhaust-speed survey drive trades peak thrust for propellant economy.",
+    "mass_t": 470,
+    "thrust_kN": 6200,
+    "exhaustVelocity_kms": 39
+  },
+  "atlas46000": {
+    "name": "Atlas drive cluster",
+    "description": "A heavy cluster designed for a higher exhaust speed than the standard capital drive.",
+    "mass_t": 2200,
+    "thrust_kN": 46000,
+    "exhaustVelocity_kms": 34
+  }
+}

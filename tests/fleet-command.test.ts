@@ -1,6 +1,7 @@
 // The commander (fleetCommand.ts) works at the macro level: it forms groups, gives each one
 // general order and recalls whole groups; captains report up and act on the situation.
 import { expect, test } from 'vitest';
+import { ShipTypeCode } from '../src/sim/ship/registry';
 import { AiCaptain } from '../src/sim/ai/hunter';
 import { FleetCommand } from '../src/sim/ai/fleetCommand';
 import { SIM_DT } from '../src/sim/clock';
@@ -18,7 +19,7 @@ function captainShip(id: number, pos = { x: 0, y: 0 }) {
 const enemy = (pos: { x: number; y: number }): Track => ({
   number: 9, key: 1, status: 'confirmed', sources: ['R'], sourceSeen: {}, cov: { pp: 0.5, pv: 0, vv: 0 }, pos, vel: { x: 0, y: 0 },
   radial: 0, errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 }, rangePlots: [], bearingPlots: [], lastRange: 0,
-  lastBearing: 0, lastUpdate: 0, updates: 3, iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pennant: 'F11', side: 'blue' },
+  lastBearing: 0, lastUpdate: 0, updates: 3, iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F11', side: 'blue' },
 });
 
 type Ship = ReturnType<typeof captainShip>;

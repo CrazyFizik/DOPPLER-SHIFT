@@ -10,6 +10,7 @@ import { checkShape, withIds } from '../data';
 
 export interface PdsBlueprint {
   id: string;
+  description: string;
   /** Name on the damage board. */
   name: string;
   /** Installed mass, t (carved out of the blueprint's weapons mass). */

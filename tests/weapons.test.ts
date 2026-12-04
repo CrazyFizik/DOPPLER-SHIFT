@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, recordBlast, shatter, stepEncounter, type Encounter } from '../src/sim/ship/encounter';
-import { createFlightState } from '../src/sim/ship/flightState';
+import { createDefaultFlight, createFlightState } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, fireControlEffectiveness, PlayerHelm, type Order, type SpaceShip, pdsAmmo, stockPds } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
-import { trackRelation } from '../src/sim/ship/registry';
+import { StandardIdentity, trackRelation } from '../src/sim/ship/registry';
+import { Category } from '../src/sim/sensors/classifier';
+import { VIGILANT_BLUEPRINT } from '../src/sim/fleetBlueprints';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { lockInterval } from '../src/sim/sensors/radar';
 import { trackPosition, trackUncertainty } from '../src/sim/sensors/tracker';
@@ -34,8 +36,8 @@ function fastTubes(ship: SpaceShip): void {
 }
 
 function duel(range = 4_000, raiderBlueprint = FOUR_TUBES): { player: SpaceShip; raider: SpaceShip; encounter: Encounter; step: (s: number) => void; order: (o: Order) => void } {
-  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: FOUR_TUBES }, createFlightState('m8', 'bangBang'), new PlayerHelm());
-  const raiderFlight = createFlightState('m8', 'bangBang');
+  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: FOUR_TUBES }, new PlayerHelm());
+  const raiderFlight = createDefaultFlight(raiderBlueprint);
   raiderFlight.s = { ...raiderFlight.s, pos: { x: range, y: 1_000 }, vel: { x: -0.2, y: 0.05 } };
   const raider = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: raiderBlueprint }, raiderFlight, { orders: () => [] });
   fastTubes(player);
@@ -160,7 +162,7 @@ test('with the LOCK released a fast torpedo opens its own radar: the target hear
   expect(combatFeedback(encounter, raider.id).filter((event) => event.kind === 'seeker-warning')).toHaveLength(1);
 });
 
-test('an anti-radiation torpedo homes in silence on a transmitting radar, and falls back to infrared on a silent one', () => {
+test('an anti-radiation torpedo homes in silence on a transmitting radar; on a silent one its infrared fallback sees only radiators, close', () => {
   for (const transmitting of [true, false]) {
     const run = duel();
     const { player, raider, encounter, step, order } = run;
@@ -178,15 +180,21 @@ test('an anti-radiation torpedo homes in silence on a transmitting radar, and fa
     // A silent target gives the anti-radiation receiver nothing: the seeker drops to infrared.
     expect(encounter.torpedoes).toMatchObject([{ type: 'arm', mode: transmitting ? 'antiRadiation' : 'infrared' }]);
     let homed = false;
+    let homedFrom = 0;
     let seekerSeen = false;
     for (let s = 0; s < 4_000 && encounter.torpedoes.length > 0; s++) {
       step(1);
-      homed ||= encounter.torpedoes.some((torpedo) => torpedo.homing === raider.id);
+      const round = encounter.torpedoes.find((torpedo) => torpedo.homing === raider.id);
+      if (round && !homed) homedFrom = Math.hypot(round.pos.x - raider.helm.s.pos.x, round.pos.y - raider.helm.s.pos.y);
+      homed ||= round !== undefined;
       seekerSeen ||= raider.rwr.seeker;
     }
     expect(seekerSeen).toBe(false);
-    // A coasting ship shows no plume: the infrared fallback has nothing to see either.
-    expect(homed).toBe(transmitting);
+    if (transmitting) expect(homed).toBe(true);
+    // A coasting ship shows no plume: the infrared fallback sees only its radiators' hotel load,
+    // and only inside that heat's pickup range (a pass farther off never finds it).
+    const radiators = encounter.snapshot.find((signature) => signature.id === raider.id)!.ir;
+    if (!transmitting && homed) expect(homedFrom).toBeLessThanOrEqual(irPickupRange('arm', radiators) + 1);
     if (transmitting) expect(raider.weapons.hull).toBeCloseTo(Math.max(0, hullAfter(raider, TORPEDOES.arm.warhead.damage)), 6);
   }
 });
@@ -195,7 +203,7 @@ test('an ARM fired at a bearing-only ESM contact flies on its own seeker to the 
   const { player, raider, encounter, step, order } = duel(6_000);
   stockPds(raider, 0);
   // A neutral 1,100 km from the raider, 10° off the line to it.
-  const traderFlight = createFlightState('m8', 'bangBang');
+  const traderFlight = createDefaultFlight(TRADER_BLUEPRINT);
   traderFlight.s = { ...traderFlight.s, pos: { x: 5_800, y: 2_100 } };
   const trader = createSpaceShip(3, { side: 'neutral', hullNumber: 31, blueprint: TRADER_BLUEPRINT }, traderFlight, { orders: () => [] });
   encounter.ships.push(trader);
@@ -655,7 +663,7 @@ test('an armed fuse bursts on any body nearby: a passing neutral, an asteroid, c
     const round = placedRound(encounter, player.id, { ...pos }, 0);
     const near = { x: pos.x + 3, y: pos.y };
     if (kind === 'neutral') {
-      const flight = createFlightState('m8', 'bangBang');
+      const flight = createDefaultFlight(TRADER_BLUEPRINT);
       flight.s = { ...flight.s, pos: near, vel: { x: 0, y: 0 } };
       encounter.ships.push(createSpaceShip(3, { side: 'neutral', hullNumber: 31, blueprint: TRADER_BLUEPRINT }, flight, { orders: () => [] }));
     } else {
@@ -800,6 +808,8 @@ test('battle damage assessment: a hit is HIT, silence and cold since make it MIA
   const run = duel();
   const { player, raider, encounter, step, order } = run;
   stockPds(raider, 0);
+  // Silent: an open transponder's replies to our IFF would be transmissions, signs of life.
+  raider.transponder.on = false;
   const number = lockAndRefine(run);
   order({ kind: 'launch', track: number });
   for (let s = 0; s < 1_500 && raider.weapons.hull === WEAPON_TUNING.hull.points; s++) step(1);
@@ -836,35 +846,41 @@ function stepUntil(step: (s: number) => void, done: () => boolean, max_s: number
   return Infinity;
 }
 
-test('identification comes piece by piece: an enemy never answers IFF; the echo gives rank, then class and navy, then the name', () => {
-  const { player, raider, step, order } = duel();
+// The identification tests use a Royal design (the Vigilant picket corvette): the classifier knows
+// each navy's designs and the hull library holds every commissioned hull in the sector.
+test('identification comes piece by piece: the echo shows a vessel; her emissions her navy and class; her fingerprint with the radar her name', () => {
+  const { player, raider, step, order } = duel(4_000, VIGILANT_BLUEPRINT);
   // Even with its open transponder on, a Royal ship's secure IFF answers only its own side.
   raider.transponder.on = false;
+  raider.sensors.radar.on = false;
   order({ kind: 'radar', on: true });
   order({ kind: 'radarRange', km: 8_000 });
   const track = () => player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== 'lost');
-  step(SENSOR_TUNING.radar.scan_s);
-  const rank = stepUntil(step, () => track()?.rankGuess !== undefined, 3_600);
-  expect(track()?.rankGuess).toBe(player.identity.rank);
-  expect(track()?.classGuess).toBeUndefined();
+  // A silent hull: its echo says it is a vessel, nothing firm of its navy (§5.6). A silent, cold
+  // warship looks much like a trader: a "?" guess may name either, never firmly.
+  const vessel = stepUntil(step, () => track()?.category !== undefined, 3_600);
+  expect(track()?.category).toBe(Category.Vessel);
+  expect(track()?.sideSure).toBeFalsy();
+  expect(track()?.identity).toBe(StandardIdentity.Unknown);
   expect(trackRelation('blue', track()!)).toBe('unknown');
-  const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
-  // With the class the navy: hostile, before any name.
-  expect(track()?.classGuess).toBe('Corvette');
+  // It lights its radar: the set and its navy's IFF mode name its navy and, in time, its class.
+  raider.sensors.radar.on = true;
+  const navy = stepUntil(step, () => track()?.identity === StandardIdentity.Hostile, 3_600);
+  expect(track()?.idSide).toBe('red');
   expect(trackRelation('blue', track()!)).toBe('hostile');
-  expect(track()?.lastIff).toBeUndefined();
-  const name = stepUntil(step, () => track()?.recognised === true, 3_600);
-  expect(track()?.lastIff?.name).toBe(raider.identity.name);
+  const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
+  expect(track()?.classGuess).toBe('Corvette');
+  // Its units' own deviations, matched in the hull library with the radar's evidence: the name.
+  const name = stepUntil(step, () => track()?.hull !== undefined, 3_600);
+  expect(track()?.hull?.name).toBe(raider.identity.name);
   expect(track()?.iff).toBeNull();
-  expect(rank).toBeGreaterThan(0);
-  expect(cls).toBeGreaterThan(0);
-  expect(name).toBeGreaterThan(0);
-  expect(Number.isFinite(name)).toBe(true);
+  expect(track()?.lastIff).toBeUndefined();
+  for (const time of [vessel, navy, cls, name]) expect(Number.isFinite(time)).toBe(true);
 });
 
-test('lighting a contact with the fire-control LOCK identifies it several times sooner than the search radar', () => {
-  const named = (lock: boolean): number => {
-    const { player, raider, step, order } = duel();
+test('lighting a contact with the fire-control LOCK classifies it several times sooner than the search radar', () => {
+  const classified = (lock: boolean): number => {
+    const { player, raider, step, order } = duel(4_000, VIGILANT_BLUEPRINT);
     raider.transponder.on = false;
     order({ kind: 'radar', on: true });
     order({ kind: 'radarRange', km: 8_000 });
@@ -873,25 +889,28 @@ test('lighting a contact with the fire-control LOCK identifies it several times 
       order({ kind: 'fireControl', on: true });
       order({ kind: 'lock', track: raiderTrack(player, raider) });
     }
-    return stepUntil(step, () => player.sensors.tracker.tracks.some((t) => t.key === raider.id && t.recognised), 3_600);
+    return stepUntil(step, () => player.sensors.tracker.tracks.some((t) => t.key === raider.id && t.category !== undefined), 3_600);
   };
-  const search = named(false);
-  const locked = named(true);
+  const search = classified(false);
+  const locked = classified(true);
   expect(Number.isFinite(search)).toBe(true);
   expect(locked).toBeLessThan(search / 2);
 });
 
-test('ESM alone identifies slowly and only in part: the likely class and navy, never the rank or the name', () => {
-  const { player, raider, step } = duel();
+test('ESM alone gives the navy at once and the class in time, never the name: that needs the radar', () => {
+  const { player, raider, step } = duel(4_000, VIGILANT_BLUEPRINT);
   raider.transponder.on = false;
   raider.sensors.radar.on = true;
   const track = () => player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== 'lost');
-  step(SENSOR_TUNING.radar.identify.esmId_s / 2);
-  expect(track()?.classGuess).toBeUndefined();
-  step(SENSOR_TUNING.radar.identify.esmId_s);
-  expect(track()?.classGuess).toBe('Corvette');
+  const navy = stepUntil(step, () => track()?.idSide !== undefined, 600);
+  expect(track()?.idSide).toBe('red');
   expect(trackRelation('blue', track()!)).toBe('hostile');
-  expect(track()?.rankGuess).toBeUndefined();
+  const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
+  expect(track()?.classGuess).toBe('Corvette');
+  expect(navy).toBeLessThan(cls);
+  step(1_800);
+  expect(track()?.pos).toBeNull();
+  expect(track()?.hull).toBeUndefined();
   expect(track()?.lastIff).toBeUndefined();
 });
 

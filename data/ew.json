@@ -1,74 +1,130 @@
 {
   "corvette": {
     "name": "EW suite",
+    "description": "Combines a noise jammer, digital echo repeater and paired decoy dispensers.",
     "mass_t": 3,
     "jammerPower": 1,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 16
+    "decoyKits": 16,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 3
+    }
   },
   "patrol": {
     "name": "EW suite",
+    "description": "The patrol suite combines its digital repeater, noise jammer and paired decoy dispensers in one installation.",
     "mass_t": 3,
     "jammerPower": 1,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 16
+    "decoyKits": 16,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 3
+    }
   },
   "boat": {
     "name": "Decoy dispenser",
+    "description": "The boat's dispenser carries paired decoy packs.",
     "mass_t": 1,
     "jammerPower": 0,
     "drfmGhosts": 0,
     "drfmActive_s": 0,
     "drfmReload_s": 0,
-    "decoyKits": 2
+    "decoyKits": 2,
+    "emission": {
+      "band_GHz": 0,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 0
+    }
   },
   "frigate": {
     "name": "EW suite",
+    "description": "A patrol suite with an enlarged digital repeater and decoy magazine.",
     "mass_t": 8,
     "jammerPower": 1.5,
     "drfmGhosts": 4,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 24
+    "decoyKits": 24,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 4.5
+    }
   },
   "destroyer": {
     "name": "EW suite",
+    "description": "The escort suite combines a repeater, noise jammer and formation-service decoy stock.",
     "mass_t": 6,
     "jammerPower": 1,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 20
+    "decoyKits": 20,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 3
+    }
   },
   "cruiser": {
     "name": "EW suite",
+    "description": "A cruiser-scale jammer and repeater share the suite with paired decoy dispensers.",
     "mass_t": 15,
     "jammerPower": 2,
     "drfmGhosts": 5,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 30
+    "decoyKits": 30,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 6
+    }
   },
   "battlecruiser": {
     "name": "Fleet EW suite",
+    "description": "The fleet suite combines high-capacity active electronics with a large decoy magazine.",
     "mass_t": 30,
     "jammerPower": 3,
     "drfmGhosts": 6,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 40
+    "decoyKits": 40,
+    "emission": {
+      "band_GHz": 9.5,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 9
+    }
   },
   "merchant": {
     "name": "Decoy dispenser",
+    "description": "The transport's dispenser releases paired decoy packs.",
     "mass_t": 1,
     "jammerPower": 0,
     "drfmGhosts": 0,
     "drfmActive_s": 0,
     "drfmReload_s": 0,
-    "decoyKits": 4
+    "decoyKits": 4,
+    "emission": {
+      "band_GHz": 0,
+      "prf_kHz": 0,
+      "pulse_us": 0,
+      "draw_MW": 0
+    }
   }
 }

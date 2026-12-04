@@ -9,7 +9,7 @@ import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 
 function plot(objectId: number, x: number): RadarPlot {
   return {
-    kind: 'radar', objectId, pos: { x, y: 0 }, radial: 0, bearing: 0, range: x,
+    kind: 'radar', objectId, pos: { x, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000, bearing: 0, range: x,
     errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 1,
   };
 }
@@ -18,7 +18,8 @@ test('CLEAR erases the contacts no sensor holds and keeps the held ones and the 
   const ship = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   const tracker = ship.sensors.tracker;
   const own = { x: 0, y: 0 };
-  const silentUntil = 60;
+  // Long enough a steady echo for TRK: an ACQ that goes silent is dropped, not dead-reckoned.
+  const silentUntil = 300;
   const end = silentUntil + 2 * SENSOR_TUNING.tracker.coast_s;
   for (let time = 0; time <= end; time += 10) {
     const plots = [plot(1, 3_000)];

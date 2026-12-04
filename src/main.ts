@@ -21,6 +21,7 @@ import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type
 import { drawPlot } from './render/plot';
 import { drawPowerLoss } from './render/powerLoss';
 import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
+import { drawTruth } from './render/truth';
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension, forecastTargetVelocity } from './game/plotForecast';
@@ -172,6 +173,10 @@ document.addEventListener('tube-load', (event) => {
 /** Guide lines from our ship to the task marks and the base (MARKS [O]): on by default, so nobody gets lost. */
 let guides = true;
 
+/** Ground truth over the NAV plot (TRUTH [Y]): a developer view, offered in dev builds or with `?dev`. */
+const truthAvailable = import.meta.env.DEV || new URLSearchParams(location.search).has('dev');
+let truth = false;
+
 /** The plot tool for a touchpad: PLOT adds waypoints on each click, COURSE sets one destination. */
 let navTool: 'plot' | 'course' | null = null;
 
@@ -181,6 +186,7 @@ const controls: InputHandlers = {
   coast() { issueOrder({ kind: 'coast' }); },
   plotTool() { navTool = navTool === 'plot' ? null : 'plot'; },
   toggleGuides() { guides = !guides; },
+  toggleTruth() { if (truthAvailable) truth = !truth; },
   courseTool() { navTool = navTool === 'course' ? null : 'course'; },
   activeTool() { return navTool; },
   clearTool() { navTool = null; },
@@ -379,6 +385,7 @@ function frame(now: number): void {
           ...[...servicePoints(run), ...(tugMark(run) ? [tugMark(run)!] : [])].map((point) => ({ pos: point.pos, label: point.label, color: CONTACT_COLORS.friendly })),
         ]);
       }
+      if (truth) drawTruth(ctx, cam, encounter, player, time);
       effects.drawBursts(ctx, cam, now);
       drawDistress(ctx, cam, view.own.pos, view.rwr.distress, now);
       // Radar warning lines last, over every mark and line: a threat is never hidden.
@@ -413,6 +420,7 @@ function frame(now: number): void {
     course: point.keepCourse,
     tool: navTool,
     guides,
+    truth: truthAvailable ? truth : undefined,
     selected: selectedContact,
   };
   const feedback = combatFeedback(encounter, player.id);

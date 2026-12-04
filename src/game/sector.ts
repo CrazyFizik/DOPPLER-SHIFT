@@ -23,14 +23,14 @@ import { CRUISE_TUNING } from '../sim/ai/cruise';
 import { AiCaptain } from '../sim/ai/hunter';
 import { LaneTraffic } from '../sim/ai/traffic';
 import { TRADER_BLUEPRINT } from '../sim/blueprints';
-import { ROYAL_FLEET } from '../sim/fleetBlueprints';
+import { fleetCombatProject, fleetProject, type CombatSlot } from '../sim/fleetBlueprints';
 import { FleetCommand, type GroupRole } from '../sim/ai/fleetCommand';
 import { roulette } from '../sim/ai/stateMachine/roulette';
 import { NameRegistry, sizeTag } from '../sim/shipNames';
 import { massBudget } from '../sim/blueprints';
 import { createRng } from '../sim/rng';
 import { createDefaultFlight, setFlightStep, type FlightState } from '../sim/ship/flightState';
-import { FACTIONS, FLEET_CLASSES, RANK_VALUE, trackRelation, type FleetClass } from '../sim/ship/registry';
+import { FACTIONS, FLEET_CLASSES, Rank, RANK_VALUE, trackRelation } from '../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
 import { needsRepair, repairShip } from '../sim/ship/damage';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
@@ -326,14 +326,20 @@ function room(run: SectorRun, ships: number): boolean {
   return run.duel.encounter.ships.length + ships <= SECTOR_TUNING.shipsMax;
 }
 
-/** A Royal Fleet ship of a class at `pos`, flown by `controller`. */
-function royalShip(run: SectorRun, fleetClass: FleetClass, pos: Vec2, controller: (id: number) => Controller): SpaceShip {
+type FormationSlot = CombatSlot | 'patrolShip' | 'auxiliary';
+
+/** Fill the requested place in the formation. The selected design supplies the ship's exact type. */
+function royalShip(run: SectorRun, slot: FormationSlot, pos: Vec2, controller: (id: number) => Controller): SpaceShip {
   const id = run.nextShipId++;
+  const hullNumber = run.nextRedHull++;
+  const serial = 1 + mix(run.seed, hullNumber);
+  const blueprint = slot === 'patrolShip' || slot === 'auxiliary'
+    ? fleetProject('royal', slot, serial)
+    : fleetCombatProject('royal', slot, serial);
   // The Royal Fleet sails under the English names of the ship's size group.
-  const name = `HMS ${run.names.draw('english', sizeTag(massBudget(ROYAL_FLEET[fleetClass]).wet, FLEET_CLASSES[fleetClass].hull), id)}`;
-  const flight = createDefaultFlight();
-  flight.s.pos = { ...pos };
-  const ship = createSpaceShip(id, { side: 'red', hullNumber: run.nextRedHull++, name, blueprint: ROYAL_FLEET[fleetClass] }, flight, controller(id));
+  const name = `HMS ${run.names.draw('english', sizeTag(massBudget(blueprint).wet, FLEET_CLASSES[blueprint.fleetClass].hull), id)}`;
+  const ship = createSpaceShip(id, { side: 'red', hullNumber, name, blueprint }, controller(id));
+  ship.helm.s.pos = { ...pos };
   // EMCON: the Royal Fleet sails with open transponders off. Its secure IFF answers its own ships
   // only, so Kestrel must identify each one piece by piece (sensor-model 7.6). Convoys are the
   // exception: they sail as traffic, transponders on, until they sense a threat (goDark).
@@ -354,16 +360,16 @@ function areaRoute(random: () => number, center: Vec2, radius: number, points: n
  * A formation for the commander: ships placed on their stations around the route's start (the
  * first ship leads, or the guarded ship does), then formed into one group with one order.
  */
-function formation(run: SectorRun, classes: readonly FleetClass[], route: readonly Vec2[], role: GroupRole,
+function formation(run: SectorRun, slots: readonly FormationSlot[], route: readonly Vec2[], role: GroupRole,
   task: Parameters<FleetCommand['form']>[2], speed?: number, guarded?: SpaceShip): SpaceShip[] {
   const spacing = SECTOR_TUNING.formationSpacing_km;
-  const slots = classes.length + (guarded ? 1 : 0);
+  const stationCount = slots.length + (guarded ? 1 : 0);
   const offsets: Vec2[] = [];
-  const ships = classes.map((fleetClass, slot) => {
+  const ships = slots.map((kind, slot) => {
     const index = slot + (guarded ? 1 : 0);
-    const offset = index === 0 ? { x: 0, y: 0 } : fromAngle(2 * Math.PI * index / slots, spacing * Math.ceil(index / 2));
+    const offset = index === 0 ? { x: 0, y: 0 } : fromAngle(2 * Math.PI * index / stationCount, spacing * Math.ceil(index / 2));
     offsets.push(offset);
-    return royalShip(run, fleetClass, add(route[0], offset), captain(run, route, speed));
+    return royalShip(run, kind, add(route[0], offset), captain(run, route, speed));
   });
   run.command.form(ships, role, task, offsets, guarded);
   return ships;
@@ -374,11 +380,11 @@ function formation(run: SectorRun, classes: readonly FleetClass[], route: readon
 function openZone(run: SectorRun, center: Vec2): void {
   const t = SECTOR_TUNING;
   const boats = Math.min(t.zones.maxBoats, 1 + Math.floor(run.tier / 2));
-  const classes: FleetClass[] = [...(run.tier >= t.zones.patrolShipFrom ? ['patrolShip' as const] : []), ...Array.from({ length: boats }, () => 'boat' as const)];
-  if (!room(run, classes.length)) return;
+  const slots: FormationSlot[] = [...(run.tier >= t.zones.patrolShipFrom ? ['patrolShip' as const] : []), ...Array.from({ length: boats }, () => 'smallCraft' as const)];
+  if (!room(run, slots.length)) return;
   const name = ZONE_NAMES[run.zonesOpened++ % ZONE_NAMES.length];
   const route = areaRoute(run.random, center, t.zones.radius_km, 4);
-  const group = formation(run, classes, route, 'patrol', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.patrol_kms });
+  const group = formation(run, slots, route, 'patrol', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.patrol_kms });
   post(run, {
     kind: 'hunt', title: `Hunting zone ${name}`, marker: `ZONE ${name.toUpperCase()}`,
     detail: `Royal patrols operate within a ${t.zones.radius_km.toLocaleString('en-US')} km radius of (${where(center)}) km. `
@@ -406,9 +412,9 @@ function placed(run: SectorRun, from: Vec2, band: Band, bearing?: number): Vec2 
 
 // ── Searchers, divisions, strike groups ───────────────────────────────────────────────────────
 
-function searcherClass(run: SectorRun): FleetClass {
+function searcherSlot(run: SectorRun): CombatSlot {
   const e = SECTOR_TUNING.escalation;
-  const pool: FleetClass[] = ['corvette'];
+  const pool: CombatSlot[] = ['corvette'];
   if (run.kills >= e.frigatesFrom) pool.push('frigate');
   if (run.kills >= e.cruisersFrom) pool.push('cruiser');
   return pool[Math.floor(run.random() * pool.length)];
@@ -419,7 +425,7 @@ function spawnSearcher(run: SectorRun, band: Band, bearing?: number): void {
   if (!room(run, 1)) return;
   const start = placed(run, playerPos(run), band, bearing);
   const route = [start, ...areaRoute(run.random, playerPos(run), t.searchers.roam_km, 6)];
-  const ship = royalShip(run, searcherClass(run), start, captain(run, route, CRUISE_TUNING.approach_kms));
+  const ship = royalShip(run, searcherSlot(run), start, captain(run, route, CRUISE_TUNING.approach_kms));
   run.command.form([ship], 'hunter', { kind: 'patrol', route, speed_kms: CRUISE_TUNING.approach_kms });
   post(run, {
     kind: 'destroy', title: `Hunt ${label(ship)}`,
@@ -429,13 +435,13 @@ function spawnSearcher(run: SectorRun, band: Band, bearing?: number): void {
 }
 
 /** A group sent at the last fight from far out: it flies there, then searches around it. */
-function sendGroup(run: SectorRun, classes: FleetClass[], what: string, reward: number): void {
+function sendGroup(run: SectorRun, slots: FormationSlot[], what: string, reward: number): void {
   const e = SECTOR_TUNING.escalation;
-  if (!room(run, classes.length)) return;
+  if (!room(run, slots.length)) return;
   const goal = run.command.lastReport?.pos ?? playerPos(run);
   const start = add(goal, fromAngle(2 * Math.PI * run.random(), e.arrival_km));
   const route = [start, ...areaRoute(run.random, goal, SECTOR_TUNING.zones.radius_km * 2, 4)];
-  const group = formation(run, classes, route, 'hunter', { kind: 'attack', point: goal }, CRUISE_TUNING.approach_kms);
+  const group = formation(run, slots, route, 'hunter', { kind: 'attack', point: goal }, CRUISE_TUNING.approach_kms);
   post(run, {
     kind: 'strike', title: what, marker: what.toUpperCase(),
     detail: `${group.map(label).join(', ')}. Sent toward ${where(goal)} km, where the fleet last heard of you. Destroy them all, or stay out of their way.`,
@@ -452,11 +458,11 @@ function escalate(run: SectorRun): void {
   }
   if (run.kills >= run.nextStrikeAt) {
     run.nextStrikeAt += e.strikeEvery;
-    sendGroup(run, ['battlecruiser', 'destroyer', 'destroyer', 'boat', 'boat'], 'Battle group', SECTOR_TUNING.rewards.strike * 2);
+    sendGroup(run, ['capital', 'destroyer', 'destroyer', 'smallCraft', 'smallCraft'], 'Battle group', SECTOR_TUNING.rewards.strike * 2);
   }
   if (!run.fleetSent && run.kills >= e.fleetFrom) {
     run.fleetSent = true;
-    sendGroup(run, ['battlecruiser', 'cruiser', 'frigate', 'destroyer', 'destroyer', 'corvette', 'patrolShip', 'boat'], 'Home Fleet', SECTOR_TUNING.rewards.strike * 4);
+    sendGroup(run, ['capital', 'cruiser', 'frigate', 'destroyer', 'destroyer', 'corvette', 'patrolShip', 'smallCraft'], 'Home Fleet', SECTOR_TUNING.rewards.strike * 4);
   }
 }
 
@@ -498,11 +504,10 @@ function spawnNeutral(run: SectorRun): void {
   const angle = 2 * Math.PI * run.random();
   const from = add(playerPos(run), fromAngle(angle, t.neutralLane_km));
   const to = add(playerPos(run), fromAngle(angle + Math.PI + (run.random() - 0.5), t.neutralLane_km));
-  const flight = createDefaultFlight();
-  flight.s.pos = { ...from };
   const id = run.nextShipId++;
   const ship = createSpaceShip(id, { side: 'neutral', hullNumber: run.nextNeutralHull++, name: 'Lane Trader', blueprint: TRADER_BLUEPRINT },
-    flight, new LaneTraffic([from, to], t.laneStep_km / 10, createRng(mix(run.seed, id))));
+    new LaneTraffic([from, to], t.laneStep_km / 10, createRng(mix(run.seed, id))));
+  ship.helm.s.pos = { ...from };
   stockPds(ship, 0);
   run.duel.encounter.ships.push(ship);
   // Half the traders arrive unidentified on purpose: someone has to look at them.
@@ -524,7 +529,7 @@ export function createSectorRun(flight: FlightState = createDefaultFlight(), see
     sosLogged: new Set(), zonesOpened: 0, tier: 0, nextMission_s: Infinity,
     nextNeutral_s: t.neutralFirst_s, nextDivisionAt: t.escalation.divisionFrom, nextStrikeAt: t.escalation.strikeFrom, fleetSent: false,
     wreckedAt: new Map(), convoys: [],
-    torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: flight.s.propellant,
+    torpedoClock_s: 0, chaffClock_s: 0, propellantCapacity: duel.player.units.flight.tank.spec.capacity_t,
     docked: false, score: 0, kills: 0, civiliansLost: 0, counted: new Set(), over: false, survived_s: 0, bulletins: [],
     collateralHits: 0, lastReportId: 0, letters: [], services: {}, sos: null, tug: null, tugShipId: null,
   };
@@ -605,7 +610,7 @@ function account(run: SectorRun): void {
     run.counted.add(ship.id);
     if (ship.identity.side === 'red') {
       run.kills++;
-      run.score += SECTOR_TUNING.killScorePerRankValue * RANK_VALUE[ship.identity.rank ?? 'IV'];
+      run.score += SECTOR_TUNING.killScorePerRankValue * RANK_VALUE[ship.identity.rank ?? Rank.IV];
       bulletin(run, `${label(ship)} destroyed.`);
     } else if (ship.identity.side === 'neutral') {
       run.civiliansLost++;
@@ -802,11 +807,10 @@ export function tugPosition(run: SectorRun): Vec2 | null {
  * flies its scheduled path (tugPosition); Royal ships may see it, and shoot it.
  */
 function launchTug(run: SectorRun): void {
-  const flight = createDefaultFlight();
-  flight.s.pos = { ...SECTOR_TUNING.anchorage };
   // Hull 12: the next Imperial hull after Burevestnik's 11.
-  const ship = createSpaceShip(run.nextShipId++, { side: 'blue', hullNumber: 12, name: 'Tug Bogatyr', blueprint: TRADER_BLUEPRINT },
-    flight, { orders: () => [] });
+  const blueprint = fleetProject('imperial', 'auxiliary', 1);
+  const ship = createSpaceShip(run.nextShipId++, { side: 'blue', hullNumber: 12, name: 'Tug Bogatyr', blueprint }, { orders: () => [] });
+  ship.helm.s.pos = { ...SECTOR_TUNING.anchorage };
   ship.sensors.radar.on = true;
   run.duel.encounter.ships.push(ship);
   run.tugShipId = ship.id;

@@ -10,10 +10,10 @@ import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
 import type { EmitterKind } from '../sensors/passive';
 import type { Signature } from '../sensors/signature';
-import { recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type Assessment, type TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
-import { SENSOR_TUNING } from '../sensors/tuning';
+import { motionKnown, recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty, type Assessment, TrackMode, type TrackSource, type TrackStatus } from '../sensors/tracker';
 import { flightWorldView, type RouteBudget } from './flightState';
-import type { IffReply, Rank, ShipIdentity, Side } from './registry';
+import type { IffReply, Rank, ShipIdentity, Side, StandardIdentity } from './registry';
+import type { Category } from '../sensors/classifier';
 import type { Rwr, SpaceShip } from './spaceShip';
 import { guidanceLaw, type Torpedo } from '../weapons/torpedo';
 import type { GuidanceLaw } from '../weapons/tuning';
@@ -48,7 +48,7 @@ export interface TrackView {
   mode?: TrackMode;
   /** One-sigma position uncertainty now, km, growing while the track coasts. */
   uncertainty: number;
-  /** Enough range plots for a trustworthy velocity vector. */
+  /** Course and speed are known (TRK, velocity error under a third of the speed): vector, CRS, SPD, CPA. */
   mature: boolean;
   emitter?: EmitterKind;
   broadcastRole?: Signature['broadcastRole'];
@@ -57,12 +57,22 @@ export interface TrackView {
   lastIff?: IffReply;
   /** Battle damage assessment: HIT, MIA or KIA (§7.5). */
   assessment?: Assessment;
-  /** Identification piece by piece (§7.6): rank from the echo, then class and navy; `recognised`: the name too. */
+  /** The classifier's ladder (§7.6): each rung once likely, `…Sure` once firm; the hull from its fingerprint. */
+  category?: Category;
+  categorySure?: boolean;
   rankGuess?: Rank;
+  rankSure?: boolean;
   classGuess?: string;
+  classSure?: boolean;
   declaredSide?: Side;
   idSide?: Side;
-  recognised?: boolean;
+  sideSure?: boolean;
+  hull?: IffReply;
+  hullSure?: boolean;
+  /** Standard identity: PENDING, UNKNOWN, ASSUMED FRIEND, FRIEND, NEUTRAL, SUSPECT, HOSTILE. */
+  identity?: StandardIdentity;
+  /** The evidence the classifier weighed, one line each. */
+  clues?: readonly string[];
 }
 
 export interface OwnTorpedoView {
@@ -150,20 +160,22 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
     vel: { ...trackVelocity(track) }, radial: track.radial, errAlong: track.errAlong, errCross: track.errCross,
     bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
-    iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment, rankGuess: track.rankGuess, classGuess: track.classGuess, recognised: track.recognised,
+    iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment,
+    category: track.category, categorySure: track.categorySure, rankGuess: track.rankGuess, rankSure: track.rankSure, classGuess: track.classGuess,
+    classSure: track.classSure, sideSure: track.sideSure, hull: track.hull, hullSure: track.hullSure, identity: track.identity, clues: track.clues,
     uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
-    mature: track.updates >= SENSOR_TUNING.tracker.matureUpdates,
+    mature: motionKnown(track, time),
   }));
   // A DATUM is no longer a point: where the contact was, and how far from there it could be.
   for (const [i, view] of tracks.entries()) {
-    if (view.mode !== 'DATUM') continue;
+    if (view.mode !== TrackMode.Datum) continue;
     const datum = trackDatum(ship.sensors.tracker.tracks[i], time);
     view.pos = datum.pos;
     view.uncertainty = datum.radius;
     view.mature = false;
   }
   const radar = ship.sensors.radar;
-  const lockKey = radar.lock === null ? undefined : ship.sensors.tracker.byNumber.get(radar.lock)?.key;
+  const lockKey = radar.illuminated ?? undefined;
   const radarAvailable = radarEffectiveness(ship) > 0;
   const fireControlAvailable = fireControlEffectiveness(ship) > 0;
   const drfm = ship.ew.drfm;

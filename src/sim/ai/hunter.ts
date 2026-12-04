@@ -22,6 +22,7 @@ import { Cruise, CRUISE_TUNING } from './cruise';
 import { StateMachine, type Choice, type State } from './stateMachine/machine';
 import { fireOptions, loaderPlan, readyTubes, type FireOption } from './weaponChoice';
 import type { Vec2 } from '../vec';
+import { TrackMode } from '../sensors/tracker';
 
 export const HUNTER_TUNING = {
   decide_s: 5,
@@ -360,12 +361,12 @@ export class AiCaptain implements Controller {
     }
     const held = new Set<number>();
     for (const track of d.hostile) {
-      if (!track.pos || track.mode === 'DR' || track.mode === 'DATUM') continue;
+      if (!track.pos || track.mode === TrackMode.DeadReckoning || track.mode === TrackMode.Datum) continue;
       held.add(track.number);
       const last = this.reported.get(track.number);
       if (last && Math.hypot(last.x - track.pos.x, last.y - track.pos.y) <= track.uncertainty) continue;
       this.reported.set(track.number, { ...track.pos });
-      const rank = (track.iff ?? track.lastIff)?.rank;
+      const rank = (track.iff ?? track.hull ?? track.lastIff)?.rank ?? (track.rankSure ? track.rankGuess : undefined);
       this.outbox.push({ kind: 'contact', ...base, pos: { ...track.pos }, uncertainty: track.uncertainty, track: track.number, ...(rank ? { rank } : {}) });
     }
     for (const [number, pos] of this.reported) {
@@ -395,9 +396,12 @@ export class AiCaptain implements Controller {
     if (d.view.radar.on !== search) d.orders.push({ kind: 'radar', on: search });
   }
 
-  /** Contacts not yet known friend, foe or neutral, and not yet classified as rocks or wrecks. */
+  /**
+   * Contacts not yet known friend, foe or neutral, whose class the CMS is not yet sure of: the
+   * captain reads the same posterior the player's card shows (§5.6).
+   */
   private unidentified(d: Decision): TrackView[] {
-    return d.tracks.filter(t => t.broadcastRole !== 'NAV' && !t.classGuess && trackRelation(d.view.identity.side, t) === 'unknown');
+    return d.tracks.filter(t => t.broadcastRole !== 'NAV' && !t.classSure && trackRelation(d.view.identity.side, t) === 'unknown');
   }
 
   /**

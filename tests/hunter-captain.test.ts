@@ -1,9 +1,10 @@
 import { KESTREL_BLUEPRINT } from '../src/sim/blueprints';
 import { expect, test } from 'vitest';
+import { ShipTypeCode, StandardIdentity } from '../src/sim/ship/registry';
 import { sandboxEnvironment } from '../src/game/sandboxScene';
 import { AiCaptain, HUNTER_TUNING, legToward } from '../src/sim/ai/hunter';
 import { SIM_DT } from '../src/sim/clock';
-import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
+import { createEncounter, stepEncounter, TORPEDO_IDS } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm, type Order } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
@@ -16,8 +17,7 @@ function fixture(options: { reaction_s?: number; seed?: number } = {}) {
   const patrol = [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 0, y: 750 }];
   const captain = new AiCaptain(patrol, 0, options.seed ?? 1, options);
   // Loader and salvo rules are tested on a four-tube corvette, whatever the current design carries.
-  const ship = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } } },
-    createDefaultFlight(), captain);
+  const ship = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } } }, captain);
   // FAST in every tube to start, the magazine adjusted (a ship sails with the types in turn).
   for (const tube of ship.weapons.tubes) {
     if (tube.loaded === 'arm') {
@@ -33,9 +33,9 @@ function fixture(options: { reaction_s?: number; seed?: number } = {}) {
 function onWatchDuel() {
   const playerHelm = new PlayerHelm();
   // Identity logic, not sensor pace: both ships carry the fast reference radar.
-  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: REFERENCE_BLUEPRINT }, createDefaultFlight(), playerHelm);
+  const player = createSpaceShip(1, { side: 'blue', hullNumber: 11, blueprint: REFERENCE_BLUEPRINT }, playerHelm);
   const patrol = [{ x: 6000, y: 3000 }, { x: 3000, y: 6000 }];
-  const raider = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: REFERENCE_BLUEPRINT }, createDefaultFlight(), new AiCaptain(patrol));
+  const raider = createSpaceShip(2, { side: 'red', hullNumber: 72, blueprint: REFERENCE_BLUEPRINT }, new AiCaptain(patrol));
   raider.helm.s.pos = patrol[0];
   const encounter = createEncounter(1, [player, raider], sandboxEnvironment());
   return { player, playerHelm, raider, encounter };
@@ -94,7 +94,7 @@ test('a silent patrol flies burn, coast, burn to each waypoint, then on to the n
 test('IFF outranks closer anonymous returns; loss clears the contact order and restores patrol', () => {
   const { ship, captain, patrol } = fixture();
   const known = contact(17, { key: -15, pos: { x: 10_000, y: 0 }, radial: -2,
-    iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pennant: 'F11', side: 'blue' } });
+    iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F11', side: 'blue' } });
   ship.sensors.tracker.tracks = [contact(18, {}), known];
   const orders = captain.orders(ship);
   expect(orders.filter(order => order.kind === 'lock')).toEqual([{ kind: 'lock', track: 17 }]);
@@ -152,7 +152,7 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
 test('under a seeker warning the captain escapes but holds its lock and answers a good hostile track', () => {
   const { ship, captain, patrol } = fixture({ reaction_s: 0 });
   ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 },
-    iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pennant: 'F11', side: 'blue' } })];
+    iff: { name: 'Kestrel', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F11', side: 'blue' } })];
   ship.rwr.seeker = true;
   // First decision: evade, and the solution is ready (aim); the second fires.
   const orders = decisions(captain, ship, 2);
@@ -180,7 +180,7 @@ test('a damaged captain releases one paired kit for a sustained alarm', () => {
 test('a friendly signed track moving quickly past a silent patrol leaves its orders intact', () => {
   const { ship, captain } = fixture();
   ship.sensors.tracker.tracks = [contact(1, { radial: -3,
-    iff: { name: 'Northwest Picket', fleetClass: 'corvette', side: 'red', prefix: 'FS', pennant: 'F76' } })];
+    iff: { name: 'Northwest Picket', fleetClass: 'corvette', side: 'red', prefix: ShipTypeCode.FS, pennant: 'F76' } })];
   expect(captain.orders(ship).map(o => o.kind).filter(kind => kind !== 'tubeLoad')).toEqual(['goTo']);
 });
 
@@ -196,31 +196,32 @@ test('fixed navigation broadcasts are visible on both bridges without provoking 
   expect(duel.raider.weapons.magazine).toBe(magazine);
 });
 
-test.each([true, false])('a SHIP emission alone cannot substitute for observed enemy IFF, XPDR %s', xpdr => {
+test.each([true, false])('her own emissions give her away: the captain attacks with or without her reply, XPDR %s', xpdr => {
   const duel = onWatchDuel();
   duel.playerHelm.push({ kind: 'transponder', on: xpdr });
   duel.playerHelm.push({ kind: 'radar', on: true });
-  for (let i = 0; i < 300 / SIM_DT && duel.encounter.torpedoes.length === 0; ++i) stepHunterDuel(duel);
+  // Identity logic, not pace: time enough to look her over, recognise her and work up a shot.
+  for (let i = 0; i < 600 / SIM_DT && duel.encounter.torpedoes.length === 0; ++i) stepHunterDuel(duel);
   const launches = duel.encounter.torpedoes.filter(round => round.ownerId === duel.raider.id);
-  if (!xpdr) {
-    expect(launches).toHaveLength(0);
-    // No reply to its interrogation: whatever it knows of her comes from its own looks at her echo.
-    const opponent = duel.raider.sensors.tracker.tracks.find(track => track.key === duel.player.id);
-    expect(opponent?.iff ?? null).toBeNull();
-    return;
-  }
   expect(launches.length).toBeGreaterThan(0);
   const opponent = duel.raider.sensors.tracker.tracks.find(track => track.key === duel.player.id);
   expect(opponent).toBeDefined();
   expect(launches.every(round => round.trackNumber === opponent!.number)).toBe(true);
+  if (!xpdr) {
+    // No reply to its interrogation: her radar set and her navy's IFF mode, heard by its ESM, name
+    // her navy (§5.6). Lighting her radar turned her from hunter into prey.
+    expect(opponent!.iff ?? null).toBeNull();
+    expect(opponent!.identity).toBe(StandardIdentity.Hostile);
+    expect(opponent!.clues?.some(clue => clue.includes('blue IFF mode'))).toBe(true);
+  }
 });
 
 test('the captain spares known civilians and allies; the player may fire on anyone', () => {
   const { ship, captain } = fixture();
   ship.sensors.tracker.tracks = [
     contact(1, { broadcastRole: 'SHIP' }),
-    contact(2, { iff: { name: 'Relay Tender', fleetClass: 'corvette', side: 'neutral', pennant: 'F31', prefix: 'FS' } }),
-    contact(3, { iff: null, lastIff: { name: 'Northwest Picket', fleetClass: 'corvette', side: 'red', pennant: 'F76', prefix: 'FS' } }),
+    contact(2, { iff: { name: 'Relay Tender', fleetClass: 'corvette', side: 'neutral', pennant: 'F31', prefix: ShipTypeCode.FS } }),
+    contact(3, { iff: null, lastIff: { name: 'Northwest Picket', fleetClass: 'corvette', side: 'red', pennant: 'F76', prefix: ShipTypeCode.FS } }),
   ];
   const orders = captain.orders(ship);
   expect(orders.some(o => o.kind === 'lock' || o.kind === 'launch')).toBe(false);
@@ -244,8 +245,8 @@ test('a public launch declaration identifies the firing faction only on an indep
   const seen = duel.raider.sensors.tracker.tracks.find(t => t.key === duel.player.id && t.status === 'confirmed')!;
   expect(seen.declaredSide).toBe('blue');
   expect(seen.iff).toBeNull();
-  // No IFF reply: a name, if it has one by now, came from its own looks at her echo.
-  expect(seen.lastIff === undefined || seen.recognised === true).toBe(true);
+  // No IFF reply ever: a name, if it has one by now, came from her fingerprint, not a reply.
+  expect(seen.lastIff).toBeUndefined();
   expect(duel.player.transponder.on).toBe(false);
   expect(duel.encounter.torpedoes.some(t => t.ownerId === duel.raider.id && t.trackNumber === seen.number)).toBe(true);
 });
@@ -253,14 +254,19 @@ test('a public launch declaration identifies the firing faction only on an indep
 test('a launch declaration cannot create an observation, position or pennant for a silent ship', () => {
   const shooter = createSpaceShip(1, { side: 'blue', hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   const observer = createSpaceShip(2, { side: 'red', hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
-  observer.helm.s.pos = { x: 4000, y: 0 };
+  // Far enough that the shooter's radiators do not show on its IRST: the shooter is silent and cold.
+  observer.helm.s.pos = { x: 40_000, y: 0 };
   shooter.transponder.on = false;
   shooter.sensors.tracker.tracks = [contact(14, { key: 2, pos: { x: 4000, y: 0 } })];
   const encounter = createEncounter(1, [shooter, observer]);
   applyOrder(shooter, { kind: 'launch', track: 14 });
   for (let i = 0; i < 125 / SIM_DT; i++) stepEncounter(encounter, SIM_DT);
   expect(shooter.weapons.totalLaunches).toBe(1);
-  expect(observer.sensors.tracker.tracks.some(t => t.key === shooter.id || t.declaredSide)).toBe(false);
+  const tracks = observer.sensors.tracker.tracks;
+  expect(tracks.some(t => t.key === shooter.id)).toBe(false);
+  // The call's bearing can name only a track the observer already holds: here the round's motor,
+  // seen by IRST on the same bearing (a faint plume looks as much a ship as a round).
+  expect(tracks.filter(t => t.declaredSide).every(t => t.key >= TORPEDO_IDS && t.declaredSide === 'blue')).toBe(true);
 });
 
 test('switching off a transponder leaves its earlier reply on the same continuous track', () => {
@@ -279,7 +285,7 @@ test('switching off a transponder leaves its earlier reply on the same continuou
   expect(after.lock).toBe(before.lock);
 });
 
-const KESTREL_IFF = { name: 'Kestrel', fleetClass: 'corvette', prefix: 'FS', pennant: 'F11', side: 'blue' } as const;
+const KESTREL_IFF = { name: 'Kestrel', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F11', side: 'blue' } as const;
 
 test('the captain fires an ARM at a hostile radar or jammer heard only on ESM, from the tube that holds it', () => {
   for (const emitter of ['radar', 'jammer'] as const) {

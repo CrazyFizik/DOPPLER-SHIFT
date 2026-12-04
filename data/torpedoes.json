@@ -14,7 +14,13 @@
       "irGate_deg": 30,
       "irRange_km": 1500,
       "activePower": 0.02,
-      "activeChannel": 3
+      "activeChannel": 3,
+      "emission": {
+        "band_GHz": 35.0,
+        "prf_kHz": 20.0,
+        "pulse_us": 0.5,
+        "draw_MW": 0
+      }
     },
     "datalink": true,
     "motor": {
@@ -47,7 +53,13 @@
       "irGate_deg": 60,
       "irRange_km": 6000,
       "activePower": 0,
-      "activeChannel": 0
+      "activeChannel": 0,
+      "emission": {
+        "band_GHz": 0,
+        "prf_kHz": 0,
+        "pulse_us": 0,
+        "draw_MW": 0
+      }
     },
     "datalink": false,
     "motor": {

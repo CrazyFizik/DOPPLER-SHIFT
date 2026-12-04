@@ -3,7 +3,7 @@
 // the selected track's uncertainty, bearing sectors and fading radar echo trails. Everything comes
 // from the ShipView: the plot shows no truth.
 import type { ShipView, TrackView } from '../sim/ship/view';
-import type { TrackSource } from '../sim/sensors/tracker';
+import { TrackMode, type TrackSource } from '../sim/sensors/tracker';
 import { trackRelation, type Relation } from '../sim/ship/registry';
 import { add, fromAngle, type Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
@@ -166,18 +166,20 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.restore();
     return;
   }
-  const mode = track.mode ?? (track.status === 'coasting' ? 'DR' : 'TRK');
+  const mode = track.mode ?? (track.status === 'coasting' ? TrackMode.DeadReckoning : TrackMode.Tracking);
   // A short label: the number and the identity only (mode, sources and age are on the contact
   // card); KIA says so. Labels are placed after every symbol, so none covers another.
   const label = (tag?: string) => {
     let text = `T${String(track.number).padStart(2, '0')}`;
     if (track.emitter === 'jammer') text += ' JAM';
+    // A current IFF reply; else the hull its fingerprint names ("?" until firm); else the last reply (*).
     if (track.iff) text += ` ${track.iff.prefix} ${track.iff.pennant}`;
-    else if (track.lastIff) text += ` ${track.lastIff.pennant}${track.recognised ? '' : '*'}`;
+    else if (track.hull) text += ` ${track.hull.pennant}${track.hullSure ? '' : '?'}`;
+    else if (track.lastIff) text += ` ${track.lastIff.pennant}*`;
     if (tag) text += ` ${tag}`;
     const distance = Math.hypot(track.pos!.x - view.own.pos.x, track.pos!.y - view.own.pos.y);
     queueLabel(text, p, String(ctx.fillStyle), ctx.globalAlpha,
-      (selected ? 4 : 0) + (relation === 'hostile' ? 2 : 0) + (mode === 'DR' || mode === 'DATUM' ? -1 : 0) + 1 / (1 + distance));
+      (selected ? 4 : 0) + (relation === 'hostile' ? 2 : 0) + (mode === TrackMode.DeadReckoning || mode === TrackMode.Datum ? -1 : 0) + 1 / (1 + distance));
   };
   // KIA (MIL-STD-2525 "destroyed"): the symbol gives way to a cross, like a datum: nothing to fight.
   if (track.assessment === 'KIA') {
@@ -188,12 +190,12 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.restore();
     return;
   }
-  if (mode === 'DATUM') {
+  if (mode === TrackMode.Datum) {
     drawDatum(ctx, cam, track, p, selected);
     ctx.restore();
     return;
   }
-  if (mode === 'DR') {
+  if (mode === TrackMode.DeadReckoning) {
     // A virtual target: a cross moving with the last velocity, dots where it was dead-reckoned.
     ctx.globalAlpha = SYMBOLS.dim;
     drawCross(ctx, p, SYMBOLS.size_px * 0.8);
@@ -211,8 +213,8 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.restore();
     return;
   }
-  const firm = mode === 'TRK';
-  if (mode === 'PSV') {
+  const firm = mode === TrackMode.Tracking;
+  if (mode === TrackMode.Passive) {
     // Held by a bearing: a faint line from our ship to the contact says so.
     const from = worldToScreen(cam, view.own.pos);
     ctx.globalAlpha = 0.3;
@@ -225,7 +227,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.setLineDash([]);
     ctx.strokeStyle = CONTACT_COLORS[relation];
   }
-  const liveRange = (mode === 'ACQ' || firm) && track.assessment !== 'MIA';
+  const liveRange = (mode === TrackMode.Acquiring || firm) && track.assessment !== 'MIA';
   const brightness = liveRange ? (firm ? 1 : 0.9) : SYMBOLS.dim;
   symbolPath(ctx, p, relation, SYMBOLS.size_px);
   if (liveRange) {

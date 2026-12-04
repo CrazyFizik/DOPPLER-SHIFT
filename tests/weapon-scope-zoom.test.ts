@@ -43,13 +43,16 @@ test('raw echoes and motion vectors start visible and can be toggled independent
   expect(selectAt).not.toHaveBeenCalled();
 });
 
-test('the scope wheel, buttons and zoom command step the selected range and stop at its endpoints', () => {
+test('the scope wheel and zoom command step the selected range and stop at its endpoints', () => {
   const { wheel, zoomIn, zoomOut, scope, range, selectAt } = setUp();
   expect(wheel(-1)).toBe(true);
   expect(range.options[range.selectedIndex]).toBe(2500);
   expect(wheel(-1)).toBe(true);
   expect(range.selectedIndex).toBe(1);
+  // The buttons step through the zoom command the HUD binds them to, never by themselves: one press, one step.
   zoomIn.dispatchEvent(new Event('click'));
+  expect(range.selectedIndex).toBe(1);
+  scope.zoom('in');
   expect(range.selectedIndex).toBe(0);
   expect(zoomIn.disabled).toBe(true);
   expect(zoomOut.disabled).toBe(false);
@@ -59,7 +62,7 @@ test('the scope wheel, buttons and zoom command step the selected range and stop
   range.selectedIndex = range.options.length - 2;
   range.dispatchEvent(new Event('change'));
   expect(zoomIn.disabled).toBe(false);
-  zoomOut.dispatchEvent(new Event('click'));
+  scope.zoom('out');
   expect(range.options[range.selectedIndex]).toBe(90000);
   expect(zoomOut.disabled).toBe(true);
   expect(wheel(1)).toBe(true);

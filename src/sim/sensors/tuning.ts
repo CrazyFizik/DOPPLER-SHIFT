@@ -29,18 +29,6 @@ export const SENSOR_TUNING = {
      * ten minutes, long enough for a damaged ship that still lives to burn or transmit again.
      */
     mia_s: 600,
-    /**
-     * Identification without an IFF reply (sensor-model 7.6), piece by piece.
-     * Radar (NCTR): every range plot of a track is a look at its echo, worth min(1, SNR/lookSnr):
-     * a full look needs an echo strong enough to resolve the hull's features, 20 dB; a faint
-     * echo far out gives a fraction. After `rankLooks` the echo's size gives the rank (I-IV),
-     * after `classLooks` the class and so the navy, after `nameLooks` the hull itself, its name.
-     * The search radar gives a look per frame (30-60 s); a fire-control LOCK one per lock
-     * interval (5-10 s): lighting a contact on purpose identifies it several times sooner.
-     * ESM: after `esmId_s` of hearing its search radar the set's pulse pattern gives the likely
-     * class and navy, never the rank or the name: slow and incomplete. A launch gives the navy at once.
-     */
-    identify: { lookSnr: 100, rankLooks: 4, classLooks: 12, nameLooks: 30, esmId_s: 900 },
     /** Speed of light, km/s: a pulse's round trip to range R takes 2R/c. */
     lightSpeed_kms: 299_792.458,
     /** Margin of a display beyond its radar's range. */
@@ -63,7 +51,7 @@ export const SENSOR_TUNING = {
     bistaticLoss: 0.01,
     /** Range-sum error of a bistatic plot, km, at SNR 1. */
     rangeResolution_km: 300,
-    /** No passive plot is better than this along the line of sight, km, however strong the echo. */
+    /** No passive delay (path difference) is measured better than this, km, however strong the echo. */
     accuracy_km: 100,
     /** The wide-beam receiver's beam, degrees: its bearing error at SNR 1 (§3.3). */
     beamWidth_deg: 6,
@@ -99,14 +87,102 @@ export const SENSOR_TUNING = {
     update_s: 1,
     /** ESM integrates its bearings over this time constant: late, but steady (§11). */
     smoothing_s: 180,
+    /**
+     * Parameter measurement (contact-picture study §5.2.1): one intercept measures carrier, PRF
+     * and pulse width with a relative error √(paramFloor² + paramSigma²/SNR): thermal noise, and
+     * the receiver's own scatter on every intercept however strong (the jitter of its time and
+     * frequency measurement over one dwell). The CMS averages its intercepts; `maxWeight` (Σ 1/σ²)
+     * caps the estimate at the receiver's accuracy, 1/√maxWeight = 0.05 %. A model's nominal
+     * values lie 10 % or more apart: one intercept names the model, as a warning receiver does.
+     * A unit's own deviation (`fingerprint`, 0.2–0.4 %) needs some 10⁵–10⁶ of weight: a quarter
+     * of an hour or more of steady dwell.
+     */
+    paramSigma: 0.05,
+    paramFloor: 0.04,
+    maxWeight: 4e6,
+    /** Each installed unit deviates from its model's nominal parameters by this one-sigma tolerance (relative). */
+    fingerprint: { carrier: 0.0005, prf: 0.002, pulse: 0.004 },
+    /** A set's channels 1–4 step its carrier by this much, GHz. */
+    channelSpacing_GHz: 0.2,
+    /**
+     * Gates for joining an intercept to a track (§5.3): the bearing, χ² with one degree of freedom,
+     * and the parameters against the track's emitter of that kind, χ² with two, both 99.9 %. ESM
+     * samples every second: at 99 % one intercept in a hundred would fall outside its own track's
+     * gate and start a stray bearing every 100 s.
+     */
+    bearingGate: 10.8,
+    paramGate: 13.8,
+    /** An emitter the CMS has not heard for this long is forgotten from the track's list, s. */
+    emitterMemory_s: 1_800,
+  },
+  /**
+   * IFF is an emission too (owner, 4 December): an interrogation and its reply are bursts heard by
+   * every ESM in range. Each navy's interrogator uses its own mode (pulse pattern); transponders
+   * reply on a common one. A burst stays on the air for `burst_s`, long enough for a 1 s ESM sample.
+   */
+  iff: {
+    power: 0.2,
+    burst_s: 2,
+    interrogator: {
+      blue: { band_GHz: 1.03, prf_kHz: 0.5, pulse_us: 0.8, draw_MW: 0.05 },
+      red: { band_GHz: 1.03, prf_kHz: 0.45, pulse_us: 1.0, draw_MW: 0.05 },
+      neutral: { band_GHz: 1.03, prf_kHz: 0.4, pulse_us: 0.6, draw_MW: 0.05 },
+    },
+    transponder: { band_GHz: 1.09, prf_kHz: 0.3, pulse_us: 0.45, draw_MW: 0.02 },
+  },
+  /**
+   * The evidence classifier (contact-picture study §5.6, classifier.ts). A rung of the ladder
+   * (category → rank → class and navy → hull) shows once its posterior passes `show`, marked "?"
+   * until `firm`. `prior`: what a confirmed track is before any evidence, by category (a vessel's
+   * share split evenly over the three navies, then over each navy's designs). Every feature is a
+   * mixture with an outlier share ε, so one feature never rules a hypothesis out alone.
+   */
+  classifier: {
+    show: 0.7,
+    firm: 0.9,
+    prior: { vessel: 0.45, ordnance: 0.1, chaff: 0.07, flare: 0.03, rock: 0.1, debris: 0.1, noise: 0.15 },
+    /** One design's cross-section spread on a log scale besides its aspect: its load and fittings. */
+    rcsSpread: 0.25,
+    /** A decoy near the end of its life keeps this share of its strength (chaff's cross-section, a flare's heat); a coasting motor's casing this share of its heat. */
+    faded: 0.1,
+    /** A rock's cross-section, spread evenly on a log scale (the sandbox's fields). */
+    rock: { rcsMin: 0.2, rcsMax: 4 },
+    /** The outlier's spread of cross-sections and IR radiant intensities, log scale. */
+    flatRcs: { lo: 1e-3, hi: 100 },
+    flatIr: { lo: 1e-6, hi: 1 },
+    /** The smoothed radiant intensity's error, log scale. */
+    irSigma: 0.5,
+    /** A design shows at most its drive's acceleration with empty tanks, times this (the estimate's error). */
+    accelMargin: 1.25,
+    epsilon: { rcs: 0.02, accel: 0.02, ir: 0.02, esm: 0.01, iff: 0.01, secureIff: 1e-4 },
+    /** How likely one of our own ships stays silent to our interrogation (its secure IFF damaged). */
+    friendSilent: 0.05,
+    /** How likely a hull of a known design is missing from the library. */
+    hullUnlisted: 0.2,
   },
   ir: {
     /** Wide-field IR, deliberately half-blind: a full plume gives SNR 1 at this range. */
     rangeRef_km: 120_000,
     bearingSigma_deg: 1,
+    /** A reactor flash saturates the IRST: its bearing is good to the detector's resolution. */
+    flashSigma_deg: 0.2,
     update_s: 10,
     /** IR integrates even longer than ESM: a plume bearing settles over minutes. */
     smoothing_s: 300,
+    /**
+     * Radiator heat (contact-picture study §5.2.1): every MW the ship's equipment draws ends up in
+     * its radiators, as bright as this fraction of a full Kestrel plume. The hotel load (life
+     * support, computers, the reactor's idle) is `hotelShare` of the power plant's rating.
+     */
+    radiator_perMW: 2e-4,
+    hotelShare: 0.3,
+    /**
+     * One look's relative error in the received intensity, at SNR 1: σ = intensitySigma/√SNR.
+     * The spectral class (a hot-hydrogen drive, a chemical motor, a flare's black body, a cool
+     * radiator) is read right with probability 1 − exp(−SNR/spectralSnr).
+     */
+    intensitySigma: 0.5,
+    spectralSnr: 4,
   },
   jamming: {
     /**
@@ -173,6 +249,9 @@ export const SENSOR_TUNING = {
   chaffCloud: { on: true, bloom_kms: 0.03, maxRadius_km: 20, fuseDensity: 22 },
   /** A navigation beacon's transmitter power, relative to a warship radar. */
   beaconPower: 0.02,
+  /** What navigation beacons and jammer buoys transmit (§5.2.1): the charted pattern of each. */
+  beaconEmission: { band_GHz: 9.0, prf_kHz: 0.2, pulse_us: 5, draw_MW: 0 },
+  buoyEmission: { band_GHz: 9.5, prf_kHz: 0, pulse_us: 0, draw_MW: 0 },
   /** Radar cross-section by aspect: nose 1×, beam 3× (§2). */
   rcs: { nose: 1, beam: 3 },
   /** Stern cone closed to ESM and infrared by our own plume while the drive burns (§4). */
@@ -186,9 +265,41 @@ export const SENSOR_TUNING = {
     /** A source still counts as feeding a track this long after its last plot: two radar frames, the
      * ESM and IR integration times. Older sources drop out of the track's source letters. */
     sourceRecent_s: { R: 120, P: 120, E: 180, I: 300 },
-    /** CONFIRMED: this many plots within the last `confirmFrames` frames (§7.1). */
+    /** A bearing-only track is CONFIRMED by this many bearings within `confirmFrames` IR updates (§7.1). */
     confirmPlots: 3,
     confirmFrames: 5,
+    /**
+     * Ranged track score (§7.1), a log-likelihood ratio (Blackman and Popoli §6.2). A new track
+     * starts at ln(newTargets_km2 / λ) plus the signal term of its echo; a plot in its gates adds
+     * ln(Pd / (λ · 2π√|S|)) − d²/2 plus the signal term; a look expected to see it (Pd ≥ `missPdMin`)
+     * that does not adds ln(1 − Pd). λ is the false-plot density the radar throws there (thermal
+     * noise by range, debris-field clutter, interference and jamming strobes), and newTargets_km2 the
+     * density of new real contacts per reference scan. Wald's test: confirmed at
+     * ln((1 − missRisk) / falseRisk), dropped below ln(missRisk / (1 − falseRisk)). `max` caps the
+     * score, so that misses can still tell: a held track run below the drop threshold is a memory.
+     */
+    score: { newTargets_km2: 1e-9, falseRisk: 1e-6, missRisk: 0.1, max: 30 },
+    missPdMin: 0.5,
+    /**
+     * Manoeuvre detection: the normalised position innovation, smoothed with `weight` per plot,
+     * flags a manoeuvre above `on` and clears it below `off` (its mean is 2 while the target does
+     * what the filter predicts). While flagged, the process noise is `processScale` times larger.
+     */
+    manoeuvre: { weight: 0.3, on: 6, off: 3, processScale: 25 },
+    /** SNR smoothing per plot for the expected detection probability. */
+    snrSmoothing: 0.3,
+    /** Gates: position, chi-squared with 2 degrees of freedom (99.9 %); Doppler, in sigma. */
+    gatePosition: 13.8,
+    gateRadial: 3,
+    /**
+     * ACQ → TRK (§7.1): this many ranged updates in the gates in a row (ARPA's 20–30 scans),
+     * spanning at least `trackMin_s`. This many missed looks in a row restart the count.
+     */
+    trackUpdates: 20,
+    trackMin_s: 180,
+    steadyMissReset: 2,
+    /** Course is known when the velocity's sigma is under a third of the speed, or under this, km/s. */
+    courseKnownFloor_kms: 0.05,
     /** COASTING after three frames without a plot. */
     coast_s: 180,
     /**
@@ -208,15 +319,14 @@ export const SENSOR_TUNING = {
     initialVelocitySigma_kms: 2,
     /**
      * Refinement (§7.2.1): a new contact's first estimate carries a systematic offset (glint,
-     * calibration, multipath): `bias_rel` of its range, at least `bias_km`, and `biasVelocity_kms`
-     * in velocity. Each ranged plot shrinks the position offset toward the sensor's accuracy (never
-     * below it) by exp(−w·refinement·√(Δt/biasLook_s)), with the plot's refinement quality, Δt the
-     * time since the last plot (capped at `biasGapCap_s`) and w = SNR / (SNR + biasSnrHalf). Looks
-     * close together are correlated and add less.
+     * calibration, multipath), in position only: `bias_rel` of its range, at least `bias_km`. Each
+     * ranged plot shrinks the offset toward the sensor's accuracy (never below it) by
+     * exp(−w·refinement·√(Δt/biasLook_s)), with the plot's refinement quality, Δt the time since
+     * the last plot (capped at `biasGapCap_s`) and w = SNR / (SNR + biasSnrHalf). Looks close
+     * together are correlated and add less.
      */
     bias_rel: 0.06,
     bias_km: 20,
-    biasVelocity_kms: 0.6,
     biasLook_s: 60,
     biasGapCap_s: 600,
     biasSnrHalf: 10,
@@ -227,16 +337,12 @@ export const SENSOR_TUNING = {
     tentative_s: 180,
     /** A LOST track stays at its last position, greyed, this long (IEC 62288: a lost target keeps its place). */
     lostShown_s: 900,
-    /** A track shows its velocity vector after this many range plots (ARPA: a vector after about a minute). */
-    matureUpdates: 3,
-    /** A plot with no hidden object joins a false track within this many sigma... */
-    gateSigma: 3,
-    /** ...and only if the track would not need to move faster than this, km/s. */
-    maxSpeed_kms: 5,
     /**
-     * Clutter map: inside a charted debris field a track needs all of `confirmFrames` frames,
-     * not `confirmPlots` of them, before it is confirmed (a clutter-map threshold).
+     * Contacts no sensor holds (DR, DATUM, LOST) the CMS keeps at most: past that the oldest are
+     * forgotten, LOST first. Above the sector's ship limit (22) plus a few wrecks' fragments.
      */
-    clutterConfirmPlots: 5,
+    memoryLimit: 32,
+    /** The fastest a contact moves, km/s: it bounds how far its radial velocity can turn with the line of sight. */
+    maxSpeed_kms: 5,
   },
 } as const;

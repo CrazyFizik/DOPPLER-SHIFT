@@ -1,0 +1,114 @@
+import hullLayouts from '../../../data/hullLayouts.json';
+import engines from '../../../data/engines.json';
+import unitModels from '../../../data/unitModels.json';
+import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
+import { SENSOR_UNITS, type SensorUnitKey } from '../sensors/sensorSuite';
+import { HULL_SECTIONS, type Section, type Station } from './subsystem';
+
+export type HullLayoutId = keyof typeof hullLayouts.layouts;
+export type SizedUnitRole = keyof typeof unitModels;
+export type InstallationId = SizedUnitRole | SensorUnitKey | 'mainEngine' | 'radar' | 'fireControl' | 'ew' | 'pds';
+
+const installationIds = [
+  'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', 'cms', 'esm', 'irst', 'pcl', 'radar',
+  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat',
+] as const satisfies readonly InstallationId[];
+const stations = ['CMD', 'HELM', 'SENS', 'WEAP', 'ENG'] as const;
+const sensorRoles = ['cms', 'esm', 'irst', 'pcl'] as const;
+
+export interface EngineModel {
+  id: string;
+  name: string;
+  description: string;
+  mass_t: number;
+  thrust_kN: number;
+  exhaustVelocity_kms: number;
+}
+
+const engineModels: Readonly<Record<string, EngineModel>> = freezeData(withIds(engines));
+checkShape('engines.json', engines, { name: '', description: '', mass_t: 0, thrust_kN: 0, exhaustVelocity_kms: 0 });
+for (const engine of Object.values(engineModels)) {
+  if (!engine.name.trim() || !engine.description.trim() || ![engine.mass_t, engine.thrust_kN, engine.exhaustVelocity_kms].every(value => Number.isFinite(value) && value > 0)) {
+    dataError('engines.json', engine.id, 'expected a name, description and positive engine ratings');
+  }
+}
+
+export function engineModel(id: string, at: string): EngineModel {
+  return Object.hasOwn(engineModels, id) ? engineModels[id] : dataError('ships.json', at, `unknown engine model "${id}"`);
+}
+
+export function hullLayoutId(value: string, at: string): HullLayoutId {
+  return checkOneOf('ships.json', at, value, Object.keys(hullLayouts.layouts) as HullLayoutId[]);
+}
+
+interface SizedModel { name: string; description: string }
+const sizedModels: Readonly<Record<SizedUnitRole, Readonly<Record<string, SizedModel>>>> = freezeData(unitModels);
+for (const [role, models] of Object.entries(sizedModels)) {
+  checkShape('unitModels.json', models, { name: '', description: '' });
+  for (const [id, model] of Object.entries(models)) {
+    if (!model.name.trim() || !model.description.trim()) dataError('unitModels.json', `${role}.${id}`, 'expected a model name and description');
+  }
+}
+
+export interface Installation {
+  installationId: InstallationId;
+  section: Section;
+  station: Station;
+  slot: number;
+  /** Hull-sized and passive equipment is selected here; engines and mission sets are selected by the ship. */
+  model?: string;
+}
+export type HullLayout = Readonly<Record<InstallationId, Readonly<Installation>>>;
+
+interface RawMount { section: string; station: string; slot: number; model?: string }
+type RawPlacements = Readonly<Record<string, Partial<RawMount>>>;
+
+function sizedRole(id: InstallationId): id is SizedUnitRole { return Object.hasOwn(sizedModels, id); }
+function sensorRole(id: InstallationId): id is SensorUnitKey { return sensorRoles.some(role => role === id); }
+
+export function sizedModel(role: SizedUnitRole, id: string): SizedModel {
+  return Object.hasOwn(sizedModels[role], id) ? sizedModels[role][id]
+    : dataError('hullLayouts.json', role, `unknown ${role} model "${id}"`);
+}
+
+/** Merge a hull's changes into the common mount list and validate its model choices and station slots. */
+export function resolveHullLayout(name: string, defaults: RawPlacements, overrides: RawPlacements): HullLayout {
+  const file = 'hullLayouts.json';
+  for (const [role, placement] of [...Object.entries(defaults), ...Object.entries(overrides)]) {
+    checkOneOf(file, name, role, installationIds);
+    if (typeof placement !== 'object' || !placement || Array.isArray(placement)) dataError(file, `${name}.${role}`, 'expected an installation');
+    for (const field of Object.keys(placement)) checkOneOf(file, `${name}.${role}`, field, ['section', 'station', 'slot', 'model']);
+  }
+  const occupied = new Set<string>();
+  const fitted = {} as Record<InstallationId, Installation>;
+  for (const installationId of installationIds) {
+    const at = `${name}.${installationId}`;
+    const node = { ...defaults[installationId], ...overrides[installationId] };
+    const section = checkOneOf(file, `${at}.section`, node.section ?? '', HULL_SECTIONS);
+    const station = checkOneOf(file, `${at}.station`, node.station ?? '', stations);
+    const slot = node.slot;
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 1) dataError(file, at, 'expected a positive whole slot number');
+    const location = `${section}.${slot}`;
+    if (occupied.has(location)) dataError(file, at, `slot ${location} is occupied twice`);
+    occupied.add(location);
+    if (sizedRole(installationId)) {
+      sizedModel(installationId, node.model ?? '');
+    } else if (sensorRole(installationId)) {
+      if (!node.model || SENSOR_UNITS[node.model]?.role !== installationId) {
+        dataError(file, at, `unknown ${installationId} model "${node.model ?? ''}"`);
+      }
+    } else if (node.model !== undefined) {
+      dataError(file, at, 'this model is selected by the ship blueprint');
+    }
+    fitted[installationId] = { installationId, section, station, slot, model: node.model };
+  }
+  const sensorShare = sensorRoles.reduce((sum, role) => sum + SENSOR_UNITS[fitted[role].model!].share, 0);
+  if (Math.abs(sensorShare - 1) > 1e-9) dataError(file, name, 'the fitted passive sensors and CMS must share one sensor mass budget');
+  return freezeData(fitted);
+}
+
+export const HULL_LAYOUTS: Readonly<Record<HullLayoutId, HullLayout>> = freezeData(
+  Object.fromEntries(Object.entries(hullLayouts.layouts).map(([id, overrides]) => [
+    id, resolveHullLayout(id, hullLayouts.installations, overrides),
+  ])) as Record<HullLayoutId, HullLayout>,
+);

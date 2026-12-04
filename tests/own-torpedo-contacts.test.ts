@@ -2,12 +2,13 @@ import { expect, test, vi } from 'vitest';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../src/sim/ship/view';
-import { trackRelation } from '../src/sim/ship/registry';
+import { ShipTypeCode, trackRelation } from '../src/sim/ship/registry';
 import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { emitterOnBearing, pickContact, selectedRadarTrack, visibleSelection, weaponControls } from '../src/game/contactSelection';
 import { contactRows } from '../src/ui/hud';
 import { drawTracks } from '../src/render/tracks';
 import { navContactDetails } from '../src/ui/navContactCard';
+import { TrackMode } from '../src/sim/sensors/tracker';
 
 function munition(id: number, ownerId: number, launchNumber: number): Torpedo {
   return {
@@ -56,7 +57,7 @@ test('NAV shows only the track, identity and measured range while WEAPON keeps a
 });
 
 test('the display distinguishes a neutral reply, a remembered pennant and an unidentified contact', () => {
-  const civilian = { name: 'Relay Tender', fleetClass: 'corvette', prefix: 'FS', pennant: 'F31', side: 'neutral' } as const;
+  const civilian = { name: 'Relay Tender', fleetClass: 'corvette', prefix: ShipTypeCode.FS, pennant: 'F31', side: 'neutral' } as const;
   expect(trackRelation('blue', { iff: civilian })).toBe('neutral');
   expect(trackRelation('blue', { iff: null, lastIff: civilian })).toBe('neutral');
   expect(trackRelation('blue', { iff: null, declaredSide: 'red' })).toBe('hostile');
@@ -140,7 +141,7 @@ test('zoom spreads and softens only the echo halo, clamped outside two zoom step
 
 test('only the selected ranged contact displays its uncertainty ellipse', () => {
   const view = { ...ownView(), torpedoes: [], tracks: [
-    { ...track, mode: 'ACQ' as const, errAlong: 100, errCross: 50, pos: { x: 150, y: 50 } },
+    { ...track, mode: TrackMode.Acquiring, errAlong: 100, errCross: 50, pos: { x: 150, y: 50 } },
     { ...track, number: 3, errAlong: 80, errCross: 70, pos: { x: -150, y: -50 } },
   ] };
   const cam = { center: { x: 0, y: 0 }, widthPx: 400, heightPx: 200, kmPerPx: 10, followOffset: null };
@@ -237,7 +238,7 @@ test('a click on a radar warning bearing selects the emitter we hold on that bea
 
 test('a dead-reckoned contact (coasting) cannot be fired on: no sensor holds it', () => {
   const view = ownView();
-  const remembered = { ...track, status: 'coasting' as const, mode: 'DR' as const };
+  const remembered = { ...track, status: 'coasting' as const, mode: TrackMode.DeadReckoning };
   expect(weaponControls({ ...view, tracks: [remembered] }, sensor)).toMatchObject({
     fireReason: expect.stringMatching(/^Dead reckoning/), salvoAllowed: false,
   });
@@ -262,8 +263,8 @@ test('an own torpedo card shows its steering law and fuse state; another ship\'s
 test('a click on the faint line of a PSV contact (held by a bearing) selects it, up to the contact', () => {
   const view = ownView();
   const at = view.own.pos;
-  const held = { ...track, number: 40, mode: 'PSV' as const, pos: { x: at.x + 3_000, y: at.y }, sources: ['I'] as TrackView['sources'] };
-  const firm = { ...track, number: 41, mode: 'TRK' as const, pos: { x: at.x, y: at.y + 3_000 } };
+  const held = { ...track, number: 40, mode: TrackMode.Passive, pos: { x: at.x + 3_000, y: at.y }, sources: ['I'] as TrackView['sources'] };
+  const firm = { ...track, number: 41, mode: TrackMode.Tracking, pos: { x: at.x, y: at.y + 3_000 } };
   const plot = { ...view, torpedoes: [], tracks: [held, firm] };
   // On the PSV line, halfway out: the contact.
   expect(pickContact(plot, { x: at.x + 1_500, y: at.y + 3 }, 20)).toEqual({ kind: 'track', number: 40 });

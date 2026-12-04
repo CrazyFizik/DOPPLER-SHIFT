@@ -62,7 +62,7 @@ npm run release    # Test, build and write release/doppler-shift-<major>.<minor>
 
 `npm run zip` packages the existing `dist/` with `index.html` at the archive root. The version uses the major and minor values from `package.json` and the commit count of the checkout where the ZIP is built. Changes in the app folder add a `-dirty` suffix. A source archive without Git history uses `nogit` in place of the build number.
 
-Ship blueprints, radar and EW sets, point defence, torpedoes and name pools are editable in [data/](data/). The app checks them on load and bundles them into production builds.
+Each navy fields twelve combat designs. Open **SETTINGS → KEY PARAMETERS** to compare their equipment and look up type codes and pennant groups. On the bridge, **FS · F11 · III** identifies a corvette, ship 11 in group F, rank III by registered mass. Each ship takes its engine, fuel, section layout and stores from its blueprint. [Ship register](data/ships.json) · [Hull layouts](data/hullLayouts.json) · [Equipment catalogues](data/)
 
 ## Release and credits
 

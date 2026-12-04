@@ -1,6 +1,7 @@
 {
   "corvette": {
     "name": "Search radar",
+    "description": "The corvette's general-purpose search set supplies range and radial-speed observations to the contact tracker.",
     "mass_t": 4,
     "fireControl": "mk2",
     "power": 1,
@@ -16,10 +17,17 @@
     "bearingAccuracy_deg": 0.1,
     "refinement": 0.016,
     "lockInterval_s": 10,
-    "lockGain": 10
+    "lockGain": 10,
+    "emission": {
+      "band_GHz": 9.4,
+      "prf_kHz": 1.2,
+      "pulse_us": 20,
+      "draw_MW": 2.0
+    }
   },
   "patrol": {
     "name": "Patrol search radar",
+    "description": "The patrol search set uses a stronger transmitter in the same size of installation as the corvette set.",
     "mass_t": 4,
     "fireControl": "mk2",
     "power": 1.2,
@@ -35,10 +43,17 @@
     "bearingAccuracy_deg": 0.1,
     "refinement": 0.016,
     "lockInterval_s": 10,
-    "lockGain": 10
+    "lockGain": 10,
+    "emission": {
+      "band_GHz": 9.6,
+      "prf_kHz": 1.0,
+      "pulse_us": 25,
+      "draw_MW": 2.4
+    }
   },
   "boat": {
     "name": "Boat search set",
+    "description": "A lightweight search set with a short scan cycle at its maximum instrument range.",
     "mass_t": 0.5,
     "fireControl": "mk1",
     "power": 0.5,
@@ -54,10 +69,17 @@
     "bearingAccuracy_deg": 0.15,
     "refinement": 0.012,
     "lockInterval_s": 10,
-    "lockGain": 8
+    "lockGain": 8,
+    "emission": {
+      "band_GHz": 9.8,
+      "prf_kHz": 2.0,
+      "pulse_us": 8,
+      "draw_MW": 0.6
+    }
   },
   "frigate": {
     "name": "Long-watch search array",
+    "description": "The frigate's long-watch array provides search observations for its patrol plot.",
     "mass_t": 8.0,
     "fireControl": "mk2",
     "power": 1,
@@ -73,10 +95,17 @@
     "bearingAccuracy_deg": 0.08,
     "refinement": 0.02,
     "lockInterval_s": 10,
-    "lockGain": 10
+    "lockGain": 10,
+    "emission": {
+      "band_GHz": 5.6,
+      "prf_kHz": 0.8,
+      "pulse_us": 40,
+      "draw_MW": 4.0
+    }
   },
   "destroyer": {
     "name": "Screen search array",
+    "description": "The screen search array supplies observations for a formation escort.",
     "mass_t": 7.0,
     "fireControl": "mk3",
     "power": 1.5,
@@ -92,10 +121,17 @@
     "bearingAccuracy_deg": 0.08,
     "refinement": 0.02,
     "lockInterval_s": 5,
-    "lockGain": 15
+    "lockGain": 15,
+    "emission": {
+      "band_GHz": 5.4,
+      "prf_kHz": 0.6,
+      "pulse_us": 50,
+      "draw_MW": 5.0
+    }
   },
   "cruiser": {
     "name": "Long-range search array",
+    "description": "A long-range array sized for an independently operating cruiser.",
     "mass_t": 17.0,
     "fireControl": "mk3",
     "power": 3,
@@ -111,10 +147,17 @@
     "bearingAccuracy_deg": 0.06,
     "refinement": 0.024,
     "lockInterval_s": 5,
-    "lockGain": 15
+    "lockGain": 15,
+    "emission": {
+      "band_GHz": 3.2,
+      "prf_kHz": 0.4,
+      "pulse_us": 80,
+      "draw_MW": 8.0
+    }
   },
   "battlecruiser": {
     "name": "Fleet search array",
+    "description": "A fleet search array with the longest instrument range in the register.",
     "mass_t": 37.0,
     "fireControl": "mk3",
     "power": 5,
@@ -130,10 +173,17 @@
     "bearingAccuracy_deg": 0.05,
     "refinement": 0.03,
     "lockInterval_s": 5,
-    "lockGain": 20
+    "lockGain": 20,
+    "emission": {
+      "band_GHz": 3.0,
+      "prf_kHz": 0.3,
+      "pulse_us": 100,
+      "draw_MW": 12.0
+    }
   },
   "merchant": {
     "name": "Navigation radar",
+    "description": "A navigation set used by transports and support ships to range nearby contacts.",
     "mass_t": 2,
     "fireControl": "none",
     "power": 0.3,
@@ -149,6 +199,12 @@
     "bearingAccuracy_deg": 0.3,
     "refinement": 0.008,
     "lockInterval_s": 0,
-    "lockGain": 0
+    "lockGain": 0,
+    "emission": {
+      "band_GHz": 9.4,
+      "prf_kHz": 1.5,
+      "pulse_us": 1.0,
+      "draw_MW": 0.3
+    }
   }
 }

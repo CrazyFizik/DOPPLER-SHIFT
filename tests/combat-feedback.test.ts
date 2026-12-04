@@ -14,7 +14,7 @@ test('successful launches start at W01 even with a partial magazine and retain t
   const encounter = createEncounter(1, [ship]);
   for (const time of [-120, -60, 0]) {
     updateTracker(ship.sensors.tracker, [{
-      kind: 'radar', objectId: 2, pos: { x: 8000, y: 0 }, radial: 0, bearing: 0, range: 8000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
+      kind: 'radar', objectId: 2, pos: { x: 8000, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0, range: 8000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
     }], [], time, ship.helm.s.pos);
   }
   const track = ship.sensors.tracker.tracks[0].number;

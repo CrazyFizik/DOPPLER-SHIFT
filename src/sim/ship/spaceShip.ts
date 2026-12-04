@@ -5,7 +5,7 @@
 import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
 import { allUnits, powerAvailable, unitsFromBlueprint, type PowerState, type ShipUnits } from './units';
 import type { Vec2 } from '../vec';
-import { addRoutePoint, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
+import { addRoutePoint, createDefaultFlight, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity, type Side } from './registry';
 import { createRadar, setRadarLock, setRadarRange, type RadarState } from '../sensors/radar';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
@@ -160,9 +160,16 @@ export interface ShipRegistration {
   blueprint?: ShipBlueprint;
 }
 
-export function createSpaceShip(id: number, registration: ShipRegistration, helm: FlightState,
-  controller: Controller): SpaceShip {
-  const blueprint = registration.blueprint ?? KESTREL_BLUEPRINT;
+/** Commission from one design. A prepared helm can carry an existing flight or a lab configuration. */
+export function createSpaceShip(id: number, registration: ShipRegistration,
+  ...setup: [controller: Controller] | [helm: FlightState, controller: Controller]): SpaceShip {
+  const prepared = setup.length === 2 ? setup[0] : undefined;
+  const controller = setup.length === 2 ? setup[1] : setup[0];
+  const blueprint = registration.blueprint ?? prepared?.blueprint ?? KESTREL_BLUEPRINT;
+  if (prepared && prepared.blueprint !== blueprint) {
+    throw new Error(`Ship ${id}: the supplied helm and equipment must use the same blueprint (${prepared.blueprint.id}, ${blueprint.id})`);
+  }
+  const helm = prepared ?? createDefaultFlight(blueprint);
   const identity: ShipIdentity = {
     name: registration.name ?? blueprint.name,
     fleetClass: blueprint.fleetClass,
