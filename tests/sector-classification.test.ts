@@ -2,22 +2,18 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { eSide } from '../src/sim/ship/enums';
 import { eMissionKind } from '../src/game/enums';
 
-// Commission different exact types in the existing Royal patrol and capital slots.
-function commissionRoyal(lancerClass: 'patrolCraft' | 'torpedoBoat') {
+// Synthetic authored types exercise the public registry without commissioning deferred designs.
+function commissionRoyal(smallClass: 'patrolCraft' | 'torpedoBoat' | 'fastAttackCraft') {
   vi.doMock('../data/ships.json', async (importOriginal) => {
     const { default: data } = await importOriginal<{ default: typeof import('../data/ships.json') }>();
     const { ships, fleetProjects } = data;
     return { default: {
       ...data,
       ships: { ...ships,
-        lancer: { ...ships.lancer, fleetClass: lancerClass },
-        swift: { ...ships.swift, fleetClass: 'fastAttackCraft' },
-        sovereign: { ...ships.sovereign, fleetClass: 'battleship' },
-        regent: { ...ships.regent, fleetClass: 'battleship' },
+        swift: { ...ships.swift, fleetClass: smallClass },
       },
       fleetProjects: { ...fleetProjects, royal: { ...fleetProjects.royal,
-        boat: [], [lancerClass]: ['lancer'], fastAttackCraft: ['swift'],
-        battlecruiser: [], battleship: ['sovereign', 'regent'],
+        boat: [], [smallClass]: ['swift'],
       } },
     } };
   });
@@ -29,9 +25,9 @@ afterEach(() => {
 });
 
 test.each([
-  ['patrolCraft', 'PC'], ['torpedoBoat', 'PT'],
-] as const)('the opening patrol reports the commissioned %s and fast attack craft', async (lancerClass, code) => {
-  commissionRoyal(lancerClass);
+  ['patrolCraft', 'PC'], ['torpedoBoat', 'PT'], ['fastAttackCraft', 'FAC'],
+] as const)('the opening patrol reports the authored exact type %s', async (smallClass, code) => {
+  commissionRoyal(smallClass);
   const { createSectorRun } = await import('../src/game/sector');
   const { interrogate } = await import('../src/sim/ship/spaceShip');
   const patrolTypes = new Set<string>();
@@ -42,24 +38,24 @@ test.each([
     const reply = interrogate(patrol, eSide.Red)!;
     expect(interrogate(patrol, eSide.Blue)).toBeNull();
     expect(reply.pennant).toMatch(/^P\d+$/);
-    expect(reply.prefix).toBe(patrol.blueprint.id === 'lancer' ? code : 'FAC');
+    expect(reply.prefix).toBe(code);
     expect(zone.detail).toContain(`${reply.name} (${reply.prefix} ${reply.pennant})`);
     patrolTypes.add(reply.prefix);
   }
-  expect(patrolTypes).toEqual(new Set([code, 'FAC']));
+  expect(patrolTypes).toEqual(new Set([code]));
 });
 
-test('the sector reports the commissioned battleship leading its capital reinforcement', async () => {
-  commissionRoyal('patrolCraft');
-  const { createSectorRun, advanceSectorFrame, SECTOR_TUNING } = await import('../src/game/sector');
+test('the sector reports the independent frigate with its actual type and pennant', async () => {
+  const { createSectorRun, openMission, SECTOR_TUNING } = await import('../src/game/sector');
   const { interrogate } = await import('../src/sim/ship/spaceShip');
   const run = createSectorRun();
-  run.kills = SECTOR_TUNING.escalation.strikeFrom;
-  advanceSectorFrame(run, 1);
-  const strike = run.missions.find(mission => mission.title === 'Battle group')!;
+  run.kills = SECTOR_TUNING.escalation.frigatesFrom;
+  run.random = () => 0.99;
+  openMission(run, SECTOR_TUNING.missions.rings_km[0], 'searcher');
+  const strike = run.missions.find(mission => mission.kind === eMissionKind.Destroy)!;
   const group = run.command.groups.find(group => group.leader === strike.targetIds![0])!;
   const leader = run.duel.encounter.ships.find(ship => ship.id === group.leader)!;
   const reply = interrogate(leader, eSide.Red)!;
-  expect(reply).toMatchObject({ fleetClass: 'battleship', prefix: 'BB', pennant: expect.stringMatching(/^R\d+$/) });
-  expect(strike.detail).toContain(`${reply.name} (BB ${reply.pennant})`);
+  expect(reply).toMatchObject({ fleetClass: 'frigate', prefix: 'FF', pennant: expect.stringMatching(/^F\d+$/) });
+  expect(strike.detail).toContain(`${reply.name} (FF ${reply.pennant})`);
 });

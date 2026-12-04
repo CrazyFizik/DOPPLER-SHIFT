@@ -11,7 +11,7 @@ export interface CommRequests {
 }
 
 const phases: Record<eDuelStatus, { label: string; detail: string }> = {
-  [eDuelStatus.Active]: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal searchers, convoys and, as the kills mount, destroyer divisions and battle groups follow. Fire on civilians and the fleet fines you.' },
+  [eDuelStatus.Active]: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal patrols search for you and call for reinforcements. Fire on civilians and the fleet fines you.' },
   [eDuelStatus.Resolving]: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Burevestnik or F72.' },
   [eDuelStatus.Victory]: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Burevestnik survived.' },
   [eDuelStatus.Defeat]: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik was destroyed.' },

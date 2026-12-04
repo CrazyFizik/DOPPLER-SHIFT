@@ -204,7 +204,7 @@ test.each([
     expect(strokes).toEqual([color, color]);
     const [row] = contactRows(observed);
     expect(row.color).toBe(color);
-    expect(row.cells[4]).toBe(signed);
+    expect(row.cells[3]).toBe(signed);
   }
 });
 

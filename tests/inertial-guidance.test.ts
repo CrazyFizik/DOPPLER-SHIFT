@@ -1,4 +1,5 @@
-import { KESTREL, RAIDER_BLUEPRINT } from '../src/sim/blueprints';
+import { KESTREL } from '../src/sim/blueprints';
+import { HYDROGEN_REFERENCE_BLUEPRINT } from './fixtures/referenceHulls';
 import { expect, test } from 'vitest';
 import { createFlight, InertialFlight } from '../src/sim/flight/installed';
 import { SIM_DT } from '../src/sim/clock';
@@ -25,8 +26,8 @@ test.each([eFlightModelId.M5, eFlightModelId.M6] as const)('%s ZEM prices and ex
 // 515 t dry, 720 t departure load and its original inertia geometry. The current NSWR
 // loses much less mass on this 100 km leg, so its peak need not exceed departure authority.
 const hydrogenGuidanceBlueprint = {
-  ...RAIDER_BLUEPRINT,
-  propellant: { ...RAIDER_BLUEPRINT.propellant, capacity_t: 720 },
+  ...HYDROGEN_REFERENCE_BLUEPRINT,
+  propellant: { ...HYDROGEN_REFERENCE_BLUEPRINT.propellant, capacity_t: 720 },
 };
 
 function flyToRest(model: eFlightModelId.M5 | eFlightModelId.M6, propellant: number) {

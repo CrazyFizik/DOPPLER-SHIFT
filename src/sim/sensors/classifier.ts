@@ -15,7 +15,7 @@
 // The ladder shown to the player: category → rank → class (and navy) → hull. Each rung shows once
 // its posterior passes `show`, marked "?" until `firm`. The hull comes from the emitter
 // fingerprints matched against the hull library, together with the radar's evidence of the class.
-import { massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
+import { massBudget, TRADER_BLUEPRINT, KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { FLEET_PROJECTS } from '../fleetBlueprints';
 import { FLEET_CLASSES, rankOf, type IffReply } from '../ship/registry';
 import { radiatorIntensityRange } from '../ship/electricalBudget';
@@ -133,7 +133,6 @@ function knownDesigns(): { bp: ShipBlueprint; side: eSide }[] {
   };
   for (const projects of Object.values(FLEET_PROJECTS[eNavy.Imperial])) for (const bp of projects) add(bp, eSide.Blue);
   for (const projects of Object.values(FLEET_PROJECTS[eNavy.Royal])) for (const bp of projects) add(bp, eSide.Red);
-  add(RAIDER_BLUEPRINT, eSide.Red);
   add(TRADER_BLUEPRINT, eSide.Neutral);
   return designs;
 }

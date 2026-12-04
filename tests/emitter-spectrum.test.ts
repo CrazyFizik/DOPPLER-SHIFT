@@ -66,3 +66,17 @@ test('an incidental tone does not replace the main deliberate radar label', () =
   expect(tracker.tracks).toHaveLength(1);
   expect(tracker.tracks[0].emitter).toBe(eEmitterKind.Radar);
 });
+
+test('each estimate keeps the latest intercept level, the bridge spectrum peak height', () => {
+  const tracker = createTracker();
+  const origin = { x: 0, y: 0 };
+  const tone = (snr: number): BearingPlot => ({
+    kind: eBearingSensor.Esm, emitter: eEmitterKind.Equipment, objectId: 2, origin,
+    bearing: 0, err: 0.01, radial: 0, snr,
+    params: { carrier_GHz: 1, prf_kHz: 0, pulse_us: 0, sigma: 0.04 },
+  });
+  updateTracker(tracker, [], [tone(400)], 0, origin);
+  updateTracker(tracker, [], [tone(25)], 1, origin);
+  expect(tracker.tracks[0].emitters).toHaveLength(1);
+  expect(tracker.tracks[0].emitters![0].snr).toBe(25);
+});

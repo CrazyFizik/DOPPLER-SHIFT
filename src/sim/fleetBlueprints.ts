@@ -7,7 +7,7 @@ import { eFleetClass, eCombatSlot, eNavy } from './ship/enums';
 const design = (id: string, at: string, designs = SHIPS): ShipBlueprint =>
   Object.hasOwn(designs, id) ? designs[id] : dataError('ships.json', at, `no ship "${id}"`);
 
-/** Each side commissions two designs per sector slot. A patrol leader and a support ship have separate assignments. */
+/** A scenario slot accepts these exact types; an uncommissioned slot remains empty. */
 const COMBAT_SLOT_TYPES = {
   [eCombatSlot.SmallCraft]: [eFleetClass.Boat, eFleetClass.PatrolCraft, eFleetClass.TorpedoBoat, eFleetClass.FastAttackCraft],
   [eCombatSlot.Corvette]: [eFleetClass.Corvette],
@@ -32,8 +32,6 @@ function readRoster(navy: eNavy, raw: RawRoster, designs: typeof SHIPS, register
     const path = `fleetProjects.${navy}.${fleetClass}`;
     const ids = Object.hasOwn(raw, fleetClass) ? raw[fleetClass] : [];
     if (!Array.isArray(ids)) dataError('ships.json', path, 'expected a list of projects');
-    if ((fleetClass === eFleetClass.PatrolShip || fleetClass === eFleetClass.Auxiliary) && ids.length === 0)
-      dataError('ships.json', path, 'expected at least one commissioned project');
     roster[fleetClass] = ids.map((id, index) => {
       const entry = `${path}[${index}]`;
       if (typeof id !== 'string') dataError('ships.json', entry, 'expected a project ID');
@@ -47,11 +45,10 @@ function readRoster(navy: eNavy, raw: RawRoster, designs: typeof SHIPS, register
   return roster;
 }
 
-function combatRoster(navy: eNavy, roster: ProjectRoster): CombatRoster {
+function combatRoster(roster: ProjectRoster): CombatRoster {
   const combat = {} as Record<eCombatSlot, ShipBlueprint[]>;
   for (const slot of COMBAT_SLOTS) {
     const projects = COMBAT_SLOT_TYPES[slot].flatMap(type => roster[type]);
-    if (projects.length !== 2) dataError('ships.json', `fleetProjects.${navy}.${slot}`, `expected two combat projects, found ${projects.length}`);
     combat[slot] = projects;
   }
   return combat;
@@ -66,7 +63,7 @@ export function readFleetProjects(raw: Readonly<Record<eNavy, RawRoster>>, desig
     [eNavy.Imperial]: readRoster(eNavy.Imperial, raw[eNavy.Imperial], designs, registered),
     [eNavy.Royal]: readRoster(eNavy.Royal, raw[eNavy.Royal], designs, registered),
   };
-  const combatProjects = { [eNavy.Imperial]: combatRoster(eNavy.Imperial, projects[eNavy.Imperial]), [eNavy.Royal]: combatRoster(eNavy.Royal, projects[eNavy.Royal]) };
+  const combatProjects = { [eNavy.Imperial]: combatRoster(projects[eNavy.Imperial]), [eNavy.Royal]: combatRoster(projects[eNavy.Royal]) };
   return freezeData({ projects, combatProjects });
 }
 
@@ -85,19 +82,13 @@ export function fleetProject(navy: eNavy, fleetClass: eFleetClass, serial: numbe
   return selectProject(FLEET_PROJECTS[navy][fleetClass], serial, `${navy}.${fleetClass}`);
 }
 
-/** Adjacent serials cycle through both designs assigned to this scenario slot without consuming RNG. */
+/** Adjacent serials cycle through commissioned designs without consuming RNG; empty slots fail explicitly. */
 export function fleetCombatProject(navy: eNavy, slot: eCombatSlot, serial: number): ShipBlueprint {
   return selectProject(FLEET_COMBAT_PROJECTS[navy][slot], serial, `${navy}.${slot}`);
 }
 
-export const LANCER_BLUEPRINT = design('lancer', 'ships.lancer');
 export const PIKE_BLUEPRINT = design('pike', 'ships.pike');
-export const VIGILANT_BLUEPRINT = design('vigilant', 'ships.vigilant');
 export const SENTINEL_BLUEPRINT = design('sentinel', 'ships.sentinel');
-export const HALBERD_BLUEPRINT = design('halberd', 'ships.halberd');
-export const BASTION_BLUEPRINT = design('bastion', 'ships.bastion');
-export const SOVEREIGN_BLUEPRINT = design('sovereign', 'ships.sovereign');
-export const COLLIER_BLUEPRINT = design('collier', 'ships.collier');
 
 /** The lead project of each commissioned Royal type, used by historical scenarios and fleet comparisons. */
 export const ROYAL_FLEET: Readonly<Partial<Record<eFleetClass, ShipBlueprint>>> = Object.freeze(Object.fromEntries(

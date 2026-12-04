@@ -90,7 +90,7 @@ test('the rescue tug budgets service fluid separately from its own propulsion lo
 });
 
 test('cargo is an explicit required non-negative mass on every blueprint', () => {
-  expect(Object.keys(SHIPS)).toHaveLength(30);
+  expect(Object.keys(SHIPS)).toHaveLength(6);
   for (const bp of Object.values(SHIPS)) expect(bp.payload.cargo_t, bp.id).toBeGreaterThanOrEqual(0);
   const missing = structuredClone(shipData.ships.trader);
   Reflect.deleteProperty(missing.payload, 'cargo_t');
@@ -100,11 +100,12 @@ test('cargo is an explicit required non-negative mass on every blueprint', () =>
   expect(() => readShipBlueprints({ negative })).toThrow('negative.payload.cargo_t');
 });
 
-test('the existing fleet collier moves stores out of the weapons budget without changing mass', () => {
-  const bp = SHIPS.collier;
+test('replacing an equal ordnance allocation with cargo preserves the mass budget', () => {
+  const original = shipData.ships.burevestnik;
+  const bp = readShipBlueprints({ cargoFit: { ...original, pds: 'none', tubes: 0, loadout: { fast: 0, arm: 0 },
+    payload: { ...original.payload, weapons_t: 0, cargo_t: original.payload.weapons_t } } }).cargoFit;
   expect(bp.payload.cargo_t).toBe(30);
   expect(bp.payload.weapons_t).toBe(0);
   expect(unitsFromBlueprint(bp).weapons.bay.installedMass()).toBe(30);
-  expect(massBudget(bp).dry).toBe(515);
-  expect(massBudget(bp).wet).toBe(1545);
+  expect(massBudget(bp)).toEqual(massBudget(SHIPS.burevestnik));
 });

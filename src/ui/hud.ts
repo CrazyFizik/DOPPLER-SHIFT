@@ -11,13 +11,14 @@ import { CHANNEL_NAMES } from '../sim/sensors/radar';
 import { KESTREL_BLUEPRINT } from '../sim/blueprints';
 import { TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import { bindButtons } from './bindButtons';
-import { createNavContactCard, navContactDetails } from './navContactCard';
+import { createNavContactCard } from './navContactCard';
+import { createWpnContactCard } from './wpnContactCard';
 import { hasRadialEstimate, inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
 import { warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
+import { drawSpectrum, spectrumPeaks, type SpectrumPeak } from '../render/spectrum';
 import { eOrderStatus } from '../sim/flight/enums';
-import { eTrackMode, eEmitterKind, eTrackStatus, eAssessment } from '../sim/sensors/enums';
-import { eGuidanceLaw } from '../sim/weapons/enums';
+import { eTrackMode, eTrackStatus, eAssessment } from '../sim/sensors/enums';
 import { eRelation, ePowerState } from '../sim/ship/enums';
 
 /** Engineering and route readouts for the selected flight. */
@@ -119,12 +120,10 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
     const relation = trackRelation(w.identity.side, track);
     const evidence = track.iff ? 'Current IFF' : track.lastIff ? 'Last IFF, no current reply'
       : track.declaredSide ? 'Launch declaration' : 'No IFF identification';
-    let sources = track.sources.join('');
-    if (track.emitter === eEmitterKind.Jammer) sources += '·J';
     const id = relationMarks[relation] + identity;
     return { selection: { kind: 'track', number: track.number }, range, color: CONTACT_COLORS[relation], mode: track.mode,
       identification: `${evidence} · ${identity} · ${relation}`, cells: station === 'navigation'
-        ? [number, id, track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, sources, brg, rng, radial, id] };
+        ? [number, id, track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, brg, rng, radial, id] };
   });
   for (const torpedo of w.torpedoes) {
     const offset = sub(torpedo.pos, w.own.pos);
@@ -135,12 +134,10 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
     const rng = kmNumber.format(range);
     contacts.push({ selection: { kind: 'ownTorpedo', number: torpedo.launchNumber }, range, color: CONTACT_COLORS.ownTorpedo, identification: 'Own torpedo',
       cells: station === 'navigation' ? [number, 'OWN', `${rng} km`]
-        : [number, 'LINK', `${pad3(toBearingDeg(angleOf(offset)))}°`, rng, `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)}`, 'OWN'] });
+        : [number, `${pad3(toBearingDeg(angleOf(offset)))}°`, rng, `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)}`, 'OWN'] });
   }
   return contacts.sort((a, b) => a.range - b.range);
 }
-
-const STATUS_NAME = { [eTrackStatus.Tentative]: 'TENTATIVE', [eTrackStatus.Confirmed]: 'TRACKING', [eTrackStatus.Coasting]: 'COASTING', [eTrackStatus.Lost]: 'LOST' } as const satisfies Record<eTrackStatus, string>;
 
 function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -150,89 +147,30 @@ function clock(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${pad(m)}:${pad(s % 60)}`;
 }
 
-function dataRow(label: string, value: string, title = '', extended = false): string {
-  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-  return `<div class="row${extended ? ' extended-detail' : ''}" title="${escape(title)}"><span>${escape(label)}</span><span>${escape(value)}</span></div>`;
+function frequencyText(ghz: number): string {
+  return ghz < 1 ? `${(ghz * 1000).toFixed(1)} MHz` : `${ghz.toFixed(ghz < 10 ? 3 : 2)} GHz`;
 }
 
-/**
- * The selected contact, as the target data of an ARPA: identity, bearing and range, course and
- * speed once the track has matured, and the closest point of approach (CPA) and its time (TCPA)
- * from the relative motion. Local strings only.
- */
-function targetBlock(w: ShipView, selected: ContactSelection): string {
-  if (selected?.kind === 'ownTorpedo') {
-    const weapon = w.torpedoes.find(t => t.launchNumber === selected.number);
-    if (weapon) {
-      const offset = sub(weapon.pos, w.own.pos);
-      return [
-        dataRow('CONTACT', `OWN TORPEDO W${String(weapon.launchNumber).padStart(2, '0')}`),
-        dataRow('SOURCE', 'DATALINK', '', true),
-        dataRow('FLIGHT TIME', clock(weapon.flightTime), '', true),
-        dataRow('PHASE', weapon.seekerOn ? `TERMINAL · ${(weapon.mode ?? 'searching').toUpperCase()} · ${weapon.law === eGuidanceLaw.Pursuit ? 'PP' : 'PN'}` : 'MIDCOURSE · PN'),
-        dataRow('FUSE', weapon.armed ? 'ARMED' : 'SAFE'),
-        dataRow('ASSIGNED TRACK', `T${String(weapon.targetTrack).padStart(2, '0')}${weapon.trackAvailable ? '' : ' · LOST'}`),
-        dataRow('BRG / RNG', `${pad3(toBearingDeg(angleOf(offset)))}° / ${kmNumber.format(length(offset))} km`),
-        dataRow('SPEED', `${length(weapon.vel).toFixed(2)} km/s`, '', true),
-      ].join('');
-    }
-  }
-  const track = selected?.kind === 'track' ? w.tracks.find(t => t.number === selected.number) : undefined;
-  if (!track) return '<div class="contact empty">Select a contact</div>';
-  const rows: string[] = [];
-  const number = `T${String(track.number).padStart(2, '0')}`;
-  rows.push(dataRow('TRACK', `${number} · ${STATUS_NAME[track.status]}`));
-  // Both stations show the same evidence ladder and mark remembered claims as old.
-  for (const field of navContactDetails(w, selected)?.fields ?? []) {
-    if (field.label === 'NAME' || field.label === 'CLS' || field.label === 'ID') {
-      rows.push(dataRow(field.label, field.value + (field.stale ? ' (LAST)' : '')));
-    }
-  }
-  let sources = track.sources.join(' ');
-  if (track.emitter) sources += ` · ${track.emitter.toUpperCase()}`;
-  if (track.broadcastRole) sources += ` · ${track.broadcastRole}`;
-  rows.push(dataRow('SOURCES', sources, 'R radar, P passive radar, E ESM, I infrared', true));
-  let iff = 'NOT ASKED';
-  if (track.iff === null) iff = 'NO REPLY';
-  else if (track.iff) iff = `${track.iff.prefix} ${track.iff.pennant} · ${track.iff.side.toUpperCase()}`;
-  rows.push(dataRow('IFF', iff));
-  if (!track.iff && track.lastIff) rows.push(dataRow('LAST IFF', `${track.lastIff.pennant} · ${track.lastIff.side.toUpperCase()}`));
-  if (track.declaredSide) rows.push(dataRow('LAUNCH DECLARATION', track.declaredSide.toUpperCase()));
-  const relation = trackRelation(w.identity.side, track);
-  if (relation !== eRelation.Unknown) rows.push(dataRow('AFFILIATION', relation.toUpperCase(), '', true));
-  rows.push(dataRow('LAST SEEN', `${clock(track.age)} ago`, '', true));
-  for (const clue of track.clues ?? []) rows.push(dataRow('EVIDENCE', clue, '', true));
-  if (hasRadialEstimate(track)) {
-    rows.push(dataRow(track.radialEstimated ? 'Vr EST' : 'Vr', `${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)} km/s ${track.radial < 0 ? 'CLOSING' : 'OPENING'}`,
-      track.radialEstimated ? 'Estimated from tracked motion, not a direct receiver Doppler measurement.' : 'Measured receiver Doppler.'));
-  }
-  if (!track.pos) {
-    rows.push(dataRow('BEARING', `${String(Math.round(toBearingDeg(track.bearing)) % 360).padStart(3, '0')}° · NO RANGE`));
-    return rows.join('');
-  }
-  const offset = sub(track.pos, w.own.pos);
-  const brg = String(Math.round(toBearingDeg(angleOf(offset))) % 360).padStart(3, '0');
-  rows.push(dataRow('BRG / RNG', `${brg}° / ${kmNumber.format(length(offset))} km`));
-  rows.push(dataRow('ERROR', `± ${kmNumber.format(track.uncertainty)} km`, 'One-sigma position uncertainty, growing while the track coasts', true));
-  if (!track.mature) {
-    const acquiring = track.mode === eTrackMode.Acquiring;
-    rows.push(dataRow('COURSE', acquiring ? 'ACQUIRING…' : 'SOLVING…', acquiring
-      ? 'ACQ: the echo must hold steady in the gates before the CMS tracks it'
-      : 'TRK: course and speed show once the velocity error is under a third of the speed', true));
-    return rows.join('');
-  }
-  const speed = length(track.vel);
-  rows.push(dataRow('COURSE', `${String(Math.round(toBearingDeg(angleOf(track.vel))) % 360).padStart(3, '0')}° · ${speed.toFixed(2)} km/s`, '', true));
-  const relative = sub(track.vel, w.own.vel);
-  const rate = relative.x * relative.x + relative.y * relative.y;
-  const tcpa = rate > 0 ? -(offset.x * relative.x + offset.y * relative.y) / rate : 0;
-  if (tcpa > 0) {
-    const cpa = length({ x: offset.x + relative.x * tcpa, y: offset.y + relative.y * tcpa });
-    rows.push(dataRow('CPA / TCPA', `${kmNumber.format(cpa)} km / ${clock(tcpa)}`, 'Closest point of approach and the time to it, if neither ship manoeuvres', true));
-  } else {
-    rows.push(dataRow('CPA / TCPA', 'OPENING', '', true));
-  }
-  return rows.join('');
+/** Wall-clock milliseconds between ESM spectrum sweeps. */
+const SPECTRUM_SWEEP_MS = 1000;
+
+/** The WPN spectrum of the selected contact: its peaks, a message when there are none, and the line list. */
+export function spectrumReadout(w: ShipView, selected: ContactSelection): { peaks: SpectrumPeak[]; message?: string; listening: boolean; id: string; html: string } {
+  const none = (message: string, listening = false, id = '') => ({ peaks: [], message, listening, id, html: '' });
+  if (w.power === ePowerState.Scram || w.power === ePowerState.Down) return none('NO POWER');
+  if (!w.esmAvailable) return none('ESM OFFLINE');
+  if (selected?.kind === 'ownTorpedo') return none('OWN DATALINK', false, `W${String(selected.number).padStart(2, '0')}`);
+  const track = selected?.kind === 'track' ? w.tracks.find((t) => t.number === selected.number) : undefined;
+  if (!track) return none('SELECT A CONTACT');
+  const id = `T${String(track.number).padStart(2, '0')}`;
+  const peaks = spectrumPeaks(track.emitters, w.time);
+  if (peaks.length === 0) return none('NO EMISSIONS HEARD', true, id);
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+  const html = peaks.map((peak) => {
+    const cells = [peak.band || '—', frequencyText(peak.carrier_GHz), peak.tag, `${Math.round(peak.level_dB)} dB`, peak.live ? 'LIVE' : clock(peak.age)];
+    return `<li${peak.live ? '' : ' class="stale"'}>${cells.map((cell) => `<span>${escape(cell)}</span>`).join('')}</li>`;
+  }).join('');
+  return { peaks, listening: true, id, html };
 }
 
 /** All button captions and descriptions are local interface strings. */
@@ -503,6 +441,12 @@ export function createHud(
         ${button('n', 'MTI <b id="hud-mti-state"></b>', 'Toggle moving-target filtering of clutter', 'id="hud-mti" data-weapon-only hidden')}
       </div>
     </section>
+    <section class="instrument spectrum-box" data-box="spectrum" aria-labelledby="hud-spectrum-title">
+      <h2 class="section" id="hud-spectrum-title">ESM SPECTRUM<span id="hud-spectrum-id"></span></h2>
+      <canvas id="hud-spectrum" class="spectrum-plot" role="img" aria-label="Emissions intercepted from the selected contact, by frequency"
+        title="Each peak is an emitter ESM resolved on the selected contact: frequency across (radar letter bands), latest level up. A narrow peak is a firm frequency; dim dashed lines are emitters no longer heard."></canvas>
+      <ol id="hud-spectrum-lines" class="spectrum-lines" aria-label="Intercepted emitters, lowest frequency first"></ol>
+    </section>
     <section class="instrument nav-command-group nav-defence" data-box="ew" aria-labelledby="hud-ew-title">
       <h2 class="section" id="hud-ew-title">EW</h2>
       <div class="buttons" id="hud-ew-buttons">
@@ -598,7 +542,7 @@ export function createHud(
       const identity = '<span title="○ friendly, △ neutral, ◇ hostile. An asterisk marks the last IFF reply.">ID</span>';
       contactHeader.innerHTML = onNav
         ? `<span>TRK</span>${identity}<span title="Measured range in kilometres">RNG</span>`
-        : `<span>TRK</span><span>SRC</span><span>BRG</span><span>RNG km</span><span title="Radial speed in km/s. Negative closes, positive opens. ~ means estimated from tracked motion; — means unavailable.">Vr</span>${identity}`;
+        : `<span>TRK</span><span>BRG</span><span title="Range in kilometres">RNG</span><span title="Radial velocity in km/s: minus closes, plus opens. ~ estimated from tracked motion; — unavailable.">RV</span>${identity}`;
       navHeader = onNav;
     }
     const contacts = contactRows(view, onNav ? 'navigation' : 'weapon');
@@ -634,7 +578,7 @@ export function createHud(
       const virtual = row.mode === eTrackMode.DeadReckoning || row.mode === eTrackMode.Datum;
       if (node.style.opacity !== (virtual ? '0.55' : '')) node.style.opacity = virtual ? '0.55' : '';
       row.cells.forEach((value, i) => setText(node.children[i] as HTMLElement, value));
-      const identityCell = node.children[onNav ? 1 : 5] as HTMLElement;
+      const identityCell = node.children[onNav ? 1 : 4] as HTMLElement;
       if (identityCell.title !== row.identification) identityCell.title = row.identification;
       if (contactList.children[index] !== node) contactList.insertBefore(node, contactList.children[index] ?? null);
     }
@@ -678,7 +622,15 @@ export function createHud(
   const targetBody = el('hud-target');
   const contactBadge = el('hud-nav-contact-id');
   const navCard = createNavContactCard(contactBadge);
-  let targetHtml: string | null = null;
+  const wpnCard = createWpnContactCard(contactBadge);
+  const spectrumCanvas = el('hud-spectrum') as HTMLCanvasElement;
+  const spectrumLines = el('hud-spectrum-lines');
+  const spectrumId = el('hud-spectrum-id');
+  let spectrumHtml: string | null = null;
+  // The spectrum redraws like a receiver's sweep, once a wall-clock second, and at once on a new selection:
+  // its noise floor changes every simulated second, which flickers at ×60.
+  let spectrumDrawn = -Infinity;
+  let spectrumFor = '';
 
   return {
     update(w: ShipView, warp: Warp, cam: Camera, model: HudModel): void {
@@ -770,13 +722,21 @@ export function createHud(
       if (onNav) {
         if (navCard.body.parentElement !== targetBody) targetBody.replaceChildren(navCard.body);
         navCard.update(w, model.selected);
-        targetHtml = null;
       } else {
-        contactBadge.hidden = true;
-        const target = targetBlock(w, model.selected);
-        if (targetHtml !== target) {
-          targetBody.innerHTML = target;
-          targetHtml = target;
+        if (wpnCard.body.parentElement !== targetBody) targetBody.replaceChildren(wpnCard.body);
+        wpnCard.update(w, model.selected);
+        const wall = performance.now();
+        const selection = model.selected ? `${model.selected.kind}:${model.selected.number}` : '';
+        if (selection !== spectrumFor || wall - spectrumDrawn >= SPECTRUM_SWEEP_MS) {
+          const spectrum = spectrumReadout(w, model.selected);
+          drawSpectrum(spectrumCanvas, spectrum.peaks, w.time, spectrum.message, spectrum.listening);
+          setText(spectrumId, spectrum.id);
+          if (spectrumHtml !== spectrum.html) {
+            spectrumLines.innerHTML = spectrum.html;
+            spectrumHtml = spectrum.html;
+          }
+          spectrumFor = selection;
+          spectrumDrawn = wall;
         }
       }
       setPressed(centerButton, cam.followOffset !== null);

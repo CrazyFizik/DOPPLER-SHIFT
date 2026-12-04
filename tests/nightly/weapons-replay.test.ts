@@ -6,14 +6,14 @@ import { createDefaultFlight } from '../../src/sim/ship/flightState';
 import { createSpaceShip, type Order, pdsAmmo, stockPds } from '../../src/sim/ship/spaceShip';
 import { shipView } from '../../src/sim/ship/view';
 import { trackRelation } from '../../src/sim/ship/registry';
-import { VIGILANT_BLUEPRINT } from '../../src/sim/fleetBlueprints';
+import { PIKE_BLUEPRINT } from '../../src/sim/fleetBlueprints';
 import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
 import { WEAPON_TUNING } from '../../src/sim/weapons/tuning';
 import { TRADER_BLUEPRINT } from '../../src/sim/blueprints';
 import { irPickupRange, TORPEDOES } from '../../src/sim/weapons/torpedoBlueprints';
 import { combatFeedback } from '../../src/game/combatFeedback';
 import { eStandardIdentity, eSide, eUnitStatus } from '../../src/sim/ship/enums';
-import { eCategory, eTrackStatus, eObjectKind } from '../../src/sim/sensors/enums';
+import { eCategory, eTrackStatus, eObjectKind, eEmitterKind, eTrackSource } from '../../src/sim/sensors/enums';
 
 test('SALVO shows the next occupied tube reloading for 600 game seconds, including when others are ready', () => {
   const { player, raider, encounter, step, order } = duel();
@@ -268,10 +268,10 @@ test('battle damage assessment: a hit is HIT, silence and cold since make it MIA
   expect(combatFeedback(encounter, player.id).at(-1)?.text).toMatch(/^Reactor flash on bearing \d{3}°/);
 });
 
-// The identification tests use a Royal design (the Vigilant picket corvette): the classifier knows
+// The identification tests use a Royal design (the Raven patrol ship): the classifier knows
 // each navy's designs and the hull library holds every commissioned hull in the sector.
 test('identification comes piece by piece: the echo shows a vessel; her emissions her navy and class; her fingerprint with the radar her name', () => {
-  const { player, raider, step, order } = duel(4_000, VIGILANT_BLUEPRINT);
+  const { player, raider, step, order } = duel(4_000, PIKE_BLUEPRINT);
   // Even with its open transponder on, a Royal ship's secure IFF answers only its own side.
   raider.transponder.on = false;
   raider.sensors.radar.on = false;
@@ -291,7 +291,7 @@ test('identification comes piece by piece: the echo shows a vessel; her emission
   expect(track()?.idSide).toBe('red');
   expect(trackRelation(eSide.Blue, track()!)).toBe('hostile');
   const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
-  expect(track()?.classGuess).toBe('Corvette');
+  expect(track()?.classGuess).toBe('Patrol ship');
   // Its units' own deviations, matched in the hull library with the radar's evidence: the name.
   const name = stepUntil(step, () => track()?.hull !== undefined, 3_600);
   expect(track()?.hull?.name).toBe(raider.identity.name);
@@ -302,7 +302,7 @@ test('identification comes piece by piece: the echo shows a vessel; her emission
 
 test('lighting a contact with the fire-control LOCK classifies it several times sooner than the search radar', () => {
   const classified = (lock: boolean): number => {
-    const { player, raider, step, order } = duel(4_000, VIGILANT_BLUEPRINT);
+    const { player, raider, step, order } = duel(4_000, PIKE_BLUEPRINT);
     raider.transponder.on = false;
     order({ kind: 'radar', on: true });
     order({ kind: 'radarRange', km: 8_000 });
@@ -319,18 +319,25 @@ test('lighting a contact with the fire-control LOCK classifies it several times 
   expect(locked).toBeLessThan(search / 2);
 });
 
-test('ESM alone gives the navy at once and the class in time, never the name: that needs the radar', () => {
-  const { player, raider, step } = duel(4_000, VIGILANT_BLUEPRINT);
+test('ESM alone identifies navy and class from emissions, never the hull name without radar', () => {
+  const { player, raider, step } = duel(4_000, PIKE_BLUEPRINT);
+  expect(player.sensors.radar.on).toBe(false);
   raider.transponder.on = false;
   raider.sensors.radar.on = true;
   const track = () => player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status !== eTrackStatus.Lost);
   const navy = stepUntil(step, () => track()?.idSide !== undefined, 600);
   expect(track()?.idSide).toBe('red');
   expect(trackRelation(eSide.Blue, track()!)).toBe('hostile');
-  const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
-  expect(track()?.classGuess).toBe('Corvette');
-  expect(navy).toBeLessThan(cls);
+  // A distinctive set can identify navy and class on the same observation. Their ordering
+  // depended on the former catalogue's ambiguity; only a ranged track may name the hull.
+  const classAt = navy + stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
+  expect(track()?.classGuess).toBe('Patrol ship');
+  expect(Number.isFinite(navy)).toBe(true);
+  expect(Number.isFinite(classAt)).toBe(true);
+  expect(track()?.emitters?.some(emitter => emitter.kind === eEmitterKind.Radar)).toBe(true);
   step(1_800);
+  expect(track()?.sourceSeen[eTrackSource.Esm]).toBeDefined();
+  expect(track()?.sourceSeen[eTrackSource.Radar]).toBeUndefined();
   expect(track()?.pos).toBeNull();
   expect(track()?.hull).toBeUndefined();
   expect(track()?.lastIff).toBeUndefined();

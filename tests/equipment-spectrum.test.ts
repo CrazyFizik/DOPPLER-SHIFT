@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { SHIPS } from '../src/sim/blueprints';
+import { FUSION_REFERENCE_BLUEPRINT } from './fixtures/referenceHulls';
 import { eEmitterKind, eSpectralClass } from '../src/sim/sensors/enums';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { equipmentEmissions, equipmentLines, equipmentTransmissions } from '../src/sim/ship/electromagneticSignature';
@@ -65,7 +66,7 @@ test('the physical snapshot uses A-D search carriers above the nominal first cha
 });
 
 test('fusion propulsion has a distinct thermal source family in the snapshot', () => {
-  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 1 }, createDefaultFlight(SHIPS.meridian), new PlayerHelm());
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 1 }, createDefaultFlight(FUSION_REFERENCE_BLUEPRINT), new PlayerHelm());
   const encounter = createEncounter(7, [ship]);
   (ship.controller as PlayerHelm).push({ kind: 'goTo', point: { x: 10_000, y: 0 } });
   for (let second = 0; second < 30; second++) stepEncounter(encounter, 1);

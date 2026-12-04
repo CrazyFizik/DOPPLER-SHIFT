@@ -8,10 +8,10 @@ import { FLEET_CLASSES } from '../src/sim/ship/registry';
 const commissioned = Object.entries(FLEET_PROJECTS).flatMap(([navy, classes]) =>
   Object.values(classes).flat().map(bp => ({ navy, bp, id: bp.id })));
 
-test('the name audit covers all 28 commissioned designs and excludes only the two legacy fixtures', () => {
-  expect(commissioned).toHaveLength(28);
+test('the name audit covers all five naval projects, with Pelican checked as civilian traffic', () => {
+  expect(commissioned).toHaveLength(5);
   const included = new Set(commissioned.map(row => row.id));
-  expect(Object.keys(SHIPS).filter(id => !included.has(id)).sort()).toEqual(['raider', 'trader']);
+  expect(Object.keys(SHIPS).filter(id => !included.has(id)).sort()).toEqual(['trader']);
 });
 
 test.each(commissioned)('$id names its project from the actual navy and registered-mass pool', ({ navy, bp }) => {

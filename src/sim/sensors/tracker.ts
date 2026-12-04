@@ -44,6 +44,12 @@ export interface Track {
   errCross: number;
   /** Last line of sight from the observer, radians. */
   bearing: number;
+  /**
+   * Bearing-only kinematics (§5.3): two motion models of the line of sight at `lastBearing`, a
+   * steady bearing and a turning one, with their probabilities. Unset until the first bearing of a
+   * bearing-only track, and again once the track has a position.
+   */
+  bearingFilter?: BearingFilter;
   /** Where the observer was for the last bearing. */
   origin: Vec2;
   /** ESM: what it hears, the main emitter (a burst only when nothing else is heard). */
@@ -169,6 +175,12 @@ export interface Track {
   /** When the track was lost, s. */
   lostAt?: number;
 }
+
+/** One model's estimate of the line of sight: bearing (rad), its rate (rad/s) and their covariance. */
+export interface BearingMode { bearing: number; rate: number; tt: number; tr: number; rr: number }
+
+/** The interacting multiple model of a bearing (§5.3): [steady, turning] and their probabilities. */
+export interface BearingFilter { modes: [BearingMode, BearingMode]; prob: [number, number] }
 
 export class Tracker {
   private trackList: Track[] = [];
@@ -499,6 +511,7 @@ function applyRange(track: Track, plot: RadarPlot, time: number, origin: Vec2, o
   let posterior: number;
   if (track.pos === null) {
     track.pos = { ...plot.pos };
+    track.bearingFilter = undefined;
     // The plot measures the radial velocity relative to us; the track lives in the world frame,
     // so our own radial speed is added back.
     const lineOfSight = fromAngle(plot.bearing);
@@ -554,23 +567,106 @@ function applyRange(track: Track, plot: RadarPlot, time: number, origin: Vec2, o
 }
 
 /**
- * A bearing-only track smooths its bearing with gain α = 1 − exp(−Δt/τ): over time τ whatever
- * the update rate, so it turns smoothly at any time warp. In steady state an α filter passes
- * α/(2 − α) of the measurement variance. Before settling, propagate the actual prior error;
- * several emitters sampled on one tick have zero elapsed gain, not zero uncertainty.
+ * A bearing-only track follows its line of sight with two motion models at once, an interacting
+ * multiple model (Bar-Shalom, Li and Kirubarajan §11.6). STEADY: the bearing stands still but for
+ * a slow random walk (`bearingWalkDensity`), what a faint, sparse source far away looks like.
+ * TURNING: the bearing moves at a rate that itself drifts under white bearing acceleration
+ * (`bearingAccelDensity`), what the observer's or the target's motion gives a nearer contact.
+ * Each intercept weighs the models by how well each predicted it; they trade weight at
+ * `bearingModeSwitch_s`. A steady model alone lags a moving bearing until the intercepts leave its
+ * gate and start new tracks; a turning one alone extrapolates the noise of sparse looks. The rate
+ * is no range: a near slow contact and a far fast one turn alike. Several emitters sampled on one
+ * tick carry no new information about the line of sight's motion; only the first moves the state.
  */
+function predictMode(mode: BearingMode, turning: boolean, dt: number): BearingMode {
+  const t = SENSOR_TUNING.tracker;
+  if (!turning) return { bearing: mode.bearing, rate: 0, tt: mode.tt + t.bearingWalkDensity * dt, tr: 0, rr: 0 };
+  const q = t.bearingAccelDensity;
+  return {
+    bearing: wrapAngle(mode.bearing + mode.rate * dt),
+    rate: mode.rate,
+    tt: mode.tt + 2 * mode.tr * dt + mode.rr * dt * dt + q * dt ** 3 / 3,
+    tr: mode.tr + mode.rr * dt + q * dt * dt / 2,
+    rr: mode.rr + q * dt,
+  };
+}
+
+/** The moment-matched mixture of model estimates with these weights (angles wrapped around the first). */
+function mixModes(modes: readonly BearingMode[], weights: readonly number[]): BearingMode {
+  const reference = modes[0].bearing;
+  let offset = 0, rate = 0;
+  for (let i = 0; i < modes.length; i++) {
+    offset += weights[i] * wrapAngle(modes[i].bearing - reference);
+    rate += weights[i] * modes[i].rate;
+  }
+  let tt = 0, tr = 0, rr = 0;
+  for (let i = 0; i < modes.length; i++) {
+    const db = wrapAngle(modes[i].bearing - reference) - offset, dr = modes[i].rate - rate;
+    tt += weights[i] * (modes[i].tt + db * db);
+    tr += weights[i] * (modes[i].tr + db * dr);
+    rr += weights[i] * (modes[i].rr + dr * dr);
+  }
+  return { bearing: wrapAngle(reference + offset), rate, tt, tr, rr };
+}
+
+/** The IMM prediction to `time`: each model's mixed and predicted estimate and its prior probability. */
+function predictBearingFilter(filter: BearingFilter, dt: number): { modes: [BearingMode, BearingMode]; prior: [number, number] } {
+  const p = 1 - Math.exp(-dt / SENSOR_TUNING.tracker.bearingModeSwitch_s);
+  const [m0, m1] = filter.prob;
+  const prior: [number, number] = [m0 * (1 - p) + m1 * p, m0 * p + m1 * (1 - p)];
+  const modes = [0, 1].map((j) => {
+    const from = j === 0 ? [m0 * (1 - p), m1 * p] : [m0 * p, m1 * (1 - p)];
+    const mixed = mixModes(filter.modes, from.map((weight) => weight / Math.max(1e-300, prior[j])));
+    return predictMode(mixed, j === 1, dt);
+  }) as [BearingMode, BearingMode];
+  return { modes, prior };
+}
+
+function bearingPrior(track: Track, time: number): { bearing: number; tt: number } {
+  const filter = track.bearingFilter;
+  if (filter === undefined) return { bearing: track.bearing, tt: track.errCross ** 2 };
+  const { modes, prior } = predictBearingFilter(filter, Math.max(0, time - track.lastBearing));
+  return mixModes(modes, prior);
+}
+
 function applyBearing(track: Track, plot: BearingPlot, time: number): void {
   if (track.pos !== null && positionMeaningless(track, plot.origin, time)) dropPosition(track, time);
   if (track.pos !== null) correctAcross(track, plot, time);
   if (track.pos === null) {
-    if (track.bearingPlots.length === 0) {
+    const variance = plot.err ** 2;
+    const t = SENSOR_TUNING.tracker;
+    if (track.bearingFilter === undefined) {
       track.bearing = plot.bearing;
       track.errCross = plot.err;
-    } else {
-      const tau = plot.kind === eBearingSensor.Esm ? SENSOR_TUNING.esm.smoothing_s : SENSOR_TUNING.ir.smoothing_s;
-      const gain = 1 - Math.exp(-(time - track.lastBearing) / tau);
-      track.bearing = wrapAngle(track.bearing + gain * wrapAngle(plot.bearing - track.bearing));
-      track.errCross = Math.hypot((1 - gain) * track.errCross, gain * plot.err);
+      track.bearingFilter = {
+        modes: [
+          { bearing: plot.bearing, rate: 0, tt: variance, tr: 0, rr: 0 },
+          { bearing: plot.bearing, rate: 0, tt: variance, tr: 0, rr: t.bearingRateSigma0_rads ** 2 },
+        ],
+        prob: [1 - t.bearingTurningPrior, t.bearingTurningPrior],
+      };
+    } else if (time > track.lastBearing) {
+      const { modes, prior } = predictBearingFilter(track.bearingFilter, time - track.lastBearing);
+      const likelihood: number[] = [];
+      const updated = modes.map((mode) => {
+        const innovation = mode.tt + variance;
+        const gainBearing = mode.tt / innovation, gainRate = mode.tr / innovation;
+        const residual = wrapAngle(plot.bearing - mode.bearing);
+        likelihood.push(Math.exp(-0.5 * residual * residual / innovation) / Math.sqrt(innovation));
+        return {
+          bearing: wrapAngle(mode.bearing + gainBearing * residual), rate: mode.rate + gainRate * residual,
+          tt: (1 - gainBearing) * mode.tt, tr: (1 - gainBearing) * mode.tr, rr: mode.rr - gainRate * mode.tr,
+        };
+      }) as [BearingMode, BearingMode];
+      const w0 = prior[0] * likelihood[0], w1 = prior[1] * likelihood[1];
+      // Both models missing by far (an intercept at the gate's edge) keeps the prior weights.
+      const prob: [number, number] = w0 + w1 > 0 ? [w0 / (w0 + w1), w1 / (w0 + w1)] : prior;
+      // Neither model is ever ruled out for good: the line of sight may start or stop turning.
+      const floor = 1e-6;
+      track.bearingFilter = { modes: updated, prob: [Math.min(1 - floor, Math.max(floor, prob[0])), Math.min(1 - floor, Math.max(floor, prob[1]))] };
+      const combined = mixModes(updated, track.bearingFilter.prob);
+      track.bearing = combined.bearing;
+      track.errCross = Math.sqrt(combined.tt);
     }
     track.origin = { ...plot.origin };
     if (plot.kind === eBearingSensor.Esm) track.radial = plot.radial;
@@ -615,6 +711,9 @@ function foldEmitter(track: Track, kind: eEmitterKind, plot: BearingPlot, time: 
   const list = (track.emitters ??= []);
   const index = emitterIndex(list, kind, plot.params!);
   const folded = foldParams(index >= 0 ? list[index] : undefined, kind, plot.params!, time);
+  // Only the latest level is kept: it is what the receiver hears now, not part of the estimate.
+  const snr = plot.snr ?? (index >= 0 ? list[index].snr : undefined);
+  if (snr !== undefined) folded.snr = snr;
   if (index >= 0) list[index] = folded;
   else list.push(folded);
 }
@@ -662,6 +761,7 @@ function dropPosition(track: Track, time: number): void {
   const range = Math.max(1, length(line));
   track.bearing = Math.atan2(line.y, line.x);
   track.errCross = Math.min(Math.PI / 2, Math.hypot(track.errCross, track.bias?.sigma ?? 0) / range);
+  track.bearingFilter = undefined;
   track.pos = null;
   track.vel = { x: 0, y: 0 };
   track.cov = { pp: 0, pv: 0, vv: 0 };
@@ -833,7 +933,10 @@ function cachedBearing(track: Track, origin: Vec2, time: number, cache: BearingC
 }
 
 function predictedBearing(track: Track, origin: Vec2, time: number): { bearing: number; sigma: number } {
-  if (track.pos === null) return { bearing: track.bearing, sigma: track.errCross };
+  if (track.pos === null) {
+    const prior = bearingPrior(track, time);
+    return { bearing: prior.bearing, sigma: Math.min(Math.PI, Math.sqrt(prior.tt)) };
+  }
   const at = trackPosition(track, time)!;
   const range = Math.max(1, Math.hypot(at.x - origin.x, at.y - origin.y));
   return { bearing: Math.atan2(at.y - origin.y, at.x - origin.x), sigma: Math.min(Math.PI, trackUncertainty(track, time) / range) };
@@ -847,7 +950,8 @@ function predictedBearing(track: Track, origin: Vec2, time: number): { bearing: 
 export function inTrackGate(track: Track, origin: Vec2, at: Vec2, time: number): boolean {
   if (track.pos === null) {
     const bearing = Math.atan2(at.y - origin.y, at.x - origin.x);
-    return wrapAngle(bearing - track.bearing) ** 2 / Math.max(1e-12, track.errCross ** 2) <= SENSOR_TUNING.esm.bearingGate;
+    const predicted = predictedBearing(track, origin, time);
+    return wrapAngle(bearing - predicted.bearing) ** 2 / Math.max(1e-12, predicted.sigma ** 2) <= SENSOR_TUNING.esm.bearingGate;
   }
   const p = trackPosition(track, time)!;
   // trackUncertainty is the radius of both axes together: half its square is one axis's variance.
@@ -921,13 +1025,16 @@ function bearingDistance(track: Track, plot: BearingPlot, time: number, cache?: 
 
 /**
  * Bearings join tracks by gates (§5.3): an intercept is tested against every live track by its
- * bearing and its compatibility, the tracks the CMS holds first and only then the tentative ones
- * (track maintenance before initiation, Blackman and Popoli §6): a stray intercept just outside
- * a track's gate may start a tentative track, but never takes the intercepts that follow from
- * the track it strayed from. One candidate: it updates that track. None: a new bearing-only
- * track. Several: a crowded bearing hides the emitter; none is updated, and they are marked
- * ambiguous. One intercept at a time, in the order heard, so a transmitting ship's several
- * emitters gather on one track.
+ * bearing and its compatibility, the tracks the CMS holds first, then the coasting ones, and only
+ * then the tentative ones (track maintenance before initiation, Blackman and Popoli §6): a stray
+ * intercept just outside a track's gate may start a tentative track, but never takes the
+ * intercepts that follow from the track it strayed from. An unheard bearing's gate widens as its
+ * line of sight could have turned: a coasting track, or a bearing-only one whose predicted error
+ * has grown past `bearingMemoryWiden` times its last, is a memory, and does not make a track held
+ * now ambiguous. One candidate in the first stage that has any: it updates that track. None: a
+ * new bearing-only track. Several: a crowded bearing hides the emitter; none is updated, and they
+ * are marked ambiguous. One intercept at a time, in the order heard, so a transmitting ship's
+ * several emitters gather on one track.
  */
 function associateBearings(tracker: Tracker, plots: readonly BearingPlot[], time: number): void {
   const gate = SENSOR_TUNING.esm.bearingGate;
@@ -935,16 +1042,20 @@ function associateBearings(tracker: Tracker, plots: readonly BearingPlot[], time
   const fits = (track: Track, plot: BearingPlot) => bearingDistance(track, plot, time, cache) <= gate && compatible(track, plot);
   // applyBearing changes evidence/geometry, never status. Keep original order within each
   // stage, and append newly created tentative tracks so later intercepts can use them.
-  const held: Track[] = [], tentative: Track[] = [];
+  const held: Track[] = [], coasting: Track[] = [], tentative: Track[] = [];
+  const widen = SENSOR_TUNING.tracker.bearingMemoryWiden;
+  const heldNow = (track: Track) => track.pos !== null || Math.sqrt(bearingPrior(track, time).tt) <= widen * track.errCross;
   for (const track of tracker.tracks) {
-    if (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting) held.push(track);
+    if (track.status === eTrackStatus.Confirmed && heldNow(track)) held.push(track);
+    else if (track.status === eTrackStatus.Confirmed) coasting.push(track);
+    else if (track.status === eTrackStatus.Coasting) coasting.push(track);
     else if (track.status === eTrackStatus.Tentative) tentative.push(track);
   }
   for (const plot of plots) {
     let only: Track | undefined;
     let count = 0;
     let candidates = held;
-    for (const stage of [held, tentative]) {
+    for (const stage of [held, coasting, tentative]) {
       candidates = stage;
       for (const track of stage) {
         if (!fits(track, plot)) continue;
@@ -987,7 +1098,8 @@ function fuseBearingTracks(tracker: Tracker, time: number): void {
     let count = 0;
     for (const track of ranged) {
       const predicted = cachedBearing(track, other.origin, time, cache);
-      const d2 = wrapAngle(other.bearing - predicted.bearing) ** 2 / Math.max(1e-12, other.errCross ** 2 + predicted.sigma ** 2);
+      const heard = predictedBearing(other, other.origin, time);
+      const d2 = wrapAngle(heard.bearing - predicted.bearing) ** 2 / Math.max(1e-12, heard.sigma ** 2 + predicted.sigma ** 2);
       if (d2 > gate || !emittersAgree(track, other)) continue;
       match = track;
       if (++count > 1) break;

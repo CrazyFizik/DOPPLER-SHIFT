@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SHIPS, massBudget } from '../src/sim/blueprints';
 import { electricalBudget, radiatorIntensity, radiatorIntensityRange } from '../src/sim/ship/electricalBudget';
 import { rankOf } from '../src/sim/ship/registry';
+import { eRank } from '../src/sim/ship/enums';
 
 describe('installed electrical capacity', () => {
   it.each(Object.values(SHIPS))('$id sustains every fitted emitter and both identification bursts', (bp) => {
@@ -27,9 +28,7 @@ describe('installed electrical capacity', () => {
     expect(radiatorIntensity(bp, { iff: true, transponder: true })).toBeGreaterThan(minimum);
   });
 
-  it.each([
-    ['swift', 186], ['chibis', 284], ['wayfarer', 1557], ['filin', 1637], ['beacon', 4550],
-  ] as const)('%s retains its registered rank after generator sizing', (id, previousWetMass) => {
-    expect(rankOf(massBudget(SHIPS[id]).wet)).toBe(rankOf(previousWetMass));
+  it('Swift retains rank IV with its fitted electrical plant', () => {
+    expect(rankOf(massBudget(SHIPS.swift).wet)).toBe(eRank.IV);
   });
 });

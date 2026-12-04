@@ -18,7 +18,7 @@ test('WPN leaves radial speed unknown for IR-only bearings and frozen datum posi
   const datum = { ...bearing, pos: { x: 1000, y: 0 }, mode: eTrackMode.Datum,
     status: eTrackStatus.Coasting, sources: [], radial: -0.25 };
   for (const track of [bearing, datum]) {
-    expect(contactRows({ ...view, tracks: [track] })[0].cells[4]).toBe('—');
+    expect(contactRows({ ...view, tracks: [track] })[0].cells[3]).toBe('—');
   }
 });
 
@@ -26,16 +26,16 @@ test('WPN retains signed measured Doppler for ESM bearings and ranged radar trac
   const esm = { ...bearing, sources: [eTrackSource.Esm], radial: -0.25 };
   const radar = { ...bearing, pos: { x: 1000, y: 0 }, mode: eTrackMode.Acquiring,
     sources: [eTrackSource.Radar], radial: 0.5 };
-  expect(contactRows({ ...view, tracks: [esm] })[0].cells[4]).toBe('−0.25');
-  expect(contactRows({ ...view, tracks: [radar] })[0].cells[4]).toBe('+0.50');
+  expect(contactRows({ ...view, tracks: [esm] })[0].cells[3]).toBe('−0.25');
+  expect(contactRows({ ...view, tracks: [radar] })[0].cells[3]).toBe('+0.50');
 });
 
 test('PCL does not masquerade as measured receiver Doppler, and solved motion is marked estimated', () => {
   const pcl = { ...bearing, sources: [eTrackSource.Passive], pos: { x: 1000, y: 0 },
     radial: 0.75, radialAvailable: false, radialEstimated: false };
-  expect(contactRows({ ...view, tracks: [pcl] })[0].cells[4]).toBe('—');
+  expect(contactRows({ ...view, tracks: [pcl] })[0].cells[3]).toBe('—');
   const solved = { ...pcl, radialAvailable: true, radialEstimated: true };
-  expect(contactRows({ ...view, tracks: [solved] })[0].cells[4]).toBe('~+0.75');
+  expect(contactRows({ ...view, tracks: [solved] })[0].cells[3]).toBe('~+0.75');
   const details = navContactDetails({ ...view, tracks: [solved] }, { kind: 'track', number: 1 })!;
   expect(details.fields.find(row => row.label === 'RV EST')?.value).toBe('+0.75 km/s');
 });

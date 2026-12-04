@@ -11,6 +11,7 @@ import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
 
 import type { Signature } from '../sensors/signature';
+import type { EmitterEstimate } from '../sensors/emission';
 import { motionKnown, radialEstimate, recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty } from '../sensors/tracker';
 import { flightWorldView, type RouteBudget } from './flightState';
 import type { IffReply, ShipIdentity } from './registry';
@@ -81,6 +82,8 @@ export interface TrackView {
   identity?: eStandardIdentity;
   /** The evidence the classifier weighed, one line each. */
   clues?: readonly string[];
+  /** The emitters its intercepts resolved, as measured: carrier, pulses, latest level (the WPN spectrum). */
+  emitters?: readonly Readonly<EmitterEstimate>[];
 }
 
 export interface OwnTorpedoView {
@@ -175,6 +178,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment,
     category: track.category, categorySure: track.categorySure, rankGuess: track.rankGuess, rankSure: track.rankSure, classGuess: track.classGuess,
     classSure: track.classSure, sideSure: track.sideSure, hull: track.hull, hullSure: track.hullSure, identity: track.identity, clues: track.clues,
+    emitters: track.emitters?.map((emitter) => ({ ...emitter })),
     uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
     mature: motionKnown(track, time),
     };

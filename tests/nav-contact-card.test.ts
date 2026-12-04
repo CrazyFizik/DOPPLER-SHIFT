@@ -41,7 +41,7 @@ test('NAV shows name, class, position, motion, last contact and source lamps, on
   expect(values({ ...track, mode: eTrackMode.DeadReckoning, status: eTrackStatus.Coasting, age: 95 })).toMatchObject({ LCD: 'DR 01:35' });
 });
 
-test('without a reply the card shows the classifier ladder: "?" until firm, the hull by its fingerprint, the evidence', () => {
+test('without a reply the card shows the classifier ladder: "?" until firm, the hull by its fingerprint', () => {
   const ladder = { ...track, category: eCategory.Vessel, categorySure: true, classGuess: 'Corvette', classSure: false, rankGuess: eRank.III, rankSure: true,
     identity: eStandardIdentity.Suspect, clues: ['RCS 0.91 · 40 looks', 'RADAR 1.00 kHz · 25.0 µs → patrol set'] };
   expect(values(ladder)).toMatchObject({ NAME: 'Unknown', CLS: 'Corvette? · III', ID: 'SUSPECT' });
@@ -49,8 +49,8 @@ test('without a reply the card shows the classifier ladder: "?" until firm, the 
   const named = { ...ladder, classSure: true, hull: iff, hullSure: false, identity: eStandardIdentity.Hostile };
   expect(values(named)).toMatchObject({ NAME: 'F72 East <Reach> & Co.?', CLS: 'Corvette · III', ID: 'HOSTILE' });
   expect(details(named).fields[0].stale).toBe(false);
-  // The evidence lines close the card, one per feature the classifier weighed.
-  expect(details(ladder).fields.filter((field) => field.label === '·').map((field) => field.value)).toEqual(ladder.clues);
+  // The classifier's evidence lines are WPN material: NAV ends with the source lamps.
+  expect(details(ladder).fields.at(-1)!.label).toBe('SRC');
 });
 
 test('a passive IR bearing and a side declaration do not supply a hull class, name, range or radial speed', () => {

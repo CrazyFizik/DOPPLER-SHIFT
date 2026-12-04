@@ -55,7 +55,7 @@ test('commissioning sister ships gives every combat design independently owned i
   }
 });
 
-test('the director commissions both Royal patrol designs, the civilian trader and the Imperial SOS tug', () => {
+test('the director commissions the active Royal patrol, civilian trader and Imperial SOS tug', () => {
   const observed = new Set<ShipBlueprint>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
@@ -78,6 +78,6 @@ test('the director commissions both Royal patrol designs, the civilian trader an
 });
 
 test('ship construction rejects a prepared flight for a different design', () => {
-  expect(() => createSpaceShip(1, { side: eSide.Red, hullNumber: 20, blueprint: SHIPS.lancer },
+  expect(() => createSpaceShip(1, { side: eSide.Red, hullNumber: 20, blueprint: SHIPS.swift },
     createDefaultFlight(SHIPS.burevestnik), new PlayerHelm())).toThrow(/same blueprint/);
 });

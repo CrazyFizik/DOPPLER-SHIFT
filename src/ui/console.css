@@ -102,10 +102,10 @@
 .contacts { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #station-navigation #hud-weapon-state { height: auto; white-space: normal; }
 
-/* One contact table on both stations: TRK SRC BRG RNG Vr ID. */
+/* The WPN contact table: TRK BRG RNG RV ID. Every column may shrink, so the list never scrolls sideways. */
 #app .contacts .contact:not(.empty), #app .contact.head {
   display: grid;
-  grid-template-columns: 6.5ch 4.5ch 4.5ch minmax(6.5ch, 1fr) 5.5ch minmax(5ch, .9fr);
+  grid-template-columns: minmax(0, 5ch) minmax(0, 4.5ch) minmax(0, 1fr) minmax(0, 6ch) minmax(0, 1fr);
   gap: 5px;
   padding: 1px 2px;
   font-size: 13px;
@@ -113,7 +113,7 @@
   white-space: nowrap;
 }
 #app .contact > span { overflow: hidden; text-overflow: ellipsis; }
-#app .contact > :nth-child(4), #app .contact > :nth-child(5) { text-align: right; }
+#app .contact > :nth-child(3), #app .contact > :nth-child(4) { text-align: right; }
 #app .contact > :last-child { text-align: left; padding-left: 4px; }
 #station-navigation .extended-detail { display: revert; }
 
@@ -338,15 +338,35 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 [data-box="sensors"] > .row { flex: none; }
 
 /* ---- TARGET: a fixed box, so selecting a contact never moves the boxes under it. Heights fit the
-   longest card: NAV 9 rows (a contact), WPN 11 rows (a rarer twelfth scrolls). ---- */
+   longest card: NAV 9 rows, WPN 13 rows (a closing contact with every reading). Neither scrolls. ---- */
 /* NAV: header 26 + 6, 9 rows of 18 with 8 gaps of 3, padding 8, borders 2 = 228, plus 4 for rounding at any UI scale. */
 #station-navigation [data-box="target"] { height: 232px; overflow: hidden !important; }
-#station-weapon [data-box="target"] { height: 241px; }
+/* WPN: header 26 + 6, 13 rows of 17 with 12 gaps of 1, padding 14, borders 2 = 281, plus 4 for rounding. */
+#station-weapon [data-box="target"] { height: 285px; overflow: hidden !important; }
+#station-weapon #hud-target-title { display: flex; align-items: baseline; justify-content: space-between; }
+#app #hud-target .wpn-contact-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0; }
+#app #hud-target .wpn-contact-details > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; min-width: 0; height: 17px; line-height: 17px; }
+#app #hud-target .wpn-contact-details dt { color: var(--label); }
+#app #hud-target .wpn-contact-details dd { margin: 0; color: var(--phosphor); font-weight: 700; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#app #hud-target .wpn-contact-details > div:first-child dd { color: var(--contact-ink); }
+#app #hud-target .wpn-contact-details .wpn-contact-stale dd { opacity: .55; }
+#app #hud-target .wpn-contact-details .source-lamps { height: 17px; }
+#app #hud-target .wpn-contact-details .source-lamps > span { height: 17px; line-height: 15px; }
 /* ---- TARGET: one column, label left, value right ---- */
 #app #hud-target .nav-contact-details { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 #app #hud-target .nav-contact-details .contact-wide { grid-template-columns: 10ch minmax(0, 1fr); }
 #app #hud-target .nav-contact-details dt { color: var(--label); }
 #app #hud-target .nav-contact-details dd { font-weight: 700; }
+
+/* ---- ESM SPECTRUM (WPN): the selected contact's emitters, plot over a short line list ---- */
+#app .spectrum-box { flex: none; overflow: hidden; }
+#hud-spectrum-id { letter-spacing: normal; font-weight: 700; }
+.spectrum-plot { display: block; width: 100%; height: 104px; flex: none; background: var(--bg); border: 1px solid var(--rule); }
+.spectrum-lines { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; height: calc(4 * 16px); overflow-y: auto; scrollbar-width: thin; }
+.spectrum-lines li { display: grid; grid-template-columns: 3.5ch 10.5ch 4.5ch 5.5ch minmax(0, 1fr); gap: 4px; line-height: 16px; font-variant-numeric: tabular-nums; color: #ff4fd8; }
+.spectrum-lines li > :first-child, .spectrum-lines li > :last-child { color: var(--label); }
+.spectrum-lines li > :nth-child(2), .spectrum-lines li > :nth-child(4), .spectrum-lines li > :last-child { text-align: right; }
+.spectrum-lines li.stale { opacity: .55; }
 
 /* ---- LOG ---- */
 .event-lines { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; font-size: 12px; }

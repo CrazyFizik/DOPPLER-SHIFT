@@ -133,6 +133,8 @@ export interface EmitterEstimate {
   heard: number;
   /** When it was first heard, s. */
   since: number;
+  /** The latest intercept's SNR, linear: the bridge spectrum's peak height (a hand-built estimate may leave it out). */
+  snr?: number;
 }
 
 /** Relative difference of two values (0 when both are 0: a noise jammer has no pulses). */

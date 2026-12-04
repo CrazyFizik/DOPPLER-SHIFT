@@ -2,7 +2,7 @@
 // minutes (a medium-paced search and hide game), LOCK refines faster than search, a passive-only
 // track stays coarse, and no track settles below its sensor's accuracy (sensor-model §3.7, §7.2.1).
 import { expect, test } from 'vitest';
-import { RAIDER_BLUEPRINT } from '../../src/sim/blueprints';
+import { HYDROGEN_REFERENCE_BLUEPRINT } from '../fixtures/referenceHulls';
 import { SIM_DT } from '../../src/sim/clock';
 import { createEncounter, emptyEnvironment, stepEncounter, type Encounter } from '../../src/sim/ship/encounter';
 import { createDefaultFlight, createFlightState } from '../../src/sim/ship/flightState';
@@ -15,9 +15,9 @@ import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 function scene(withTrader = false) {
   const helm = new PlayerHelm();
   const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.BangBang), helm);
-  const flight = createDefaultFlight(RAIDER_BLUEPRINT);
+  const flight = createDefaultFlight(HYDROGEN_REFERENCE_BLUEPRINT);
   flight.s = { ...flight.s, pos: { x: 4_000, y: 3_000 }, vel: { x: -0.1, y: 0.05 } };
-  const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: RAIDER_BLUEPRINT }, flight, { orders: () => [] });
+  const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: HYDROGEN_REFERENCE_BLUEPRINT }, flight, { orders: () => [] });
   const ships: SpaceShip[] = [player, raider];
   if (withTrader) {
     const traderFlight = createFlightState(eFlightModelId.M8, ePilotKind.BangBang);

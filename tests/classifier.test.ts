@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest';
 import { createTracker, updateTracker, type Track } from '../src/sim/sensors/tracker';
 import { classifyTrack, type ClassifierContext, type HullFile } from '../src/sim/sensors/classifier';
-import { RAIDER_BLUEPRINT } from '../src/sim/blueprints';
+import { SHIPS } from '../src/sim/blueprints';
 import { equipmentEmissions } from '../src/sim/ship/electromagneticSignature';
 import { emittedParams, type EmitterEstimate, type Emission } from '../src/sim/sensors/emission';
 import { RADARS } from '../src/sim/sensors/radarBlueprints';
@@ -16,6 +16,7 @@ import { eShipTypeCode, eStandardIdentity, eSide, eFleetClass } from '../src/sim
 
 const own = { x: 0, y: 0 };
 const blind: ClassifierContext = { side: eSide.Blue, library: [], time: 1_200, origin: own, irst: 0, esm: 0 };
+const patrol = SHIPS.pike;
 
 /** A track the CMS holds (TRK) on an echo 1,000 km out, its features then set by hand. */
 function held(infrared = false): Track {
@@ -130,16 +131,16 @@ test('a civilian IFF reply selects the merchant hypothesis without borrowing a n
 test('new intelligence with an equally matching hull removes a cached unique identification immediately', () => {
   const track = held();
   Object.assign(track, { rcs: 1, rcsLooks: 50, snr: 1_000 });
-  track.emitters = [heard(eEmitterKind.Radar, RAIDER_BLUEPRINT.radar.emission), heard(eEmitterKind.Iff, SENSOR_TUNING.iff.interrogator.red)];
+  track.emitters = [heard(eEmitterKind.Radar, patrol.radar.emission), heard(eEmitterKind.Iff, SENSOR_TUNING.iff.interrogator.red)];
   const known: HullFile = {
-    blueprintId: RAIDER_BLUEPRINT.id,
-    reply: { name: 'First Hull', fleetClass: RAIDER_BLUEPRINT.fleetClass, side: eSide.Red, pennant: 'F72', prefix: eShipTypeCode.FS },
+    blueprintId: patrol.id,
+    reply: { name: 'First Hull', fleetClass: patrol.fleetClass, side: eSide.Red, pennant: 'P72', prefix: eShipTypeCode.PG },
     emitters: track.emitters.map(({ kind, carrier_GHz, prf_kHz, pulse_us }) => ({ kind, params: { carrier_GHz, prf_kHz, pulse_us } })),
   };
   const context = { ...blind, library: [known] };
   classifyTrack(track, context);
-  expect(track.hull?.pennant).toBe('F72');
-  const newlyListed: HullFile = { ...known, reply: { ...known.reply, name: 'Second Hull', pennant: 'F73' } };
+  expect(track.hull?.pennant).toBe('P72');
+  const newlyListed: HullFile = { ...known, reply: { ...known.reply, name: 'Second Hull', pennant: 'P73' } };
   classifyTrack(track, { ...context, library: [known, newlyListed] });
   expect(track.hull).toBeUndefined();
   expect(track.hullSure).toBe(false);
@@ -181,11 +182,11 @@ test('a classifier refresh reads changed scalars on the same emitter estimate ob
 test('equipment model tones do not claim a unique hull or count repeated harmonics as independent features', () => {
   const track = held();
   Object.assign(track, { rcs: 1, rcsLooks: 50, snr: 1_000 });
-  const tone = heard(eEmitterKind.Equipment, equipmentEmissions(RAIDER_BLUEPRINT)[0]);
+  const tone = heard(eEmitterKind.Equipment, equipmentEmissions(patrol)[0]);
   track.emitters = [tone];
   const file: HullFile = {
-    blueprintId: RAIDER_BLUEPRINT.id,
-    reply: { name: 'Known Hull', fleetClass: RAIDER_BLUEPRINT.fleetClass, side: eSide.Red, pennant: 'F72', prefix: eShipTypeCode.FS },
+    blueprintId: patrol.id,
+    reply: { name: 'Known Hull', fleetClass: patrol.fleetClass, side: eSide.Red, pennant: 'P72', prefix: eShipTypeCode.PG },
     emitters: [{ kind: eEmitterKind.Equipment, params: tone }],
   };
   const context = { ...blind, library: [file] };

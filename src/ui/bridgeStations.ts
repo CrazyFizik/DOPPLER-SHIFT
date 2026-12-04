@@ -74,7 +74,7 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   const LAYOUT: Record<string, { inner: string[]; outer: string[] }> = {
     'station-navigation': { inner: ['nav', 'helm', 'sensors', 'log'], outer: ['weapon', 'target', 'contacts'] },
     // NAV's WEAPON CONTROL and WPN's WEAPONS are separate panels: WEAPONS has a loader per tube.
-    'station-weapon': { inner: ['nav', 'sensors', 'log'], outer: ['weapons', 'target', 'contacts'] },
+    'station-weapon': { inner: ['nav', 'sensors', 'spectrum', 'log'], outer: ['weapons', 'target', 'contacts'] },
   };
   const boxes = new Map([...document.querySelectorAll<HTMLElement>('[data-box]')].map(box => [box.dataset.box!, box]));
   const columns = new Map<HTMLElement, { inner: HTMLElement; outer: HTMLElement }>();

@@ -74,14 +74,14 @@ test('clearing the lesson ends the round; the next round offers more tasks on ri
   advanceSectorFrame(run, SECOND);
   expect(zone.status).toBe('done');
   expect(run.kills).toBe(1);
-  expect(run.score).toBe(SECTOR_TUNING.rewards.zone + SECTOR_TUNING.killScorePerRankValue * RANK_VALUE.IV);
+  expect(run.score).toBe(SECTOR_TUNING.rewards.zone + SECTOR_TUNING.rewards.boat + SECTOR_TUNING.killScorePerRankValue * RANK_VALUE.IV);
   expect(run.tier).toBe(1);
   expect(run.nextMission_s).toBeGreaterThan(0);
   expect(openMissions(run)).toHaveLength(0);
   run.nextMission_s = 0;
   advanceSectorFrame(run, SECOND);
   // Round two: one task per ring for two rings.
-  expect(openMissions(run).filter(mission => ['hunt', 'destroy', 'convoy'].includes(mission.kind))).toHaveLength(2);
+  expect(openMissions(run).filter(mission => ['hunt', 'destroy'].includes(mission.kind))).toHaveLength(2);
 });
 
 test('a Royal ship in distress calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
@@ -112,26 +112,28 @@ test('a Royal ship in distress calls SOS on the open radio: captains answer it a
   expect(player.rwr.distress).toHaveLength(0);
 });
 
-test('kills bring escalation: a destroyer division is sent to the last fight', () => {
+test('kills bring escalation: a Raven-led patrol is sent to the last fight', () => {
   const run = createSectorRun(undefined, 6);
   run.command.lastReport = { pos: { x: 1_000, y: 1_000 }, time: 0 };
-  run.kills = SECTOR_TUNING.escalation.divisionFrom;
+  run.kills = SECTOR_TUNING.escalation.reinforcementFrom;
   advanceSectorFrame(run, SECOND);
   const division = openMissions(run).find(mission => mission.kind === eMissionKind.Strike)!;
-  expect(division.title).toBe('Destroyer division');
+  expect(division.title).toBe('Patrol reinforcements');
   const ships = division.targetIds!.map(id => run.duel.encounter.ships.find(ship => ship.id === id)!);
-  expect(ships.every(ship => ship.identity.fleetClass === eFleetClass.Destroyer)).toBe(true);
+  expect(ships.map(ship => ship.identity.fleetClass)).toEqual([eFleetClass.PatrolShip, eFleetClass.Boat]);
+  expect(division.reward).toBe(SECTOR_TUNING.rewards.patrolShip + SECTOR_TUNING.rewards.boat);
 });
 
-test('a convoy of colliers with destroyer escorts posts its route', () => {
+test('later independent searches commission Resolute rather than deferred convoy hulls', () => {
   const run = createSectorRun(undefined, 8);
-  openMission(run, SECTOR_TUNING.missions.rings_km[0], 'convoy');
+  run.kills = SECTOR_TUNING.escalation.frigatesFrom;
+  run.random = () => 0.99;
+  openMission(run, SECTOR_TUNING.missions.rings_km[0], 'searcher');
   advanceSectorFrame(run, SECOND);
-  const convoy = openMissions(run).find(mission => mission.kind === eMissionKind.Convoy)!;
-  expect(convoy.route).toHaveLength(2);
-  const colliers = convoy.targetIds!.map(id => run.duel.encounter.ships.find(ship => ship.id === id)!);
-  expect(colliers.every(ship => ship.identity.fleetClass === eFleetClass.Auxiliary && ship.identity.side === eSide.Red)).toBe(true);
-  expect(run.duel.encounter.ships.filter(ship => ship.identity.fleetClass === eFleetClass.Destroyer)).toHaveLength(SECTOR_TUNING.convoy.escorts);
+  const search = openMissions(run).find(mission => mission.kind === eMissionKind.Destroy)!;
+  expect(search.targetIds).toHaveLength(1);
+  expect(run.duel.encounter.ships.find(ship => ship.id === search.targetIds![0])!.blueprint.id).toBe('sentinel');
+  expect(openMissions(run).some(mission => mission.kind === eMissionKind.Convoy)).toBe(false);
 });
 
 test('a civilian destroyed costs a fine; a destroyed Kestrel ends the run', () => {

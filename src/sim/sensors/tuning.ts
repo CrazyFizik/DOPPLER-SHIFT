@@ -88,7 +88,10 @@ export const SENSOR_TUNING = {
      */
     radialSigma_kms: 0.5,
     update_s: 1,
-    /** ESM integrates its bearings over this time constant: late, but steady (§11). */
+    /**
+     * A bearing correcting a ranged track's position (PSV) pulls no faster than this time constant
+     * (§11). Bearing-only tracks use the bearing-rate filter instead (`tracker.bearingAccelDensity`).
+     */
     smoothing_s: 180,
     /**
      * Parameter measurement (contact-picture study §5.2.1): one intercept measures carrier, PRF
@@ -175,7 +178,7 @@ export const SENSOR_TUNING = {
     /** A reactor flash saturates the IRST: its bearing is good to the detector's resolution. */
     flashSigma_deg: 0.2,
     update_s: 10,
-    /** IR integrates even longer than ESM: a plume bearing settles over minutes. */
+    /** IR integrates even longer than ESM: received intensity, IR evidence windows and PSV bearing corrections settle over minutes. */
     smoothing_s: 300,
     /**
      * Radiator heat (contact-picture study §5.2.1): every MW the ship's equipment draws ends up in
@@ -341,6 +344,21 @@ export const SENSOR_TUNING = {
     lost_s: 3_600,
     /** A bearing-only track (ESM, IR) is lost after this long without a bearing. */
     bearingLost_s: 600,
+    /**
+     * Bearing-only filter (§5.3), two models. STEADY: the bearing's random-walk density, rad²/s.
+     * TURNING: a new track's bearing-rate one-sigma, rad/s (0.3°/s, a 5 km/s crossing at 1,000 km),
+     * and the density of its white bearing acceleration, rad²/s³, which lets it follow the line of
+     * sight turning under the observer's or the target's burn. A new track starts TURNING with
+     * `bearingTurningPrior`; the models trade weight with time constant `bearingModeSwitch_s`.
+     * An unheard bearing whose predicted error has grown past `bearingMemoryWiden` times its last
+     * estimate's is a memory in association.
+     */
+    bearingWalkDensity: 1e-9,
+    bearingRateSigma0_rads: 0.005,
+    bearingAccelDensity: 3e-9,
+    bearingTurningPrior: 0.5,
+    bearingModeSwitch_s: 300,
+    bearingMemoryWiden: 2,
     /** A TENTATIVE track that gets no second plot is dropped after this long: three frames. */
     tentative_s: 180,
     /** A LOST track stays at its last position, greyed, this long (IEC 62288: a lost target keeps its place). */

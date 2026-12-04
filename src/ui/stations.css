@@ -83,10 +83,6 @@
 #station-weapon .buttons { margin-top: 6px; gap: 4px; }
 #weapon-instruments .contacts-section { font-size: 12px; min-height: 0; }
 #weapon-instruments .contacts { max-height: 13em; }
-#weapon-instruments .contact:not(.empty) {
-  grid-template-columns: 4ch 5ch 4.5ch minmax(6ch, 1fr) 6ch 6ch;
-  gap: 4px;
-}
 #weapon-instruments #hud-target { min-height: 0; }
 
 /* The tactical console uses the same instrument frames, headings and keys as flight. */

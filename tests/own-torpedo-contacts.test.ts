@@ -41,7 +41,7 @@ const track: TrackView = {
 const sensor = { kind: 'track', number: 2 } as const;
 const own = { kind: 'ownTorpedo', number: 2 } as const;
 
-test('NAV shows only the track, identity and measured range while WEAPON keeps all six readings for the same contacts', () => {
+test('NAV shows only the track, identity and measured range while WEAPON keeps five readings for the same contacts', () => {
   const view = ownView();
   const ranged = { ...track, pos: { x: view.own.pos.x + 100, y: view.own.pos.y } };
   const ray = { ...track, number: 7, status: eTrackStatus.Tentative as const, pos: null, bearing: Math.PI / 2, sources: [eTrackSource.Esm] as const };
@@ -54,8 +54,8 @@ test('NAV shows only the track, identity and measured range while WEAPON keeps a
   expect(nav.map(row => row.cells)).toEqual([
     ['T02 ', '—', '100 km'], ['W02', 'OWN', expect.stringMatching(/^\d[\d,]* km$/)], ['T07?', '—', '—'],
   ]);
-  expect(weapon.every(row => row.cells.length === 6)).toBe(true);
-  expect(weapon[2].cells).toEqual(['T07?', 'E', '000°', '—', '+0.00', '—']);
+  expect(weapon.every(row => row.cells.length === 5)).toBe(true);
+  expect(weapon[2].cells).toEqual(['T07?', '000°', '—', '+0.00', '—']);
 });
 
 test('the display distinguishes a neutral reply, a remembered pennant and an unidentified contact', () => {

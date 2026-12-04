@@ -130,8 +130,6 @@ export const SHIPS = readShipBlueprints(ships.ships);
 
 /** Burevestnik: the player's corvette (still KESTREL_BLUEPRINT in code). */
 export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.burevestnik;
-/** A raider: the Kestrel hull with a patrol array. */
-export const RAIDER_BLUEPRINT: ShipBlueprint = SHIPS.raider;
 /** Pelican: an unarmed merchant sharing Swift's drive and ship-service power plant. */
 export const TRADER_BLUEPRINT: ShipBlueprint = SHIPS.trader;
 

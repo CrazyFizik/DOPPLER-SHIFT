@@ -2,7 +2,7 @@
 // tuning), so the table is always what the game runs with. Read-only: change the numbers in the
 // files named in each heading. Opened from SETTINGS.
 import { HUNTER_TUNING } from '../sim/ai/hunter';
-import { massBudget, RAIDER_BLUEPRINT, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
+import { massBudget, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
 import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
 import { FLEET_CLASSES } from '../sim/ship/registry';
 import { EW_SUITES } from '../sim/sensors/ewBlueprints';
@@ -67,7 +67,7 @@ export function parameterTables(): string {
   return [
     table('Imperial Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.imperial).flat())),
     table('Royal Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.royal).flat())),
-    table('Other hulls', 'data/ships.json', shipRows([TRADER_BLUEPRINT, RAIDER_BLUEPRINT])),
+    table('Civilian traffic', 'data/ships.json', shipRows([TRADER_BLUEPRINT])),
     table('Ship types and pennant groups', 'fleet register', shipTypes),
     table('Radar sets', 'data/radars.json', RADARS),
     table('Passive radar', 'src/sim/sensors/tuning.ts', { passive: t.passive }),

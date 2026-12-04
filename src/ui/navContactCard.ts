@@ -113,9 +113,7 @@ export function navContactDetails(view: ShipView, selected: ContactSelection) {
   fields.push({ label: 'LCD', wide: true, value: lcd });
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.
   fields.push({ label: 'SRC', wide: true, value: SOURCES.join(' '), lamps: SOURCES.map((letter) => ({ letter, on: track.sources.includes(letter) })) });
-  // The evidence the classifier weighed: what was measured, and what is missing. The verdict on a
-  // contact that never resolves is the player's.
-  for (const clue of track.clues ?? []) fields.push({ label: '·', wide: true, value: clue });
+  // The classifier's evidence and the contact's spectrum are WPN material: NAV keeps the ARPA box.
   return { id: marks[relation] + ' T' + id, description: relation + ' contact T' + id, color: CONTACT_COLORS[relation], fields };
 }
 

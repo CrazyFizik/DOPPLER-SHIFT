@@ -32,7 +32,7 @@ test.each(Object.values(SHIPS).map(bp => [bp.id, bp] as const))('%s flies with i
 });
 
 test('a degraded patrol boat flies the forecast with its own thrusters and tank', () => {
-  const blueprint = SHIPS.lancer;
+  const blueprint = SHIPS.swift;
   const ship = createDefaultFlight(blueprint);
   setFlightEffectiveness(ship, 0.5, 0.25);
   const drive = ship.flight.propulsion;
