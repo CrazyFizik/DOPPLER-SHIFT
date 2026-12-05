@@ -33,7 +33,7 @@ export function electricalBudget(bp: ShipBlueprint): ElectricalBudget {
   const hotel_MW = SENSOR_TUNING.ir.hotelShare * available_MW;
   const radar_MW = bp.radar.emission.draw_MW;
   const fireControl_MW = bp.radar.fireControl.emission.draw_MW;
-  const jammer_MW = bp.ew.jammerPower > 0 ? bp.ew.emission.draw_MW : 0;
+  const jammer_MW = bp.ew.jammer.power_kW > 0 ? bp.ew.emission.draw_MW : 0;
   const iff_MW = Math.max(...Object.values(SENSOR_TUNING.iff.interrogator).map((emission) => emission.draw_MW));
   const transponder_MW = SENSOR_TUNING.iff.transponder.draw_MW;
   const burstReserve_MW = iff_MW + transponder_MW;

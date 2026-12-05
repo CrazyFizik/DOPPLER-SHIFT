@@ -13,7 +13,8 @@
       "gate_deg": 0,
       "irGate_deg": 30,
       "irRange_km": 1500,
-      "activePower": 0.02,
+      "peakPower_kW": 20,
+      "aperture_m2": 0.1,
       "activeChannel": 3,
       "emission": {
         "band_GHz": 35.0,
@@ -35,8 +36,8 @@
     "fuse": {
       "proximity_km": 5
     },
-    "rcs": 0.01,
-    "ir": 0.3,
+    "rcs": 2,
+    "ir": 0.6,
     "life_s": 7200
   },
   "arm": {
@@ -52,7 +53,8 @@
       "gate_deg": 15,
       "irGate_deg": 60,
       "irRange_km": 6000,
-      "activePower": 0,
+      "peakPower_kW": 0,
+      "aperture_m2": 0,
       "activeChannel": 0,
       "emission": {
         "band_GHz": 0,
@@ -74,8 +76,8 @@
     "fuse": {
       "proximity_km": 5
     },
-    "rcs": 0.008,
-    "ir": 0.15,
+    "rcs": 3,
+    "ir": 0.3,
     "life_s": 14400
   }
 }

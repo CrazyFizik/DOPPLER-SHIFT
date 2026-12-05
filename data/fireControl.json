@@ -4,7 +4,12 @@
     "description": "This design carries no fire-control radar.",
     "mass_t": 0,
     "range_km": 0,
-    "power": 0,
+    "peakPower_kW": 0,
+    "aperture_m2": 0,
+    "dwell_s": 0,
+    "lockInterval_s": 0,
+    "noiseTemperature_K": 0,
+    "losses_dB": 0,
     "emission": {
       "band_GHz": 0,
       "prf_kHz": 0,
@@ -17,11 +22,16 @@
     "description": "The compact fire-control set follows a selected ranged contact within its instrument limits.",
     "mass_t": 1.5,
     "range_km": 15000,
-    "power": 0.5,
+    "peakPower_kW": 1000,
+    "aperture_m2": 1.5,
+    "dwell_s": 0.5,
+    "lockInterval_s": 10,
+    "noiseTemperature_K": 150,
+    "losses_dB": 6,
     "emission": {
       "band_GHz": 16.0,
-      "prf_kHz": 10.0,
-      "pulse_us": 1.0,
+      "prf_kHz": 25.0,
+      "pulse_us": 4.0,
       "draw_MW": 0.5
     }
   },
@@ -30,11 +40,16 @@
     "description": "The corvette's fire-control set holds a selected track independently of the search switch.",
     "mass_t": 2,
     "range_km": 20000,
-    "power": 1,
+    "peakPower_kW": 2000,
+    "aperture_m2": 3,
+    "dwell_s": 1,
+    "lockInterval_s": 10,
+    "noiseTemperature_K": 150,
+    "losses_dB": 6,
     "emission": {
       "band_GHz": 15.5,
-      "prf_kHz": 8.0,
-      "pulse_us": 2.0,
+      "prf_kHz": 20.0,
+      "pulse_us": 5.0,
       "draw_MW": 1.0
     }
   },
@@ -43,11 +58,16 @@
     "description": "The long-range fire-control set follows a selected track on larger combatants.",
     "mass_t": 3,
     "range_km": 30000,
-    "power": 2,
+    "peakPower_kW": 3000,
+    "aperture_m2": 5,
+    "dwell_s": 1,
+    "lockInterval_s": 10,
+    "noiseTemperature_K": 150,
+    "losses_dB": 6,
     "emission": {
       "band_GHz": 15.0,
-      "prf_kHz": 6.0,
-      "pulse_us": 4.0,
+      "prf_kHz": 15.0,
+      "pulse_us": 8.0,
       "draw_MW": 2.0
     }
   }

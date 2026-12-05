@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
+import { eReport } from '../src/game/enums';
 import { SIM_DT } from '../src/sim/clock';
-import { applyShipDamage, applyUnitConsequences, DAMAGE_TUNING, damageUnit, repairShip, isSwitchedOff, operationalUnits, repairTime, sectionHealth, stepUnitRepairs, switchable, syncFlightUnits, toggleUnit } from '../src/sim/ship/damage';
+import { applyShipDamage, applyUnitConsequences, awaitingRepairOrder, criticalChance, damageUnit, repairQueue, repairShip, isSwitchedOff, operationalUnits, repairTime, sectionHealth, orderRepair, repairable, repairStack, stepUnitRepairs, unitHitPoints, switchable, syncFlightUnits, toggleUnit } from '../src/sim/ship/damage';
 import { createRng } from '../src/sim/rng';
 import type { SubSystem } from '../src/sim/ship/subsystem';
+import { unitsInSection } from '../src/sim/ship/units';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight, createFlightState, predictFlightTrack, stepFlightState } from '../src/sim/ship/flightState';
 
@@ -14,7 +16,7 @@ import { pickContact } from '../src/game/contactSelection';
 import { combatFeedback } from '../src/game/combatFeedback';
 import { TRADER_BLUEPRINT } from '../src/sim/blueprints';
 import { EW_SUITES } from '../src/sim/sensors/ewBlueprints';
-import { eUnitStatus, eSide, eSection } from '../src/sim/ship/enums';
+import { eUnitStatus, eSide, eSection, eHitSide } from '../src/sim/ship/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 import { eRangeSensor } from '../src/sim/sensors/enums';
 import { eSeekerMode } from '../src/sim/weapons/enums';
@@ -264,7 +266,7 @@ test('the power plant sits in the stern on the drive; out, it leaves the ship da
   for (const order of [{ kind: 'radar', on: true }, { kind: 'fireControl', on: true }, { kind: 'jammer', on: true }, { kind: 'transponder', on: true }] as const) {
     applyOrder(target, order);
   }
-  plant.condition = { status: eUnitStatus.Offline, health: 0.5, until: 600 };
+  plant.condition = { status: eUnitStatus.Damaged, health: 0.5, failedAt: 0 };
   applyUnitConsequences(target);
   const view = shipView(target);
   expect(target.sensors.radar.on).toBe(false);
@@ -291,10 +293,12 @@ test('the power plant sits in the stern on the drive; out, it leaves the ship da
   applyOrder(target, { kind: 'transponder', on: true });
   expect(target.sosBeacon).toBe(true);
   expect(target.transponder.on).toBe(true);
-  // A crew restart (or a tug's repair) brings the power back.
-  stepUnitRepairs(target, 600, SIM_DT, () => 1);
+  // Ordered to it, the damage control party works by hand in the dark: half the plant's health back, power back.
+  expect(orderRepair(target, plant)).toBe(true);
+  for (let t = 0; t <= repairTime(plant, 0.5); t++) stepUnitRepairs(target, t, 1);
+  expect(plant.status).toBe('online');
   expect(target.units.avionics.radar.effectiveness()).toBe(1);
-  plant.condition = { status: eUnitStatus.Destroyed, health: 0 };
+  plant.condition = { status: eUnitStatus.Destroyed, health: -1 };
   applyUnitConsequences(target);
   expect(target.units.flight.rcs.effectiveness()).toBe(0);
   repairShip(target);
@@ -303,20 +307,31 @@ test('the power plant sits in the stern on the drive; out, it leaves the ship da
   expect(target.sensors.radar.on).toBe(true);
 });
 
-test('a drive reactor knocked offline is a SCRAM: no thrust and no power until the crew restarts it', () => {
+test('a drive reactor failed at zero health is a SCRAM: no thrust and no power until the party restores it', () => {
   const target = ship();
   applyOrder(target, { kind: 'radar', on: true });
   expect(shipView(target).power).toBe('on');
-  target.units.flight.mainEngine.condition = { status: eUnitStatus.Offline, health: 0.4, until: 900 };
+  const drive = target.units.flight.mainEngine;
+  // Failed with health left, it still gives thrust at its health.
+  drive.condition = { status: eUnitStatus.Damaged, health: 0.4, failedAt: 0 };
+  applyUnitConsequences(target);
+  expect(shipView(target).power).toBe('on');
+  expect(drive.effectiveness()).toBeCloseTo(0.4, 9);
+  // At zero or below it is shut down, and the party's work keeps it shut down until done.
+  drive.condition = { status: eUnitStatus.Damaged, health: -0.2, failedAt: 0 };
   applyUnitConsequences(target);
   expect(shipView(target).power).toBe('scram');
   expect(target.sensors.radar.on).toBe(false);
   expect(target.units.weapons.pds.effectiveness()).toBe(0);
   expect(target.weapons.destroyed).toBe(false);
-  stepUnitRepairs(target, 900, SIM_DT, () => 1);
+  orderRepair(target, drive);
+  stepUnitRepairs(target, 0, 1);
+  expect(drive.status).toBe('repairing');
+  expect(shipView(target).power).toBe('scram');
+  for (let t = 1; t <= repairTime(drive, -0.2); t++) stepUnitRepairs(target, t, 1);
+  expect(drive.condition).toEqual({ status: 'online', health: 1 });
   expect(shipView(target).power).toBe('on');
-  expect(target.units.flight.mainEngine.effectiveness()).toBeCloseTo(0.4, 9);
-  target.units.energy.powerPlant.condition = { status: eUnitStatus.Destroyed, health: 0 };
+  target.units.energy.powerPlant.condition = { status: eUnitStatus.Destroyed, health: -1 };
   applyUnitConsequences(target);
   expect(shipView(target).power).toBe('down');
 });
@@ -325,45 +340,57 @@ test('the log reports a SCRAM when it begins and the restart when the reactor is
   const target = ship();
   const encounter = createEncounter(3, [target]);
   stepEncounter(encounter, SIM_DT);
-  target.units.flight.mainEngine.condition = { status: eUnitStatus.Offline, health: 0.6, until: 10 };
+  const drive = target.units.flight.mainEngine;
+  drive.condition = { status: eUnitStatus.Damaged, health: 0.9, failedAt: 0 };
   applyUnitConsequences(target);
+  orderRepair(target, drive);
   for (let i = 0; i < 60; i++) stepEncounter(encounter, SIM_DT);
-  const lines = () => combatFeedback(encounter, target.id).filter((entry) => entry.kind === 'power').map((entry) => entry.text);
+  const lines = () => combatFeedback(encounter, target.id).filter((entry) => entry.kind === 'power').map((entry) => entry.report);
+  // The party switches the drive off to repair it: a SCRAM, then the restart when it is done.
   expect(lines()).toHaveLength(1);
-  expect(lines()[0]).toMatch(/^REACTOR SCRAM/);
-  for (let i = 0; i < 12 * 60; i++) stepEncounter(encounter, SIM_DT);
+  expect(lines()[0]).toBe(eReport.ReactorScram);
+  const units = () => combatFeedback(encounter, target.id).filter((entry) => entry.kind === 'casualty').map((entry) => entry.text);
+  expect(units()).toEqual(['MAIN ENGINE REPAIRING']);
+  for (let i = 0; i < repairTime(drive, 0.9) / SIM_DT; i++) stepEncounter(encounter, SIM_DT);
   expect(lines()).toHaveLength(2);
-  expect(lines()[1]).toMatch(/^Reactor restarted/);
-  target.units.energy.powerPlant.condition = { status: eUnitStatus.Offline, health: 0.5, until: 1e9 };
+  expect(lines()[1]).toBe(eReport.ReactorOnline);
+  expect(units()).toEqual(['MAIN ENGINE REPAIRING', 'MAIN ENGINE ON LINE']);
+  target.units.energy.powerPlant.condition = { status: eUnitStatus.Damaged, health: 0.5, failedAt: 1e9 };
   applyUnitConsequences(target);
   stepEncounter(encounter, SIM_DT);
-  expect(lines()[2]).toMatch(/^POWER DOWN/);
+  expect(lines()[2]).toBe(eReport.PowerDown);
 });
 
-test('a burst strikes the section it comes from: ahead mostly the bow, astern mostly the drive', () => {
-  const struck = (from: { x: number; y: number }) => {
-    const counts: Record<string, number> = {};
-    const random = createRng(7);
-    for (let i = 0; i < 400; i++) {
-      const target = ship();
-      // Heading 0: the bow points along +x.
-      target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
-      applyShipDamage(target, 1, random, from);
-      counts[target.lastHit!.section] = (counts[target.lastHit!.section] ?? 0) + 1;
-    }
-    return counts;
+test('a burst strikes the section of its quadrant: ahead the bow, astern the stern, either beam the middle', () => {
+  const struck = (x: number, y: number, heading = 0) => {
+    const target = ship();
+    // Heading 0: the bow points along +x; angles run counter-clockwise, so +y is to port.
+    target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading };
+    const hit = applyShipDamage(target, 1, createRng(7), { x, y })!;
+    expect(target.lastHit!.section).toBe(hit.section);
+    return [hit.side, hit.section];
   };
-  const ahead = struck({ x: 10, y: 0 });
-  expect(ahead.bow).toBeGreaterThan(ahead.stern ?? 0);
-  expect(ahead.bow + ahead.fwd).toBeGreaterThan(200);
-  const astern = struck({ x: -10, y: 0 });
-  expect(astern.stern).toBeGreaterThan(astern.bow ?? 0);
-  const abeam = struck({ x: 0, y: 10 });
-  expect(abeam.mid).toBeGreaterThan(abeam.bow ?? 0);
-  expect(abeam.mid).toBeGreaterThan(abeam.stern ?? 0);
+  expect(struck(10, 0)).toEqual([eHitSide.Bow, eSection.Bow]);
+  expect(struck(10, 9.9)).toEqual([eHitSide.Bow, eSection.Bow]);
+  expect(struck(10, 10.1)).toEqual([eHitSide.Port, eSection.Midships]);
+  expect(struck(0, 10)).toEqual([eHitSide.Port, eSection.Midships]);
+  expect(struck(0, -10)).toEqual([eHitSide.Starboard, eSection.Midships]);
+  expect(struck(-10, -9.9)).toEqual([eHitSide.Stern, eSection.Stern]);
+  expect(struck(-10, 0)).toEqual([eHitSide.Stern, eSection.Stern]);
+  // The quadrants turn with the ship: heading north, a burst from the west is on the port beam.
+  expect(struck(-10, 0, Math.PI / 2)).toEqual([eHitSide.Port, eSection.Midships]);
+  expect(struck(0, 10, Math.PI / 2)).toEqual([eHitSide.Bow, eSection.Bow]);
 });
 
-test('the frame of the struck section takes the points; a breached section hits every unit in it', () => {
+test('the shadow-shield sections carry crew and sensors forward, tank and bay amidships, plant and drive aft', () => {
+  const units = ship().units;
+  const at = (section: eSection) => unitsInSection(units, section).map((unit) => unit.spec.installationId).sort();
+  expect(at(eSection.Bow)).toEqual(['cms', 'computer', 'esm', 'ew', 'fireControl', 'habitat', 'irst', 'pcl', 'radar']);
+  expect(at(eSection.Midships)).toEqual(['bay', 'pds', 'rcs', 'structure', 'tank']);
+  expect(at(eSection.Stern)).toEqual(['mainEngine', 'powerPlant']);
+});
+
+test('the frame of the struck section takes the points; nothing passes to the other sections', () => {
   const target = ship();
   target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
   const max = target.units.hull.structure.spec.maxPoints;
@@ -371,60 +398,157 @@ test('the frame of the struck section takes the points; a breached section hits 
   // A small burst dead ahead: the bow's frame takes it.
   applyShipDamage(target, bowFrame / 2, () => 0, { x: 10, y: 0 });
   expect(sectionHealth(target, eSection.Bow)).toBeCloseTo(0.5, 9);
-  // Enough to breach it: every bow unit is hit, and what the frame could not hold goes on inward.
+  // More than the frame has left: the bow's frame is gone, and the other sections keep theirs.
   applyShipDamage(target, bowFrame, () => 0, { x: 10, y: 0 });
   expect(sectionHealth(target, eSection.Bow)).toBe(0);
-  expect(sectionHealth(target, eSection.Forward)).toBeLessThan(1);
-  const bow = [target.units.avionics.esm, target.units.avionics.irst, target.units.avionics.radar, target.units.avionics.ew];
-  for (const unit of bow) expect(unit.status).not.toBe('online');
-  // The hull total took every point.
-  expect(target.units.hull.structure.hitPoints).toBeCloseTo(max - 1.5 * bowFrame, 6);
+  expect(sectionHealth(target, eSection.Midships)).toBe(1);
+  expect(sectionHealth(target, eSection.Stern)).toBe(1);
+  // The hull holds what the frames hold: the points past the bow's frame went nowhere. The bow's
+  // frame at zero loses the ship, and the crew with it.
+  expect(target.units.hull.structure.hitPoints).toBeCloseTo(max - bowFrame, 6);
+  expect(target.weapons.destroyed).toBe(true);
+  expect(target.loss).toBe('bow');
 });
 
-test('a hit unit drops offline more often and for longer the worse its health; it comes back, and faults when damaged', () => {
-  // Offline chance (1 − h)²: rare on a light hit, likely on a heavy one.
-  const offline = (loss: number) => {
+test('a hit costs hit points, then rolls a CRITICAL FAILURE: never at full health, always at zero, linear between', () => {
+  expect(criticalChance(1)).toBe(0);
+  expect(criticalChance(0.75)).toBeCloseTo(0.25, 12);
+  expect(criticalChance(0)).toBe(1);
+  expect(criticalChance(-0.5)).toBe(1);
+  const failed = (loss: number) => {
     const random = createRng(3);
-    let out = 0;
+    let count = 0;
     for (let i = 0; i < 2000; i++) {
       const target = ship();
       damageUnit(target.units.avionics.radar, loss, random, 0);
-      if (target.units.avionics.radar.status === eUnitStatus.Offline) out++;
+      if (target.units.avionics.radar.status === eUnitStatus.Damaged) count++;
     }
-    return out / 2000;
+    return count / 2000;
   };
-  expect(offline(0.2)).toBeCloseTo(0.04, 1);
-  expect(offline(0.7)).toBeCloseTo(0.49, 1);
-  expect(repairTime(0.5)).toBe(DAMAGE_TUNING.repair_s);
-  expect(repairTime(0.25)).toBeGreaterThan(repairTime(0.5));
-  // An offline unit comes back, damaged, when its repair time is up.
+  expect(failed(0.2)).toBeCloseTo(0.2, 1);
+  expect(failed(0.7)).toBeCloseTo(0.7, 1);
+  expect(failed(1.2)).toBe(1);
   const target = ship();
   const radar = target.units.avionics.radar;
-  radar.condition = { status: eUnitStatus.Offline, health: 0.5, until: 100 };
-  stepUnitRepairs(target, 99, 1, () => 1);
-  expect(radar.status).toBe('offline');
-  stepUnitRepairs(target, 100, 1, () => 1);
-  expect(radar.condition).toEqual({ status: 'damaged', health: 0.5 });
-  // A damaged unit faults on its own; a sound one never does.
-  stepUnitRepairs(target, 101, 1, () => 0);
-  expect(radar.status).toBe('offline');
-  expect(target.units.avionics.esm.status).toBe('online');
-  // Losing all its health destroys a unit.
-  damageUnit(target.units.avionics.ew, 1, () => 1, 0);
-  expect(target.units.avionics.ew.status).toBe('destroyed');
+  // No failure: still ONLINE at full rating, with fewer hit points.
+  damageUnit(radar, 0.3, () => 0.99, 5);
+  expect(radar.condition).toEqual({ status: 'online', health: 0.7 });
+  expect(radar.effectiveness()).toBe(1);
+  // A failure: DAMAGED, working at its health, stamped for the queue.
+  damageUnit(radar, 0.3, () => 0, 7);
+  expect(radar.condition).toEqual({ status: 'damaged', health: expect.closeTo(0.4, 12), failedAt: 7 });
+  expect(radar.effectiveness()).toBeCloseTo(0.4, 12);
+  // Below zero it gives nothing, and at −100 % it is destroyed.
+  damageUnit(radar, 0.6, () => 1, 8);
+  expect(radar.status).toBe('damaged');
+  expect(radar.effectiveness()).toBe(0);
+  damageUnit(radar, 0.9, () => 1, 9);
+  expect(radar.condition).toEqual({ status: 'destroyed', health: -1 });
+});
+
+test('repair takes a minute per hit point, and a unit has a hit point per tonne', () => {
+  const units = ship().units;
+  expect(unitHitPoints(units.flight.tank)).toBe(Math.ceil(units.flight.tank.spec.mass_t));
+  expect(unitHitPoints(units.avionics.pcl)).toBe(Math.ceil(units.avionics.pcl.spec.mass_t));
+  // The tank is a long job, a sensor a short one; half the health is half the work.
+  expect(repairTime(units.flight.tank, 0)).toBe(unitHitPoints(units.flight.tank) * 60);
+  expect(repairTime(units.flight.tank, 0)).toBeGreaterThan(repairTime(units.avionics.radar, 0) * 10);
+  expect(repairTime(units.avionics.radar, 0.5)).toBeCloseTo(repairTime(units.avionics.radar, 0) / 2, 9);
+  expect(repairTime(units.avionics.radar, -1)).toBeCloseTo(repairTime(units.avionics.radar, 0) * 2, 9);
+});
+
+test('the captain orders repairs: each REPAIR goes on top of the stack, the job it interrupts waits below', () => {
+  const target = ship();
+  const { radar } = target.units.avionics;
+  const { rcs } = target.units.flight;
+  radar.condition = { status: eUnitStatus.Damaged, health: 0.5, failedAt: 1 };
+  rcs.condition = { status: eUnitStatus.Damaged, health: 0.8, failedAt: 2 };
+  // Without an order the player's party stands by, and DAMAGED units keep working at their health.
+  expect(stepUnitRepairs(target, 0, 1)).toEqual([]);
+  expect(awaitingRepairOrder(target)).toEqual([rcs, radar]);
+  expect(rcs.effectiveness()).toBeCloseTo(0.8, 12);
+  // Only DAMAGED units take an order.
+  expect(repairable(target, target.units.avionics.esm)).toBe(false);
+  expect(orderRepair(target, target.units.avionics.esm)).toBe(false);
+  expect(orderRepair(target, target.units.hull.structure)).toBe(false);
+  // REPAIR (an order from ENG): the party switches the RCS off and starts at once.
+  applyOrder(target, { kind: 'repair', unit: rcs.spec.installationId });
+  expect(awaitingRepairOrder(target)).toEqual([radar]);
+  expect(stepUnitRepairs(target, 0, 1).map((change) => change.status)).toEqual(['repairing']);
+  expect(rcs.effectiveness()).toBe(0);
+  // A second REPAIR interrupts the job, which keeps what was restored and waits below.
+  orderRepair(target, radar);
+  expect(repairStack(target)).toEqual([radar, rcs]);
+  expect(awaitingRepairOrder(target)).toEqual([]);
+  stepUnitRepairs(target, 1, 1);
+  expect(radar.status).toBe('repairing');
+  expect(rcs.condition.status).toBe('damaged');
+  expect(rcs.health).toBeCloseTo(0.8 + 1 / (unitHitPoints(rcs) * 60), 12);
+  let t = 2;
+  while (radar.status !== eUnitStatus.Online) stepUnitRepairs(target, t++, 1);
+  expect(radar.condition).toEqual({ status: 'online', health: 1 });
+  expect(t - 1).toBeCloseTo(repairTime(radar, 0.5), -1);
+  // The party goes back to the RCS by itself and finishes it; then it stands by.
+  stepUnitRepairs(target, t++, 1);
+  expect(rcs.status).toBe('repairing');
+  while (rcs.status !== eUnitStatus.Online) stepUnitRepairs(target, t++, 1);
+  expect(repairStack(target)).toEqual([]);
+  expect(stepUnitRepairs(target, t, 1)).toEqual([]);
+  // An order for a unit destroyed or switched off lapses; destroyed units wait for a tender.
+  const ew = target.units.avionics.ew;
+  ew.condition = { status: eUnitStatus.Damaged, health: 0.1, failedAt: 5 };
+  orderRepair(target, ew);
+  ew.condition = { status: eUnitStatus.Destroyed, health: -1 };
+  expect(stepUnitRepairs(target, t, 1)).toEqual([]);
+  expect(target.repairStack).toEqual([]);
+  expect(orderRepair(target, ew)).toBe(false);
+});
+
+test('an automatic party (AI ships) takes its own jobs: power first, then helm, sensors, weapons', () => {
+  const target = ship();
+  target.autoRepair = true;
+  const { radar } = target.units.avionics;
+  const { rcs } = target.units.flight;
+  radar.condition = { status: eUnitStatus.Damaged, health: 0.5, failedAt: 1 };
+  rcs.condition = { status: eUnitStatus.Damaged, health: 0.8, failedAt: 2 };
+  expect(repairQueue(target)).toEqual([rcs, radar]);
+  stepUnitRepairs(target, 0, 1);
+  expect(rcs.status).toBe('repairing');
+  let t = 1;
+  while (radar.status !== eUnitStatus.Online && t < 1e4) stepUnitRepairs(target, t++, 1);
+  expect(rcs.status).toBe('online');
+  expect(repairQueue(target)).toEqual([]);
+  // AI ships commission with an automatic party, the player's waits for orders.
+  const ai = createSpaceShip(2, { side: eSide.Red, hullNumber: 1 }, createDefaultFlight(), { orders: () => [] });
+  expect(ai.autoRepair).toBe(true);
+  expect(ship().autoRepair).toBe(false);
+});
+
+test('the party restores the same health at either time step', () => {
+  const restored = (dt: number) => {
+    const target = ship();
+    const esm = target.units.avionics.esm;
+    esm.condition = { status: eUnitStatus.Damaged, health: 0.2, failedAt: 0 };
+    orderRepair(target, esm);
+    for (let i = 0; i < 60 / dt; i++) stepUnitRepairs(target, i * dt, dt);
+    return esm.health;
+  };
+  expect(restored(1)).toBeCloseTo(restored(1 / 60), 9);
+  expect(restored(1)).toBeCloseTo(0.2 + 60 / (unitHitPoints(ship().units.avionics.esm) * 60), 9);
 });
 
 test('the drive is a reactor: destroyed, it goes up and takes the ship with it; switched off, it does not', () => {
   const target = ship();
   target.helm.s = { ...target.helm.s, pos: { x: 0, y: 0 }, heading: 0 };
   const drive = target.units.flight.mainEngine;
-  drive.condition = { status: eUnitStatus.Damaged, health: 0.1 };
-  // A burst from astern (the section roll picks the stern), the drive hit, losing more than it has.
-  const rolls = [0.999, 0, 0.5, 0.5];
+  drive.condition = { status: eUnitStatus.Damaged, health: -0.8, failedAt: 0 };
+  // A burst from astern strikes the stern; the drive is hit and falls to −100 %.
+  const rolls = [0, 0.5, 0.5];
   applyShipDamage(target, 300, () => rolls.shift() ?? 0.5, { x: -10, y: 0 });
   expect(drive.status).toBe('destroyed');
   expect(target.reactorLost).toBe(true);
   expect(target.weapons.destroyed).toBe(true);
+  expect(target.loss).toBe('reactor');
   expect(target.lastHit).toMatchObject({ unit: drive.spec.systemType, section: 'stern', status: 'destroyed' });
   // OFFLINE is not destroyed: an ENG switch never blows the reactor.
   const other = ship();

@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest';
+import { eReport, eReportLevel } from '../src/game/enums';
 import { createBridgeReport } from '../src/ui/duelControls';
 import type { CombatFeedbackEntry } from '../src/game/combatFeedback';
 
 function entry(id: number, kind: CombatFeedbackEntry['kind']): CombatFeedbackEntry {
-  return { id, kind, time: id, text: kind };
+  return { id, kind, time: id, text: kind, report: eReport.Hit, level: eReportLevel.Advisory };
 }
 
 test('a hit stays readable across frames at high warp and outranks routine reports arriving together', () => {

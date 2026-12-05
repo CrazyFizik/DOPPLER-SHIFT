@@ -1,7 +1,7 @@
 import { EW_SUITES, type EwBlueprint } from './sensors/ewBlueprints';
 import { PDS_SETS, type PdsBlueprint } from './weapons/pdsBlueprints';
 import { TORPEDO_TYPES, type TorpedoType } from './weapons/torpedoBlueprints';
-import { RADARS, type RadarBlueprint } from './sensors/radarBlueprints';
+import { FIRE_CONTROL, fitRadar, RADARS, type FireControlBlueprint, type RadarBlueprint, type SearchRadarBlueprint } from './sensors/radarBlueprints';
 import { deg } from './vec';
 import type { InertialRatings } from './flight/inertial/dynamics';
 import { RCS_CHANNEL_SHARE, type VernierRatings } from './flight/vernier/dynamics';
@@ -97,7 +97,8 @@ export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Read
     thruster: { ...entry.thruster, engine: engineModel(entry.thruster.engine, `${key}.thruster.engine`) },
     fleetClass: checkOneOf('ships.json', `${key}.fleetClass`, entry.fleetClass, Object.values(eFleetClass)),
     service: checkOneOf('ships.json', `${key}.service`, entry.service, Object.values(eService)),
-    radar: component<RadarBlueprint>(RADARS, 'radars.json', entry.radar, `${key}.radar`),
+    radar: fitRadar(component<SearchRadarBlueprint>(RADARS, 'radars.json', entry.radar, `${key}.radar`),
+      component<FireControlBlueprint>(FIRE_CONTROL, 'fireControl.json', entry.fireControl, `${key}.fireControl`)),
     ew: component<EwBlueprint>(EW_SUITES, 'ew.json', entry.ew, `${key}.ew`),
     pds: component<PdsBlueprint>(PDS_SETS, 'pds.json', entry.pds, `${key}.pds`),
     loadout: (entry.loadout === undefined ? {} : entry.loadout) as ShipBlueprint['loadout'],

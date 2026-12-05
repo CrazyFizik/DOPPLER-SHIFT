@@ -149,6 +149,18 @@ export enum eTrackMode {
   Lost = 'LOST',
 }
 
+/** A change in the contact picture the CMS calls out to the bridge. Stable serialized values. */
+export enum eContactCall {
+  /** A track was confirmed for the first time. */
+  New = 'new',
+  /** Its class became firm. */
+  Classified = 'classified',
+  /** Its standard identity became hostile, friend or neutral. */
+  Identified = 'identified',
+  /** The track passed its retention deadline. */
+  Lost = 'lost',
+}
+
 /** Observed battle damage assessment. Stable serialized values are the bridge display codes. */
 export enum eAssessment {
   /** An impact was observed, without confirmation of destruction. */

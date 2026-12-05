@@ -6,6 +6,7 @@
 import ew from '../../../data/ew.json';
 import { checkShape, withIds } from '../data';
 import { checkEmission, type Emission } from './emission';
+import type { NoiseJammer } from './radarEquation';
 
 export interface EwBlueprint {
   id: string;
@@ -14,8 +15,11 @@ export interface EwBlueprint {
   name: string;
   /** Installed mass, t (carved out of the blueprint's sensors mass). */
   mass_t: number;
-  /** Noise jammer power relative to the reference: jam-to-noise scales with it (§6). 0: no jammer. */
-  jammerPower: number;
+  /**
+   * The noise jammer (§6, radarEquation.jamToNoise): transmitter power, kW, antenna gain toward the
+   * victim, dBi, and the band it spreads its noise over, MHz. Power 0: no jammer.
+   */
+  jammer: NoiseJammer;
   /** DRFM false targets per activation (0: no DRFM). */
   drfmGhosts: number;
   /** How long the false targets are transmitted, s. */

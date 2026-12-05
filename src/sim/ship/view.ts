@@ -1,5 +1,8 @@
 import { ewEffectiveness, fireControlEffectiveness, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
+import { esmPowerOf, esmReach_km, searchRange } from '../sensors/radarEquation';
+import { SNR_REF } from '../sensors/signature';
+import { hullRcs } from '../sensors/classifier';
 import { powerState } from './units';
 // ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
 // its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
@@ -115,6 +118,11 @@ export interface ShipView extends WorldView {
     range_km: number; frame_s: number;
     /** The search radar's longest instrumented range, km. */
     maxRange_km: number;
+    /**
+     * Where this frame sees a hull like ours in profile half the time (the radar equation, Pd 0.5),
+     * km, no farther than RANGE; and where every ESM hears it (§3.6). Absent in a hand-built view.
+     */
+    sees_km?: number; heard_km?: number;
     /** The fire-control radar works (a separate unit from the search radar). */
     fireControlAvailable: boolean;
     /** The fire-control radar's range, km: no LOCK farther, and the WPN scope's widest RANGE. */
@@ -205,6 +213,8 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     power: powerState(ship.units),
     radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
       available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
+      sees_km: Math.min(radar.range_km, searchRange(radar.spec, radarFrame(radar), hullRcs(ship.blueprint), SNR_REF, radarEffectiveness(ship))),
+      heard_km: esmReach_km(esmPowerOf(radar.spec, false, radarEffectiveness(ship))),
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
       illuminating: fireControlAvailable && radar.fireControlOn && lockKey !== undefined && torpedoes.some((t) => t.ownerId === ship.id
         && t.seekerOn && t.mode === eSeekerMode.SemiActive && t.homing === lockKey) },

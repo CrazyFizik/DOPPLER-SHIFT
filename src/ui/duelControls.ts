@@ -1,14 +1,26 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 
-import { nearBase, type Letter, type Mission, type SectorRun } from '../game/sector';
-import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind } from '../game/enums';
-import { ePowerState } from '../sim/ship/enums';
+import { nearBase, netReport, radioTimers, type Letter, type Mission, type SectorRun } from '../game/sector';
+import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind, eRadioCall } from '../game/enums';
 
-/** What COMM asks of Fleet Command: a tender, or an SOS on the open channel. */
+/** What COMM asks of Fleet Command: a tender, a call on the fleet net, or an SOS on the open channel. */
 export interface CommRequests {
   request(kind: eServiceKind): void;
+  report(call: eRadioCall): void;
+  /** The track selected on the bridge, for CONTACT and LOST. */
+  selectedTrack(): number | null;
   sos(): void;
 }
+
+/** COMM REPORTS: the calls AI captains make to their commander, each with its key's tip. */
+const REPORT_KEYS: readonly (readonly [eRadioCall, string, string])[] = [
+  [eRadioCall.Contact, 'CONTACT', 'Report the position of the selected contact to Fleet Command.'],
+  [eRadioCall.Lost, 'LOST', 'Report the selected contact lost at its last position.'],
+  [eRadioCall.Complete, 'COMPLETE', 'Report the ordered recon or attack done: nothing found there.'],
+  [eRadioCall.Damage, 'DAMAGE', 'Report hull damage.'],
+  [eRadioCall.Winchester, 'WINCHESTER', 'Report no torpedoes left aboard.'],
+  [eRadioCall.Ready, 'READY', 'Report ready for tasking: ask Fleet Command for an order.'],
+];
 
 const phases: Record<eDuelStatus, { label: string; detail: string }> = {
   [eDuelStatus.Active]: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal patrols search for you and call for reinforcements. Fire on civilians and the fleet fines you.' },
@@ -19,29 +31,11 @@ const phases: Record<eDuelStatus, { label: string; detail: string }> = {
   [eDuelStatus.Disarmed]: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
 };
 
-const signals = {
-  launch: { label: 'LAUNCH', priority: 0 },
-  hit: { label: 'TARGET HIT', priority: 3 },
-  damage: { label: 'BUREVESTNIK HIT', priority: 3 },
-  intercepted: { label: 'OWN TORPEDO INTERCEPTED', priority: 2 },
-  defence: { label: 'PDS INTERCEPT', priority: 2 },
-  miss: { label: 'MISS', priority: 2 },
-  expired: { label: 'DISARMED', priority: 2 },
-  collateral: { label: 'NON-HOSTILE HIT', priority: 3 },
-  'lock-warning': { label: 'RADAR LOCK', priority: 1 },
-  'launch-warning': { label: 'LAUNCH WARNING', priority: 1 },
-  blast: { label: 'REACTOR FLASH', priority: 2 },
-  'seeker-warning': { label: 'SEEKER WARNING', priority: 1 },
-  power: { label: 'POWER', priority: 3 },
-} satisfies Record<CombatFeedbackEntry['kind'], { label: string; priority: number }>;
-
-/** The alert banner names a power change itself: REACTOR DOWN (a SCRAM), POWER DOWN, or the restart. */
-function reportLabel(entry: CombatFeedbackEntry): string {
-  if (entry.kind !== 'power') return signals[entry.kind].label;
-  if (entry.power === ePowerState.Scram) return 'REACTOR DOWN';
-  if (entry.power === ePowerState.Down) return 'POWER DOWN';
-  return entry.text.split(':')[0].toUpperCase();
-}
+/** Which report holds the alert banner when several arrive together: the higher wins. */
+const priority = {
+  launch: 0, hit: 3, damage: 3, casualty: 3, intercepted: 2, defence: 2, miss: 2, expired: 2, collateral: 3,
+  'lock-warning': 1, 'launch-warning': 1, blast: 2, 'seeker-warning': 1, power: 3, contact: 0, air: 3, loss: 4,
+} satisfies Record<CombatFeedbackEntry['kind'], number>;
 
 /** Hold a report in real time, even if several minutes of ship time pass between glances. */
 export function createBridgeReport() {
@@ -54,13 +48,13 @@ export function createBridgeReport() {
     if (last && last.id > lastId) {
       for (const entry of entries) {
         if (entry.id <= lastId) continue;
-        if (entry.kind === 'launch' || entry.kind === 'lock-warning' || entry.kind === 'launch-warning' || entry.kind === 'seeker-warning') continue;
-        if (!pending || signals[entry.kind].priority >= signals[pending.kind].priority) pending = entry;
+        if (entry.kind === 'launch' || entry.kind === 'contact' || entry.kind === 'lock-warning' || entry.kind === 'launch-warning' || entry.kind === 'seeker-warning') continue;
+        if (!pending || priority[entry.kind] >= priority[pending.kind]) pending = entry;
       }
       lastId = last.id;
     }
     if (pending) {
-      const wait = shown && signals[pending.kind].priority > signals[shown.kind].priority ? 900 : 4000;
+      const wait = shown && priority[pending.kind] > priority[shown.kind] ? 900 : 4000;
       if (!shown || now - shownAt >= wait) {
         shown = pending;
         shownAt = now;
@@ -95,17 +89,23 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
           </dl>
           <p id="hunter-detail" hidden></p>
         </section>
-        <section class="instrument" aria-labelledby="request-title">
-          <h2 class="section" id="request-title">FLEET COMMAND</h2>
-          <div class="comm-requests">
+        <section class="instrument comm-inbox-box" aria-labelledby="fleet-title">
+          <h2 class="section" id="fleet-title">FLEET COMMAND</h2>
+          <h3 class="comm-sub" id="request-title">REQUESTS</h3>
+          <div class="comm-requests" aria-labelledby="request-title">
             <button type="button" id="comm-supply" title="Ask for a supply tender: torpedoes, decoys, PDS rounds and propellant. It meets you on the way to the anchorage; the farther out, the longer the wait.">SUPPLY</button>
             <button type="button" id="comm-repair" title="Ask for a repair tender: hull and every system restored. It takes longer than a supply run.">REPAIR</button>
-            <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too, until a tug reaches you and fills your tanks. The way home with no propellant or no power.">SOS</button>
           </div>
+          <h3 class="comm-sub" id="report-title">REPORTS</h3>
+          <div class="comm-requests comm-reports" aria-labelledby="report-title">
+            ${REPORT_KEYS.map(([call, label, tip]) => `<button type="button" data-call="${call}" title="${tip}">${label}</button>`).join('')}
+          </div>
+          <h3 class="comm-sub" id="inbox-title">ORDERS <span id="comm-unread"></span></h3>
+          <ol class="comm-inbox" id="comm-inbox" aria-labelledby="inbox-title"></ol>
         </section>
-        <section class="instrument comm-inbox-box" aria-labelledby="inbox-title">
-          <h2 class="section" id="inbox-title">MESSAGES <span id="comm-unread"></span></h2>
-          <ol class="comm-inbox" id="comm-inbox" aria-label="Messages: orders and tasks"></ol>
+        <section class="instrument comm-distress" aria-labelledby="distress-title">
+          <h2 class="section" id="distress-title">DISTRESS</h2>
+          <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too. Fleet Command answers and sends a tug, which fills your tanks. The way home with no propellant or no power.">SOS</button>
         </section>
       </div>
       <div class="console-main">
@@ -124,6 +124,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       <div class="rail rail-right">
         <section class="instrument" aria-labelledby="bulletin-title">
           <h2 class="section" id="bulletin-title">RADIO AND BULLETINS</h2>
+          <ol class="task-bulletins radio-timers" id="radio-timers" aria-label="Fleet Command services under way, with the ship time left"></ol>
           <ol class="task-bulletins" id="task-bulletins" aria-label="Radio traffic and sector bulletins, newest first"></ol>
         </section>
       </div>
@@ -147,6 +148,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const reader = communication.querySelector<HTMLElement>('#comm-read')!;
   const unreadCount = communication.querySelector<HTMLElement>('#comm-unread')!;
   const bulletins = communication.querySelector<HTMLOListElement>('#task-bulletins')!;
+  const timerBoard = communication.querySelector<HTMLElement>('#radio-timers')!;
   const score = communication.querySelector<HTMLElement>('#run-score')!;
   const survived = communication.querySelector<HTMLElement>('#run-time')!;
   const kills = communication.querySelector<HTMLElement>('#run-kills')!;
@@ -212,25 +214,52 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   repairButton.addEventListener('click', () => requests?.request(eServiceKind.Repair));
   // One press sends the SOS (players took the old press-twice guard for a dead button).
   sosButton.addEventListener('click', () => requests?.sos());
+  const reportButtons = [...communication.querySelectorAll<HTMLButtonElement>('[data-call]')];
+  for (const button of reportButtons) button.addEventListener('click', () => requests?.report(button.dataset.call as eRadioCall));
 
   const relabel = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
-  function updateRequests(run: SectorRun, time: number): void {
+  function updateRequests(run: SectorRun): void {
     for (const [kind, button, name] of [[eServiceKind.Supply, supplyButton, 'SUPPLY'], [eServiceKind.Repair, repairButton, 'REPAIR']] as const) {
       const service = run.services[kind];
       const home = !service && nearBase(run);
-      relabel(button, home ? `${name} · AT BASE` : !service ? name : service.waiting ? `${name} · WAITING` : `${name} · ${Math.ceil((service.due_s - time) / 60)} MIN`);
+      // The key keeps its name: a service under way is listed with its countdown on the radio.
+      relabel(button, name);
+      button.setAttribute('aria-pressed', String(!!service));
       button.disabled = run.over || !!service || home;
     }
     // The tug repairing alongside holds the key too; once it heads home, a new SOS calls another.
     const repairing = run.tug?.phase === 'alongside' ? run.tug : null;
-    relabel(sosButton, run.sos ? `TUG · ${Math.ceil((run.sos.due_s - time) / 60)} MIN`
-      : repairing ? `TUG · REPAIR ${Math.ceil((repairing.until_s - time) / 60)} MIN` : 'SOS');
+    sosButton.setAttribute('aria-pressed', String(!!run.sos || !!repairing));
     sosButton.disabled = run.over || !!run.sos || !!repairing;
+    // A call with nothing to report (CONTACT or LOST without a selected track) is greyed out.
+    const track = requests?.selectedTrack() ?? null;
+    for (const button of reportButtons) button.disabled = !requests || netReport(run, button.dataset.call as eRadioCall, track) === null;
+  }
+
+  // Services under way head the radio's traffic in blue, each with its countdown in the time
+  // column; they leave the list when done.
+  function updateTimers(run: SectorRun, time: number): void {
+    const timers = radioTimers(run);
+    while (timerBoard.childElementCount > timers.length) timerBoard.lastElementChild!.remove();
+    for (const [i, timer] of timers.entries()) {
+      let item = timerBoard.children[i] as HTMLElement | undefined;
+      if (!item) {
+        item = document.createElement('li');
+        const left = document.createElement('span');
+        left.className = 'report-time';
+        item.append(left, document.createElement('span'));
+        timerBoard.append(item);
+      }
+      relabel(item.children[0] as HTMLElement, timer.until_s === null ? '' : shipTime(Math.max(0, timer.until_s - time)));
+      relabel(item.children[1] as HTMLElement, `${timer.label} ${timer.state}`);
+    }
+    timerBoard.hidden = timers.length === 0;
   }
 
   function updateRun(run: SectorRun, time: number): void {
-    updateRequests(run, time);
+    updateRequests(run);
+    updateTimers(run, time);
     score.textContent = String(run.score);
     survived.textContent = shipTime(run.survived_s);
     kills.textContent = String(run.kills);
@@ -239,7 +268,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     dock.textContent = run.docked ? 'RESTOCKING' : 'AWAY';
     const all = messages(run, time);
     const unseen = all.filter((m) => m.lamp === 'NEW').length;
-    unreadCount.textContent = unseen > 0 ? `· ${unseen} NEW` : '';
+    unreadCount.textContent = unseen > 0 ? `${unseen} NEW` : '';
     const key = all.map((m) => `${m.id}:${m.lamp}`).join('|') + `#${selected}`;
     if (key !== inboxKey) {
       inboxKey = key;
@@ -296,6 +325,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       bulletins.replaceChildren(...[...run.bulletins].reverse().slice(0, 12).map(entry => {
         const item = document.createElement('li');
         if (entry.kind) item.dataset.kind = entry.kind;
+        item.dataset.level = entry.level;
         const stamp = document.createElement('span');
         stamp.className = 'report-time';
         stamp.textContent = shipTime(entry.time);
@@ -337,14 +367,13 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         if (entry.id <= lastLogId) continue;
         const item = document.createElement('li');
         item.dataset.kind = entry.kind;
+        item.dataset.level = entry.level;
         const stamp = document.createElement('span');
         stamp.className = 'report-time';
         stamp.textContent = shipTime(entry.time);
-        const text = document.createElement('span');
+        const text = document.createElement('strong');
         text.textContent = entry.text;
-        const label = document.createElement('strong');
-        label.textContent = signals[entry.kind].label;
-        item.append(stamp, label, text);
+        item.append(stamp, text);
         log.prepend(item);
       }
       while (log.childElementCount > entries.length) log.lastElementChild!.remove();
@@ -357,9 +386,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       alert.hidden = false;
       alert.dataset.kind = current.kind;
       alert.dataset.power = current.power ?? '';
-      const weapon = current.weapon === undefined ? '' : `W${String(current.weapon).padStart(2, '0')} · `;
-      alert.textContent = weapon + (current.kind === 'intercepted' ? 'INTERCEPTED' : reportLabel(current));
-      alert.title = current.text;
+      alert.textContent = current.text;
       alertUntil = now + 6000;
     }
     if (!alert.hidden && now >= alertUntil) alert.hidden = true;

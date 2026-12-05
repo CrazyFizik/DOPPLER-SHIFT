@@ -16,6 +16,8 @@ export enum eDuelStatus {
 
 /** Task objectives recorded by the sector director; values are stable mission identifiers. */
 export enum eMissionKind {
+  /** Proceed to a navigation mark and hold there below a speed limit. */
+  Navigate = 'navigate',
   /** Clear a hunting zone of its assigned patrol. */
   Hunt = 'hunt',
   /** Destroy the colliers before their convoy leaves. */
@@ -26,8 +28,48 @@ export enum eMissionKind {
   Destroy = 'destroy',
   /** Establish the identity of an arriving contact. */
   Identify = 'identify',
-  /** Reserved patrol objective; the current director does not post it. */
+  /** Fleet Command's order: search the waypoints of a datum search, or patrol an area. */
   Patrol = 'patrol',
+  /** Fleet Command's order: go to a reported enemy position and engage what is there. */
+  Attack = 'attack',
+  /** Fleet Command's order: go to a reported position and look. */
+  Recon = 'recon',
+  /** Fleet Command's recall: return to New Khiva. */
+  Rtb = 'rtb',
+}
+
+/**
+ * The player's radio calls up the fleet net (COMM REPORTS): the same reports AI captains send
+ * their commander (hunter.ts). Values are stable identifiers.
+ */
+export enum eRadioCall {
+  /** A hostile contact's position. */
+  Contact = 'contact',
+  /** A reported contact is no longer held: its last position. */
+  Lost = 'lost',
+  /** The ordered recon or attack is done: nothing found there. */
+  Complete = 'complete',
+  /** The hull has been hit: what is left of it. */
+  Damage = 'damage',
+  /** No torpedoes left aboard. */
+  Winchester = 'winchester',
+  /** Ready for tasking: asks Fleet Command for an order. */
+  Ready = 'ready',
+}
+
+/**
+ * What a base on the sector chart is (sectorMap.ts, data/sector.json): giant fixed installations,
+ * charted and selectable on NAV. Values are stable keys of data/sector.json.
+ */
+export enum eBaseKind {
+  /** A fleet's main base: its heaviest garrison, far behind the front. */
+  FleetBase = 'fleetBase',
+  /** A naval base: patrol groups and a trade terminus. */
+  NavalBase = 'navalBase',
+  /** A picket outpost nearest the enemy: one squadron, no trade. */
+  Outpost = 'outpost',
+  /** A neutral trade port: lane traffic starts and ends here. */
+  Port = 'port',
 }
 
 /** Completion state of one task, independent of whether the sector run continues. */
@@ -43,4 +85,121 @@ export enum eServiceKind {
   Supply = 'supply',
   /** Restore the hull and installed equipment. */
   Repair = 'repair',
+}
+
+/**
+ * How urgent a bridge report is, as on an aircraft's warning panel. Values are stable ids used in
+ * data/reports.json and as the log lines' `data-level` CSS attribute.
+ */
+export enum eReportLevel {
+  /** A threat to the ship now: a lock, an inbound round, a hit, a plant failure. */
+  Warning = 'warning',
+  /** Needs the captain's attention soon: a miss, a fine, a failed task, an enemy group inbound. */
+  Caution = 'caution',
+  /** Routine traffic: launches, kills, completed tasks, services. */
+  Advisory = 'advisory',
+}
+
+/**
+ * Every line the bridge log and the radio print: the key of its terse text in data/reports.json.
+ * Values are the stable JSON keys.
+ */
+export enum eReport {
+  // Receiver warnings and own-ship state.
+  /** An enemy fire-control radar holds a LOCK on us. */
+  Spike = 'spike',
+  /** An enemy radar illuminates us for a semi-active round: a torpedo is homing. */
+  Vampire = 'vampire',
+  /** A torpedo's own seeker has locked onto us. */
+  VampireTerminal = 'vampireTerminal',
+  /** Our IRST saw a reactor flash: a ship went up, on no track of ours. */
+  Flash = 'flash',
+  /** A reactor flash on the bearing of exactly one of our tracks: that contact is destroyed (KIA). */
+  Splash = 'splash',
+  /** The CMS confirmed a new track: its number and bearing. */
+  NewContact = 'newContact',
+  /** A track's class became firm. */
+  ContactClassified = 'contactClassified',
+  /** A track's identity became hostile, friend or neutral. */
+  ContactIdentified = 'contactIdentified',
+  /** A track passed its retention deadline. */
+  ContactLost = 'contactLost',
+  /** We took a hit: the struck section and the hull left. */
+  HullHit = 'hullHit',
+  /** One of our units changed status in a hit: one line per unit, after the hit's line. */
+  UnitCritical = 'unitCritical',
+  UnitRepairing = 'unitRepairing',
+  UnitOffline = 'unitOffline',
+  UnitDestroyed = 'unitDestroyed',
+  UnitOnline = 'unitOnline',
+  ReactorScram = 'reactorScram',
+  ReactorOnline = 'reactorOnline',
+  PowerDown = 'powerDown',
+  PowerOnline = 'powerOnline',
+  /** Our air reserve is low: the habitat needs the damage control party. */
+  AirLow = 'airLow',
+  /** We are lost (damage-system.md §3): the drive went up. */
+  LossReactor = 'lossReactor',
+  /** The stern frame is gone: the crew abandons ship before the reactor goes up. */
+  LossStern = 'lossStern',
+  /** The middle frame is gone: the hull broke in two; the crew abandons ship. */
+  LossSplit = 'lossSplit',
+  /** The bow frame is gone, and the crew with it. */
+  LossBow = 'lossBow',
+  /** The air ran out: the crew abandons the ship, which drifts as a derelict. */
+  LossDerelict = 'lossDerelict',
+  /** Our point defence killed an inbound round. */
+  PdKill = 'pdKill',
+  // Own rounds.
+  Away = 'away',
+  Hit = 'hit',
+  Miss = 'miss',
+  /** Enemy point defence killed our round. */
+  ShotDown = 'shotDown',
+  /** The round disarmed itself: its Δv spent. */
+  SafedFuel = 'safedFuel',
+  /** The round disarmed itself: its target stayed lost. */
+  SafedLost = 'safedLost',
+  /** The round disarmed itself: it never found a target. */
+  SafedNoTarget = 'safedNoTarget',
+  /** Our burst struck a ship that is not hostile. */
+  NeutralHit = 'neutralHit',
+  // Radio: the sector, Fleet Command and services.
+  OnStation = 'onStation',
+  AlongsideBase = 'alongsideBase',
+  NewOrders = 'newOrders',
+  TaskComplete = 'taskComplete',
+  TaskFailed = 'taskFailed',
+  Identified = 'identified',
+  CivilianLost = 'civilianLost',
+  /** Fleet Command fines a non-hostile strike. */
+  Fined = 'fined',
+  /** A Royal group sent toward the last fight. */
+  EnemyInbound = 'enemyInbound',
+  Sos = 'sos',
+  ComeAlongside = 'comeAlongside',
+  TenderSent = 'tenderSent',
+  TenderAtRv = 'tenderAtRv',
+  SupplyComplete = 'supplyComplete',
+  RepairComplete = 'repairComplete',
+  TugBusy = 'tugBusy',
+  TugUnavailable = 'tugUnavailable',
+  TugSent = 'tugSent',
+  TugLost = 'tugLost',
+  TugAlongsideRepair = 'tugAlongsideRepair',
+  TugAlongside = 'tugAlongside',
+  TugRepairComplete = 'tugRepairComplete',
+  /** The player's ship destroyed: the run is over. */
+  ShipLost = 'shipLost',
+  /** Fleet-net calls, ours and our captains': `{who}` is the calling ship. */
+  NetContact = 'netContact',
+  NetLost = 'netLost',
+  NetComplete = 'netComplete',
+  NetDamage = 'netDamage',
+  NetWinchester = 'netWinchester',
+  NetReady = 'netReady',
+  /** Fleet Command's order to one of its groups, on the net. */
+  FleetOrder = 'fleetOrder',
+  /** Fleet Command heard our call and gives no new order. */
+  FleetRoger = 'fleetRoger',
 }

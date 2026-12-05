@@ -1,4 +1,5 @@
 import { maxKmPerPx, MIN_KM_PER_PX, type Camera } from '../render/camera';
+import { CHANNEL_NAMES } from '../sim/sensors/radar';
 import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
@@ -7,11 +8,11 @@ import { angleOf, length, sub, toBearingDeg, type Vec2 } from '../sim/vec';
 import { identityLabel, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
 import { CONTACT_COLORS } from '../render/tracks';
-import { CHANNEL_NAMES } from '../sim/sensors/radar';
 import { KESTREL_BLUEPRINT } from '../sim/blueprints';
 import { TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
 import { bindButtons } from './bindButtons';
 import { createNavContactCard } from './navContactCard';
+import type { Base } from '../game/sectorMap';
 import { createWpnContactCard } from './wpnContactCard';
 import { hasRadialEstimate, inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
 import { warningText } from '../game/bridgeWarnings';
@@ -55,6 +56,8 @@ export interface HudModel {
   /** The developer truth overlay is on (TRUTH [Y]); undefined hides the button outside dev. */
   truth?: boolean;
   selected: ContactSelection;
+  /** The sector chart's bases, for a selected base's card. */
+  bases?: readonly Base[];
 }
 
 export interface Hud {
@@ -153,10 +156,13 @@ function frequencyText(ghz: number): string {
 
 /** Wall-clock milliseconds between ESM spectrum sweeps. */
 const SPECTRUM_SWEEP_MS = 1000;
+/** The emitter list is a fixed block of rows, blank when unused, so the box never scrolls or jumps. */
+const SPECTRUM_ROWS = 4;
+const BLANK_SPECTRUM_ROWS = '<li></li>'.repeat(SPECTRUM_ROWS);
 
 /** The WPN spectrum of the selected contact: its peaks, a message when there are none, and the line list. */
 export function spectrumReadout(w: ShipView, selected: ContactSelection): { peaks: SpectrumPeak[]; message?: string; listening: boolean; id: string; html: string } {
-  const none = (message: string, listening = false, id = '') => ({ peaks: [], message, listening, id, html: '' });
+  const none = (message: string, listening = false, id = '') => ({ peaks: [], message, listening, id, html: BLANK_SPECTRUM_ROWS });
   if (w.power === ePowerState.Scram || w.power === ePowerState.Down) return none('NO POWER');
   if (!w.esmAvailable) return none('ESM OFFLINE');
   if (selected?.kind === 'ownTorpedo') return none('OWN DATALINK', false, `W${String(selected.number).padStart(2, '0')}`);
@@ -166,10 +172,13 @@ export function spectrumReadout(w: ShipView, selected: ContactSelection): { peak
   const peaks = spectrumPeaks(track.emitters, w.time);
   if (peaks.length === 0) return none('NO EMISSIONS HEARD', true, id);
   const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
-  const html = peaks.map((peak) => {
+  // More emitters than rows: the live ones first, then the loudest; listed lowest frequency first.
+  const listed = [...peaks].sort((a, b) => Number(b.live) - Number(a.live) || b.level_dB - a.level_dB)
+    .slice(0, SPECTRUM_ROWS).sort((a, b) => a.carrier_GHz - b.carrier_GHz);
+  const html = listed.map((peak) => {
     const cells = [peak.band || '—', frequencyText(peak.carrier_GHz), peak.tag, `${Math.round(peak.level_dB)} dB`, peak.live ? 'LIVE' : clock(peak.age)];
     return `<li${peak.live ? '' : ' class="stale"'}>${cells.map((cell) => `<span>${escape(cell)}</span>`).join('')}</li>`;
-  }).join('');
+  }).join('') + '<li></li>'.repeat(SPECTRUM_ROWS - listed.length);
   return { peaks, listening: true, id, html };
 }
 
@@ -381,16 +390,15 @@ export function createHud(
       </div>
     </section>
     <section class="instrument nav-order" data-box="order" aria-labelledby="hud-order-title">
-    <h2 class="section" id="hud-order-title">ORDER</h2>
+    <h2 class="section" id="hud-order-title">ORDER <span id="hud-phase"></span></h2>
     <div id="hud-order"></div>
-    <div id="hud-nav-limit" class="warn" role="status"></div>
-    <div id="hud-phase"></div>
-    <div id="hud-route-fuel" hidden></div>
-    <div id="hud-saturation" class="warn" role="status" hidden></div>
+    <div class="order-alerts"><span id="hud-nav-limit" class="warn" role="status"></span><span id="hud-saturation" class="warn" role="status"></span></div>
+    <div id="hud-route-fuel"></div>
     <div class="buttons">
       ${button('t', 'PLOT', 'Click the plot to add waypoints while PLOT is on; any other key or button ends it', 'data-order="plot" id="hud-plot"')}
       ${button('c', 'COURSE', 'Click the plot once to set the destination', 'data-order="course-tool" id="hud-course-tool"')}
       ${button('h', 'STOP', 'Brake to a stop', 'data-order="stop"')}
+      ${button('q', 'COAST', 'Cut the drive and stop the rotation: drift on the present course', 'data-order="coast"')}
       ${button('k', 'KEEP', 'Keep course through the final waypoint instead of stopping on it', 'data-order="course" id="hud-course"')}
     </div>
     </section>`;
@@ -432,13 +440,12 @@ export function createHud(
     </section>
     <section class="instrument" data-box="sensors" aria-labelledby="hud-sensors-title">
       <h2 class="section" id="hud-sensors-title">SENSORS</h2>
-      <div class="row" data-weapon-only hidden title="Search radar range (set by the plot zoom or the scope range) and its frame time: every direction is revisited once per frame"><span>RNG/PPI</span><span id="hud-passive"></span></div>
+      <div class="row" data-weapon-only hidden title="Search radar frame time at the scope's RANGE: every direction is revisited once per frame"><span>PPI</span><span id="hud-passive"></span></div>
       <div class="row" data-weapon-only hidden title="Our infrared signature: the drive plume, in percent of a full burn"><span>SIG</span><span id="hud-sig"></span></div>
       <ol id="hud-rwr-list" class="rwr-list" aria-label="Radar warning receiver: threats by bearing"></ol>
       <div class="buttons" id="hud-sensor-buttons">
-        ${button('l', 'FC RADAR <b id="hud-fc"></b>', 'Toggle fire-control radar. It tracks a selected contact with a range solution and warns the target while illuminating it.', 'id="hud-fc-button"')}
-        ${button('f', 'CH <b id="hud-channel"></b>', 'Shift the radar to the next channel, away from interference', 'data-weapon-only hidden')}
-        ${button('n', 'MTI <b id="hud-mti-state"></b>', 'Toggle moving-target filtering of clutter', 'id="hud-mti" data-weapon-only hidden')}
+        ${button('f', 'CH <b id="hud-channel"></b>', 'Shift the radar to the next channel, away from interference', 'id="hud-channel-button" data-weapon-only hidden')}
+        ${button('n', 'MTI <b id="hud-mti-state"></b>', 'Toggle moving-target filtering of clutter', 'id="hud-mti"')}
       </div>
     </section>
     <section class="instrument spectrum-box" data-box="spectrum" aria-labelledby="hud-spectrum-title">
@@ -450,7 +457,7 @@ export function createHud(
     <section class="instrument nav-command-group nav-defence" data-box="ew" aria-labelledby="hud-ew-title">
       <h2 class="section" id="hud-ew-title">EW</h2>
       <div class="buttons" id="hud-ew-buttons">
-        ${button('r', '<span id="hud-radar-name">RADAR</span> <b id="hud-radar"></b>', 'Toggle search and fire-control radars together', 'id="hud-radar-button"')}
+        ${button('r', 'RADAR <b id="hud-radar"></b>', 'Toggle the search and fire-control radars together. Fire control locks the selected ranged track; transmitting reveals you to listening ships.', 'id="hud-radar-button"')}
         ${button('x', 'XPDR <b id="hud-xpdr"></b>', 'Toggle your transponder reply to IFF interrogations', 'id="hud-xpdr-button"')}
         ${button('j', 'JAM <b id="hud-jam"></b>', 'Toggle noise jamming', 'id="hud-jam-button"')}
         ${button('z', 'CHAFF <b id="hud-decoys"></b>', 'Deploy one decoy kit: radar chaff and an infrared flare', 'id="hud-chaff-button"')}
@@ -524,7 +531,7 @@ export function createHud(
     button.addEventListener('click', () => setWarp(level));
     return { button, level };
   });
-  const sensorButtons = [...station.querySelectorAll<HTMLButtonElement>('[data-key="r"],[data-key="l"],[data-key="f"],[data-key="n"]')];
+  const sensorButtons = [...station.querySelectorAll<HTMLButtonElement>('[data-key="r"],[data-key="f"],[data-key="n"]')];
   const jamButton = station.querySelector<HTMLButtonElement>('#hud-jam-button')!;
   const xpdrButton = station.querySelector<HTMLButtonElement>('#hud-xpdr-button')!;
   const chaffButton = station.querySelector<HTMLButtonElement>('#hud-chaff-button')!;
@@ -644,16 +651,16 @@ export function createHud(
       stopButton.disabled = controlsClosed || nav === 0;
       courseButton.toggleAttribute('disabled', controlsClosed || nav < 1);
       const fcOffline = !w.radar.fireControlAvailable;
-      for (const button of sensorButtons) button.disabled = controlsClosed || (button.id === 'hud-fc-button' ? fcOffline : sensorsOffline);
+      for (const button of sensorButtons) button.disabled = controlsClosed || sensorsOffline;
       xpdrButton.disabled = controlsClosed;
       jamButton.disabled = controlsClosed || ewOffline;
       chaffButton.disabled = controlsClosed || ewOffline || w.ew.chaff === 0;
       drfmButton.disabled = controlsClosed || ewOffline || w.ew.drfmActive || w.ew.drfmReadyIn > 0;
       const navLimit = controlsClosed ? 'Bridge orders closed'
-        : w.power === ePowerState.Scram ? 'REACTOR SCRAM · no thrust, no power · SOS on COMM'
-        : w.power === ePowerState.Down ? 'POWER DOWN · no power · SOS on COMM'
-        : nav === 0 ? 'Flight computer offline · coast only'
-        : nav < 1 ? 'Flight computer damaged · stop or coast only' : '';
+        : w.power === ePowerState.Scram ? 'REACTOR SCRAM, NO THRUST, NO POWER'
+        : w.power === ePowerState.Down ? 'POWER DOWN, NO POWER'
+        : nav === 0 ? 'FLIGHT COMPUTER OFFLINE, COAST ONLY'
+        : nav < 1 ? 'FLIGHT COMPUTER DAMAGED, STOP OR COAST ONLY' : '';
       setText(el('hud-nav-limit'), navLimit);
       // A SCRAM burns in alarm red, a POWER DOWN in orange, until the power is back.
       el('hud-nav-limit').classList.toggle('alarm', !controlsClosed && w.power === ePowerState.Scram);
@@ -664,18 +671,18 @@ export function createHud(
       if (fcOffline) fireControlState = 'OFFLINE';
       // The key shows the mode only: the locked track's number is on the TARGET card.
       else if (w.radar.fireControlOn) fireControlState = w.lock === null ? 'STBY' : w.radar.illuminating ? 'ILLUM' : 'LOCK';
+      // One key drives both radars: it shows the lock when there is one, else what transmits.
       let radarState = searchState;
-      if (onNav && !sensorsOffline) {
+      if (!sensorsOffline) {
         if (w.radar.fireControlOn && w.lock !== null) radarState = fireControlState;
         else if (w.radar.fireControlOn && !w.radar.on) radarState = 'FC STBY';
         else if (w.radar.on && !w.radar.fireControlOn) radarState = 'SEARCH ONLY';
       }
       setText(el('hud-radar'), radarState);
-      setText(el('hud-fc'), fireControlState);
       setText(el('hud-channel'), CHANNEL_NAMES[w.radar.channel]);
       setText(el('hud-mti-state'), w.radar.mti ? 'ON' : 'OFF');
       const frame = w.radar.frame_s < 10 ? w.radar.frame_s.toFixed(1) : Math.round(w.radar.frame_s).toString();
-      setText(el('hud-passive'), !w.radar.available ? 'OFFLINE' : w.radar.on ? `${kmNumber.format(w.radar.range_km)} km · ${frame} s` : 'OFF');
+      setText(el('hud-passive'), !w.radar.available ? 'OFFLINE' : w.radar.on ? `${frame} s` : 'OFF');
       setText(el('hud-sig'), `${Math.round(100 * w.throttle)} %`);
       setText(el('hud-xpdr'), w.transponderOn ? 'ON' : 'OFF');
       setText(el('hud-jam'), ewOffline ? 'OFFLINE' : w.ew.jammer ? 'ON' : 'OFF');
@@ -684,9 +691,8 @@ export function createHud(
       else if (w.ew.drfmReadyIn > 0) drfm = clock(Math.ceil(w.ew.drfmReadyIn));
       setText(el('hud-drfm'), ewOffline ? 'OFFLINE' : drfm);
       setText(el('hud-decoys'), `×${w.ew.chaff}`);
-      const mixedRadars = onNav && !sensorsOffline && w.radar.on !== w.radar.fireControlOn;
+      const mixedRadars = !sensorsOffline && w.radar.on !== w.radar.fireControlOn;
       setPressed(el('hud-radar-button'), mixedRadars ? 'mixed' : !sensorsOffline && w.radar.on);
-      setPressed(el('hud-fc-button'), !fcOffline && w.radar.fireControlOn);
       setPressed(el('hud-mti'), w.radar.mti);
       setPressed(el('hud-xpdr-button'), w.transponderOn);
       setPressed(el('hud-jam-button'), w.ew.jammer);
@@ -694,12 +700,12 @@ export function createHud(
       updateRwr(w, !w.esmAvailable);
       const sensorLamp: Lamp = sensorsOffline ? 'fail' : null;
       for (const button of sensorButtons) {
-        if (button.id !== 'hud-radar-button' && button.id !== 'hud-fc-button') setLamp(button, sensorLamp);
+        if (button.id !== 'hud-radar-button') setLamp(button, sensorLamp);
       }
       setLamp(jamButton, ewOffline ? 'fail' : null);
       setLamp(chaffButton, ewOffline ? 'fail' : null);
+      // Amber while only one radar answers the switch (the other damaged).
       setLamp(el('hud-radar-button'), sensorsOffline ? 'fail' : mixedRadars ? 'busy' : null);
-      setLamp(el('hud-fc-button'), fcOffline ? 'fail' : w.radar.fireControlOn && w.lock === null ? 'busy' : null);
       setLamp(drfmButton, ewOffline ? 'fail' : !w.ew.drfmActive && w.ew.drfmReadyIn > 0 ? 'busy' : null);
       const helmLamp: Lamp = !controlsClosed && nav === 0 ? 'fail' : null;
       setLamp(stopButton, helmLamp);
@@ -721,7 +727,7 @@ export function createHud(
       }
       if (onNav) {
         if (navCard.body.parentElement !== targetBody) targetBody.replaceChildren(navCard.body);
-        navCard.update(w, model.selected);
+        navCard.update(w, model.selected, model.bases);
       } else {
         if (wpnCard.body.parentElement !== targetBody) targetBody.replaceChildren(wpnCard.body);
         wpnCard.update(w, model.selected);
@@ -779,15 +785,13 @@ export function createHud(
       setPressed(truthButton, model.truth === true);
       setPressed(courseToolButton, model.tool === 'course');
       setText(order, model.order);
-      setText(phase, `${w.phase.toUpperCase()} · ${statusLabel[w.status]}`);
+      setText(phase, `${w.phase.toUpperCase()} ${statusLabel[w.status]}`);
       phase.classList.toggle('alarm', w.status === eOrderStatus.NoPropellant);
       phase.classList.toggle('warn', w.status === eOrderStatus.InsufficientDeltaV || w.status === eOrderStatus.Unverified);
-      setText(routeFuel, model.routeFuel);
-      routeFuel.hidden = !model.routeFuel;
+      setText(routeFuel, model.routeFuel ?? '');
       routeFuel.classList.toggle('warn', model.routeFuelWarning);
       // The autopilot asked for more than the hull can deliver: a planning error, shown, not hidden.
-      saturation.hidden = !(w.saturation > 0);
-      if (w.saturation > 0) setText(saturation, `THRUST LIMIT · ${Math.ceil(100 * w.saturation)} % SHORT`);
+      setText(saturation, w.saturation > 0 ? `THRUST LIMIT, ${Math.ceil(100 * w.saturation)} % SHORT` : '');
       warpButtons.forEach(({ button, level }) => {
         setPressed(button, level === warp);
       });

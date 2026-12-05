@@ -73,11 +73,13 @@ export const WEAPON_TUNING = {
    */
   tubes: { reload_s: 600, salvoInterval_s: 30, declaration_s: 120 },
   /**
-   * A destroyed ship breaks into `min`-`max` large fragments, each `rcsShare` of its radar
-   * cross-section, flung out at `spread_kms` (one sigma) about its drift. Radar tracks them like
-   * rocks: no plume, no emission. They drift off after `life_s`, the time a wreck stays in the sector.
+   * A drive that goes up leaves `min`-`max` small fragments, each `rcsShare` of the hull's radar
+   * cross-section, flung out fast (`spread_kms`, one sigma): they leave the plot quickly and are
+   * gone after `life_s` (damage-system.md §3). Nothing else of the ship remains.
    */
-  debris: { min: 3, max: 5, rcsShare: 0.25, spread_kms: 0.1, life_s: 3_600 },
+  fragments: { min: 10, max: 20, rcsShare: 0.02, spread_kms: 1, life_s: 600 },
+  /** A hull broken in the middle: the stern piece, `rcsShare` of the cross-section, parts at `parting_kms`. */
+  sternPiece: { rcsShare: 0.4, parting_kms: 0.02 },
   /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */
   hull: { points: 100 },
 } as const;

@@ -256,7 +256,7 @@ test('an own torpedo card shows its steering law and fuse state; another ship\'s
   const field = (v: ReturnType<typeof view>, label: string) =>
     navContactDetails(v, { kind: 'ownTorpedo', number: 2 })?.fields.find((f) => f.label === label)?.value;
   expect(field(safe, 'FUSE')).toBe('Safe');
-  expect(field(safe, 'PHASE')).toBe('Terminal · infrared · PN');
+  expect(field(safe, 'PHASE')).toBe('Terminal, infrared, PN');
   expect(field(view(true), 'FUSE')).toBe('Armed');
   // The enemy round (owner 2, launch 1) is not ours: no card for it.
   expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();

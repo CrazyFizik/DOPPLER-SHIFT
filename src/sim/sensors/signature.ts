@@ -3,6 +3,7 @@
 // it carries (radar on a channel, noise jammer, DRFM false targets).
 import { angleOf, sub, wrapAngle, type Vec2 } from '../vec';
 import type { EmitterParams } from './emission';
+import type { Illumination } from './radarEquation';
 import { SENSOR_TUNING } from './tuning';
 import type { eEmitterKind, eBroadcastRole, eObjectKind, eSpectralClass } from './enums';
 
@@ -16,6 +17,8 @@ export interface Transmission {
   params: EmitterParams;
   /** An addressed emission (a LOCK): only this receiver's ESM hears it. */
   receiverId?: number;
+  /** A beam held on one receiver (an active seeker homing): that receiver hears this power, everyone else `power`. */
+  boresight?: { receiverId: number; power: number };
 }
 
 /** One DRFM false target: offsets from the jamming ship, as our radar would measure them. */
@@ -35,7 +38,7 @@ export interface Signature {
   pos: Vec2;
   vel: Vec2;
   heading: number;
-  /** Radar cross-section relative to the reference corvette in profile. */
+  /** Radar cross-section, m² (a ship's: in profile). */
   rcs: number;
   /** Ships only: the cross-section depends on aspect (nose 1×, beam 3×). */
   aspectDependent: boolean;
@@ -47,10 +50,14 @@ export interface Signature {
   transmissions?: Transmission[];
   /** Main-drive throttle, 0–1: our own plume closes the stern cone (baffles). */
   throttle: number;
-  radar: { power: number; channel: number; frame_s: number } | null;
+  /**
+   * Its search transmitter on the air: `power` is its ESM power (radarEquation.esmPowerOf); the illumination (watts over the frame's solid angle) lights targets
+   * for passive radar.
+   */
+  radar: ({ power: number; channel: number } & Illumination) | null;
   /** An addressed fire-control emission. Only this receiver's ESM samples it. */
   directedRadar?: { receiverId: number; power: number };
-  /** Noise-jammer power, 0–1. */
+  /** Noise jammer on the air: its noise density, W/Hz of effective radiated power (radarEquation.jammerDensity); 0 off. */
   jammer: number;
   /** Active DRFM false targets, or null. */
   drfm: DrfmGhost[] | null;
@@ -65,7 +72,7 @@ export function thresholdFor(pfa: number): number {
   return -Math.log(pfa);
 }
 
-/** SNR of the reference target at R_ref, full power: the value that gives Pd = 0.5 at the default threshold. */
+/** The SNR that gives Pd = 0.5 at the default threshold (a radar's quoted detection range). */
 export const SNR_REF = thresholdFor(SENSOR_TUNING.radar.pfa) / Math.LN2 - 1;
 
 /** Pd = exp(−T / (1 + SNR)), Swerling I with a square-law detector (§3.2). */
@@ -73,7 +80,7 @@ export function detectionProbability(snr: number, threshold: number): number {
   return Math.exp(-threshold / (1 + snr));
 }
 
-/** Radar cross-section seen from `observer`: aspect-dependent for ships, relative to the profile. */
+/** Radar cross-section seen from `observer`, m²: aspect-dependent for ships (the profile is beam-on). */
 export function crossSection(target: Signature, observer: Vec2): number {
   if (!target.aspectDependent) return target.rcs;
   const lineOfSight = angleOf(sub(observer, target.pos));
@@ -82,14 +89,12 @@ export function crossSection(target: Signature, observer: Vec2): number {
   return target.rcs * (nose + (beam - nose) * off) / beam;
 }
 
-/** SNR = SNR_ref · (R_ref/R)⁴ · (P/P_max) · (σ/σ_ref) (§3.2). */
-export function radarSnr(range: number, power: number, sigmaRatio: number): number {
-  const ratio = SENSOR_TUNING.radar.rangeRef_km / range;
-  return SNR_REF * ratio ** 4 * power * sigmaRatio;
-}
-
-/** ESM SNR: 1 at the range where an emitter of this power is just heard, R_esm = R_esm_ref·√P (§3.6). */
+/**
+ * ESM SNR: 1 at the range where an emitter of this power is just heard, R_esm = R_esm_ref·√P (§3.6);
+ * 0 beyond the receiver's instrumented limit (esm.maxRange_km).
+ */
 export function esmSnr(range: number, power: number): number {
+  if (range > SENSOR_TUNING.esm.maxRange_km) return 0;
   const ratio = SENSOR_TUNING.esm.rangeRef_km / range;
   return power * ratio * ratio;
 }

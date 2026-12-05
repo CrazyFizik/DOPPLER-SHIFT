@@ -10,3 +10,11 @@ export enum eGroupRole {
   /** Protects a guarded ship until it is lost or recalled. */
   Convoy = 'convoy',
 }
+
+/** A group's make-up, from data/groupTemplates.json: which classes, how many of each. */
+export enum eGroupTemplate {
+  /** Capital ship group: a battleship or battlecruiser, cruisers, destroyers and a few smaller ships. */
+  Csg = 'csg',
+  /** Squadron: two to four ships of one class. */
+  Squadron = 'squadron',
+}

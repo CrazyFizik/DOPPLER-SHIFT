@@ -5,7 +5,8 @@ import { radarSwitchOrders } from './input/bridgeRadar';
 import { followShip, maxKmPerPx, recenterOnShip, worldToScreen, zoomStep, type Camera } from './render/camera';
 import { drawReceiverWarning, drawRwrBearings } from './render/receiverWarning';
 import { drawDistress } from './render/distress';
-import { pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
+import { pickBase, pickContact, selectedRadarTrack, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
+import { drawSectorChart } from './render/sectorChart';
 import { drawPlot } from './render/plot';
 import { drawPowerLoss } from './render/powerLoss';
 import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
@@ -13,14 +14,14 @@ import { drawTruth } from './render/truth';
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension, forecastTargetVelocity } from './game/plotForecast';
-import { advanceSectorFrame, createSectorRun, openMissions, requestService, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
+import { advanceSectorFrame, blastCountdown, createSectorRun, openMissions, radioCall, requestService, SECTOR_TUNING, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
 import { createRunOverlay } from './ui/runOverlay';
 import { createBridgeEffects } from './ui/effects';
 import { createEventLog } from './ui/eventLog';
 import { combatFeedback } from './game/combatFeedback';
 import { createCombatSounds } from './audio/combatSounds';
 import type { Order } from './sim/ship/spaceShip';
-import { isSwitchedOff, switchable, syncFlightUnits, toggleUnit } from './sim/ship/damage';
+import { airReserve, awaitingRepairOrder, isSwitchedOff, leakRate, repairable, repairStack, repairTime, switchable, syncFlightUnits, toggleUnit } from './sim/ship/damage';
 import { shipView } from './sim/ship/view';
 import { encounterTime } from './sim/ship/encounter';
 import { createDuelControls } from './ui/duelControls';
@@ -33,6 +34,7 @@ import { createHud, type HudModel } from './ui/hud';
 import { SandboxSettings } from './ui/sandboxSettings';
 import { createBridgeStations } from './ui/bridgeStations';
 import { createSupportStations } from './ui/supportStations';
+import { bindButtons } from './ui/bindButtons';
 import { createWeaponScope } from './render/weaponScope';
 import { MIN_RADAR_RANGE_KM } from './sim/sensors/radar';
 import { type ePilotKind, eFuelFeasibility, eFlightModelId } from './sim/flight/enums';
@@ -85,7 +87,7 @@ function ownPosition(): Vec2 {
   return points[model].s.pos;
 }
 let cam: Camera = { center: ownPosition(), kmPerPx: 10, widthPx: 0, heightPx: 0, followOffset: { x: 0, y: 0 },
-  maxSpanKm: 2 * SENSOR_TUNING.radar.maxRange_km * (1 + SENSOR_TUNING.radar.displayMargin) };
+  maxSpanKm: 2 * run.map.radius_km * (1 + SENSOR_TUNING.radar.displayMargin) };
 
 const pad3 = (n: number): string => String(Math.round(n) % 360).padStart(3, '0');
 const engine = KESTREL_BLUEPRINT.thruster.engine;
@@ -102,9 +104,6 @@ function goTo(p: Vec2, append: boolean): void {
   issueOrder({ kind: append ? 'addPoint' : 'goTo', point: p });
 }
 
-function toggleBridgeRadar(control: 'radar' | 'fireControl'): void {
-  for (const order of radarSwitchOrders(stations.active, control, player.sensors.radar)) issueOrder(order);
-}
 
 function selectModel(chosen: eFlightModelId): void {
   model = chosen;
@@ -145,7 +144,9 @@ function selectContact(contact: ContactSelection): void {
 }
 
 function selectAt(p: Vec2, camera = cam): void {
-  selectContact(pickContact(bridgeView, p, SELECT_RADIUS_PX * camera.kmPerPx));
+  const radius = SELECT_RADIUS_PX * camera.kmPerPx;
+  // Charted bases are on the NAV plot only; a contact over a base wins.
+  selectContact(pickContact(bridgeView, p, radius) ?? (camera === cam ? pickBase(run.map.bases, p, radius) : null));
 }
 
 /** A tube key: launch from that tube at the selected track. */
@@ -182,8 +183,7 @@ const controls: InputHandlers = {
   clearTool() { navTool = null; },
   stop() { issueOrder({ kind: 'stop' }); },
   toggleCourse() { issueOrder({ kind: 'toggleCourse' }); },
-  toggleRadar() { toggleBridgeRadar('radar'); },
-  toggleFireControl() { toggleBridgeRadar('fireControl'); },
+  toggleRadar() { for (const order of radarSwitchOrders(player.sensors.radar)) issueOrder(order); },
   nextChannel() { issueOrder({ kind: 'channel', channel: (player.sensors.radar.channel + 1) % SENSOR_TUNING.radar.channels }); },
   toggleMti() { issueOrder({ kind: 'mti', on: !player.sensors.radar.mti }); },
   toggleTransponder() { issueOrder({ kind: 'transponder', on: !player.transponder.on }); },
@@ -191,6 +191,7 @@ const controls: InputHandlers = {
   startDrfm() { issueOrder({ kind: 'drfm' }); },
   dropChaff() { issueOrder({ kind: 'chaff' }); },
   clearMemory() { issueOrder({ kind: 'clearMemory' }); },
+  repair() { support.repairSelected(); },
 
   // SALVO: every ready tube fires at the selected track, one after another (WEAPON_TUNING.tubes).
   startSalvo() {
@@ -249,6 +250,8 @@ const effects = createBridgeEffects(document.getElementById('app')!);
 const showRunOver = createRunOverlay(document.getElementById('app')!, () => location.reload());
 const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!, {
   request: (kind) => requestService(run, kind),
+  report: (call) => radioCall(run, call, selectedContact?.kind === 'track' ? selectedContact.number : null),
+  selectedTrack: () => (selectedContact?.kind === 'track' ? selectedContact.number : null),
   sos: () => sendSos(run),
 });
 const playHitSounds = createCombatSounds(document.querySelector<HTMLButtonElement>('#combat-sound')!);
@@ -257,7 +260,21 @@ const support = createSupportStations(document.getElementById('station-engineeri
   toggle: (unit) => toggleUnit(player, unit),
   switchable: (unit) => switchable(player, unit),
   isOff: (unit) => isSwitchedOff(unit),
+}, {
+  // REPAIR is an order: the party takes it on the next tick, like every other command.
+  repair: (unit) => issueOrder({ kind: 'repair', unit: unit.spec.installationId }),
+  repairable: (unit) => repairable(player, unit),
+  stack: () => repairStack(player),
+  timeLeft: (unit) => repairTime(unit),
+  air: () => {
+    const drain = 1 - player.units.crew.habitat.effectiveness();
+    return { share: player.air, left_s: drain > 0 ? player.air * airReserve(player) / drain : Infinity };
+  },
+  leak: () => leakRate(player) * 3_600,
+  blastIn: () => blastCountdown(run),
 });
+bindButtons(document.getElementById('station-engineering')!, commands);
+const engineeringTab = document.getElementById('tab-engineering')!;
 const scopeRange = document.querySelector<HTMLSelectElement>('#scope-range')!;
 const scope = createWeaponScope(document.querySelector<HTMLCanvasElement>('#weapon-scope')!, {
   range: document.querySelector<HTMLSelectElement>('#scope-range')!,
@@ -317,6 +334,8 @@ function routeFuelText(point: FlightState, budget: ReturnType<typeof routeBudget
 }
 
 let lastFrame = performance.now();
+/** The clock went to ×60 once when our ship was lost. */
+let lossWarped = false;
 document.addEventListener('visibilitychange', () => {
   // Browsers can suspend animation frames for the entire hidden interval.
   lastFrame = performance.now();
@@ -339,6 +358,11 @@ function frame(now: number): void {
     if (radarTrack !== bridgeView.lock) issueOrder({ kind: 'lock', track: radarTrack });
   }
   advanceSectorFrame(run, steps);
+  // Our ship lost but the run not yet over: the clock runs at ×60 until the end comes.
+  if (player.weapons.destroyed && !run.over && !lossWarped) {
+    lossWarped = true;
+    clock.warp = 60;
+  }
   const point = player.helm;
   const time = encounterTime(encounter);
 
@@ -365,6 +389,7 @@ function frame(now: number): void {
       const pathClock = run.simulationRate === TICKS_PER_SECOND && encounter.timeTicks === point.tick
         ? undefined : { start: encounter.timeTicks, step: TICKS_PER_SECOND / run.simulationRate };
       drawPlot(ctx, cam, view, forecast.points, target, point.orderKind === 'goTo' ? route : null, flightTrackExtension(forecast), selectedContact, pathClock);
+      drawSectorChart(ctx, cam, run.map, selectedContact?.kind === 'base' ? selectedContact.number : null, { base: 0, radius_km: SECTOR_TUNING.dockRadius_km });
       drawMissionMarks(ctx, cam, openMissions(run));
       drawServicePoints(ctx, cam, servicePoints(run));
       drawTug(ctx, cam, tugMark(run));
@@ -372,6 +397,7 @@ function frame(now: number): void {
         drawGuideLines(ctx, cam, player.helm.s.pos, [
           ...openMissions(run).filter((mission) => mission.point || mission.route?.length)
             .map((mission) => ({ pos: (mission.point ?? mission.route![0]), label: mission.marker ?? mission.title, color: MISSION_COLOR })),
+          { pos: run.map.bases[0].pos, label: run.map.bases[0].name.toUpperCase(), color: CONTACT_COLORS.friendly },
           ...[...servicePoints(run), ...(tugMark(run) ? [tugMark(run)!] : [])].map((point) => ({ pos: point.pos, label: point.label, color: CONTACT_COLORS.friendly })),
         ]);
       }
@@ -412,6 +438,7 @@ function frame(now: number): void {
     guides,
     truth: truthAvailable ? truth : undefined,
     selected: selectedContact,
+    bases: run.map.bases,
   };
   const feedback = combatFeedback(encounter, player.id);
   updateMission(duel.status, feedback, now, run, time);
@@ -419,12 +446,21 @@ function frame(now: number): void {
   showRunOver(run);
   playHitSounds(feedback);
   playHitSounds.seeker(view.rwr.seeker || view.rwr.launch);
-  playHitSounds.distress(view.rwr.distress.map((beacon) => beacon.id));
+  // Our own beacon keys the same Morse call on the open channel as any other.
+  playHitSounds.distress([...view.rwr.distress.map((beacon) => beacon.id), ...(player.sosBeacon ? [player.id] : [])]);
   effects.feedback(feedback);
   effects.torpedoes(encounter.torpedoes, player.id, now, encounter.disarmed);
   effects.blasts(encounter.blasts, player.id, player.units.avionics.irst.effectiveness() > 0, now);
   hud.update(view, clock.warp, cam, instruments);
   if (stations.active === 'station-engineering') support.updateEngineering(player.units, view, instruments);
+  // ENG lights up, as COMM does for a new message, while a DAMAGED unit waits for a REPAIR order.
+  const damaged = awaitingRepairOrder(player).length > 0;
+  if (engineeringTab.hasAttribute('data-alert') !== damaged) {
+    engineeringTab.toggleAttribute('data-alert', damaged);
+    engineeringTab.setAttribute('aria-label', damaged ? 'Engineering, damaged equipment' : 'Engineering');
+    if (damaged) engineeringTab.title = 'Damaged equipment';
+    else engineeringTab.removeAttribute('title');
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

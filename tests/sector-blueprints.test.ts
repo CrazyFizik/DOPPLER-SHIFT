@@ -9,6 +9,14 @@ import { HULL_SECTIONS } from '../src/sim/ship/subsystem';
 import { allUnits, unitById, unitsInSection } from '../src/sim/ship/units';
 import { eSide } from '../src/sim/ship/enums';
 
+/** SOS, then Fleet Command's answer at once: the tug puts out. */
+function sosAnswered(run: Parameters<typeof sendSos>[0]): void {
+  sendSos(run);
+  if (!run.sos) return;
+  run.sos.reply_s = 0;
+  advanceSectorFrame(run, run.simulationRate);
+}
+
 function expectCommissioned(ship: SpaceShip, design: ShipBlueprint): void {
   expect(ship.blueprint).toBe(design);
   expect(ship.helm.blueprint).toBe(design);
@@ -71,7 +79,9 @@ test('the director commissions the active Royal patrol, civilian trader and Impe
   advanceSectorFrame(run, 1);
   const trader = run.duel.encounter.ships.find(ship => ship.identity.side === eSide.Neutral)!;
   expectCommissioned(trader, SHIPS.trader);
-  sendSos(run);
+  // Out from the base, so the tug is still on its way after the answer.
+  run.duel.player.helm.s.pos = { x: 3_000, y: 0 };
+  sosAnswered(run);
   const tug = run.duel.encounter.ships.find(ship => ship.id === run.tugShipId)!;
   expectCommissioned(tug, SHIPS.bogatyr);
   expect(tug.identity.side).toBe('blue');

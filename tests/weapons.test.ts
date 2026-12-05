@@ -1,4 +1,5 @@
 import { FOUR_TUBES, duel, raiderTrack, hullAfter, placedRound } from './fixtures/weapons';
+import { eReport } from '../src/game/enums';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, shatter, stepEncounter } from '../src/sim/ship/encounter';
@@ -18,6 +19,10 @@ import { eSide, eUnitStatus } from '../src/sim/ship/enums';
 import { eTrackStatus, eObjectKind } from '../src/sim/sensors/enums';
 import { ePastEstimate, eSeekerMode } from '../src/sim/weapons/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
+
+/** The log without the contact picture's call-outs: these tests follow the rounds alone. */
+const weaponFeedback = (encounter: Parameters<typeof combatFeedback>[0], shipId: number) =>
+  combatFeedback(encounter, shipId).filter((event) => event.kind !== 'contact');
 
 test('a near miss bursts at its closest approach: the fragment field strikes every ship inside it', () => {
   const { player, raider, encounter, step } = duel();
@@ -290,7 +295,7 @@ test('an anti-radiation round falls back to infrared, chases a fleeing burning s
   expect(homed).toBe(true);
   expect(laws).toContain('infrared:proportional');
   // One hit; a burst from astern on the drive may blow its reactor too (a flash in our log).
-  const kinds = combatFeedback(encounter, player.id).map((event) => event.kind);
+  const kinds = weaponFeedback(encounter, player.id).map((event) => event.kind);
   expect(kinds.filter((kind) => kind === 'hit')).toHaveLength(1);
   expect(kinds.every((kind) => kind === 'hit' || kind === 'blast')).toBe(true);
   expect(raider.weapons.hull).toBeLessThan(WEAPON_TUNING.hull.points);
@@ -312,7 +317,7 @@ test('a torpedo whose Δv runs out coasts for fuelOut_s, then disarms and is los
   expect(gone).toBeGreaterThanOrEqual(WEAPON_TUNING.guidance.fuelOut_s);
   expect(gone).toBeLessThan(WEAPON_TUNING.guidance.fuelOut_s + 2);
   expect(raider.weapons.hull).toBe(WEAPON_TUNING.hull.points);
-  expect(combatFeedback(encounter, player.id).map((event) => event.kind)).toEqual(['expired']);
+  expect(weaponFeedback(encounter, player.id).map((event) => event.kind)).toEqual(['expired']);
   // The plot draws no burst for it.
   expect(encounter.disarmed).toEqual([round.id]);
 });
@@ -336,9 +341,10 @@ test('a torpedo that burns its last Δv keeps flying until the coast runs out, t
   expect(encounter.torpedoes).toContain(round);
   step(2);
   expect(encounter.torpedoes).not.toContain(round);
-  const reports = combatFeedback(encounter, player.id);
+  const reports = weaponFeedback(encounter, player.id);
   expect(reports.map((event) => event.kind)).toEqual(['expired']);
-  expect(reports[0].text).toBe('W01 disarmed: fuel spent.');
+  expect(reports[0].report).toBe(eReport.SafedFuel);
+  expect(reports[0].text).toBe('W01 SAFED, FUEL OUT');
 });
 
 test('the life runs from the last fix: a round that never held a target disarms life_s after launch', () => {
@@ -351,7 +357,7 @@ test('the life runs from the last fix: a round that never held a target disarms 
   expect(encounter.torpedoes).toContain(round);
   step(2);
   expect(encounter.torpedoes).not.toContain(round);
-  expect(combatFeedback(encounter, player.id).map((event) => event.text)).toEqual(['W01 disarmed: no target found.']);
+  expect(weaponFeedback(encounter, player.id).map((event) => event.report)).toEqual([eReport.SafedNoTarget]);
 });
 
 test('the fuse is safe until the round clears its launcher by its fragment radius with a margin', () => {
@@ -384,15 +390,16 @@ test('an armed fuse bursts on any body nearby: a passing neutral, an asteroid, c
       encounter.ships.push(createSpaceShip(3, { side: eSide.Neutral, hullNumber: 31, blueprint: TRADER_BLUEPRINT }, flight, { orders: () => [] }));
     } else {
       encounter.environment.objects.push({
-        id: encounter.environment.nextId++, kind, pos: near, vel: { x: 0, y: 0 }, rcs: 0.1, ir: kind === eObjectKind.Flare ? 1 : 0,
+        id: encounter.environment.nextId++, kind, pos: near, vel: { x: 0, y: 0 }, rcs: 25, ir: kind === eObjectKind.Flare ? 1 : 0,
         ...(kind === eObjectKind.Flare ? { expires: 1e9, born: 0, initial: 1 } : {}),
       });
     }
     step(1);
     expect(encounter.torpedoes, kind).not.toContain(round);
     expect(encounter.disarmed, kind).toEqual([]);
-    expect(combatFeedback(encounter, player.id).map((event) => event.kind), kind)
-      .toEqual(kind === 'neutral' ? ['collateral', 'miss'] : ['miss']);
+    expect(weaponFeedback(encounter, player.id).map((event) => event.kind), kind)
+      // Every burst is a HIT, on a ship, a decoy or a rock.
+      .toEqual(kind === 'neutral' ? ['collateral', 'hit'] : ['hit']);
   }
 });
 
@@ -466,7 +473,7 @@ test('past its estimate with nothing in its seeker, a round seeks back or coasts
         expect(round.vel.x).toBeLessThan(at.vel.x);
         expect(round.deltaVLeft).toBeLessThan(at.deltaV);
       }
-      expect(combatFeedback(encounter, player.id)).toHaveLength(0);
+      expect(weaponFeedback(encounter, player.id)).toHaveLength(0);
     }
   } finally {
     guidanceTuning.pastEstimate = saved;
@@ -534,9 +541,9 @@ test('radar echoes carry the track estimate\'s error: they gather at the symbol,
   expect(Math.hypot(echo.pos.x - estimate.x, echo.pos.y - estimate.y)).toBeLessThan(Math.hypot(echo.pos.x - truth.x, echo.pos.y - truth.y));
 });
 
-test('a destroyed ship breaks into a few large fragments that drift with it and that radar tracks', () => {
+test('a reactor that goes up leaves small fast fragments that radar tracks for a while', () => {
   const { player, raider, encounter, step, order } = duel();
-  const d = WEAPON_TUNING.debris;
+  const d = WEAPON_TUNING.fragments;
   shatter(encounter, raider, encounter.tick * SIM_DT);
   const debris = encounter.environment.objects.filter((object) => object.kind === eObjectKind.Debris);
   expect(debris.length).toBeGreaterThanOrEqual(d.min);

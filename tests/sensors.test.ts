@@ -10,22 +10,38 @@ import { emptyEnvironment } from '../src/sim/ship/encounter';
 import { applyOrder } from '../src/sim/ship/spaceShip';
 import { stepEsm, stepInfrared } from '../src/sim/sensors/passive';
 import { createRadar, stepRadar, lockInterval, type RadarPlot } from '../src/sim/sensors/radar';
-import { detectionProbability, esmSnr, radarSnr, thresholdFor } from '../src/sim/sensors/signature';
+import { detectionProbability, esmSnr, SNR_REF, thresholdFor } from '../src/sim/sensors/signature';
+import { searchRange, searchSnrPerM2 } from '../src/sim/sensors/radarEquation';
+import { RADARS } from '../src/sim/sensors/radarBlueprints';
 import { createTracker, updateTracker } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { REFERENCE_RADAR } from './fixtures/radar';
-import { at, searching, duel } from './fixtures/sensors';
+import { at, illumination, REFERENCE_RCS, searching, duel } from './fixtures/sensors';
 import { eShipTypeCode, eSide, eRelation, eFleetClass } from '../src/sim/ship/enums';
 import { eRangeSensor, eObjectKind, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 
 
-const R_REF = SENSOR_TUNING.radar.rangeRef_km;
 const SCAN = SENSOR_TUNING.radar.scan_s;
 const T = thresholdFor(SENSOR_TUNING.radar.pfa);
+/** Where the reference set sees the reference target half the time on a full frame. */
+const R_REF = searchRange(REFERENCE_RADAR, SCAN, REFERENCE_RCS, SNR_REF);
 
 test('Pd curve: 50 % at R_ref and about 83.8 % at 0.7 R_ref for the reference target (§10.1)', () => {
-  expect(detectionProbability(radarSnr(R_REF, 1, 1), T)).toBeCloseTo(0.5, 12);
-  expect(detectionProbability(radarSnr(0.7 * R_REF, 1, 1), T)).toBeCloseTo(0.838, 3);
+  const pd = (range: number) => detectionProbability(searchSnrPerM2(REFERENCE_RADAR, range, SCAN) * REFERENCE_RCS, T);
+  expect(pd(R_REF)).toBeCloseTo(0.5, 12);
+  expect(pd(0.7 * R_REF)).toBeCloseTo(0.838, 3);
+});
+
+test('the search radar equation: 600 kW, 6 m², 150 K, 6 dB, a minute over the whole sky sees 1,000 m² at about 10,800 km', () => {
+  const wholeSky = { ...RADARS.mr25, elevation_deg: 90 };
+  // R⁴ = P·A·T·σ / (4π · 4π · k·T_sys·L · SNR), worked by hand.
+  const byHand = (6e5 * 6 * 60 * 1_000 / (16 * Math.PI ** 2 * 1.380649e-23 * 150 * 10 ** 0.6 * SNR_REF)) ** 0.25 / 1_000;
+  expect(searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(byHand, 6);
+  expect(byHand).toBeGreaterThan(10_700);
+  expect(byHand).toBeLessThan(10_900);
+  // A frame k times longer sees k^(1/4) farther; the coated corvette in profile is 256 m².
+  expect(searchRange(wholeSky, 960, 1_000, SNR_REF) / searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(2, 10);
+  expect(REFERENCE_RCS).toBeCloseTo(256, 6);
 });
 
 test('one receiver frame puts co-channel interference on the emitter bearing and a channel change removes it', () => {
@@ -71,7 +87,7 @@ test('one receiver dwell resolves a DRFM reply at its false delay bearing and Do
 test('fire control in standby produces no plots; a held contact is the only source of plots with search off', () => {
   const radar = { ...createRadar(0, REFERENCE_RADAR), fireControlOn: true };
   const own = at(1, 0, 0);
-  const contacts = [at(2, 4000, 500), at(3, 3000, 0, { radar: { power: 1, channel: 0, frame_s: SCAN } })];
+  const contacts = [at(2, 4000, 500), at(3, 3000, 0, { radar: { power: 1, channel: 0, ...illumination() } })];
   const environment = emptyEnvironment();
   const random = createRng(5);
   const observe = (lockKey: number | null) => {
@@ -115,8 +131,10 @@ test('the navigation MTI switch filters the search plot even when fire control m
   expect(sample(true, true, true)).toEqual([both[1]]);
 });
 
-test('a radar is heard three times farther than it sees, not through our own plume, and plumes show on IR', () => {
-  expect(esmSnr(3 * R_REF, 1)).toBeCloseTo(1, 12);
+test('ESM hears out to its instrumented limit, not through our own plume, and plumes show on IR', () => {
+  const limit = SENSOR_TUNING.esm.maxRange_km;
+  expect(esmSnr(limit, (limit / SENSOR_TUNING.esm.rangeRef_km) ** 2)).toBeCloseTo(1, 12);
+  expect(esmSnr(limit * 1.01, 1e6)).toBe(0);
   const emitter = at(2, 0, -50_000, searching());
   const facingAway = at(1, 0, 0, { heading: Math.PI / 2 });
   expect(stepEsm(facingAway, [emitter], 1, createRng(1))).toHaveLength(1);
@@ -125,6 +143,21 @@ test('a radar is heard three times farther than it sees, not through our own plu
   const hits = Array.from({ length: 50 }, (_, i) => stepInfrared(facingAway, [burning], 1, createRng(i)).length);
   expect(hits.filter((n) => n > 0).length).toBeGreaterThan(45);
   expect(stepInfrared(facingAway, [at(4, 30_000, 0)], 1, createRng(2))).toHaveLength(0);
+});
+
+test('IR sees heat sources in one resolution cell as one spot, tagged with the brightest', () => {
+  const facingAway = at(1, 0, 0, { heading: Math.PI / 2 });
+  // At 31,000 km, 0.1° apart: a burning escort and a cold hull beside it.
+  const burning = at(5, 31_000, 0, { ir: 1 });
+  const cold = at(6, 31_000, 31_000 * Math.tan(0.1 * Math.PI / 180), { ir: 1e-3 });
+  for (let i = 0; i < 50; i++) {
+    const plots = stepInfrared(facingAway, [cold, burning], 1, createRng(i));
+    expect(plots.map((plot) => plot.objectId)).toEqual(plots.length ? [5] : []);
+  }
+  // Ten cells apart, the two are two spots.
+  const apart = at(7, 31_000, 31_000 * Math.tan(10 * Math.PI / 180), { ir: 1 });
+  const both = Array.from({ length: 50 }, (_, i) => stepInfrared(facingAway, [apart, burning], 1, createRng(i)).length);
+  expect(Math.max(...both)).toBe(2);
 });
 
 test('an active range measurement fuses into an existing ESM bearing contact without changing its number', () => {

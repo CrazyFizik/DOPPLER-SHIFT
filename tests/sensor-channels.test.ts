@@ -10,14 +10,16 @@ import { updateTracker } from '../src/sim/sensors/tracker';
 function fireControlLook(searchHealth: number, fireControlHealth: number, searchPower?: number) {
   const owner = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, new PlayerHelm());
   const target = createSpaceShip(2, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
-  if (searchPower !== undefined) owner.sensors.radar.spec = { ...owner.sensors.radar.spec, power: searchPower };
+  if (searchPower !== undefined) owner.sensors.radar.spec = { ...owner.sensors.radar.spec, averagePower_kW: searchPower * owner.sensors.radar.spec.averagePower_kW };
   target.helm.s.pos = { x: 5_000, y: 0 };
   const units = owner.units.avionics;
   units.radar.condition = { status: searchHealth > 0 ? eUnitStatus.Online : eUnitStatus.Destroyed, health: searchHealth };
   units.fireControl.condition = {
     status: fireControlHealth < 1 ? eUnitStatus.Damaged : eUnitStatus.Online, health: fireControlHealth,
   };
-  for (const unit of [units.esm, units.irst, units.pcl]) unit.condition = { status: eUnitStatus.Destroyed, health: 0 };
+  for (const unit of [units.esm, units.irst, units.pcl]) unit.condition = { status: eUnitStatus.Destroyed, health: -1 };
+  // The damage control party is busy with the RCS, so a failed fire-control radar keeps working.
+  owner.units.flight.rcs.condition = { status: eUnitStatus.Damaged, health: 0.9, failedAt: 0 };
   updateTracker(owner.sensors.tracker, [{
     kind: eRangeSensor.Radar, objectId: target.id, pos: { ...target.helm.s.pos }, radial: 0,
     errRadial: 0.01, amplitude: 1_010, perRcs: 1_000, bearing: 0, range: 5_000,

@@ -14,7 +14,7 @@ Every enum name starts with **e** followed by its domain name in PascalCase, for
 | [sim/weapons/enums.ts](sim/weapons/enums.ts) | Seeker modes, guidance and disarm reasons. |
 | [sim/ai/enums.ts](sim/ai/enums.ts) | Fleet-command group assignments. |
 | [sim/enums.ts](sim/enums.ts) | Simulation-wide RNG stream purposes. |
-| [game/enums.ts](game/enums.ts) | Sector missions, support services and duel results. |
+| [game/enums.ts](game/enums.ts) | Sector missions, support services, duel results and bridge reports. |
 
 ## Using and changing enums
 
@@ -56,8 +56,10 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eRelation](sim/ship/enums.ts) | Observer-relative affiliation: `friendly`, `hostile`, `neutral`, `unknown`. Never substitute `eSide.Neutral` for `eRelation.Neutral` just because their strings coincide. |
 | [eStandardIdentity](sim/ship/enums.ts) | Observed identity confidence: `PENDING`, `UNKNOWN`, `ASSUMED FRIEND`, `FRIEND`, `NEUTRAL`, `SUSPECT`, `HOSTILE`. Sensors establish this; it is not the hidden true faction. |
 | [eStation](sim/ship/enums.ts) | Equipment's functional station: `CMD`, `HELM`, `SENS`, `WEAP`, `ENG`. These codes do not assign named crew or physical watches. |
-| [eSection](sim/ship/enums.ts) | Hull zones in `HULL_SECTIONS` order: `Bow` → `bow`, `Forward` → `fwd`, `Midships` → `mid`, `Stern` → `stern`. |
-| [eUnitStatus](sim/ship/enums.ts) | Equipment condition: `online`, `damaged`, `offline`, `destroyed`. Power availability is a separate state. |
+| [eSection](sim/ship/enums.ts) | Shadow-shield hull zones in `HULL_SECTIONS` order: `Bow` → `bow`, `Midships` → `mid`, `Stern` → `stern`. |
+| [eHitSide](sim/ship/enums.ts) | The quadrant a burst came from, logged as `HIT BOW / PORT / STARBOARD / STERN`: `bow`, `port`, `starboard`, `stern`. Both beams strike `mid`. |
+| [eShipLoss](sim/ship/enums.ts) | How a ship was lost (`damage-system.md` §3): `reactor` (prompt explosion), `stern` (abandoned, reactor countdown), `split` (bow piece drifts, stern piece countdown), `bow` (crew killed, dark hulk), `derelict` (air ran out). |
+| [eUnitStatus](sim/ship/enums.ts) | Equipment condition: `online`, `damaged` (after a critical failure), `repairing` (the damage control party's job), `offline` (switched off or not fitted), `destroyed`. Power availability is a separate state. |
 | [ePowerState](sim/ship/enums.ts) | Ship power summary: `on`, `scram` (drive reactor shut down), `down` (power plant unavailable). SCRAM takes display priority. |
 | [ePropulsionCycle](sim/ship/enums.ts) | Fitted drive technology: `nuclear-solid`, `nuclear-open`, `nuclear-closed`, `nuclear-salt-water`, `fusion`. It describes hardware; observed IR evidence remains noisy and separate. |
 | [eSizeTag](sim/ship/enums.ts) | Name-catalogue size buckets: `SmallStarShip`, `MediumStarShip`, `LargeStarShip`, `LightStarCruiser`, `HeavyStarCruiser`. `NameGroup` remains a type alias for this enum. |
@@ -78,6 +80,7 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eSensorUnitKey](sim/sensors/enums.ts) | Installed sensor/processing unit: `cms`, `esm`, `irst`, `pcl`. The search and fire-control radars are separate installations. |
 | [eTrackStatus](sim/sensors/enums.ts) | Track lifecycle: `tentative`, `confirmed`, `coasting`, `lost`. |
 | [eTrackMode](sim/sensors/enums.ts) | What supports the estimate: `TEN`, `ACQ`, `TRK`, `BRG`, `PSV`, `DR`, `DATUM`, `LOST`. Mode is derived from measurements and uncertainty, separately from lifecycle status. |
+| [eContactCall](sim/sensors/enums.ts) | Contact-picture call-outs: `new`, `classified`, `identified`, `lost`. |
 | [eAssessment](sim/sensors/enums.ts) | Battle-damage evidence: `HIT` observed impact, `MIA` missing after a hit, `KIA` confirmed destruction. |
 | [eCategory](sim/sensors/enums.ts) | Classifier conclusion: `VESSEL`, `ORDNANCE`, `DECOY`, `ROCK`, `DEBRIS`. Unresolved/noise evidence does not introduce a hidden truth category. |
 
@@ -90,11 +93,16 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [ePastEstimate](sim/weapons/enums.ts) | Without a seeker fix after passing the estimate: `seek` turns back toward the estimate, `coast` continues ahead. |
 | [eDisarmReason](sim/weapons/enums.ts) | `fuel`, `lost`, `unfound`: why a torpedo ended without a burst. |
 | [eStreamPurpose](sim/enums.ts) | Independent seeded RNG consumers: `radar`, `passive`, `esm`, `ir`, `tracker`, `ai`, `ew`, `weapons`, `damage`, `faults`, `fuse`, `events`. Preserve the explicit allocation order. |
-| [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol`, `convoy`. |
+| [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol` (holds its area), `convoy`. |
+| [eGroupTemplate](sim/ai/enums.ts) | A group's make-up, keyed in [data/groupTemplates.json](../data/groupTemplates.json): `csg` (capital ship group), `squadron` (two to four ships of one class). |
 | [eDuelStatus](game/enums.ts) | Historical duel result lifecycle: `active`, `resolving`, `victory`, `defeat`, `mutual-loss`, `disarmed`. A duel result does not terminate the surviving sector. |
-| [eMissionKind](game/enums.ts) | Task objective: `hunt`, `convoy`, `strike`, `destroy`, `identify`, `patrol`. |
+| [eMissionKind](game/enums.ts) | Task objective: `navigate`, `hunt`, `convoy`, `strike`, `destroy`, `identify`; Fleet Command's net orders `patrol`, `attack`, `recon`, `rtb`. |
+| [eBaseKind](game/enums.ts) | A charted base, keyed in [data/sector.json](../data/sector.json): `fleetBase`, `navalBase`, `outpost` (a picket, no trade), `port` (neutral trade). |
 | [eMissionStatus](game/enums.ts) | Task progress: `open`, `done`, `failed`. Separate from the run ending when the player is destroyed. |
 | [eServiceKind](game/enums.ts) | Fleet support request: `supply` or `repair`. |
+| [eRadioCall](game/enums.ts) | The player's call up the fleet net (COMM REPORTS), as AI captains report: `contact`, `lost`, `complete`, `damage`, `winchester`, `ready`. |
+| [eReportLevel](game/enums.ts) | Bridge report urgency: `warning` (a threat now), `caution` (needs attention), `advisory` (routine). Also the log lines' `data-level` CSS attribute. |
+| [eReport](game/enums.ts) | Every bridge log and radio line, keyed to its terse text in [data/reports.json](../data/reports.json), for example `spike`, `vampire`, `reactorScram`, `taskComplete`. [reports.ts](game/reports.ts) checks the file and each text's placeholders on load. |
 
 ## Numeric design-study classifications
 

@@ -31,8 +31,8 @@ test.each(designs)('$id is unarmed and has only navigation radar and defensive d
   expect(bp.loadout).toEqual({});
   expect(units.weapons.pds.installed).toBe(false);
   expect(units.avionics.fireControl.installed).toBe(false);
-  expect(bp.radar.id).toBe('merchant');
-  expect(bp.ew.jammerPower).toBe(0);
+  expect(bp.radar.id).toBe('mr25');
+  expect(bp.ew.jammer.power_kW).toBe(0);
   expect(bp.ew.drfmGhosts).toBe(0);
   expect(electricalBudget(bp).spare_MW).toBeGreaterThan(0);
 });

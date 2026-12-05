@@ -8,7 +8,7 @@ import type { InstallationId } from './equipment';
 import { eSection, type eStation, eUnitStatus } from './enums';
 
 /** Schematic order from bow to drive; also used when allocating section frames. */
-export const HULL_SECTIONS = [eSection.Bow, eSection.Forward, eSection.Midships, eSection.Stern] as const;
+export const HULL_SECTIONS = [eSection.Bow, eSection.Midships, eSection.Stern] as const;
 
 export interface UnitSpec {
   /** Stable within a hull; identifies the fitted unit through a fault, repair or copy. */
@@ -34,13 +34,10 @@ export interface UnitSpec {
 /** The unit's own condition: plain numbers, copied for forecasts. */
 export interface UnitCondition {
   status: eUnitStatus;
-  /** 0–1. */
+  /** Hit points as a fraction of the unit's own, −1 to 1: at −1 it is destroyed. */
   health: number;
-  /**
-   * While OFFLINE after a hit or a fault: the game time the crew brings it back, s. Absent: it
-   * stays off (switched off from the ENG board) until switched on.
-   */
-  until?: number;
+  /** When it last failed critically, game s: the repair queue takes earlier failures first. */
+  failedAt?: number;
 }
 
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
@@ -77,12 +74,12 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
     return this.spec.mass_t;
   }
 
-  /** 1 when normal, the health when damaged, 0 when offline, destroyed or unpowered. */
+  /** 1 when online, max(health, 0) after a critical failure, 0 under repair, offline, destroyed or unpowered. */
   effectiveness(): number {
     if (!this.installed || !this.powered) return 0;
     const { status, health } = this.condition;
     if (status === eUnitStatus.Online) return 1;
-    if (status === eUnitStatus.Damaged) return health;
+    if (status === eUnitStatus.Damaged) return Math.max(0, health);
     return 0;
   }
 

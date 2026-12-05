@@ -1,4 +1,7 @@
-import { duel, raiderTrack, hullAfter, lockAndRefine, SURE_PDS, placedRound, stepUntil } from '../fixtures/weapons';
+import { duel, raiderTrack, hullAfter, hullAfterBurst, lockAndRefine, SURE_PDS, placedRound, stepUntil } from '../fixtures/weapons';
+import { SECTION_OF_SIDE } from '../../src/sim/ship/damage';
+import type { eHitSide } from '../../src/sim/ship/enums';
+import { eReport } from '../../src/game/enums';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../../src/sim/clock';
 import { recordBlast, stepEncounter } from '../../src/sim/ship/encounter';
@@ -8,6 +11,7 @@ import { shipView } from '../../src/sim/ship/view';
 import { trackRelation } from '../../src/sim/ship/registry';
 import { PIKE_BLUEPRINT } from '../../src/sim/fleetBlueprints';
 import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import { hullRcs } from '../../src/sim/sensors/classifier';
 import { WEAPON_TUNING } from '../../src/sim/weapons/tuning';
 import { TRADER_BLUEPRINT } from '../../src/sim/blueprints';
 import { irPickupRange, TORPEDOES } from '../../src/sim/weapons/torpedoBlueprints';
@@ -76,7 +80,10 @@ test('a fast torpedo rides our LOCK: the target hears the LOCK turn to illuminat
   expect(received.filter((event) => event.kind === 'lock-warning')).toHaveLength(1);
   expect(received.filter((event) => event.kind === 'launch-warning')).toHaveLength(1);
   expect(received.filter((event) => event.kind === 'seeker-warning')).toHaveLength(0);
-  expect(received.find((event) => event.kind === 'damage')?.text).toContain(raider.lastHit!.unit);
+  // The log names the quadrant the burst came from; that quadrant's section took it.
+  const side = /^HIT (BOW|PORT|STARBOARD|STERN),/.exec(received.find((event) => event.kind === 'damage')?.text ?? '')?.[1];
+  expect(side).toBeDefined();
+  expect(SECTION_OF_SIDE[side!.toLowerCase() as eHitSide]).toBe(raider.lastHit!.section);
   expect(received.find((event) => event.kind === 'damage')?.text).toContain(`${Math.round(hullAfter(raider, TORPEDOES.fast.warhead.damage))}%`);
   expect(received.every((event) => event.weapon === undefined)).toBe(true);
   // Enough FAST hits sink the corvette: hit points are its full-load mass.
@@ -142,7 +149,7 @@ test('an anti-radiation torpedo homes in silence on a transmitting radar; on a s
     // and only inside that heat's pickup range (a pass farther off never finds it).
     const radiators = encounter.snapshot.find((signature) => signature.id === raider.id)!.ir;
     if (!transmitting && homed) expect(homedFrom).toBeLessThanOrEqual(irPickupRange('arm', radiators) + 1);
-    if (transmitting) expect(raider.weapons.hull).toBeCloseTo(Math.max(0, hullAfter(raider, TORPEDOES.arm.warhead.damage)), 6);
+    if (transmitting) expect(raider.weapons.hull).toBeCloseTo(hullAfterBurst(raider, TORPEDOES.arm.warhead.damage), 6);
   }
 });
 
@@ -204,8 +211,9 @@ test('a chaff cloud in the seeker basket, stronger than the ship, takes the torp
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [{ kind: 'chaff' }];
   step(SIM_DT);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [];
-  // A kit's bloom is drawn per kit; this one blooms stronger than the ship at any aspect.
-  for (const object of encounter.environment.objects) if (object.kind === eObjectKind.Chaff) object.rcs = object.initial = 2;
+  // A kit's bloom is drawn per kit; this one blooms stronger than the ship at any aspect (m²).
+  const strong = 2 * hullRcs(raider.blueprint);
+  for (const object of encounter.environment.objects) if (object.kind === eObjectKind.Chaff) object.rcs = object.initial = strong;
   for (let s = 0; s < 1_500 && !encounter.torpedoes.some((t) => t.seekerOn); s++) step(1);
   const torpedo = encounter.torpedoes.find((t) => t.seekerOn);
   const chaff = encounter.environment.objects.filter((o) => o.kind === eObjectKind.Chaff).map((o) => o.id);
@@ -221,7 +229,7 @@ test('a torpedo that lost its target disarms after lostLifetime_s, with Δv stil
   step(2);
   expect(encounter.torpedoes).not.toContain(round);
   expect(round.deltaVLeft).toBeGreaterThan(0);
-  expect(combatFeedback(encounter, player.id).map((event) => event.text)).toEqual(['W01 disarmed: target lost.']);
+  expect(combatFeedback(encounter, player.id).filter((event) => event.kind !== 'contact').map((event) => event.report)).toEqual([eReport.SafedLost]);
 });
 
 test('a round that keeps its fix is never timed out, however long it flies', () => {
@@ -265,7 +273,7 @@ test('battle damage assessment: a hit is HIT, silence and cold since make it MIA
   raider.reactorLost = true;
   recordBlast(encounter, raider, encounter.tick * SIM_DT);
   expect(track().assessment).toBe('KIA');
-  expect(combatFeedback(encounter, player.id).at(-1)?.text).toMatch(/^Reactor flash on bearing \d{3}°/);
+  expect(combatFeedback(encounter, player.id).at(-1)?.text).toMatch(/^SPLASH T\d{2}, BRG \d{3}$/);
 });
 
 // The identification tests use a Royal design (the Raven patrol ship): the classifier knows
@@ -291,7 +299,8 @@ test('identification comes piece by piece: the echo shows a vessel; her emission
   expect(track()?.idSide).toBe('red');
   expect(trackRelation(eSide.Blue, track()!)).toBe('hostile');
   const cls = stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
-  expect(track()?.classGuess).toBe('Patrol ship');
+  // Swift and Raven both carry MR-20: its emissions alone cannot tell the patrol boat from the patrol ship.
+  expect(['Patrol boat', 'Patrol ship']).toContain(track()?.classGuess);
   // Its units' own deviations, matched in the hull library with the radar's evidence: the name.
   const name = stepUntil(step, () => track()?.hull !== undefined, 3_600);
   expect(track()?.hull?.name).toBe(raider.identity.name);
@@ -331,7 +340,8 @@ test('ESM alone identifies navy and class from emissions, never the hull name wi
   // A distinctive set can identify navy and class on the same observation. Their ordering
   // depended on the former catalogue's ambiguity; only a ranged track may name the hull.
   const classAt = navy + stepUntil(step, () => track()?.classGuess !== undefined, 3_600);
-  expect(track()?.classGuess).toBe('Patrol ship');
+  // Swift and Raven both carry MR-20: its emissions alone cannot tell the patrol boat from the patrol ship.
+  expect(['Patrol boat', 'Patrol ship']).toContain(track()?.classGuess);
   expect(Number.isFinite(navy)).toBe(true);
   expect(Number.isFinite(classAt)).toBe(true);
   expect(track()?.emitters?.some(emitter => emitter.kind === eEmitterKind.Radar)).toBe(true);

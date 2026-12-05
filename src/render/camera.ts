@@ -16,7 +16,7 @@ export interface Camera {
   heightPx: number;
   /** World-space offset from the followed ship to the centre; null while panning freely. */
   followOffset: Vec2 | null;
-  /** The widest view allowed, km across the longer side: the plot shows no farther than its radar. */
+  /** The widest view allowed, km across the longer side: NAV shows the whole sector chart. */
   maxSpanKm?: number;
 }
 
@@ -67,6 +67,24 @@ export function zoomStep(c: Camera, direction: ZoomDirection, screenPt = vec(c.w
   const raw = direction === 'in' ? widthKm / 2 : widthKm * 2;
   const next = raw >= 1 ? Math.round(raw) : Math.round(raw * 1000) / 1000;
   return zoomAt(c, screenPt, next / widthKm);
+}
+
+/** Round plot widths for the wheel, about √2 apart within a decade: a notch is a gentle step. */
+const WHEEL_LADDER = [1, 1.5, 2, 3, 4, 5, 7, 10];
+
+/**
+ * One wheel notch on the plot: the next round width on the ladder (1, 1.5, 2, 3, 4, 5, 7 × 10ⁿ
+ * km), anchored at the pointer. The ZOOM keys keep halving and doubling.
+ */
+export function wheelStep(c: Camera, direction: ZoomDirection, screenPt: Vec2): Camera {
+  const widthKm = Math.max(1, c.widthPx) * c.kmPerPx;
+  const decade = Math.floor(Math.log10(widthKm));
+  const widths = [decade - 1, decade, decade + 1].flatMap((e) => WHEEL_LADDER.map((m) => m * 10 ** e));
+  const next = direction === 'in'
+    ? Math.max(...widths.filter((w) => w < widthKm * (1 - 1e-6)))
+    : Math.min(...widths.filter((w) => w > widthKm * (1 + 1e-6)));
+  const width = next >= 1 ? Math.round(next) : Math.round(next * 1000) / 1000;
+  return zoomAt(c, screenPt, width / widthKm);
 }
 
 /** The wheel's travel that makes one zoom step: one notch of a classic mouse wheel, px. */

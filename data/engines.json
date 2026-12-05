@@ -134,13 +134,13 @@
     "thrust_kN": 3500,
     "exhaustVelocity_kms": 182
   },
-  "mtf24": {
-    "name": "Mass-loaded magnetized-target fusion drive",
-    "description": "Three conceptual HOPE-class fusion power modules heat hydrogen liners. Effective exhaust is mass-loaded to 500 km/s; the installation includes drive radiators, shielding and pulse-power storage.",
+  "zPinch3850": {
+    "name": "Mass-loaded flow-stabilized Z-pinch fusion drive",
+    "description": "A conceptual D-He3 flow-stabilized Z-pinch: 577 GW of jet power at the source's 330 kN, 3,500 km/s point, mass-loaded with cold hydrogen to 300 km/s. The installation includes pulse-power storage, drive radiators and shielding.",
     "cycle": "fusion",
     "plumeResponse": 1,
     "mass_t": 600,
-    "thrust_kN": 24,
-    "exhaustVelocity_kms": 500
+    "thrust_kN": 3850,
+    "exhaustVelocity_kms": 300
   }
 }

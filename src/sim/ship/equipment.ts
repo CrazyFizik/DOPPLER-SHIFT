@@ -118,6 +118,39 @@ export function resolveHullLayout(name: string, defaults: RawPlacements, overrid
   return freezeData(fitted);
 }
 
+type FrameShares = Readonly<Record<eSection, number>>;
+
+/** A frame distribution: every section a positive share, summing to one. */
+function checkFrame(at: string, raw: unknown): FrameShares {
+  const file = 'hullLayouts.json';
+  if (typeof raw !== 'object' || !raw || Array.isArray(raw)) dataError(file, at, 'expected the share of the frame in each section');
+  const shares = raw as Record<string, unknown>;
+  for (const key of Object.keys(shares)) checkOneOf(file, at, key, HULL_SECTIONS);
+  let sum = 0;
+  for (const section of HULL_SECTIONS) {
+    const share = shares[section];
+    if (typeof share !== 'number' || !Number.isFinite(share) || share <= 0) dataError(file, `${at}.${section}`, 'expected a positive share');
+    sum += share as number;
+  }
+  if (Math.abs(sum - 1) > 1e-9) dataError(file, at, 'the section shares must sum to 1');
+  return freezeData({ ...shares } as Record<eSection, number>);
+}
+
+const defaultFrame = checkFrame('frame', hullLayouts.frame);
+const frameOverrides: Readonly<Record<string, FrameShares>> = freezeData(Object.fromEntries(
+  Object.entries(hullLayouts.frameOverrides as Record<string, unknown>).map(([id, raw]) => {
+    checkOneOf('hullLayouts.json', 'frameOverrides', id, Object.keys(hullLayouts.layouts));
+    return [id, checkFrame(`frameOverrides.${id}`, raw)];
+  })));
+
+/**
+ * How a hull's frame is shared among its sections (damage-system.md §2): its strength in each.
+ * A design parameter, not the fitted mass: the bow is built to keep the crew alive.
+ */
+export function frameShares(layout: HullLayoutId): FrameShares {
+  return frameOverrides[layout] ?? defaultFrame;
+}
+
 export const HULL_LAYOUTS: Readonly<Record<HullLayoutId, HullLayout>> = freezeData(
   Object.fromEntries(Object.entries(hullLayouts.layouts).map(([id, overrides]) => [
     id, resolveHullLayout(id, hullLayouts.installations, overrides),

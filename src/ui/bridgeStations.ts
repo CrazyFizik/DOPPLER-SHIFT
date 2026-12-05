@@ -5,17 +5,18 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   const sensors = document.getElementById('sensor-station')!;
   // The passive-sensor and signature readouts show on both stations: the sensor box sits on both.
   const weaponOnly = [...sensors.querySelectorAll<HTMLElement>('[data-weapon-only]')]
-    .filter(item => item.id !== 'hud-mti' && !item.classList.contains('row'));
+    .filter(item => !item.classList.contains('row'));
   for (const row of sensors.querySelectorAll<HTMLElement>('[data-box="sensors"] .row')) row.hidden = false;
-  // MTI (the clutter filter) shapes the NAV plot too: it fills the sixth EW key there.
-  document.getElementById('hud-mti')!.hidden = false;
+  // PPI (the search radar's frame time) belongs to the scope: it sits by RANGE on WPN alone.
+  const ppi = document.getElementById('hud-passive')!.parentElement!;
+  ppi.classList.add('scope-ppi');
+  document.querySelector('.scope-tools label')!.after(ppi);
+  // The radar channel is a scope setting too: CH sits after PPI, on WPN alone.
+  ppi.after(document.getElementById('hud-channel-button')!);
   const sensorControls = document.getElementById('hud-sensors-title')!.closest('section')!;
   const ewControls = document.getElementById('hud-ew-title')!.closest('section')!;
   const weaponSystems = document.getElementById('weapon-systems')!;
   const weaponLayout = weaponSystems.parentElement!;
-  const radar = document.getElementById('hud-radar-button')!;
-  const radarName = document.getElementById('hud-radar-name')!;
-  const fc = document.getElementById('hud-fc-button')!;
   const ewHeading = document.getElementById('hud-ew-title')!;
   ewControls.hidden = true;
   weaponSystems.append(sensorControls);
@@ -41,12 +42,16 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     section.append(heading, body);
     return section;
   }
-  // Two rows of two: the plot tools (PLOT, COURSE) over the flight keys (STOP, KEEP).
-  const helm = keyboard('helm', 'ORDER', [['[data-order="plot"]', '[data-order="stop"]'], ['[data-order="course-tool"]', '[data-order="course"]']]);
+  // The route keys (PLOT, COURSE, KEEP) over the drive keys (STOP, COAST): one keypad of two rows.
+  const helm = keyboard('helm', 'ORDER', [['[data-order="plot"]', '[data-order="course-tool"]', '[data-order="course"]',
+    '[data-order="stop"]', '[data-order="coast"]']]);
+  helm.querySelector('.deck-keys')!.classList.add('order-keys');
   navigation.append(helm);
-  // ORDER carries the order being executed: the readout and its warnings sit above its keys.
+  // ORDER carries the order being executed: the readout and its warnings sit above its keys, the
+  // phase and status at the right of the heading.
   const order = document.querySelector<HTMLElement>('[data-box="order"]')!;
-  helm.querySelector('.section')!.after(...[...order.children].filter(child => !child.classList.contains('section')));
+  helm.querySelector('.section')!.replaceWith(order.querySelector('.section')!);
+  helm.querySelector('.section')!.after(...[...order.children]);
   order.hidden = true;
   // HELM: the minimum for flying and fighting. Acceleration, rotation, fuel mass, thrust and
   // the jets stay on ENGINEERING.
@@ -59,10 +64,10 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   // The keys both stations share come first, so they keep their places; WEAPON adds its own after.
   const ewKeys = document.createElement('div');
   ewKeys.className = 'deck-keys ew-keys';
-  // Rows of two: the left column is our own emitters and the radar picture (RADAR, MTI, XPDR),
-  // the right one the countermeasures (JAM, CHAFF, DRFM); WEAPON adds FC and CH as a fourth row.
+  // Three rows of two, the same on both stations: the left column is our own radar and emitters
+  // (RADAR, MTI, XPDR), the right one the countermeasures (JAM, CHAFF, DRFM).
   for (const selector of ['#hud-radar-button', '#hud-jam-button', '#hud-mti', '#hud-chaff-button',
-    '#hud-xpdr-button', '#hud-drfm-button', '#hud-fc-button', '[data-key="f"]']) {
+    '#hud-xpdr-button', '#hud-drfm-button']) {
     ewKeys.append(document.querySelector<HTMLElement>(selector)!);
   }
   sensorControls.append(ewKeys);
@@ -110,9 +115,6 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   };
   window.addEventListener('resize', fit);
   fit();
-  // Fire control has no separate switch on NAV: RADAR there drives both radars.
-  weaponOnly.push(fc);
-  fc.hidden = true;
   const panels = tabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')!)!);
   let active = navigation.id;
 
@@ -123,10 +125,7 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     if (next === navigation) arrange(navigation, LAYOUT['station-navigation']);
     else if (next.id === 'station-weapon') arrange(weaponLayout, LAYOUT['station-weapon']);
     if (next === navigation || next.id === 'station-weapon') {
-      const onNav = next === navigation;
-      radarName.textContent = onNav ? 'RADAR' : 'NAV RADAR';
-      radar.title = onNav ? 'Toggle search and fire-control radars together' : 'Toggle the search radar. Transmitting reveals your radar to listening ships.';
-      ewHeading.textContent = onNav ? 'EW' : 'DEFENCE';
+      ewHeading.textContent = next === navigation ? 'EW' : 'DEFENCE';
     }
     for (const detail of weaponOnly) detail.hidden = next.id !== 'station-weapon';
     active = next.id;

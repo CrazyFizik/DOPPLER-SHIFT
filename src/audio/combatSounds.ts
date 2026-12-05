@@ -92,11 +92,14 @@ export function createCombatSounds(button: HTMLButtonElement) {
 
   /** Morse timing of the SOS call, s: dot, dash, the gap inside a letter and between letters. */
   const MORSE = { dot: 0.08, dash: 0.24, gap: 0.08, letter: 0.24 };
-  const heard = new Set<number>();
-  /** A newly heard SOS beacon: a quiet ··· ––– ··· in Morse, once per caller. */
+  let heard = new Set<number>();
+  /**
+   * A newly keyed SOS beacon: a quiet ··· ––– ··· in Morse, once per call. A beacon that falls
+   * silent and calls again keys it again.
+   */
   function distress(ids: readonly number[]): void {
     const fresh = ids.filter((id) => !heard.has(id));
-    for (const id of fresh) heard.add(id);
+    heard = new Set(ids);
     if (fresh.length === 0 || !enabled || document.hidden || audio?.state !== 'running') return;
     let at = audio.currentTime + 0.05;
     for (const letter of [['dot', 'dot', 'dot'], ['dash', 'dash', 'dash'], ['dot', 'dot', 'dot']] as const) {

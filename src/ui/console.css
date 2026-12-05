@@ -96,7 +96,18 @@
 .row > span:first-child { color: var(--label); }
 .row > span:last-child { font-weight: 700; text-shadow: var(--glow); }
 #hud-order { font-size: 15px; color: var(--phosphor); text-shadow: var(--glow); }
-#hud-nav-limit:empty, #hud-phase:empty, #hud-saturation[hidden], #hud-route-fuel[hidden] { display: none; }
+/* ORDER keeps a fixed slot for each status line, blank when it has nothing to say, so the boxes
+   under it never move when a route is plotted or a limit appears. */
+#hud-route-fuel, .order-alerts { height: 1.35em; line-height: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* One alert slot: a bridge limit first, else the thrust limit. */
+.order-alerts > :empty { display: none; }
+.order-alerts > :not(:empty) ~ * { display: none; }
+[data-box="helm"] > .section { display: flex; justify-content: space-between; gap: 8px; }
+#hud-phase { letter-spacing: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--phosphor); }
+/* ORDER keys: three route keys over two drive keys. */
+.deck-keys.order-keys { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.order-keys > button { grid-column: span 2; }
+.order-keys > button:nth-child(n + 4) { grid-column: span 3; }
 [data-box="order"] > div { margin: 0; }
 #hud-target { font-size: 13px; }
 .contacts { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -195,28 +206,58 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 /* ---- ENGINEERING and COMMUNICATIONS ---- */
 .rail .instrument { flex: none; }
 /* The schematic's type and spacing follow --ui-scale like the columns, never below a readable floor. */
-.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; height: 100%; max-width: calc(880px * var(--eng-s)); margin: 0 auto; --eng-s: max(.85, var(--ui-scale)); }
+.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; height: 100%; max-width: calc(1100px * var(--eng-s)); margin: 0; --eng-s: max(.85, var(--ui-scale)); }
 /* Each deck's height follows its unit count, so every unit row gets the same room. */
 .decks { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
 .deck { flex-basis: 0; min-height: min-content; }
-.unit-name { font-size: calc(16px * var(--eng-s)); }
-.unit-bar { height: 6px; }
 .schematic-title { display: flex; justify-content: space-between; color: var(--phosphor); font-size: calc(13px * var(--eng-s)); letter-spacing: .2em; }
-/* The deck label column is measured in the label's own font, so STERN fits at any scale. */
-.deck { display: grid; grid-template-columns: calc(7ch + 12px) minmax(0, 1fr); font-size: calc(12px * var(--eng-s)); border: 1px solid var(--box-edge); background: var(--panel); }
-.deck > h3 { margin: 0; padding: 6px; border-right: 1px solid var(--box-edge); background: var(--box-head); color: var(--label); font: inherit; font-size: calc(12px * var(--eng-s)); letter-spacing: .15em; }
-.deck-units { display: grid; gap: 2px; padding: 3px calc(8px * var(--eng-s)); align-content: space-evenly; }
-.unit { display: grid; grid-template-columns: minmax(0, 1fr) 13ch 6ch; align-items: center; gap: 1px 8px; font-size: calc(13px * var(--eng-s)); --unit-color: var(--phosphor); }
-.unit-power { grid-column: 3; grid-row: 1; padding: 0 4px; font-size: calc(12px * var(--eng-s)); line-height: 1.3; min-height: 0; }
-.unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
+/* Each section is a window: its header is the section's frame (name, mass, hit points), its body the fittings. */
+.deck { display: flex; flex-direction: column; font-size: calc(12px * var(--eng-s)); border: 1px solid var(--box-edge); background: var(--panel); }
+.deck-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; margin: 0; padding: 4px calc(8px * var(--eng-s)); border-bottom: 1px solid var(--box-edge); background: var(--box-head); font: inherit; font-size: calc(13px * var(--eng-s)); --unit-color: var(--phosphor); }
+.deck-head[data-status="damaged"] { --unit-color: var(--warn); }
+.deck-head[data-status="destroyed"] { --unit-color: var(--alarm); }
+.deck-name { color: var(--label); letter-spacing: .15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck .unit-table { flex: 1; }
+/* The fittings: one table per section with the same fixed columns, so they line up down the ship.
+   Rows are picked for REPAIR by click or the arrow keys; the pick is marked, ordered rows show their place. */
+.unit-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: calc(14px * var(--eng-s)); }
+.unit-table col.c-order { width: 3ch; }
+.unit-table col.c-system { width: 30%; }
+.unit-table col.c-mass { width: 8ch; }
+.unit-table col.c-hp { width: 12ch; }
+.unit-table col.c-state { width: 11ch; }
+.unit-table col.c-time { width: 8ch; }
+.unit-table col.c-power { width: 6ch; }
+.unit-table th { padding: 3px 6px; color: var(--dim); font-weight: 400; font-size: calc(11px * var(--eng-s)); letter-spacing: .12em; text-align: left; border-bottom: 1px solid var(--box-edge); }
+.unit-table td { padding: calc(4px * var(--eng-s)) 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid #13261a; }
+.unit-table th:nth-child(n+4), .unit-table td:nth-child(n+4) { text-align: right; }
+.unit-table th:last-child, .unit-table td:last-child { text-align: center; }
+.unit { cursor: pointer; --unit-color: var(--phosphor); }
+.unit:nth-child(even) { background: #0c1811; }
+.unit:hover { background: #12241a; }
+.unit[data-selected] { background: #1b3523; box-shadow: inset 3px 0 0 var(--phosphor); }
 .unit[data-status="damaged"] { --unit-color: var(--warn); }
-.unit[data-status="offline"] { --unit-color: #8f9a92; }
+.unit[data-status="offline"], .unit[data-status="repairing"] { --unit-color: #8f9a92; }
 .unit[data-status="destroyed"] { --unit-color: var(--alarm); }
-.unit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unit-state { color: var(--unit-color); text-align: right; white-space: nowrap; }
-.unit-bar { grid-column: 1 / -1; height: calc(5px * var(--eng-s)); background: #0f1d15; }
+.unit-name { color: var(--unit-color); letter-spacing: .04em; }
+.unit-model, .unit-mass { color: var(--label); }
+.unit-order { color: var(--warn); font-weight: 700; }
+.unit-hp > span:first-child { color: var(--unit-color); }
+.unit-hp .unit-bar { display: block; margin-top: 2px; }
+.unit-state, .unit-time { color: var(--unit-color); }
+.unit-bar { height: calc(4px * var(--eng-s)); background: #0f1d15; }
 .unit-bar > i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--unit-color) 0 6px, transparent 6px 8px); }
+.unit-power { padding: 0 4px; font-size: calc(12px * var(--eng-s)); line-height: 1.3; min-height: 0; }
+.unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
 .unit[data-status="destroyed"] .unit-name { color: var(--dim); text-decoration: line-through; }
+.deck-head .unit-bar { grid-column: 1 / -1; height: calc(5px * var(--eng-s)); }
+.deck-head .unit-state { color: var(--unit-color); text-align: right; white-space: nowrap; }
+.repair-stack { margin: 2px 0 6px; padding-left: 2.2em; color: var(--label); }
+.repair-stack:empty { display: none; }
+.repair-stack li { display: flex; justify-content: space-between; }
+.repair-stack .repair-time { color: var(--warn); }
+[data-box="damage-control"] .deck-keys { grid-template-columns: 1fr; }
+[data-box="damage-control"] .deck-keys button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .deck-engine { text-align: center; color: var(--dim); font-size: calc(11px * var(--eng-s)); letter-spacing: .3em; }
 
 #station-communication .console-main { display: flex; flex-direction: column; gap: 8px; }
@@ -241,9 +282,12 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .task-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px; }
 .task-board li { margin: 0; }
 #station-communication .run-stats { grid-template-columns: 1fr; }
-#station-communication .comm-requests { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+#station-communication .comm-sub { margin: 4px 0 6px; font-size: 11px; letter-spacing: .12em; color: var(--dim); font-weight: normal; }
+#station-communication .comm-requests { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
 #station-communication .comm-requests button { padding: 6px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#station-communication #comm-sos { color: var(--alarm); }
+/* Distress stands apart, red: lit solid while the beacon calls or the tug works alongside. */
+#station-communication #comm-sos { width: 100%; padding: 8px 4px; color: var(--alarm); border-color: var(--alarm); letter-spacing: .3em; font-weight: bold; }
+#station-communication #comm-sos[aria-pressed="true"] { background: var(--alarm); color: var(--bg); border-color: var(--alarm); box-shadow: 0 0 8px var(--alarm); opacity: 1; }
 #station-communication .rail .run-stats div { display: flex; justify-content: space-between; align-items: baseline; }
 #station-communication .rail .run-stats dd { font-size: 15px; }
 .run-stats dd { text-shadow: var(--glow); }
@@ -337,10 +381,12 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .ew-keys { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 6px; }
 [data-box="sensors"] > .row { flex: none; }
 
-/* ---- TARGET: a fixed box, so selecting a contact never moves the boxes under it. Heights fit the
-   longest card: NAV 9 rows, WPN 13 rows (a closing contact with every reading). Neither scrolls. ---- */
-/* NAV: header 26 + 6, 9 rows of 18 with 8 gaps of 3, padding 8, borders 2 = 228, plus 4 for rounding at any UI scale. */
-#station-navigation [data-box="target"] { height: 232px; overflow: hidden !important; }
+/* ---- TARGET: a fixed box of fixed rows (NAV 10, WPN 13), written even when blank, so selecting
+   a contact never moves the boxes under it. Neither scrolls. ---- */
+/* NAV: header 26 + 6, 10 rows of 18 with 9 gaps of 3, padding 8, borders 2 = 249, plus 4 for rounding at any UI scale. */
+#station-navigation [data-box="target"] { height: 253px; overflow: hidden !important; }
+#app #hud-target .nav-contact-details > div { height: 18px; line-height: 18px; }
+#app #hud-target .contact-blank dd, #app #hud-target .contact-blank .wpn-contact-details > div:first-child dd { color: var(--dim); }
 /* WPN: header 26 + 6, 13 rows of 17 with 12 gaps of 1, padding 14, borders 2 = 281, plus 4 for rounding. */
 #station-weapon [data-box="target"] { height: 285px; overflow: hidden !important; }
 #station-weapon #hud-target-title { display: flex; align-items: baseline; justify-content: space-between; }
@@ -362,8 +408,8 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 #app .spectrum-box { flex: none; overflow: hidden; }
 #hud-spectrum-id { letter-spacing: normal; font-weight: 700; }
 .spectrum-plot { display: block; width: 100%; height: 104px; flex: none; background: var(--bg); border: 1px solid var(--rule); }
-.spectrum-lines { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; height: calc(4 * 16px); overflow-y: auto; scrollbar-width: thin; }
-.spectrum-lines li { display: grid; grid-template-columns: 3.5ch 10.5ch 4.5ch 5.5ch minmax(0, 1fr); gap: 4px; line-height: 16px; font-variant-numeric: tabular-nums; color: #ff4fd8; }
+.spectrum-lines { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; height: calc(4 * 16px); overflow: hidden; }
+.spectrum-lines li { height: 16px; display: grid; grid-template-columns: 3.5ch 10.5ch 4.5ch 5.5ch minmax(0, 1fr); gap: 4px; line-height: 16px; font-variant-numeric: tabular-nums; color: #ff4fd8; }
 .spectrum-lines li > :first-child, .spectrum-lines li > :last-child { color: var(--label); }
 .spectrum-lines li > :nth-child(2), .spectrum-lines li > :nth-child(4), .spectrum-lines li > :last-child { text-align: right; }
 .spectrum-lines li.stale { opacity: .55; }
@@ -374,9 +420,9 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 .event-lines li[data-kind="bulletin"] { color: var(--label); }
 /* An SOS intercept: international orange, the distress colour (DISTRESS_COLOR). */
 .event-lines li[data-kind="sos"], .task-bulletins li[data-kind="sos"] { color: #ff6a00; font-weight: 700; }
-.event-lines li[data-kind="hit"], .event-lines li[data-kind="defence"] { color: var(--phosphor); }
-.event-lines li[data-kind="damage"], .event-lines li[data-kind="seeker-warning"], .event-lines li[data-kind="power"] { color: #ff9a88; }
-.event-lines li[data-kind="lock-warning"], .event-lines li[data-kind="miss"], .event-lines li[data-kind="intercepted"] { color: #ffd36a; }
+/* Report levels (data/reports.json): WARNING red, CAUTION amber; ADVISORY keeps the line's colour. */
+.event-lines li[data-level="warning"], .task-bulletins li[data-level="warning"] { color: #ff9a88; }
+.event-lines li[data-level="caution"], .task-bulletins li[data-level="caution"] { color: #ffd36a; }
 /* HELM: the order readout over the keys. */
 [data-box="helm"] #hud-order { margin-bottom: 2px; }
 [data-box="helm"] .deck-cols { margin-top: 6px; }

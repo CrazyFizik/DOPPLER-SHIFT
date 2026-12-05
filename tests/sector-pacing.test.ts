@@ -1,13 +1,32 @@
 import { expect, test } from 'vitest';
 import { advanceSectorFrame, createSectorRun, openMission, openMissions, openRound, SECTOR_TUNING, sendSos } from '../src/game/sector';
-import { eMissionKind, eMissionStatus } from '../src/game/enums';
+import { eMissionKind, eMissionStatus, eReport } from '../src/game/enums';
 import { eSide, eUnitStatus } from '../src/sim/ship/enums';
+
+/** SOS, then Fleet Command's answer at once: the tug puts out. */
+function sosAnswered(run: Parameters<typeof sendSos>[0]): void {
+  sendSos(run);
+  if (!run.sos) return;
+  run.sos.reply_s = 0;
+  advanceSectorFrame(run, run.simulationRate);
+}
 
 const TARGET_REWARDS: Readonly<Record<string, number>> = { swift: 100, pike: 150, sentinel: 250 };
 
 test.each([1, 7, 19])('seed %s progresses through bounded patrol rounds with role-sized rewards', seed => {
   const run = createSectorRun(undefined, seed);
   expect(run.duel.player.helm.s.vel).toEqual({ x: 0, y: 0 });
+  // The opening: pass the first mark, which issues the RECON.
+  const mark = openMissions(run)[0];
+  expect(mark.kind).toBe(eMissionKind.Navigate);
+  run.duel.player.helm.s.pos = { ...mark.point! };
+  advanceSectorFrame(run, 1);
+  expect(mark.status).toBe(eMissionStatus.Done);
+  // Then the RECON point short of the zone, which issues the HUNT.
+  const recon = openMissions(run)[0];
+  expect(recon.kind).toBe(eMissionKind.Recon);
+  run.duel.player.helm.s.pos = { ...recon.point! };
+  advanceSectorFrame(run, 1);
   for (let round = 0; round < 4; round++) {
     const main = openMissions(run).filter(m => m.kind === eMissionKind.Hunt || m.kind === eMissionKind.Destroy);
     expect(main.length).toBeGreaterThan(0);
@@ -16,7 +35,8 @@ test.each([1, 7, 19])('seed %s progresses through bounded patrol rounds with rol
       const targets = mission.targetIds!.map(id => run.duel.encounter.ships.find(ship => ship.id === id)!);
       const reward = targets.reduce((sum, ship) => sum + (TARGET_REWARDS[ship.blueprint.id] ?? NaN), 0);
       expect(mission.reward).toBe(reward + (mission.kind === eMissionKind.Hunt ? 100 : 0));
-      expect(targets.length).toBeLessThanOrEqual(3);
+      // A Swift squadron of at most four, led by a patrol ship from round three.
+      expect(targets.length).toBeLessThanOrEqual(5);
       for (const ship of targets) ship.units.hull.structure.condition = { status: eUnitStatus.Destroyed, health: 0 };
     }
     advanceSectorFrame(run, 1);
@@ -29,7 +49,7 @@ test.each([1, 7, 19])('seed %s progresses through bounded patrol rounds with rol
     run.nextMission_s = 0;
     advanceSectorFrame(run, 1);
     expect(run.duel.encounter.ships.filter(ship => ship.identity.side === eSide.Red && !ship.weapons.destroyed).length).toBeLessThanOrEqual(8);
-    expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(12);
+    expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax);
   }
 });
 
@@ -58,8 +78,11 @@ test('population pressure keeps the SOS slot and retries a blocked round or rein
   const run = createSectorRun();
   run.tier = 9;
   for (let i = 0; i < 12; i++) openMission(run, [3_500, 5_500], 'hunt');
+  // Squadrons come whole: search pairs fill what the zones leave.
+  for (let i = 0; i < 4; i++) openMission(run, [3_500, 5_500], 'searcher');
+  expect(run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red).length).toBeGreaterThanOrEqual(SECTOR_TUNING.royalMax - 1);
   const before = run.duel.encounter.ships.length;
-  expect(before).toBeLessThanOrEqual(11);
+  expect(before).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax - SECTOR_TUNING.rescueSlots);
   expect(run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red).length).toBeLessThanOrEqual(8);
   run.nextMission_s = Infinity;
   const missionsBefore = run.missions.length;
@@ -70,9 +93,9 @@ test('population pressure keeps the SOS slot and retries a blocked round or rein
   advanceSectorFrame(run, 1);
   expect(run.nextReinforcementAt).toBe(4);
   run.duel.player.helm.s.pos = { x: 2_000, y: 0 };
-  sendSos(run);
+  sosAnswered(run);
   expect(run.tugShipId).not.toBeNull();
-  expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(12);
+  expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax);
 });
 
 test('reinforcement dispatch respects both its open mission and the elapsed cooldown', () => {
@@ -99,7 +122,7 @@ test.each([false, true])('SOS does not duplicate a %s damaged-ship rescue after 
   const run = createSectorRun();
   run.duel.player.helm.s.pos = { x: 2_000, y: 0 };
   if (damaged) run.duel.player.units.flight.mainEngine.condition = { status: eUnitStatus.Damaged, health: 0.5 };
-  sendSos(run);
+  sosAnswered(run);
   run.sos!.due_s = 0;
   advanceSectorFrame(run, 1);
   expect(run.tug?.phase).toBe(damaged ? 'alongside' : 'returning');
@@ -118,7 +141,7 @@ test('lost rescue wrecks cannot exceed the total cap and a later call works afte
   const run = createSectorRun();
   run.duel.player.helm.s.pos = { x: 2_000, y: 0 };
   while (run.duel.encounter.ships.length < SECTOR_TUNING.shipsMax) {
-    sendSos(run);
+    sosAnswered(run);
     const tug = run.duel.encounter.ships.find(s => s.id === run.tugShipId)!;
     tug.units.hull.structure.condition = { status: eUnitStatus.Destroyed, health: 0 };
     advanceSectorFrame(run, 1);
@@ -133,10 +156,10 @@ test('lost rescue wrecks cannot exceed the total cap and a later call works afte
   expect(run.duel.player.transponder.on).toBe(false);
   expect(run.duel.player.sosBeacon).toBe(false);
   expect(run.command.intercepts).toHaveLength(intercepts);
-  expect(run.bulletins.at(-1)?.text).toContain('No rescue tug is available');
+  expect(run.bulletins.at(-1)?.report).toBe(eReport.TugUnavailable);
   for (const id of run.wreckedAt.keys()) run.wreckedAt.set(id, -SECTOR_TUNING.wreck_s);
   advanceSectorFrame(run, 1);
-  sendSos(run);
+  sosAnswered(run);
   expect(run.sos).not.toBeNull();
   expect(run.tugShipId).not.toBeNull();
   expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax);

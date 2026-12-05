@@ -7,13 +7,16 @@ import { eTrackSource } from './enums';
 
 export const SENSOR_TUNING = {
   radar: {
-    /** A corvette in profile at full power is detected with Pd = 0.5 at this range (§3.2). */
-    rangeRef_km: 30_000,
+    /**
+     * Calibration of the radar equation (radarEquation.ts): every radar, fire-control and passive
+     * SNR is multiplied by it. 1 is the physical value; k× moves every detection range by k^(1/4).
+     */
+    calibration: 1,
     /**
      * Frame time of the electronically scanned array: every direction gets one dwell per frame;
      * there is no rotating antenna, only the time to search the whole sky. The search radar
-     * equation ties it to range: SNR ∝ P·T_frame·σ / (Ω·R⁴), so R_ref holds for this frame and a
-     * frame k times longer sees k^(1/4) farther (§11).
+     * equation ties it to range: SNR ∝ P·T_frame·σ / (Ω·R⁴), so a frame k times longer sees
+     * k^(1/4) farther (§11). Beacons and seekers frame at this rate.
      */
     scan_s: 60,
     /** Default false-alarm probability per resolution cell (threshold, §3.2). */
@@ -50,8 +53,14 @@ export const SENSOR_TUNING = {
      * pulses. Weaker and coarser than our own radar: the receiver must reconstruct each pulse it
      * did not send, through a wide-beam antenna, and only knows the illuminator's direction.
      */
-    /** Bistatic loss of a passive receiver against the illuminator's own receiver: SNR × this. */
-    bistaticLoss: 0.01,
+    /**
+     * The passive receiver (radarEquation.ts, bistatic): its aperture, noise and losses, and the
+     * processing loss of reconstructing a pulse it did not send (SNR × bistaticLoss).
+     */
+    aperture_m2: 6,
+    noiseTemperature_K: 150,
+    losses_dB: 6,
+    bistaticLoss: 0.025,
     /** Range-sum error of a bistatic plot, km, at SNR 1. */
     rangeResolution_km: 300,
     /** No passive delay (path difference) is measured better than this, km, however strong the echo. */
@@ -77,8 +86,29 @@ export const SENSOR_TUNING = {
     displaySmoothing_s: 40,
   },
   esm: {
-    /** A radar at full power is heard out to this range: three times the radar's own (§3.6). */
+    /**
+     * The unit of ESM power (signature.esmSnr): an emitter of ESM power 1 is heard out to this
+     * range, R_esm ∝ √power. Every emitter's power is physical (radarEquation.esmPowerOfEirp: its
+     * watts over the receiver's threshold at this range); the range is only the unit. Kept from the
+     * first sensor model (30.11), where a full-power radar was heard at three times its 30,000 km reach.
+     */
     rangeRef_km: 90_000,
+    /**
+     * Receiver threshold, dBm: a pulse this strong gives ESM SNR 1. The sensitivity control, set
+     * (owner, 5 December) so ESM hears the corvette's search set at about twice the range that set
+     * sees Burevestnik: its pulse reaches the target and back at RADAR SEES, so one way it carries
+     * twice as far at the same receiver sensitivity.
+     */
+    sensitivity_dBm: -77,
+    /**
+     * The receiver's instrumented limit, km: nothing farther is reported, however loud (owner,
+     * 5 December: an unlimited ESM drew every emitter in the sector).
+     */
+    maxRange_km: 60_000,
+    /** The wide-open ESM antenna's gain, dBi. */
+    receiverGain_dBi: 0,
+    /** A search radar's sidelobes toward a listener, dB below its main lobe: what ESM hears it by. */
+    sidelobe_dB: -30,
     /** Bearing error at SNR 1, σ = 2°/√SNR (§4), never better than `bearingFloor_deg`. */
     bearingSigma_deg: 2,
     bearingFloor_deg: 0.2,
@@ -127,7 +157,15 @@ export const SENSOR_TUNING = {
    * reply on a common one. A burst stays on the air for `burst_s`, long enough for a 1 s ESM sample.
    */
   iff: {
-    power: 0.2,
+    /**
+     * The interrogator's peak power, kW, and its broad sector antenna's gain, dBi; the transponder's,
+     * omnidirectional. Space ranges need megawatt pulses; at a duty of about 10⁻⁴ they average a
+     * few kW. The interrogator is heard to about 33,000 km, a reply to about 16,000 km.
+     */
+    interrogatorPower_kW: 10_000,
+    interrogatorGain_dBi: 6,
+    transponderPower_kW: 10_000,
+    transponderGain_dBi: 0,
     burst_s: 2,
     interrogator: {
       [eSide.Blue]: { band_GHz: 1.03, prf_kHz: 0.5, pulse_us: 0.8, draw_MW: 0.05 },
@@ -153,10 +191,10 @@ export const SENSOR_TUNING = {
     rcsSpread: 0.25,
     /** A decoy near the end of its life keeps this share of its strength (chaff's cross-section, a flare's heat); a coasting motor's casing this share of its heat. */
     faded: 0.1,
-    /** A rock's cross-section, spread evenly on a log scale (the sandbox's fields). */
-    rock: { rcsMin: 0.2, rcsMax: 4 },
-    /** The outlier's spread of cross-sections and IR radiant intensities, log scale. */
-    flatRcs: { lo: 1e-3, hi: 100 },
+    /** A rock's cross-section, m², spread evenly on a log scale (the sandbox's fields). */
+    rock: { rcsMin: 50, rcsMax: 1_000 },
+    /** The outlier's spread of cross-sections (m²) and IR radiant intensities, log scale. */
+    flatRcs: { lo: 0.05, hi: 1e4 },
     /** Includes the current strongest nuclear plume (~5.2 reference jets) and measurement scatter. */
     flatIr: { lo: 1e-6, hi: 10 },
     /** The smoothed radiant intensity's error, log scale. */
@@ -164,6 +202,13 @@ export const SENSOR_TUNING = {
     /** A design shows at most its drive's acceleration with empty tanks, times this (the estimate's error). */
     accelMargin: 1.25,
     epsilon: { rcs: 0.02, accel: 0.02, ir: 0.02, esm: 0.01, iff: 0.01, secureIff: 1e-4 },
+    /**
+     * HOSTILE by evidence needs the best enemy design to explain the features this much better
+     * than any friendly or neutral design, ln (ln 50: about one feature only the enemy shows).
+     */
+    enemyOnly: Math.log(50),
+    /** A launch warning marks the fire control heard within this angle of its bearing as the attacker, rad. */
+    hostileActBearing_rad: 0.05,
     /** How likely one of our own ships stays silent to our interrogation (its secure IFF damaged). */
     friendSilent: 0.05,
     /** How likely a hull of a known design is missing from the library. */
@@ -172,9 +217,22 @@ export const SENSOR_TUNING = {
   ir: {
     /** Fixed calibration: the historical 3.5 MN, 35 km/s drive's F·Ve/2. Never follows a blueprint edit. */
     referenceJetPower_MW: 61_250,
-    /** Wide-field IR, deliberately half-blind: a full plume gives SNR 1 at this range. */
-    rangeRef_km: 120_000,
+    /**
+     * A full reference plume gives one look SNR 1 at this range; SNR falls as I·(rangeRef/R)².
+     * Where 76,000 km comes from (owner, 05.12; sensor-model §5.1): the wide-field IRST's noise is
+     * the stars in its 1° cell, about 60 Jy against the Milky Way (confusion noise from the IRAS
+     * 12 µm source counts). It averages down as √t, so the range reached grows as t^¼. The star-field
+     * estimate pulls a source out at SNR 5 in a 1 s stare at 43,000 km; one 10 s frame reaches
+     * 43,000·10^¼ ≈ 76,000 km. The owner adopted that frame range as the reference here.
+     */
+    rangeRef_km: 76_000,
     bearingSigma_deg: 1,
+    /**
+     * The detector's resolution cell (the 1° cell of §5.1): heat sources closer in bearing than this
+     * are one spot on the array. Their intensity adds, the plot sits at the intensity-weighted centre
+     * and carries the brightest source's identity, as merged radar echoes do (§5.3).
+     */
+    resolution_deg: 1,
     /** A reactor flash saturates the IRST: its bearing is good to the detector's resolution. */
     flashSigma_deg: 0.2,
     update_s: 10,
@@ -197,12 +255,14 @@ export const SENSOR_TUNING = {
   },
   jamming: {
     /**
-     * A full-power jammer's jam-to-noise ratio is 1 at this range, in the main lobe (§6). A ship
-     * screening itself is then seen only inside the burn-through range, where
-     * SNR_ref·R_ref⁴ / (R_j²·R²) reaches the threshold: about 1,700 km for a corvette.
+     * Jamming is physical (radarEquation.jamToNoise, §6): a jammer's noise density P·G/B collected
+     * over the victim's aperture. A ship screening itself is seen only inside the burn-through range
+     * R_bt ≈ R_det² / R_j, R_j where its J/N is 1: the corvette jammer (2 kW, 20 dBi over 100 MHz)
+     * against the corvette set gives R_j ≈ 340,000 km, so Burevestnik (11,900 km unjammed on a 60 s
+     * frame) burns through at about 420 km, 3.5 % of the detection range (owner, 5 December: a
+     * little shorter than the first model's 5 %).
      */
-    rangeRef_km: 600_000,
-    /** Outside the main lobe the jamming is this much weaker. */
+    /** Outside the victim's main lobe the jamming is this much weaker (its receiving sidelobes). */
     sidelobe: 0.01,
     /** Range cells along one beam: noise plots of a jamming strobe fall in these. */
     cellsPerBeam: 11,
@@ -216,16 +276,16 @@ export const SENSOR_TUNING = {
   },
   /** A chaff reflector's radar return and drift; the kits carried are the EW suite's. */
   /**
-   * A chaff load's radar cross-section, drawn evenly between these for each kit (how well its
-   * dipoles bloom), relative to Kestrel's beam-on profile. A seeker weighs it against the ship's
-   * aspect cross-section (nose 1/3, beam 1): a ship tail-on to the round hides behind most kits,
-   * one beam-on outshines most of them.
+   * A chaff load's radar cross-section, m², drawn evenly between these for each kit (how well its
+   * dipoles bloom). A seeker weighs it against the ship's aspect cross-section: Kestrel's coated
+   * hull is 256 m² beam-on and 85 m² tail-on, so a ship tail-on to the round hides behind most
+   * kits, one beam-on outshines most of them.
    * Tuning (docs/_doppler_shift/design/countermeasures.md §3): rcsMax is the main strength lever,
-   * 0.4–0.8 (tail-on, each +0.1 seduces about 15–20 % more rounds; under 0.33 a kit never beats a
-   * tail-on Kestrel, over 1.0 it beats a beam-on one). rcsMin sets the luck, 0–0.2 (higher: more
-   * predictable).
+   * 100–200 m² (tail-on, each +25 m² seduces about 15–20 % more rounds; under 85 m² a kit never
+   * beats a tail-on Kestrel, over 256 m² it beats a beam-on one). rcsMin sets the luck, 0–50 m²
+   * (higher: more predictable).
    */
-  chaff: { rcsMin: 0.05, rcsMax: 0.6, life_s: 3_600 },
+  chaff: { rcsMin: 12.5, rcsMax: 150, life_s: 3_600 },
   /**
    * Lifetimes (02.12), sized to a fight: a FAST flies 570 s from 3,000 km and about 1,200 s from
    * a captain's 7,000 km standoff, an ARM 1,150–1,500 s, of which its infrared homing is the last
@@ -258,13 +318,23 @@ export const SENSOR_TUNING = {
    * kit stronger) and fuseDensity (10–40) for how often a round flies through. countermeasures.md.
    */
   chaffCloud: { on: true, bloom_kms: 0.03, maxRadius_km: 20, fuseDensity: 22 },
-  /** A navigation beacon's transmitter power, relative to a warship radar. */
-  beaconPower: 0.02,
+  /**
+   * A navigation beacon's transmitter: peak power, kW, and its fan beam's gain in the plane, dBi.
+   * At its 10⁻³ duty it averages 10 kW; ESM hears it to about 8,400 km.
+   */
+  beacon: { peakPower_kW: 10_000, gain_dBi: 13 },
+  /** A jammer buoy's noise transmitter, omnidirectional (radarEquation.NoiseJammer). */
+  buoyJammer: { power_kW: 120, gain_dBi: 0, bandwidth_MHz: 100 },
   /** What navigation beacons and jammer buoys transmit (§5.2.1): the charted pattern of each. */
   beaconEmission: { band_GHz: 9.0, prf_kHz: 0.2, pulse_us: 5, draw_MW: 0 },
   buoyEmission: { band_GHz: 9.5, prf_kHz: 0, pulse_us: 0, draw_MW: 0 },
-  /** Radar cross-section by aspect: nose 1×, beam 3× (§2). */
-  rcs: { nose: 1, beam: 3 },
+  /**
+   * Radar cross-section (§2). A hull in profile returns its silhouette, length × diameter ×
+   * `shapeFactor`, m², times its skin's reflectivity: warships wear radar-absorbent `coating`,
+   * merchants and auxiliaries built to commercial standards are bare (`bare`). By aspect: nose 1×,
+   * beam 3×.
+   */
+  rcs: { nose: 1, beam: 3, shapeFactor: 1, coating: 0.5, bare: 1 },
   /** Stern cone closed to ESM and infrared by our own plume while the drive burns (§4). */
   baffle_deg: 30,
   tracker: {
@@ -309,6 +379,7 @@ export const SENSOR_TUNING = {
     trackUpdates: 20,
     trackMin_s: 180,
     steadyMissReset: 2,
+
     /** Course is known when the velocity's sigma is under a third of the speed, or under this, km/s. */
     courseKnownFloor_kms: 0.05,
     /** COASTING after three frames without a plot. */

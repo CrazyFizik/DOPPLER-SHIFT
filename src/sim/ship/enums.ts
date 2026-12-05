@@ -167,31 +167,66 @@ export enum eStation {
   Engineering = 'ENG',
 }
 
-/** Coarse structural zones, not rooms. Values are stable hull-layout identifiers. */
+/**
+ * Coarse structural zones of the shadow-shield layout, not rooms (damage-system.md §2): crew,
+ * computers and sensors in the bow; propellant, bay and point defence amidships; plant and drive
+ * aft. Values are stable hull-layout identifiers.
+ */
 export enum eSection {
   Bow = 'bow',
-  /** Forebody behind the bow. */
-  Forward = 'fwd',
   Midships = 'mid',
   Stern = 'stern',
 }
 
-/** Every unit's state, one enum for all: ONLINE (green), OFFLINE (grey), DAMAGED (yellow), DESTROYED (red). */
+/**
+ * The quadrant a burst came from, relative to the ship's heading (damage-system.md §2): ahead
+ * strikes the bow, astern the stern, either beam the middle. Values are the combat log's words.
+ */
+export enum eHitSide {
+  Bow = 'bow',
+  Port = 'port',
+  Starboard = 'starboard',
+  Stern = 'stern',
+}
+
+/**
+ * How a ship was lost (damage-system.md §3): the first section whose frame runs out decides it,
+ * unless the drive reactor went up first or the air ran out. Values are stable identifiers.
+ */
+export enum eShipLoss {
+  /** The drive reactor was destroyed: a prompt explosion leaves only small fast fragments. */
+  Reactor = 'reactor',
+  /** The stern's frame failed: the crew abandons ship and the reactor goes up after a countdown. */
+  Stern = 'stern',
+  /** The middle's frame failed: the hull splits; the bow piece drifts, the stern piece goes up after a countdown. */
+  Split = 'split',
+  /** The bow's frame failed: the crew is killed; the rest drifts intact, a dark hulk. */
+  Bow = 'bow',
+  /** The air ran out: the crew abandoned an intact, silent hulk. */
+  Derelict = 'derelict',
+}
+
+/**
+ * Every unit's state, one enum for all (damage-system.md §5): ONLINE (green), DAMAGED (yellow),
+ * REPAIRING and OFFLINE (grey), DESTROYED (red).
+ */
 export enum eUnitStatus {
-  /** Operates at full rated effectiveness. */
+  /** Operates at full rating, whatever hit points it has lost. */
   Online = 'online',
-  /** Operates at its remaining health fraction and may develop faults. */
+  /** A critical failure: works at max(health, 0) and waits for the damage control party. */
   Damaged = 'damaged',
-  /** No output until a timed restart or an explicit switch-on. */
+  /** The damage control party is working on it: switched off until restored to full. */
+  Repairing = 'repairing',
+  /** Switched off from the ENG board, or not fitted. */
   Offline = 'offline',
-  /** No output; cannot recover through the fault timer. */
+  /** At −100 % health: only a repair tender or the SOS tug restores it. */
   Destroyed = 'destroyed',
 }
 
 /**
- * The ship's power: ON; SCRAM, the drive reactor shut down (its unit OFFLINE after a hit or a
- * fault), so the power plant on it has no heat and there is no thrust either; DOWN, the power plant
- * itself OFFLINE or DESTROYED. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
+ * The ship's power: ON; SCRAM, the drive reactor shut down (switched off, under repair, or failed
+ * at zero health), so the power plant on it has no heat and there is no thrust either; DOWN, the
+ * power plant itself failed, under repair, switched off or destroyed. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
  */
 export enum ePowerState {
   /** Drive reactor and electrical plant are available. */

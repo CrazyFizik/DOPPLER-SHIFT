@@ -4,14 +4,15 @@ import { eBroadcastRole, eObjectKind, eRangeSensor } from '../src/sim/sensors/en
 import type { Signature } from '../src/sim/sensors/signature';
 import { createTracker, radialEstimate, updateTracker } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
+import { illumination, REFERENCE_RCS } from './fixtures/sensors';
 
 const origin = { x: 0, y: 0 };
 const signature = (id: number, x: number, y: number): Signature => ({
   id, kind: eObjectKind.Ship, pos: { x, y }, vel: { x: 0, y: 0 }, heading: 0,
-  rcs: 1, aspectDependent: false, ir: 0, throttle: 0, radar: null, jammer: 0, drfm: null,
+  rcs: REFERENCE_RCS, aspectDependent: false, ir: 0, throttle: 0, radar: null, jammer: 0, drfm: null,
 });
 const own = { ...signature(1, 0, 0), vel: { x: 0.2, y: -0.1 } };
-const illuminator = { ...signature(2, 2_000, 0), vel: { x: -0.3, y: 0.4 }, radar: { power: 1, channel: 1, frame_s: 60 } };
+const illuminator = { ...signature(2, 2_000, 0), vel: { x: -0.3, y: 0.4 }, radar: { power: 1, channel: 1, ...illumination() } };
 const target = { ...signature(3, 1_000, 3_000), vel: { x: 2, y: 1 } };
 // Box-Muller cos(2π·0.25)=0: deterministic zero-noise geometry, without replacing sensor measurements.
 const zeroNoise = () => 0.25;

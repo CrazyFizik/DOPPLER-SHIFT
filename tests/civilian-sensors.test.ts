@@ -20,9 +20,10 @@ test('shared installed drive and hotel loads give the loaded merchant the same p
     expect(propulsionIntensity(merchant.blueprint, applied).main)
       .toBe(propulsionIntensity(swift.blueprint, applied).main);
   }
-  // Turning on their different active radars is a legitimate thermal distinction.
+  // Turning on their different active radars is a legitimate thermal distinction: the merchant's
+  // MR-25 draws more than Swift's MR-20.
   expect(radiatorIntensity(merchant.blueprint, { radar: true }))
-    .toBeLessThan(radiatorIntensity(swift.blueprint, { radar: true }));
+    .toBeGreaterThan(radiatorIntensity(swift.blueprint, { radar: true }));
 });
 
 test('at 100 km the common plant and burning engine supply the same detectable equipment lines', () => {
@@ -45,6 +46,7 @@ test('closer passive interception can distinguish Swift military electronics wit
   const [swift, merchant] = pair();
   const bands = (ship: typeof swift) => equipmentTransmissions(ship).filter(line => esmSnr(25, line.power) >= 1)
     .map(line => line.params.carrier_GHz);
-  expect(bands(swift).some(carrier => Math.abs(carrier - 2.1) < 0.01)).toBe(true);
-  expect(bands(merchant).some(carrier => Math.abs(carrier - 2.1) < 0.01)).toBe(false);
+  // Swift's Mk I fire-control radar leaks a line at 1.9 GHz; the merchant carries none.
+  expect(bands(swift).some(carrier => Math.abs(carrier - 1.9) < 0.01)).toBe(true);
+  expect(bands(merchant).some(carrier => Math.abs(carrier - 1.9) < 0.01)).toBe(false);
 });

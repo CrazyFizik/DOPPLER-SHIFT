@@ -3,8 +3,11 @@ import type { ShipView, TrackView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
 
-/** Track numbers and own launch numbers are separate namespaces on the bridge. */
-export type ContactSelection = { kind: 'track' | 'ownTorpedo'; number: number } | null;
+/**
+ * Track numbers, own launch numbers and charted bases (sectorMap.ts, by id) are separate
+ * namespaces on the bridge.
+ */
+export type ContactSelection = { kind: 'track' | 'ownTorpedo' | 'base'; number: number } | null;
 
 /** A first range plot remains an anonymous dot. Even a first passive bearing is drawn as a ray. */
 export function inspectableTrack(track: TrackView): boolean {
@@ -19,6 +22,8 @@ export function hasRadialEstimate(track: Pick<TrackView, 'mode' | 'pos' | 'sourc
 
 export function visibleSelection(view: ShipView, selected: ContactSelection): ContactSelection {
   if (!selected) return null;
+  // A charted base is always there.
+  if (selected.kind === 'base') return selected;
   const visible = selected.kind === 'track'
     ? view.tracks.some(track => track.number === selected.number && inspectableTrack(track))
     : view.torpedoes.some(torpedo => torpedo.launchNumber === selected.number);
@@ -74,6 +79,23 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
     return emitterOnBearing(view, bearing);
   }
   return null;
+}
+
+/**
+ * The charted base under a click on NAV: the nearest within `radiusKm` of its centre, or of its
+ * rim for one drawn larger than the pick radius. Contacts are picked first (pickContact).
+ */
+export function pickBase(bases: readonly { id: number; pos: Vec2; radius_km: number }[], point: Vec2, radiusKm: number): ContactSelection {
+  let nearest: ContactSelection = null;
+  let best = Infinity;
+  for (const base of bases) {
+    const d = Math.hypot(base.pos.x - point.x, base.pos.y - point.y);
+    if (d <= Math.max(radiusKm, base.radius_km) && d < best) {
+      best = d;
+      nearest = { kind: 'base', number: base.id };
+    }
+  }
+  return nearest;
 }
 
 /** The held contact on a bearing from our ship, within 3°: one we hear transmitting first, then the nearest in angle. */

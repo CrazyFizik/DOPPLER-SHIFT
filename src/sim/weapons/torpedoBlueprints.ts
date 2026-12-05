@@ -55,8 +55,13 @@ export interface TorpedoBlueprint {
      * a round sent down a bearing flies to a fixed line while its target crosses it.
      */
     irRange_km: number;
-    /** An active seeker's transmitter power (it is heard as a radar). */
-    activePower: number;
+    /**
+     * An active seeker's transmitter: peak power of a pulse, kW, and its dish's aperture, m² (0: no
+     * active mode). Its main lobe on the target it homes on carries thousands of km; its sidelobes
+     * reach a bystander's ESM only from close by (radarEquation.esmPowerOf).
+     */
+    peakPower_kW: number;
+    aperture_m2: number;
     activeChannel: number;
     /** What an active seeker transmits (§5.2.1): an ESM hears a homing round by it. */
     emission: Emission;
@@ -75,6 +80,7 @@ export interface TorpedoBlueprint {
     fragmentRadius_km: number;
   };
   fuse: { proximity_km: number };
+  /** Radar cross-section, m². */
   rcs: number;
   /** Plume infrared while burning, relative to a ship's full plume. */
   ir: number;

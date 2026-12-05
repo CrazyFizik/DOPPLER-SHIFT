@@ -2,8 +2,10 @@
 // ships are the same type; only the controller differs (ship-systems.md "The design"). The
 // FlightState holds what the ship needs to fly: route, order, autopilot and body. A forecast copies
 // only the FlightState, never the other units or any random stream.
+import type { InstallationId } from './equipment';
 import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints';
-import { allUnits, powerAvailable, unitsFromBlueprint, type ShipUnits } from './units';
+import { allUnits, powerAvailable, unitById, unitsFromBlueprint, type ShipUnits } from './units';
+import { orderRepair } from './damage';
 import type { Vec2 } from '../vec';
 import { addRoutePoint, createDefaultFlight, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity } from './registry';
@@ -13,7 +15,7 @@ import type { DrfmGhost } from '../sensors/signature';
 import { createTracker, type Track, type Tracker } from '../sensors/tracker';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
-import { ePowerState, type eSide, type eSection, eUnitStatus } from './enums';
+import { ePowerState, type eShipLoss, type eSide, type eSection, eUnitStatus } from './enums';
 import { eTrackSource, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
 
 /** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
@@ -44,7 +46,9 @@ export type Order =
   /** CLEAR: forget every contact no sensor holds (DR and DATUM), instrument-ui §1.1. */
   | { kind: 'clearMemory' }
   /** Switch the SOS beacon on: a distress call with our position, repeated until we are saved or lost. */
-  | { kind: 'sos' };
+  | { kind: 'sos' }
+  /** REPAIR (ENG): this DAMAGED unit goes on top of the damage control party's stack (damage.ts). */
+  | { kind: 'repair'; unit: InstallationId };
 
 /** Torpedo tubes, point defence and the hull. */
 export interface ShipWeapons {
@@ -119,11 +123,22 @@ export interface SpaceShip {
   ew: ShipEw;
   weapons: ShipWeapons;
   lastHit: { unit: string; section: eSection; status: eUnitStatus } | null;
+  /** The damage control party's orders, the job on top (damage.ts): REPAIR pushes a unit onto it. */
+  repairStack: InstallationId[];
+  /** The party stacks its own jobs when it has none (AI ships); the player's waits for REPAIR. */
+  autoRepair: boolean;
   rwr: Rwr;
   /** The SOS beacon transmits: our position goes out on the open channel (sector.ts, hunter.ts). */
   sosBeacon: boolean;
-  /** The drive's reactor went up with the ship: its main engine was destroyed (damage.ts). */
+  /**
+   * The drive's reactor went up with the ship (damage.ts, encounter.ts): at once when the drive was
+   * destroyed, or at the end of the countdown after the stern failed. Nothing of the hull is left.
+   */
   reactorLost: boolean;
+  /** How the ship was lost, or null while it is in action (damage-system.md §3). */
+  loss: eShipLoss | null;
+  /** The crew's air reserve, 0–1: it drains while life support is out; at zero the ship is abandoned (damage.ts). */
+  air: number;
   /** The power state last reported to the bridge's log (encounter.ts): ON, SCRAM or DOWN. */
   power: ePowerState;
   units: ShipUnits;
@@ -195,10 +210,10 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
     set hull(percent: number) { units.hull.structure.hitPoints = percent / WEAPON_TUNING.hull.points * units.hull.structure.spec.maxPoints; },
     get destroyed() { return units.hull.structure.status === eUnitStatus.Destroyed; },
   };
-  const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set), tracker: createTracker() }, ew,
+  const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set, controller instanceof PlayerHelm), tracker: createTracker() }, ew,
     weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
-    sosBeacon: false, reactorLost: false, power: ePowerState.On,
-    units, helm, controller, lastHit: null };
+    sosBeacon: false, reactorLost: false, loss: null, air: 1, power: ePowerState.On,
+    units, helm, controller, lastHit: null, repairStack: [], autoRepair: !(controller instanceof PlayerHelm) };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;
 }
@@ -266,7 +281,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
   else if (order.kind === 'radarRange') setRadarRange(ship.sensors.radar, order.km);
   // The transponder needs the power plant; the SOS beacon keeps it answering on its own battery.
   else if (order.kind === 'transponder') ship.transponder.on = order.on && (powerAvailable(ship.units) || ship.sosBeacon);
-  else if (order.kind === 'jammer') ship.ew.jammer = order.on && ewEffectiveness(ship) > 0 && ewSuite(ship).jammerPower > 0;
+  else if (order.kind === 'jammer') ship.ew.jammer = order.on && ewEffectiveness(ship) > 0 && ewSuite(ship).jammer.power_kW > 0;
   else if (order.kind === 'drfm') ship.ew.drfm.requested = ewEffectiveness(ship) > 0 && ewSuite(ship).drfmGhosts > 0;
   else if (order.kind === 'chaff' && ship.ew.chaff > 0 && ewEffectiveness(ship) > 0) {
     ship.ew.chaff--;
@@ -291,6 +306,9 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     if (track) ship.weapons.launches.push({ track: track.number, tube: order.tube ?? null });
   } else if (order.kind === 'sos') {
     ship.sosBeacon = !ship.weapons.destroyed;
+  } else if (order.kind === 'repair') {
+    const unit = unitById(ship.units, order.unit);
+    if (unit) orderRepair(ship, unit);
   } else if (order.kind === 'clearMemory') {
     // A contact no sensor holds is a remembered position coasting with no plot (DR, DATUM).
     const tracker = ship.sensors.tracker;

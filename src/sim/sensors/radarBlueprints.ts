@@ -1,25 +1,29 @@
-// Radar sets as built (sensor-model §3.7). A ship blueprint names its set; the ship installs a Radar
-// unit from it (ship/units.ts), and its radar state reads the installed unit's blueprint. Plain
-// data, one entry per set, so balance changes stay in one place.
+// Radar sets as built (sensor-model §3.7). Three search radars (data/radars.json) and three
+// fire-control marks (data/fireControl.json); a ship blueprint names one of each, and fitRadar joins
+// them into the installed radar fit. The ship installs a Radar and a FireControlRadar unit from it
+// (ship/units.ts). Plain data, one entry per model, so balance changes stay in one place.
 
 import radars from '../../../data/radars.json';
 import fireControl from '../../../data/fireControl.json';
-import { checkOneOf, checkShape, withIds } from '../data';
+import { checkShape, withIds } from '../data';
 import { checkEmission, type Emission } from './emission';
+import { averagePower_kW, type SearchSet, type TrackSet } from './radarEquation';
 
 /**
  * A fire-control radar, a ship unit of its own (data/fireControl.json): it locks and illuminates
  * nothing beyond its range. Three marks: Mk I 15,000 km, Mk II 20,000 km, Mk III 30,000 km; "none"
  * for a set without one (a merchant).
  */
-export interface FireControlBlueprint {
+export interface FireControlBlueprint extends Omit<TrackSet, 'band_GHz'> {
   id: string;
+  /** The LOCK dwell repeats this often, s (0: no fire-control radar). */
+  lockInterval_s: number;
+  /** Peak power of a pulse, kW (data); averagePower_kW is derived from it and the duty cycle on load. */
+  peakPower_kW: number;
   name: string;
   description: string;
   mass_t: number;
   range_km: number;
-  /** Relative RF transmit power of this FC model, independent of the search set fitted beside it. */
-  power: number;
   /** What its LOCK transmits (§5.2.1): heard by the target's ESM and RWR. */
   emission: Emission;
 }
@@ -27,33 +31,26 @@ export interface FireControlBlueprint {
 export type FireControlMark = keyof typeof fireControl;
 checkShape('fireControl.json', fireControl, fireControl.mk2);
 export const FIRE_CONTROL: Readonly<Record<FireControlMark, FireControlBlueprint>> = Object.fromEntries(Object.entries(withIds(fireControl))
-  .map(([id, set]) => [id, { ...set, emission: checkEmission('fireControl.json', `${id}.emission`, set.emission) }])) as Record<FireControlMark, FireControlBlueprint>;
+  .map(([id, set]) => {
+    const emission = checkEmission('fireControl.json', `${id}.emission`, set.emission);
+    return [id, { ...set, emission, averagePower_kW: averagePower_kW(set.peakPower_kW, emission) }];
+  })) as Record<FireControlMark, FireControlBlueprint>;
 
-export interface RadarBlueprint {
+/** A search radar model (data/radars.json). */
+export interface SearchRadarBlueprint extends SearchSet {
   id: string;
   description: string;
   /** Name on the damage board. */
   name: string;
   /** Installed mass, t (carved out of the blueprint's sensors mass). */
   mass_t: number;
-  /**
-   * The set's fire-control radar, a separate unit: its mark (data/fireControl.json), resolved on
-   * load. Its mass is also carved out of the sensors mass.
-   */
-  fireControl: FireControlBlueprint;
 
-  // Transmitter and receiver.
-  /**
-   * Transmitter power relative to the reference set. It sets how far the echoes carry (the radar
-   * equation, SNR ∝ power) and how loud the set is to everyone's ESM and RWR.
-   */
-  power: number;
-  /**
-   * Receiver sensitivity (gain) relative to the reference set: the weakest echo it detects is
-   * 1/sensitivity of the reference's. It multiplies the echo's SNR like power does, but the set
-   * is no louder for it.
-   */
-  sensitivity: number;
+  // Transmitter and receiver (SearchSet, radarEquation.ts): aperture, noise temperature, losses and
+  // the searched band. The data quote the peak power of a pulse; the average power the radar
+  // equation integrates is the peak times the duty cycle (PRF · pulse width), derived on load.
+  // The peak sets how loud the set is to ESM.
+  /** Peak power of a pulse, kW. */
+  peakPower_kW: number;
 
   // Coverage.
   /** Blind zone, km: the receiver is blanked while the pulse goes out, so nothing nearer is seen. */
@@ -88,19 +85,29 @@ export interface RadarBlueprint {
    */
   refinement: number;
 
-  // Fire control.
-  /** The LOCK dwell repeats this often, s (0: the set has no fire-control mode). */
-  lockInterval_s: number;
-  /** A LOCK dwell's SNR over one search look (its longer dwell on one target). */
-  lockGain: number;
-
   /** What the search set transmits (§5.2.1): band, pulse pattern and the power it draws. */
   emission: Emission;
 }
 
-/** The sets as built: data/radars.json, one entry per set; its key is its id (edit there). */
-checkShape('radars.json', radars, radars.corvette);
-const marks = Object.keys(FIRE_CONTROL) as FireControlMark[];
-export const RADARS: Readonly<Record<keyof typeof radars, RadarBlueprint>> = Object.fromEntries(Object.entries(withIds(radars))
-  .map(([id, set]) => [id, { ...set, emission: checkEmission('radars.json', `${id}.emission`, set.emission),
-    fireControl: FIRE_CONTROL[checkOneOf('radars.json', `${id}.fireControl`, set.fireControl, marks)] }])) as Record<keyof typeof radars, RadarBlueprint>;
+/**
+ * A ship's radar fit: its search radar and the fire-control mark beside it (ships.json `radar` and
+ * `fireControl`). Both masses are carved out of the blueprint's sensors mass.
+ */
+export interface RadarBlueprint extends SearchRadarBlueprint {
+  fireControl: FireControlBlueprint;
+}
+
+export type SearchRadarModel = keyof typeof radars;
+
+/** The search radars as built: data/radars.json, one entry per model; its key is its id (edit there). */
+checkShape('radars.json', radars, radars.mr25);
+export const RADARS: Readonly<Record<SearchRadarModel, SearchRadarBlueprint>> = Object.fromEntries(Object.entries(withIds(radars))
+  .map(([id, set]) => {
+    const emission = checkEmission('radars.json', `${id}.emission`, set.emission);
+    return [id, { ...set, emission, averagePower_kW: averagePower_kW(set.peakPower_kW, emission) }];
+  })) as Record<SearchRadarModel, SearchRadarBlueprint>;
+
+/** A search radar with a fire-control mark beside it. */
+export function fitRadar(search: SearchRadarBlueprint, fireControl: FireControlBlueprint): RadarBlueprint {
+  return { ...search, fireControl };
+}

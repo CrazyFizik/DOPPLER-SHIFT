@@ -17,8 +17,8 @@ test('right click navigates and keeps tracking; a middle drag pans until V recen
   let cam: Camera = { center: ship, followOffset: vec(0, 0), kmPerPx: 2, widthPx: 800, heightPx: 600 };
   const goTo = vi.fn();
   attachInput(canvas as unknown as HTMLCanvasElement, () => cam, (updated) => (cam = updated), {
-    goTo, select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(), openSimulationStep: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
+    goTo, select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), openSimulationStep: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), repair: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
     recenter: () => (cam = recenterOnShip(cam, ship)),
   });
   const pointer = (event: string, x: number, y: number, buttons = 2) => canvas.dispatchEvent(
@@ -74,8 +74,8 @@ function bindInput(shortcutAvailable?: (key: string) => boolean) {
   });
   let camera: Camera = { center: vec(0, 0), followOffset: null, kmPerPx: 1, widthPx: 800, heightPx: 600 };
   const handlers = {
-    goTo: vi.fn(), select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), toggleFireControl: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), openSimulationStep: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
+    goTo: vi.fn(), select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), openSimulationStep: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), repair: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
     recenter: vi.fn(), zoom: vi.fn(),
   };
   const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers, shortcutAvailable, button as unknown as HTMLButtonElement);
@@ -118,7 +118,7 @@ test('station shortcuts only act on available controls and leave hidden plot pan
   const { handlers, press } = bindInput((key) => key === '1');
   expect(press('KeyC', 'c')).toBe(false);
   expect(press('KeyR', 'r')).toBe(false);
-  expect(press('KeyL', 'l')).toBe(false);
+  expect(press('KeyN', 'n')).toBe(false);
   expect(press('ArrowRight', 'ArrowRight')).toBe(false);
   expect(press('Digit1', '1')).toBe(true);
   expect(handlers.coast).not.toHaveBeenCalled();
@@ -144,14 +144,10 @@ test('a shortcut that acts clicks like its button; an unavailable key or a held 
 
 test.each([
   [false, false, true], [true, false, true], [false, true, true], [true, true, false],
-])('NAV R switches both radar sets together from search %s and fire control %s', (on, fireControlOn, next) => {
-  const radar = { on, fireControlOn };
-  expect(radarSwitchOrders('station-navigation', 'radar', radar)).toEqual([
+])('R switches both radar sets together from search %s and fire control %s', (on, fireControlOn, next) => {
+  expect(radarSwitchOrders({ on, fireControlOn })).toEqual([
     { kind: 'radar', on: next }, { kind: 'fireControl', on: next },
   ]);
-  expect(radarSwitchOrders('station-navigation', 'fireControl', radar)).toEqual([]);
-  expect(radarSwitchOrders('station-weapon', 'radar', radar)).toEqual([{ kind: 'radar', on: !on }]);
-  expect(radarSwitchOrders('station-weapon', 'fireControl', radar)).toEqual([{ kind: 'fireControl', on: !fireControlOn }]);
 });
 
 test('map zoom accepts the main keyboard, local plus key and numeric keypad', () => {
@@ -169,14 +165,20 @@ test('map zoom accepts the main keyboard, local plus key and numeric keypad', ()
 test('HUD and keyboard share canonical command keys; unknown keys leave the event alone', () => {
   const { handlers, press } = bindInput();
   const commands = commandBindings(handlers);
-  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'r', 'space', 't', 'u', 'v', 'x', 'y', 'z']);
+  expect([...commands.keys()].sort()).toEqual(['+', '-', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'b', 'c', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 'space', 't', 'u', 'v', 'x', 'y', 'z']);
   commands.get('space')!();
   expect(handlers.startSalvo).toHaveBeenCalledOnce();
   expect(handlers.endSalvo).toHaveBeenCalledOnce();
   commands.get('h')!();
   press('KeyH', 'р');
   expect(handlers.stop).toHaveBeenCalledTimes(2);
-  expect(press('KeyQ', 'q')).toBe(false);
+  // Q: COAST, on any layout.
+  press('KeyQ', 'й');
+  expect(handlers.coast).toHaveBeenCalledOnce();
+  // L: REPAIR on ENG, on any layout.
+  expect(press('KeyL', 'д')).toBe(true);
+  expect(handlers.repair).toHaveBeenCalledOnce();
+  expect(press('Semicolon', ';')).toBe(false);
   expect(press('KeyU', 'г')).toBe(true);
   expect(handlers.openSimulationStep).toHaveBeenCalledOnce();
   expect(commands.get('constructor')).toBeUndefined();
@@ -207,16 +209,16 @@ test('HUD buttons and physical M/B/P/I open pickers; physical sensor and EW keys
   expect(handlers.openIntegration).toHaveBeenCalledTimes(2);
 });
 
-test('L and its HUD button operate the independent fire-control radar once per press', () => {
+test('N and its HUD button toggle MTI once per press', () => {
   const { handlers, keyboard, press } = bindInput();
-  commandBindings(handlers).get('l')!();
-  expect(press('KeyL', 'д')).toBe(true);
-  expect(press('KeyL', 'д', { repeat: true })).toBe(false);
-  const event = Object.assign(new Event('keydown', { cancelable: true }), { code: 'KeyL', key: 'l' });
+  commandBindings(handlers).get('n')!();
+  expect(press('KeyN', 'т')).toBe(true);
+  expect(press('KeyN', 'т', { repeat: true })).toBe(false);
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { code: 'KeyN', key: 'n' });
   Object.defineProperty(event, 'target', { value: { closest: (s: string) => s.includes('form') ? {} : null } });
   keyboard.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(false);
-  expect(handlers.toggleFireControl).toHaveBeenCalledTimes(2);
+  expect(handlers.toggleMti).toHaveBeenCalledTimes(2);
   expect(handlers.toggleRadar).not.toHaveBeenCalled();
 });
 

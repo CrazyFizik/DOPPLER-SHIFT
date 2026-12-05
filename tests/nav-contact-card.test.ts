@@ -44,10 +44,10 @@ test('NAV shows name, class, position, motion, last contact and source lamps, on
 test('without a reply the card shows the classifier ladder: "?" until firm, the hull by its fingerprint', () => {
   const ladder = { ...track, category: eCategory.Vessel, categorySure: true, classGuess: 'Corvette', classSure: false, rankGuess: eRank.III, rankSure: true,
     identity: eStandardIdentity.Suspect, clues: ['RCS 0.91 · 40 looks', 'RADAR 1.00 kHz · 25.0 µs → patrol set'] };
-  expect(values(ladder)).toMatchObject({ NAME: 'Unknown', CLS: 'Corvette? · III', ID: 'SUSPECT' });
+  expect(values(ladder)).toMatchObject({ NAME: 'Unknown', CLS: 'Corvette? III', ID: 'SUSPECT' });
   expect(values({ ...track, category: eCategory.Vessel, categorySure: false, identity: eStandardIdentity.Unknown })).toMatchObject({ CLS: 'VESSEL?', ID: 'UNKNOWN' });
   const named = { ...ladder, classSure: true, hull: iff, hullSure: false, identity: eStandardIdentity.Hostile };
-  expect(values(named)).toMatchObject({ NAME: 'F72 East <Reach> & Co.?', CLS: 'Corvette · III', ID: 'HOSTILE' });
+  expect(values(named)).toMatchObject({ NAME: 'F72 East <Reach> & Co.?', CLS: 'Corvette III', ID: 'HOSTILE' });
   expect(details(named).fields[0].stale).toBe(false);
   // The classifier's evidence lines are WPN material: NAV ends with the source lamps.
   expect(details(ladder).fields.at(-1)!.label).toBe('SRC');
@@ -56,8 +56,7 @@ test('without a reply the card shows the classifier ladder: "?" until firm, the 
 test('a passive IR bearing and a side declaration do not supply a hull class, name, range or radial speed', () => {
   const fields = values({ ...track, pos: null, sources: [eTrackSource.Infrared], declaredSide: eSide.Red, broadcastRole: eBroadcastRole.Ship });
   expect(fields).toMatchObject({ NAME: 'Unknown', CLS: 'Unknown', BRG: '090°', RNG: '—' });
-  expect(fields).not.toHaveProperty('RV');
-  expect(fields).not.toHaveProperty('CRS');
-  expect(fields).not.toHaveProperty('SPD');
+  // The rows stay, blank: the card keeps its shape whatever the track holds.
+  expect(fields).toMatchObject({ RV: '—', CRS: '—', SPD: '—' });
   expect(values({ ...track, iff: null })).toMatchObject({ NAME: 'No reply' });
 });

@@ -342,15 +342,15 @@ function drawPlots(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): 
 }
 
 /**
- * While our radar transmits: the range at which it sees a corvette in profile half the time, and
- * the three-times-farther range at which every ESM hears it. No moving beam.
+ * While our radar transmits: the range at which this frame sees a hull like ours in profile half
+ * the time, and the far range at which every ESM hears it. No moving beam.
  */
 function drawRadarRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
-  if (!view.radar.on) return;
+  if (!view.radar.on || view.radar.sees_km === undefined || view.radar.heard_km === undefined) return;
   const c = worldToScreen(cam, view.own.pos);
   const rings: [number, string, string][] = [
-    [SENSOR_TUNING.radar.rangeRef_km, '#7dff9a', 'RADAR SEES'],
-    [SENSOR_TUNING.esm.rangeRef_km, '#ff8a6a', 'RADAR HEARD'],
+    [view.radar.sees_km, '#7dff9a', 'RADAR SEES'],
+    [view.radar.heard_km, '#ff8a6a', 'RADAR HEARD'],
   ];
   ctx.save();
   ctx.font = '10px monospace';

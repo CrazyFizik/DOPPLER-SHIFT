@@ -5,7 +5,7 @@ import type { PdsBlueprint } from '../weapons/pdsBlueprints';
 import type { RadarBlueprint } from '../sensors/radarBlueprints';
 import { massBudget, type ShipBlueprint } from '../blueprints';
 import { HULL_SECTIONS, SubSystem, type UnitSpec } from './subsystem';
-import { HULL_LAYOUTS, sizedModel, type HullLayout, type InstallationId, type SizedUnitRole } from './equipment';
+import { frameShares, HULL_LAYOUTS, sizedModel, type HullLayout, type InstallationId, type SizedUnitRole } from './equipment';
 import { eSensorUnitKey } from '../sensors/enums';
 import { type eSection, eUnitStatus, ePowerState } from './enums';
 
@@ -97,7 +97,7 @@ export class MissionBay extends SubSystem {
 
 /**
  * The hull: its hit points are the ship's full-load mass in tonnes (a bigger ship takes more). The
- * frame is split among the sections by their mass limits (`sectionShare`): `sections` holds what
+ * frame is split among the sections by the hull's frame distribution (`sectionShare`): `sections` holds what
  * each section's frame has left, and a section at 0 is breached.
  */
 interface StructureSpec extends UnitSpec {
@@ -107,7 +107,7 @@ interface StructureSpec extends UnitSpec {
    * with room for heavier fittings (SECTION_MARGIN); a refit stays within it.
    */
   sectionCapacity_t: Readonly<Partial<Record<eSection, number>>>;
-  /** Each section's share of the frame (sum 1), by its mass limit: its strength and its size as a target. */
+  /** Each section's share of the frame (sum 1), by the hull's frame distribution: its strength and its size as a target. */
   sectionShare: Readonly<Partial<Record<eSection, number>>>;
 }
 
@@ -188,7 +188,7 @@ const SECTION_MARGIN = 0.2;
 export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   const layout = HULL_LAYOUTS[bp.layout];
   const fitted = fittedUnits(bp, layout);
-  // Each section's mass limit, from what it carries; the frame is shared in proportion.
+  // Each section's mass limit, from what it carries.
   const capacity: Partial<Record<eSection, number>> = {};
   for (const group of Object.values(fitted)) {
     for (const unit of Object.values(group) as SubSystem[]) {
@@ -196,11 +196,13 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
       capacity[unit.spec.section] = (capacity[unit.spec.section] ?? 0) + unit.spec.mass_t * (1 + SECTION_MARGIN);
     }
   }
-  const total = Object.values(capacity).reduce((sum, mass) => sum + (mass ?? 0), 0);
-  // Bow to stern, in hull order.
+  // The frame is shared by the hull's frame distribution (hullLayouts.json), over the sections
+  // that carry fittings; bow to stern, in hull order.
+  const design = frameShares(bp.layout);
+  const total = HULL_SECTIONS.reduce((sum, section) => sum + (capacity[section] ? design[section] : 0), 0);
   const share: Partial<Record<eSection, number>> = {};
   for (const section of HULL_SECTIONS) {
-    if (capacity[section]) share[section] = capacity[section] / total;
+    if (capacity[section]) share[section] = design[section] / total;
   }
   return {
     ...fitted,
@@ -224,7 +226,7 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
         thrust_kN: t.engine.thrust_kN, exhaustVelocity_kms: t.engine.exhaustVelocity_kms }),
       rcs: new Rcs({ ...sizedSpec(layout, 'rcs', 'Reaction control system', t.rcs.mass_t),
         translationThrust_kN: t.rcs.translationThrust_kN, angularAccel_degs2: t.rcs.angularAccel_degs2 }),
-      tank: new PropellantTank({ ...sizedSpec(layout, 'tank', `${bp.propellant.kind} tank`, t.tanks_t),
+      tank: new PropellantTank({ ...sizedSpec(layout, 'tank', 'Fuel system', t.tanks_t),
         capacity_t: bp.propellant.capacity_t }),
       computer: new FlightComputer(sizedSpec(layout, 'computer', 'Flight computer', bp.payload.command_t)),
     },
@@ -295,9 +297,12 @@ export function unitsInSection(units: ShipUnits, section: eSection): readonly Su
 
 export function powerState(units: ShipUnits): ePowerState {
   // Shared safety shutdown is a gameplay abstraction, including independently heated plants.
-  if (units.flight.mainEngine.status === eUnitStatus.Offline) return ePowerState.Scram;
-  const plant = units.energy.powerPlant;
-  return plant.status === eUnitStatus.Offline || plant.status === eUnitStatus.Destroyed ? ePowerState.Down : ePowerState.On;
+  // The drive reactor is shut down when switched off, under repair, or failed with nothing left.
+  const drive = units.flight.mainEngine;
+  if (drive.status === eUnitStatus.Offline || drive.status === eUnitStatus.Repairing
+    || (drive.status === eUnitStatus.Damaged && drive.health <= 0)) return ePowerState.Scram;
+  // The power plant's critical failure is its shutdown: no ship power until it is repaired.
+  return units.energy.powerPlant.status === eUnitStatus.Online ? ePowerState.On : ePowerState.Down;
 }
 
 /** Whether the ship has power: without it every unit but the frame is dark (the SOS beacon has its own battery). */

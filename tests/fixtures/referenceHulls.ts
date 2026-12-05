@@ -1,6 +1,6 @@
 import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../../src/sim/blueprints';
 import { engineModel } from '../../src/sim/ship/equipment';
-import { RADARS } from '../../src/sim/sensors/radarBlueprints';
+import { FIRE_CONTROL, fitRadar, RADARS } from '../../src/sim/sensors/radarBlueprints';
 import { EW_SUITES } from '../../src/sim/sensors/ewBlueprints';
 import { PDS_SETS } from '../../src/sim/weapons/pdsBlueprints';
 
@@ -18,7 +18,7 @@ export const HYDROGEN_REFERENCE_BLUEPRINT: ShipBlueprint = {
   massGeometry: { dryLength_m: 160, tankLength_m: 130, tankRadius_m: 6 },
   structure: { mass_t: 112 },
   payload: { crew: 6, habitat_t: 20, command_t: 5, sensors_t: 15, weapons_t: 30, cargo_t: 0 },
-  radar: RADARS.patrol, ew: EW_SUITES.patrol, pds: PDS_SETS.corvette,
+  radar: fitRadar(RADARS.mr25, FIRE_CONTROL.mk2), ew: EW_SUITES.patrol, pds: PDS_SETS.corvette,
   loadout: { fast: 10, arm: 3 }, tubes: 2,
 };
 

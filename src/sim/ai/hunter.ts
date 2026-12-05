@@ -77,16 +77,24 @@ export function legToward(from: Vec2, to: Vec2, leg = HUNTER_TUNING.leg_km): Vec
   return { x: from.x + dx * leg / distance, y: from.y + dy * leg / distance };
 }
 
+/** An area a patrol group holds: its captains fight only what is inside it, unless fired on. */
+export interface HoldArea { center: Vec2; radius_km: number }
+
 /**
  * What a commander orders a captain (fleetCommand.ts): general orders, not helm commands.
- * PATROL an area (its route); RECON a point; ATTACK a reported enemy; ESCORT a ship, keeping
- * station off it over the formation's datalink (`leader` gives its position, null once it is
- * lost). Whatever the order, the captain fights what its own sensors find and evades a seeker.
+ * PATROL an area (its route; `hold`: the area a patrol group holds); RECON a point; ATTACK a
+ * reported enemy; ESCORT a ship, keeping station off it over the formation's datalink (`leader`
+ * gives its position, null once it is lost; `alert`, whether the leader is engaged; `hold`, the
+ * group's area while it holds one). Whatever the order, the captain fights what its own sensors
+ * find and evades a seeker.
+ *
+ * Radar discipline in a group: the leader searches for the group; an escort keeps its radar dark
+ * until the leader is engaged or a radar or seeker is on the escort itself.
  */
 export type CaptainOrder =
-  | { kind: 'patrol'; route: readonly Vec2[]; speed_kms?: number }
+  | { kind: 'patrol'; route: readonly Vec2[]; speed_kms?: number; hold?: HoldArea }
   | { kind: 'recon' | 'attack'; point: Vec2 }
-  | { kind: 'escort'; leader: () => Vec2 | null; offset: Vec2 };
+  | { kind: 'escort'; leader: () => Vec2 | null; offset: Vec2; alert?: () => boolean; hold?: () => HoldArea | null };
 
 /**
  * What a captain reports up (fleetCommand.ts):
@@ -96,6 +104,8 @@ export type CaptainOrder =
  *   DAMAGE      the hull took a hit: what is left of it, percent
  *   WINCHESTER  no torpedoes left aboard
  *   SOS         under fire or a seeker on the ship: an open radio call every ship hears
+ *   READY       ready for tasking: the group asks its commander for an order (a human captain's
+ *               call; the commander answers it as it answers any captain)
  */
 export type Report =
   | { kind: 'contact'; from: number; time: number; pos: Vec2; uncertainty: number; track: number; rank?: eRank }
@@ -103,7 +113,8 @@ export type Report =
   | { kind: 'complete'; from: number; time: number; pos: Vec2; order: 'recon' | 'attack' }
   | { kind: 'damage'; from: number; time: number; pos: Vec2; hull: number }
   | { kind: 'winchester'; from: number; time: number; pos: Vec2 }
-  | { kind: 'sos'; from: number; time: number; pos: Vec2 };
+  | { kind: 'sos'; from: number; time: number; pos: Vec2 }
+  | { kind: 'ready'; from: number; time: number; pos: Vec2 };
 
 /** What both machines read and write on one decision. */
 interface Decision {
@@ -137,6 +148,8 @@ export class AiCaptain implements Controller {
   private readonly weapons: StateMachine<Decision>;
   /** The commander's order beyond the standing patrol, or null. */
   private order: Exclude<CaptainOrder, { kind: 'patrol' }> | null = null;
+  /** The area the standing patrol holds, or null: a free patrol fights wherever it finds the enemy. */
+  private area: HoldArea | null = null;
   /** Reports for the commander since the last `takeReports`. */
   private outbox: Report[] = [];
   /** Hull at the last decision: a drop means the ship is under fire. */
@@ -166,7 +179,12 @@ export class AiCaptain implements Controller {
     const time = this.decisions.advance(dt);
     if (time === undefined) return [];
     const view = shipView(ship, null, time);
-    const tracks = view.tracks.filter(t => t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting);
+    const area = this.holding();
+    // Holding an area, the captain minds only positions inside it, unless it is fired on or locked.
+    const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker;
+    const inArea = (t: TrackView) => !area || threat
+      || (t.pos !== null && Math.hypot(t.pos.x - area.center.x, t.pos.y - area.center.y) <= area.radius_km);
+    const tracks = view.tracks.filter(t => (t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting) && inArea(t));
     const hostile = tracks.filter(t => t.broadcastRole !== eBroadcastRole.Nav && trackRelation(view.identity.side, t) === eRelation.Hostile);
     const d: Decision = { ship, view, time, own: view.own.pos, tracks, hostile, target: undefined, orders: [] };
     d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
@@ -251,7 +269,10 @@ export class AiCaptain implements Controller {
       },
       contact: {
         next: (d) => {
-          if (!seeker(d)) return [{ to: 'patrol', weight: d.target ? 0 : 1 }];
+          // The target is gone (lost, or no longer held as a position): a seeker still on us is
+          // escaped, otherwise the patrol resumes.
+          if (!d.target) return [{ to: seeker(d) ? 'evade' : 'patrol', weight: 1 }];
+          if (!seeker(d)) return [];
           // Fight or flight, weighed again only after the last choice has stood `dwell_s`. Fighting
           // on re-enters contact (a choice with data), so it too stands that long.
           if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
@@ -307,6 +328,7 @@ export class AiCaptain implements Controller {
       this.patrol = order.route.map((point) => ({ ...point }));
       this.patrolIndex = 0;
       if (order.speed_kms !== undefined) this.patrolSpeed = order.speed_kms;
+      this.area = order.hold ?? null;
       this.order = null;
     } else if (order.kind === 'escort') {
       this.order = { ...order, offset: { ...order.offset } };
@@ -318,6 +340,24 @@ export class AiCaptain implements Controller {
   /** The order the captain is following now. */
   get currentOrder(): CaptainOrder['kind'] {
     return this.order?.kind ?? 'patrol';
+  }
+
+  /** Fighting or escaping: an escort's cue to light its own radar. */
+  get engaged(): boolean {
+    return this.helm.state === 'contact' || this.helm.state === 'evade';
+  }
+
+  /** The area held now: the standing patrol's, or the group's while escorting; none on a recon or attack. */
+  private holding(): HoldArea | null {
+    if (this.order === null) return this.area;
+    return this.order.kind === 'escort' ? this.order.hold?.() ?? null : null;
+  }
+
+  /** An escort's radar stays dark until the leader is engaged or a radar or seeker is on it. */
+  private dark(d: Decision): boolean {
+    if (this.order?.kind !== 'escort') return false;
+    const rwr = d.view.rwr;
+    return !(rwr.lock || rwr.launch || rwr.seeker || this.order.alert?.());
   }
 
   /**
@@ -352,7 +392,7 @@ export class AiCaptain implements Controller {
     // SOS is a call for help on the open channel, heard by everyone: only in distress (critical
     // damage, dry tanks, no drive or flight computer), never just because a fight has begun.
     const units = d.ship.units.flight;
-    const crippled = (unit: { status: eUnitStatus }) => unit.status === eUnitStatus.Offline || unit.status === eUnitStatus.Destroyed;
+    const crippled = (unit: { status: eUnitStatus; effectiveness(): number }) => unit.status !== eUnitStatus.Online && unit.effectiveness() === 0;
     const distress = hull <= HUNTER_TUNING.distressHull || d.ship.helm.s.propellant <= 0
       || crippled(units.mainEngine) || crippled(units.computer);
     if (distress && !d.ship.sosBeacon) {
@@ -393,7 +433,7 @@ export class AiCaptain implements Controller {
     if (d.ship.transponder.on && threat && !d.ship.sosBeacon) d.orders.push({ kind: 'transponder', on: false });
     if (d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: false });
     if (d.ship.rwr.lock) d.orders.push({ kind: 'drfm' });
-    const search = d.hostile.length > 0 || this.unidentified(d).length > 0;
+    const search = !this.dark(d) && (d.hostile.length > 0 || this.unidentified(d).length > 0);
     if (d.view.radar.on !== search) d.orders.push({ kind: 'radar', on: search });
   }
 
@@ -411,7 +451,7 @@ export class AiCaptain implements Controller {
    * identified or lost. With nothing to probe, fire control goes off.
    */
   private probe(d: Decision): void {
-    const candidates = this.unidentified(d).filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
+    const candidates = this.dark(d) ? [] : this.unidentified(d).filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
     let track = candidates.find(t => t.number === this.probing);
     if (!track && candidates.length > 0 && this.random() < 1 - Math.exp(-HUNTER_TUNING.decide_s / HUNTER_TUNING.probe_s)) {
       track = candidates.reduce((a, b) => (range(d, b) < range(d, a) ? b : a));

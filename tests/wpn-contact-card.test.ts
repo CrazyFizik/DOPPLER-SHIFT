@@ -27,16 +27,16 @@ test('WPN adds the firing solution to the NAV box: error and closest approach, o
   expect(card({ ...track, iff }).fields.map((field) => field.label))
     .toEqual(['NAME', 'CLS', 'ID', 'BRG', 'RNG', 'ERR', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD', 'SRC']);
   expect(values({ ...track, iff })).toMatchObject({
-    NAME: 'F72 VIGILANT', CLS: 'FF · III', BRG: '037°', RNG: '500 km', ERR: '±12 km', RV: '−0.12 km/s', LCD: 'TRK',
+    NAME: 'F72 VIGILANT', CLS: 'FF III', BRG: '037°', RNG: '500 km', ERR: '±12 km', RV: '−0.12 km/s', LCD: 'TRK',
   });
   // An opening contact has no closest approach ahead.
-  expect(values({ ...track, vel: { x: 1, y: 1 } })).not.toHaveProperty('CPA');
+  expect(values({ ...track, vel: { x: 1, y: 1 } })).toMatchObject({ CPA: '—', TCPA: '—' });
 });
 
 test('WPN values are upper case and class names are type codes, with no closing/opening words', () => {
   const ladder = { ...track, category: eCategory.Vessel, classGuess: 'Corvette', classSure: false, rankGuess: eRank.III, rankSure: true,
     identity: eStandardIdentity.AssumedFriend };
-  expect(values(ladder)).toMatchObject({ NAME: '—', CLS: 'FS? · III', ID: 'ASM FRIEND' });
+  expect(values(ladder)).toMatchObject({ NAME: '—', CLS: 'FS? III', ID: 'ASM FRIEND' });
   expect(values({ ...track, iff: null })).toMatchObject({ NAME: 'NO REPLY', ID: 'PENDING' });
   for (const field of card(ladder).fields) {
     expect(field.value.replace(/km(\/s)?/g, '')).toBe(field.value.replace(/km(\/s)?/g, '').toUpperCase());

@@ -32,13 +32,17 @@ describe('four propulsion comparison designs', () => {
     expect(bp.powerPlant.mass_t).toBeGreaterThanOrEqual(cooling_t + generatorAndDistribution_t);
   });
 
-  it('trades local thrust for sustained high-exhaust-speed fusion cruise', () => {
+  it('gives the fusion frigate a drive of the corvette class: no less thrust, jet power or Δv', () => {
     const fusion = SHIPS.sentinel;
+    const corvette = SHIPS.burevestnik;
     const courier = SHIPS.swift;
-    expect(fusion.thruster.engine.exhaustVelocity_kms).toBeGreaterThan(100);
+    const jetPower = (bp: typeof fusion) => bp.thruster.engine.thrust_kN * bp.thruster.engine.exhaustVelocity_kms / 2;
+    const deltaV = (bp: typeof fusion) => bp.thruster.engine.exhaustVelocity_kms * Math.log(massBudget(bp).wet / massBudget(bp).dry);
+    expect(fusion.thruster.engine.cycle).toBe(ePropulsionCycle.Fusion);
+    expect(fusion.thruster.engine.thrust_kN).toBeGreaterThanOrEqual(corvette.thruster.engine.thrust_kN);
+    expect(jetPower(fusion)).toBeGreaterThanOrEqual(jetPower(corvette));
+    expect(deltaV(fusion)).toBeGreaterThanOrEqual(deltaV(corvette));
     expect(courier.thruster.engine.exhaustVelocity_kms).toBeLessThan(100);
-    expect(fusion.thruster.engine.thrust_kN / massBudget(fusion).wet).toBeLessThan(0.1);
-    expect(courier.thruster.engine.thrust_kN / massBudget(courier).wet).toBeGreaterThan(1);
     expect(fusion.thruster.rcs.translationThrust_kN).toBeLessThan(fusion.thruster.engine.thrust_kN);
   });
 });

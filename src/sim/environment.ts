@@ -18,13 +18,13 @@ export interface SpaceObject {
   kind: Exclude<eObjectKind, eObjectKind.Ship | eObjectKind.Torpedo>;
   pos: Vec2;
   vel: Vec2;
-  /** Radar cross-section relative to the reference corvette in profile. */
+  /** Radar cross-section, m². */
   rcs: number;
   /** Infrared relative to a full main-drive plume. */
   ir: number;
   /** A radar beacon's channel, 0–3. */
   channel?: number;
-  /** A jammer's power, 0–1. */
+  /** A jammer buoy's noise transmitter (SENSOR_TUNING.buoyJammer) at this share of its power, 0–1. */
   jamming?: number;
   /** Game time a decoy (flare or chaff) disappears, s. */
   expires?: number;

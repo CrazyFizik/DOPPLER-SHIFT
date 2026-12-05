@@ -3,18 +3,19 @@ import type { ShipBlueprint } from '../blueprints';
 import { checkShape, dataError, freezeData } from '../data';
 import { emittedParams, fingerprintOf, type Emission } from '../sensors/emission';
 import { eEmitterKind } from '../sensors/enums';
+import { esmPowerOfEirp } from '../sensors/radarEquation';
 import type { Transmission } from '../sensors/signature';
 import { HULL_LAYOUTS, type InstallationId } from './equipment';
 import type { SpaceShip } from './spaceShip';
 import { allUnits } from './units';
 
-/** Relative received-power calibration, not an RF power rating in watts. All lines are unintentional. */
+/** One unintentional tone a fitted model leaks, as effective radiated power in watts (radarEquation.esmPowerOfEirp). */
 export interface EquipmentLine {
   band_GHz: number;
-  /** Online electronics leakage, independent of deliberate transmitter state. */
-  power: number;
-  /** Additional leakage at full main thrust; zero for other installations. */
-  thrustPower: number;
+  /** Online electronics leakage, W EIRP, independent of deliberate transmitter state. */
+  eirp_W: number;
+  /** Additional leakage at full main thrust, W EIRP; zero for other installations. */
+  thrustEirp_W: number;
 }
 
 const catalogue: Readonly<Record<string, Readonly<Record<string, readonly EquipmentLine[]>>>> = freezeData(profiles);
@@ -22,9 +23,9 @@ for (const [slot, models] of Object.entries(catalogue)) {
   for (const [model, lines] of Object.entries(models)) {
     if (!Array.isArray(lines)) dataError('emSignatures.json', `${slot}.${model}`, 'expected a line array');
     for (const [index, line] of lines.entries()) {
-      checkShape('emSignatures.json', { [`${slot}.${model}.${index}`]: line }, { band_GHz: 0, power: 0, thrustPower: 0 });
-      if (!(line.band_GHz > 0) || ![line.band_GHz, line.power, line.thrustPower].every(Number.isFinite)
-        || line.power < 0 || line.thrustPower < 0 || (slot !== 'mainEngine' && line.thrustPower !== 0)) {
+      checkShape('emSignatures.json', { [`${slot}.${model}.${index}`]: line }, { band_GHz: 0, eirp_W: 0, thrustEirp_W: 0 });
+      if (!(line.band_GHz > 0) || ![line.band_GHz, line.eirp_W, line.thrustEirp_W].every(Number.isFinite)
+        || line.eirp_W < 0 || line.thrustEirp_W < 0 || (slot !== 'mainEngine' && line.thrustEirp_W !== 0)) {
         dataError('emSignatures.json', `${slot}.${model}`, 'expected a positive frequency and non-negative leakage powers');
       }
     }
@@ -74,7 +75,8 @@ const installed = new WeakMap<SpaceShip, readonly InstalledLine[]>();
 
 /**
  * Weak module leakage, inspired by the component spectrum in Objects in Space. Values are our
- * own game calibration: tens to hundreds of km, far below deliberate radar interception ranges.
+ * own: watts to kilowatts of stray radiation, heard tens to hundreds of km (a fusion drive's at full
+ * thrust about 1,000 km), far below deliberate radar interception ranges.
  * Switching a unit off or losing its power removes its lines. Passive receivers are not radars;
  * these tiny local-oscillator leaks supply no illumination to passive coherent location.
  */
@@ -92,8 +94,8 @@ export function equipmentTransmissions(ship: SpaceShip): Transmission[] {
   for (const { unit, line, params } of lines) {
     const effectiveness = unit.effectiveness();
     // Applied thrust already includes engine damage; do not apply that derating twice.
-    const power = effectiveness * line.power + (effectiveness > 0 ? line.thrustPower * ship.helm.thrust : 0);
-    if (power > 0) out.push({ kind: eEmitterKind.Equipment, power, params });
+    const eirp = effectiveness * line.eirp_W + (effectiveness > 0 ? line.thrustEirp_W * ship.helm.thrust : 0);
+    if (eirp > 0) out.push({ kind: eEmitterKind.Equipment, power: esmPowerOfEirp(eirp, line.band_GHz), params });
   }
   return out;
 }

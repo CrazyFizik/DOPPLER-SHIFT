@@ -1,0 +1,107 @@
+// The sector chart on the NAV plot (game/sectorMap.ts): trade lanes as faint dashed lines, and each
+// base as a station mark in its holder's colour, with its own size drawn to scale once it is
+// larger than the mark. Bases are charted places, not sensor contacts: they show at any range.
+import { eBaseKind } from '../game/enums';
+import type { Base, SectorMap } from '../game/sectorMap';
+import { eRelation, eSide } from '../sim/ship/enums';
+import { worldToScreen, type Camera } from './camera';
+import { CONTACT_COLORS } from './tracks';
+
+const RELATION: Readonly<Record<eSide, eRelation>> = {
+  [eSide.Blue]: eRelation.Friendly, [eSide.Red]: eRelation.Hostile, [eSide.Neutral]: eRelation.Neutral,
+};
+
+/** A base's colour on the plot and its card: the holder's affiliation colour. */
+export const baseColor = (base: Pick<Base, 'side'>): string => CONTACT_COLORS[RELATION[base.side]];
+
+/** Half the mark's size by kind, px: the bigger the installation, the bigger the mark. */
+const MARK_PX: Readonly<Record<eBaseKind, number>> = {
+  [eBaseKind.FleetBase]: 9, [eBaseKind.NavalBase]: 7, [eBaseKind.Outpost]: 5, [eBaseKind.Port]: 7,
+};
+
+/**
+ * The station mark: a square (a fleet base doubles it), a port with a bar across, an outpost
+ * with a dot. Unlike every contact symbol and the service points' crossed square.
+ */
+function drawMark(ctx: CanvasRenderingContext2D, x: number, y: number, kind: eBaseKind): void {
+  const h = MARK_PX[kind];
+  ctx.strokeRect(x - h, y - h, 2 * h, 2 * h);
+  if (kind === eBaseKind.FleetBase) ctx.strokeRect(x - h + 3, y - h + 3, 2 * h - 6, 2 * h - 6);
+  if (kind === eBaseKind.Port) {
+    ctx.beginPath();
+    ctx.moveTo(x - h, y);
+    ctx.lineTo(x + h, y);
+    ctx.stroke();
+  }
+  if (kind === eBaseKind.Outpost || kind === eBaseKind.NavalBase) {
+    ctx.beginPath();
+    ctx.arc(x, y, kind === eBaseKind.Outpost ? 1.5 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/**
+ * `selected`: the selected base's id. `dock`: our anchorage's dock circle (hold inside it, slow,
+ * to be restocked), drawn dashed round its base as the tenders' rendezvous are.
+ */
+export function drawSectorChart(ctx: CanvasRenderingContext2D, cam: Camera, map: SectorMap, selected: number | null = null,
+  dock: { base: number; radius_km: number } | null = null): void {
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = CONTACT_COLORS[eRelation.Neutral];
+  ctx.globalAlpha = 0.22;
+  ctx.setLineDash([6, 8]);
+  ctx.beginPath();
+  for (const lane of map.lanes) {
+    const a = worldToScreen(cam, map.bases[lane.from].pos);
+    const b = worldToScreen(cam, map.bases[lane.to].pos);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.font = 'bold 11px monospace';
+  ctx.lineWidth = 1.5;
+  for (const base of map.bases) {
+    const c = worldToScreen(cam, base.pos);
+    const color = baseColor(base);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    // The installation itself, once it is wider than its mark.
+    const r = base.radius_km / cam.kmPerPx;
+    if (r > MARK_PX[base.kind]) {
+      ctx.globalAlpha = 0.18;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+    }
+    if (dock?.base === base.id) {
+      ctx.globalAlpha = 0.45;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, Math.max(8, dock.radius_km / cam.kmPerPx), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.globalAlpha = 0.9;
+    drawMark(ctx, c.x, c.y, base.kind);
+    const label = base.name.toUpperCase();
+    ctx.fillText(label, c.x - ctx.measureText(label).width / 2, c.y + Math.max(r, MARK_PX[base.kind]) + 14);
+    if (base.id === selected) {
+      // Selection brackets, as round a selected contact.
+      const s = Math.max(r, MARK_PX[base.kind]) + 6;
+      const k = 5;
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        ctx.moveTo(c.x + sx * s, c.y + sy * (s - k));
+        ctx.lineTo(c.x + sx * s, c.y + sy * s);
+        ctx.lineTo(c.x + sx * (s - k), c.y + sy * s);
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}

@@ -9,8 +9,9 @@ import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/combatRepo
 import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { eSeekerMode } from '../src/sim/weapons/enums';
-import { eSide } from '../src/sim/ship/enums';
-import { eRangeSensor } from '../src/sim/sensors/enums';
+import { eHitSide, eSection, eSide, eStandardIdentity, eUnitStatus } from '../src/sim/ship/enums';
+import { eReport, eReportLevel } from '../src/game/enums';
+import { eContactCall, eRangeSensor } from '../src/sim/sensors/enums';
 
 test('successful launches start at W01 even with a partial magazine and retain their sequence after restock', () => {
   const ship = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
@@ -59,10 +60,10 @@ test('miss and expiry give each owner one distinct terminal report at the exact 
 test('each bridge keeps a bounded chronologically ordered log with stable IDs across retention', () => {
   const encounter = createEncounter(1, []);
   for (let i = 1; i <= COMBAT_REPORT_LIMIT; i++) {
-    reportCombat(encounter.combatReports, 1, i, { kind: 'lock-warning' });
+    reportCombat(encounter.combatReports, 1, i, { kind: 'lock-warning', bearing: 0 });
   }
   const prior = combatFeedback(encounter, 1);
-  reportCombat(encounter.combatReports, 2, 100, { kind: 'damage', hull: 0, casualty: null });
+  reportCombat(encounter.combatReports, 2, 100, { kind: 'damage', hull: 0, side: eHitSide.Bow });
   expect(combatFeedback(encounter, 1)).toBe(prior);
   reportCombat(encounter.combatReports, 1, 101, { kind: 'defence' });
   const next = combatFeedback(encounter, 1);
@@ -71,4 +72,52 @@ test('each bridge keeps a bounded chronologically ordered log with stable IDs ac
   expect(next.at(-1)).toMatchObject({ id: COMBAT_REPORT_LIMIT + 1, time: 101, kind: 'defence' });
   expect(prior[0].id).toBe(1);
   expect(combatFeedback(createEncounter(1, []), 1)).toHaveLength(0);
+});
+
+test('a hit and every unit it changed are separate lines; a flash on one track is a splash by track number', () => {
+  const encounter = createEncounter(1, []);
+  reportCombat(encounter.combatReports, 1, 10, { kind: 'damage', hull: 79.6, side: eHitSide.Starboard });
+  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'Flight computer', section: eSection.Bow, status: eUnitStatus.Damaged });
+  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'RCS', section: eSection.Midships, status: eUnitStatus.Offline });
+  reportCombat(encounter.combatReports, 1, 20, { kind: 'blast', bearing: Math.PI / 2, track: 3 });
+  reportCombat(encounter.combatReports, 1, 30, { kind: 'blast', bearing: 0 });
+  expect(combatFeedback(encounter, 1).map(r => [r.report, r.level, r.text])).toEqual([
+    [eReport.HullHit, eReportLevel.Warning, 'HIT STARBOARD, HULL 80%'],
+    [eReport.UnitCritical, eReportLevel.Warning, 'FLIGHT COMPUTER CRITICAL'],
+    [eReport.UnitOffline, eReportLevel.Warning, 'RCS OFFLINE'],
+    [eReport.Splash, eReportLevel.Advisory, 'SPLASH T03, BRG 000'],
+    [eReport.Flash, eReportLevel.Caution, 'FLASH 090'],
+  ]);
+});
+
+test('contact calls read as an operator calls them: new by number and bearing, class, identity, lost', () => {
+  const encounter = createEncounter(1, []);
+  reportCombat(encounter.combatReports, 1, 5, { kind: 'contact', call: eContactCall.New, track: 5, bearing: 0 });
+  reportCombat(encounter.combatReports, 1, 60, { kind: 'contact', call: eContactCall.Classified, track: 5, label: 'Corvette' });
+  reportCombat(encounter.combatReports, 1, 90, { kind: 'contact', call: eContactCall.Identified, track: 5, identity: eStandardIdentity.Hostile });
+  reportCombat(encounter.combatReports, 1, 900, { kind: 'contact', call: eContactCall.Lost, track: 5 });
+  expect(combatFeedback(encounter, 1).map(r => [r.report, r.text])).toEqual([
+    [eReport.NewContact, 'NEW CONTACT T05, BRG 090'],
+    [eReport.ContactClassified, 'T05 CLASSIFIED CORVETTE'],
+    [eReport.ContactIdentified, 'T05 IDENTIFIED HOSTILE'],
+    [eReport.ContactLost, 'T05 LOST'],
+  ]);
+});
+
+test('the CMS calls a ranged contact new once its track holds past ACQ, never before', () => {
+  const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
+  const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
+  target.helm.s = { ...target.helm.s, pos: { x: 0, y: 1_500 }, vel: { x: 0, y: 0 } };
+  const encounter = createEncounter(1, [owner, target]);
+  applyOrder(owner, { kind: 'radar', on: true });
+  // A short scope range: 30 s frames, so ACQ to TRK (`trackUpdates` frames) takes ten minutes.
+  owner.sensors.radar.range_km = 2_000;
+  const calls = () => combatFeedback(encounter, owner.id).filter(r => r.report === eReport.NewContact);
+  for (let t = 0; t < 800; t += SIM_DT) {
+    stepEncounter(encounter, SIM_DT);
+    const ranged = owner.sensors.tracker.tracks.find(track => track.pos !== null);
+    if (ranged?.acquiring && !ranged.classSure) expect(calls().filter(r => r.text.startsWith(`NEW CONTACT T${String(ranged.number).padStart(2, '0')}`))).toHaveLength(0);
+  }
+  expect(calls()).toHaveLength(1);
+  expect(calls()[0].text).toMatch(/^NEW CONTACT T\d{2}, BRG 000$/);
 });

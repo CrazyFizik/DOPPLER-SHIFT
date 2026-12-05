@@ -50,6 +50,14 @@ export function raiderTrack(player: SpaceShip, raider: SpaceShip): number {
 /** Hull percent after `points` of damage to an intact ship. */
 export const hullAfter = (ship: SpaceShip, points: number) => WEAPON_TUNING.hull.points * (1 - points / ship.units.hull.structure.spec.maxPoints);
 
+/** Hull percent after one burst of `points` on an intact ship: the struck section's frame takes it all, down to zero. */
+export function hullAfterBurst(ship: SpaceShip, points: number): number {
+  const spec = ship.units.hull.structure.spec;
+  const section = ship.lastHit?.section;
+  const frame = section === undefined ? Infinity : (spec.sectionShare[section] ?? Infinity) * spec.maxPoints;
+  return hullAfter(ship, Math.min(points, frame));
+}
+
 /** Search, LOCK and wait until the track is good enough to shoot (§7.2.1); returns the track number. */
 export function lockAndRefine({ player, raider, encounter, step, order }: ReturnType<typeof duel>): number {
   order({ kind: 'radar', on: true });

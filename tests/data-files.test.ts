@@ -12,8 +12,8 @@ import { eSizeTag, eNameStyle, eNavy, eHullType, eFleetClass, eService } from '.
 test('ship blueprints resolve component keys and determine rank from registered mass', () => {
   expect(rankOf(massBudget(fleetProject(eNavy.Royal, eFleetClass.PatrolShip, 1)).wet)).toBe('III');
   expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['burevestnik', 'swift', 'sentinel', 'trader', 'bogatyr']));
-  expect(SHIPS.burevestnik.radar.id).toBe('corvette');
-  expect(SHIPS.swift.radar.id).toBe('patrol');
+  expect(SHIPS.burevestnik.radar.id).toBe('mr25');
+  expect(SHIPS.swift.radar.id).toBe('mr20');
   expect(fleetProject(eNavy.Royal, SHIPS.sentinel.fleetClass, 1)).toBe(SHIPS.sentinel);
   expect(massBudget(SHIPS.burevestnik).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
 });

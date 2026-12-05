@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../src/sim/clock';
-import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../src/sim/blueprints';
+import { KESTREL_BLUEPRINT, SHIPS, type ShipBlueprint } from '../src/sim/blueprints';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
-import { FIRE_CONTROL, RADARS, type FireControlMark } from '../src/sim/sensors/radarBlueprints';
+import { FIRE_CONTROL, type FireControlMark } from '../src/sim/sensors/radarBlueprints';
 import { updateTracker } from '../src/sim/sensors/tracker';
 import { eUnitStatus, eSide } from '../src/sim/ship/enums';
 import { eRangeSensor } from '../src/sim/sensors/enums';
@@ -39,12 +39,12 @@ function lockAt(range: number, mark: FireControlMark = 'mk2', targetEsm = true) 
   return { locker, target, encounter, number };
 }
 
-test('three fire-control marks: Mk I 15,000 km, Mk II 20,000 km (Burevestnik), Mk III 30,000 km', () => {
+test('three fire-control marks: Mk I 15,000 km (Swift), Mk II 20,000 km (Raven, Burevestnik), Mk III 30,000 km (Resolute)', () => {
   expect([FIRE_CONTROL.mk1.range_km, FIRE_CONTROL.mk2.range_km, FIRE_CONTROL.mk3.range_km]).toEqual([15_000, 20_000, 30_000]);
-  expect(KESTREL_BLUEPRINT.radar.fireControl.id).toBe('mk2');
-  expect(RADARS.merchant.fireControl.range_km).toBe(0);
-  // Each set kept its mass: search radar and fire-control radar together.
-  expect(RADARS.corvette.mass_t + RADARS.corvette.fireControl.mass_t).toBe(6);
+  const fitted = Object.fromEntries(Object.entries(SHIPS).map(([key, bp]) => [key, `${bp.radar.id}/${bp.radar.fireControl.id}`]));
+  expect(fitted).toEqual({ swift: 'mr20/mk1', pike: 'mr20/mk2', burevestnik: 'mr25/mk2', sentinel: 'mr30/mk3', trader: 'mr25/none', bogatyr: 'mr25/none' });
+  // Burevestnik's search and fire-control radars together.
+  expect(KESTREL_BLUEPRINT.radar.mass_t + KESTREL_BLUEPRINT.radar.fireControl.mass_t).toBe(6);
 });
 
 test('a LOCK within the fire-control range lights the target RWR, with the bearing to the locker', () => {

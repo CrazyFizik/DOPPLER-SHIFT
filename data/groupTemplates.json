@@ -1,0 +1,18 @@
+{
+  "csg": {
+    "name": "Capital ship group",
+    "slots": [
+      { "classes": ["battleship", "battlecruiser"], "count": [1, 1] },
+      { "classes": ["cruiser"], "count": [1, 2] },
+      { "classes": ["destroyer"], "count": [2, 3] },
+      { "classes": ["corvette", "frigate", "patrolShip", "boat"], "count": [0, 2] }
+    ]
+  },
+  "squadron": {
+    "name": "Squadron",
+    "oneClass": true,
+    "slots": [
+      { "classes": "any", "count": [2, 4] }
+    ]
+  }
+}

@@ -6,6 +6,14 @@ import { advanceSectorFrame, createSectorRun, openRound, requestService, sendSos
 import { eMissionKind, eServiceKind } from '../src/game/enums';
 import { eSide } from '../src/sim/ship/enums';
 
+/** SOS, then Fleet Command's answer at once: the tug puts out. */
+function sosAnswered(run: Parameters<typeof sendSos>[0]): void {
+  sendSos(run);
+  if (!run.sos) return;
+  run.sos.reply_s = 0;
+  advanceSectorFrame(run, run.simulationRate);
+}
+
 const ACTIVE = ['bogatyr', 'burevestnik', 'pike', 'sentinel', 'swift', 'trader'];
 
 test('the playable catalogue contains only the six engineered projects', () => {
@@ -49,7 +57,7 @@ test('the reduced catalogue preserves supply, repair and the commissioned SOS tu
   expect(requestService(run, eServiceKind.Repair)).toBe(true);
   expect(run.services.supply).toBeDefined();
   expect(run.services.repair).toBeDefined();
-  sendSos(run);
+  sosAnswered(run);
   const tug = run.duel.encounter.ships.find(ship => ship.id === run.tugShipId)!;
   expect(tug.blueprint).toBe(SHIPS.bogatyr);
   expect(tug.identity.side).toBe(eSide.Blue);

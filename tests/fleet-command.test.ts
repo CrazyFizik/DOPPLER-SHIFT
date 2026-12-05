@@ -2,14 +2,15 @@
 // general order and recalls whole groups; captains report up and act on the situation.
 import { expect, test } from 'vitest';
 
-import { AiCaptain } from '../src/sim/ai/hunter';
-import { FleetCommand } from '../src/sim/ai/fleetCommand';
+import { AiCaptain, HUNTER_TUNING } from '../src/sim/ai/hunter';
+import { COMMAND_TUNING, FleetCommand } from '../src/sim/ai/fleetCommand';
+import { fleetProject } from '../src/sim/fleetBlueprints';
 import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, stockTorpedoes } from '../src/sim/ship/spaceShip';
 import type { Track } from '../src/sim/sensors/tracker';
-import { eShipTypeCode, eSide, eUnitStatus, eFleetClass } from '../src/sim/ship/enums';
+import { eNavy, eShipTypeCode, eSide, eUnitStatus, eFleetClass } from '../src/sim/ship/enums';
 import { eGroupRole } from '../src/sim/ai/enums';
 import { eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 
@@ -94,4 +95,42 @@ test('DAMAGE recalls a group by roulette: with half the hull lost, about half th
   }
   expect(recalled / runs).toBeGreaterThan(0.42);
   expect(recalled / runs).toBeLessThan(0.58);
+});
+
+const radarOn = (ship: Ship, dt = HUNTER_TUNING.decide_s) => ship.controller.orders(ship, dt).some(o => o.kind === 'radar' && o.on);
+
+test('a formation-service type never forms a group alone; an independent type may', () => {
+  const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
+  const swift = (id: number) => createSpaceShip(id, { side: eSide.Red, hullNumber: id, blueprint: fleetProject(eNavy.Royal, eFleetClass.Boat, 1) }, new AiCaptain([{ x: 0, y: 0 }], 0, id));
+  expect(() => command.form([swift(2)], eGroupRole.Patrol, patrol({ x: 0, y: 0 }))).toThrow(RangeError);
+  expect(command.form([swift(3), swift(4)], eGroupRole.Patrol, patrol({ x: 0, y: 0 })).members).toEqual([3, 4]);
+  expect(command.form([captainShip(5)], eGroupRole.Hunter, patrol({ x: 0, y: 0 })).members).toEqual([5]);
+});
+
+test('radar discipline: the leader searches for the group; the escort lights up once the leader is engaged', () => {
+  const leader = captainShip(3);
+  const wing = captainShip(4, { x: 60, y: 0 });
+  const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
+  command.form([leader, wing], eGroupRole.Hunter, patrol(leader.helm.s.pos), [{ x: 0, y: 0 }, { x: 60, y: 0 }]);
+  command.step([leader, wing], 0);
+  for (const ship of [leader, wing]) ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
+  // The wing decides first: the leader is not yet engaged, so the wing stays dark.
+  expect(radarOn(wing)).toBe(false);
+  expect(radarOn(leader)).toBe(true);
+  expect((leader.controller as AiCaptain).engaged).toBe(true);
+  expect(radarOn(wing)).toBe(true);
+});
+
+test('a patrol group holds its area: its captains do not chase an enemy far outside it', () => {
+  const leader = captainShip(3);
+  const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
+  command.form([leader], eGroupRole.Patrol, { kind: 'patrol', route: [{ x: 1_000, y: 0 }, { x: -1_000, y: 0 }] });
+  command.step([leader], 0);
+  const captain = leader.controller as AiCaptain;
+  leader.sensors.tracker.tracks = [enemy({ x: 1_000 + COMMAND_TUNING.holdMargin_km + 2_000, y: 0 })];
+  radarOn(leader);
+  expect(captain.engaged).toBe(false);
+  leader.sensors.tracker.tracks = [enemy({ x: 2_500, y: 0 })];
+  radarOn(leader);
+  expect(captain.engaged).toBe(true);
 });

@@ -1,4 +1,4 @@
-import { createWheelSteps, screenToWorld, zoomStep, type Camera, type ZoomDirection } from '../render/camera';
+import { createWheelSteps, screenToWorld, wheelStep, type Camera, type ZoomDirection } from '../render/camera';
 import type { Warp } from '../sim/clock';
 import { vec, type Vec2 } from '../sim/vec';
 
@@ -15,6 +15,7 @@ export interface InputHandlers {
   openSimulationStep(): void;
   /** K: KEEP — keep course past the last route point, or stop on it. */
   toggleCourse(): void;
+  /** Q: COAST — cut the drive, stop the rotation and drift on. */
   coast(): void;
   /** T: PLOT — while active, each click on the plot adds a waypoint (for a touchpad: no right button). */
   plotTool(): void;
@@ -24,9 +25,8 @@ export interface InputHandlers {
   activeTool(): 'plot' | 'course' | null;
   clearTool(): void;
   stop(): void;
-  /** R operates both radar sets on NAV. On WEAPON, R controls search and L controls fire control. */
+  /** R operates the search and fire-control radars together. */
   toggleRadar(): void;
-  toggleFireControl(): void;
   nextChannel(): void;
   toggleMti(): void;
   toggleTransponder(): void;
@@ -34,6 +34,8 @@ export interface InputHandlers {
   startDrfm(): void;
   dropChaff(): void;
   clearMemory(): void;
+  /** L: REPAIR — the unit selected on ENG goes on top of the damage control party's stack. */
+  repair(): void;
   /** Space or the FIRE button: press starts the action and release ends it. */
   startSalvo(): void;
   endSalvo(): void;
@@ -74,8 +76,8 @@ const CLICK_SLOP_PX = 4;
 const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
   ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
-  ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'],
+  ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyX', 'x'], ['KeyL', 'l'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'], ['KeyQ', 'q'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
@@ -89,6 +91,7 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['c', () => h.courseTool()],
     ['t', () => h.plotTool()],
     ['h', h.stop],
+    ['q', () => h.coast()],
     ['space', () => { h.startSalvo(); h.endSalvo(); }],
     ['v', () => h.recenter()],
     ['o', () => h.toggleGuides()],
@@ -100,7 +103,6 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['u', h.openSimulationStep],
     ['k', () => h.toggleCourse()],
     ['r', () => h.toggleRadar()],
-    ['l', () => h.toggleFireControl()],
     ['f', () => h.nextChannel()],
     ['n', () => h.toggleMti()],
     ['x', () => h.toggleTransponder()],
@@ -108,6 +110,7 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['g', () => h.startDrfm()],
     ['z', () => h.dropChaff()],
     ['e', () => h.clearMemory()],
+    ['l', () => h.repair()],
     ['+', () => h.zoom('in')],
     ['-', () => h.zoom('out')],
   ]);
@@ -201,7 +204,7 @@ export function attachInput(
       if (e.ctrlKey || e.metaKey || e.altKey || e.deltaY === 0) return;
       e.preventDefault();
       const step = wheelSteps(e);
-      if (step !== 0) setCam(zoomStep(getCam(), step > 0 ? 'out' : 'in', local(e)));
+      if (step !== 0) setCam(wheelStep(getCam(), step > 0 ? 'out' : 'in', local(e)));
     },
     { passive: false },
   );

@@ -13,9 +13,9 @@ import { trackMode, updateTracker, type Track } from '../../src/sim/sensors/trac
 import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
 import { sub } from '../../src/sim/vec';
 import { REFERENCE_RADAR } from '../fixtures/radar';
-import { at, duel } from '../fixtures/sensors';
+import { at, duel, illumination } from '../fixtures/sensors';
 import { eSide } from '../../src/sim/ship/enums';
-import { eRangeSensor, eObjectKind, eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
+import { eEmitterKind, eRangeSensor, eObjectKind, eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
 import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 const SCAN = SENSOR_TUNING.radar.scan_s;
 
@@ -41,7 +41,7 @@ test('thermal false alarms: N_cells · Pfa per frame on average, within 10 % ove
 });
 
 test('a radar on our channel throws plots along its bearing; another channel removes them (§10.5)', () => {
-  const beacon = at(9, 0, 20_000, { kind: eObjectKind.Beacon, rcs: 0, aspectDependent: false, radar: { power: 1, channel: 0, frame_s: SCAN } });
+  const beacon = at(9, 0, 20_000, { kind: eObjectKind.Beacon, rcs: 0, aspectDependent: false, radar: { power: 1, channel: 0, ...illumination() } });
   const along = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.abs(p.bearing - Math.PI / 2) < 0.02).length;
   expect(along(frames(100, [beacon]))).toBeGreaterThan(300);
   expect(along(frames(100, [beacon], emptyEnvironment(), { channel: 1 }))).toBeLessThan(10);
@@ -108,12 +108,12 @@ test('radar confirms a target in three frames; ESM adds its bearing; IFF names i
 test('passive radar ranges a third ship only by an illuminator whose position we know', () => {
   const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.BangBang), new PlayerHelm());
   const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createFlightState(eFlightModelId.M8, ePilotKind.BangBang), { orders: () => [] });
-  raider.helm.s = { ...raider.helm.s, pos: { x: 12_000, y: 5_000 } };
+  raider.helm.s = { ...raider.helm.s, pos: { x: 6_000, y: 2_500 } };
   raider.sensors.radar.on = true;
   raider.sensors.radar.channel = 1;
   const third = createSpaceShip(3, { side: eSide.Red, hullNumber: 73 }, createFlightState(eFlightModelId.M8, ePilotKind.BangBang), { orders: () => [] });
   // Well off the baseline: an echo right behind the illuminator's direct pulse gives no range.
-  third.helm.s = { ...third.helm.s, pos: { x: 12_000, y: 1_500 } };
+  third.helm.s = { ...third.helm.s, pos: { x: 6_000, y: 750 } };
   const encounter = createEncounter(4, [player, raider, third]);
   const step = (seconds: number) => { for (let k = 0; k < Math.round(seconds / SIM_DT); k++) stepEncounter(encounter, SIM_DT); };
   // Heard only as a bearing (ESM), the raider gives us no ranges: an echo's delay is only a sum of legs.
@@ -172,11 +172,11 @@ test('only the designated receiver hears fire control on ESM, without range or i
   order({ kind: 'fireControl', on: true });
   const interval = SENSOR_TUNING.esm.update_s;
   const contactOn = (receiver: SpaceShip) => receiver.sensors.tracker.tracks.find(t => t.key === player.id)!;
-  const lastAtTarget = contactOn(raider).lastBearing;
-  const lastAtObserver = contactOn(observer).lastBearing;
+  // When each receiver last heard fire control from us; our IFF bursts are heard by all.
+  const fcHeard = (receiver: SpaceShip) => contactOn(receiver).emitters?.find(e => e.kind === eEmitterKind.FireControl)?.heard;
   step(2 * interval);
-  expect(contactOn(raider).lastBearing).toBe(lastAtTarget);
-  expect(contactOn(observer).lastBearing).toBe(lastAtObserver);
+  expect(fcHeard(raider)).toBeUndefined();
+  expect(fcHeard(observer)).toBeUndefined();
   expect(raider.rwr.radarSignal || observer.rwr.radarSignal).toBe(false);
   order({ kind: 'lock', track: number });
   step(SIM_DT);
@@ -187,19 +187,19 @@ test('only the designated receiver hears fire control on ESM, without range or i
   expect(raider.rwr.lockBearings[0]).toBeCloseTo(toPlayer, 6);
   expect(raider.rwr.seekerBearings).toEqual([]);
   step(2 * interval);
-  const lastHeard = contactOn(raider).lastBearing;
-  expect(lastHeard).toBeGreaterThan(lastAtTarget);
+  const lastHeard = fcHeard(raider);
+  expect(lastHeard).toBeDefined();
   const heard = shipView(raider).tracks.find(t => t.number === contactOn(raider).number);
   // Heard as a fire-control set by its pulse pattern.
   expect(heard).toMatchObject({ pos: null, emitter: 'fc', iff: undefined, lastIff: undefined });
   expect(heard!.sources).toContain('E');
   expect(raider.rwr.radarSignal).toBe(true);
-  expect(contactOn(observer).lastBearing).toBe(lastAtObserver);
+  expect(fcHeard(observer)).toBeUndefined();
   expect(observer.rwr).toMatchObject({ lock: false, radarSignal: false });
   order({ kind: 'fireControl', on: false });
   step(2 * interval);
   expect(raider.rwr).toMatchObject({ lock: false, radarSignal: false });
-  expect(contactOn(raider).lastBearing).toBe(lastHeard);
+  expect(fcHeard(raider)).toBe(lastHeard);
 });
 
 test('DRFM grows three false tracks next to the raider, silent to IFF, for its active period', () => {
@@ -271,7 +271,7 @@ test('a still asteroid seen from a ship flying at 1 km/s gets a still track, not
   player.helm.s = { ...player.helm.s, vel: { x: 1, y: 0 } };
   player.sensors.radar.on = true;
   const environment = emptyEnvironment();
-  environment.objects.push({ id: 1000, kind: eObjectKind.Asteroid, pos: { x: 3_000, y: 4_000 }, vel: { x: 0, y: 0 }, rcs: 1, ir: 0 });
+  environment.objects.push({ id: 1000, kind: eObjectKind.Asteroid, pos: { x: 3_000, y: 4_000 }, vel: { x: 0, y: 0 }, rcs: 256, ir: 0 });
   const encounter = createEncounter(2, [player], environment);
   for (let k = 0; k < Math.round(12 * SCAN / SIM_DT); k++) stepEncounter(encounter, SIM_DT);
   const track = player.sensors.tracker.tracks.find((t) => t.key === 1000)!;

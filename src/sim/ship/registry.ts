@@ -73,7 +73,8 @@ const RELATION_OF: Readonly<Record<eStandardIdentity, eRelation>> = {
   [eStandardIdentity.AssumedFriend]: eRelation.Friendly,
   [eStandardIdentity.Friend]: eRelation.Friendly,
   [eStandardIdentity.Neutral]: eRelation.Neutral,
-  [eStandardIdentity.Suspect]: eRelation.Hostile,
+  // A suspect is not yet an enemy: neither the plot nor a captain treats it as one.
+  [eStandardIdentity.Suspect]: eRelation.Unknown,
   [eStandardIdentity.Hostile]: eRelation.Hostile,
 };
 

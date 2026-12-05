@@ -40,7 +40,8 @@
         "weapons_t": 30,
         "cargo_t": 0
       },
-      "radar": "corvette",
+      "radar": "mr25",
+      "fireControl": "mk2",
       "ew": "corvette",
       "loadout": {
         "fast": 24,
@@ -91,7 +92,8 @@
         "cargo_t": 326,
         "note": "326 t of freight is carried in the cargo bay and included in dry mass. Loading, unloading and a finite cargo inventory are not simulated."
       },
-      "radar": "merchant",
+      "radar": "mr25",
+      "fireControl": "none",
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,
@@ -139,7 +141,8 @@
         "weapons_t": 30,
         "cargo_t": 0
       },
-      "radar": "boat",
+      "radar": "mr20",
+      "fireControl": "mk2",
       "ew": "boat",
       "loadout": {
         "fast": 10
@@ -154,13 +157,13 @@
       "fleetClass": "frigate",
       "layout": "frigateFusion",
       "thruster": {
-        "engine": "mtf24",
+        "engine": "zPinch3850",
         "tanks_t": 200,
         "rcs": {
-          "mass_t": 10,
-          "angularAccel_degs2": 0.005,
-          "maxTurnRate_degs": 0.2,
-          "translationThrust_kN": 10,
+          "mass_t": 25,
+          "angularAccel_degs2": 0.05,
+          "maxTurnRate_degs": 1,
+          "translationThrust_kN": 150,
           "exhaustVelocity_kms": 3
         }
       },
@@ -169,7 +172,7 @@
         "electric_MW": 20
       },
       "propellant": {
-        "kind": "Hydrogen reaction mass with deuterium and ignition-fuel allocation",
+        "kind": "Hydrogen reaction mass with deuterium and helium-3 fusion-fuel allocation",
         "capacity_t": 2000
       },
       "massGeometry": {
@@ -188,7 +191,8 @@
         "weapons_t": 350,
         "cargo_t": 0
       },
-      "radar": "frigate",
+      "radar": "mr30",
+      "fireControl": "mk3",
       "ew": "frigate",
       "loadout": {
         "fast": 13,
@@ -238,7 +242,8 @@
         "weapons_t": 10,
         "cargo_t": 0
       },
-      "radar": "patrol",
+      "radar": "mr20",
+      "fireControl": "mk1",
       "ew": "boat",
       "loadout": {
         "fast": 3,
@@ -293,7 +298,8 @@
         "cargo_t": 1000,
         "note": "1000 t carried service load: 820 t fuel for Burevestnik (770 t nuclear salt-water solution and 50 t clean water), 150 t spares and workshop stock, 30 t docking and tow machinery. It remains fixed cargo mass; no finite transfer inventory is implemented."
       },
-      "radar": "merchant",
+      "radar": "mr25",
+      "fireControl": "none",
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,

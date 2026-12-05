@@ -33,7 +33,7 @@ test.each([
   const patrolTypes = new Set<string>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
-    const zone = run.missions.find(mission => mission.kind === eMissionKind.Hunt)!;
+    const zone = run.orders.find(order => order.kind === eMissionKind.Hunt)!;
     const patrol = run.duel.encounter.ships.find(ship => ship.id === zone.targetIds![0])!;
     const reply = interrogate(patrol, eSide.Red)!;
     expect(interrogate(patrol, eSide.Blue)).toBeNull();

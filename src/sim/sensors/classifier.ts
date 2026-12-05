@@ -15,7 +15,7 @@
 // The ladder shown to the player: category → rank → class (and navy) → hull. Each rung shows once
 // its posterior passes `show`, marked "?" until `firm`. The hull comes from the emitter
 // fingerprints matched against the hull library, together with the radar's evidence of the class.
-import { massBudget, TRADER_BLUEPRINT, KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
+import { massBudget, TRADER_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { FLEET_PROJECTS } from '../fleetBlueprints';
 import { FLEET_CLASSES, rankOf, type IffReply } from '../ship/registry';
 import { radiatorIntensityRange } from '../ship/electricalBudget';
@@ -28,7 +28,7 @@ import { FIRE_CONTROL, RADARS } from './radarBlueprints';
 import { SENSOR_TUNING } from './tuning';
 import { firmSpectrum, type Track } from './tracker';
 import type { Vec2 } from '../vec';
-import { eNavy, eStandardIdentity, type eFleetClass, type eRank, eSide } from '../ship/enums';
+import { eNavy, eStandardIdentity, eFleetClass, type eRank, eSide } from '../ship/enums';
 import { eEmitterKind, eSpectralGroup, eTrackStatus, eTrackSource, eCategory } from './enums';
 
 /** One entry of the hull library: a hull's identity and its emitters as intelligence recorded them. */
@@ -92,9 +92,17 @@ function aspectSpread(): { mean: number; spread: number } {
   return { mean, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)) };
 }
 
-/** A hull's radar cross-section in profile, relative to Kestrel's: it scales with its area, (mass ratio)^(2/3). */
+/** Hulls built to commercial standards: no radar-absorbent skin. */
+const BARE_HULLS: ReadonlySet<eFleetClass> = new Set([eFleetClass.Merchant, eFleetClass.Auxiliary]);
+
+/**
+ * A hull's radar cross-section in profile, m²: its silhouette (length × diameter × shape factor)
+ * times its skin's reflectivity, radar-absorbent on warships, bare on merchants and auxiliaries.
+ */
 export function hullRcs(bp: ShipBlueprint): number {
-  return (massBudget(bp).wet / massBudget(KESTREL_BLUEPRINT).wet) ** (2 / 3);
+  const { shapeFactor, coating, bare } = SENSOR_TUNING.rcs;
+  const geometry = bp.massGeometry;
+  return geometry.dryLength_m * 2 * geometry.tankRadius_m * shapeFactor * (BARE_HULLS.has(bp.fleetClass) ? bare : coating);
 }
 
 function shipHypothesis(bp: ShipBlueprint, side: eSide, lnPrior: number, aspect: { mean: number; spread: number }): Hypothesis {
@@ -108,7 +116,7 @@ function shipHypothesis(bp: ShipBlueprint, side: eSide, lnPrior: number, aspect:
     [eEmitterKind.Equipment]: equipmentEmissions(bp),
   };
   if (bp.radar.fireControl.emission.prf_kHz > 0) emitters[eEmitterKind.FireControl] = [bp.radar.fireControl.emission];
-  if (suite.jammerPower > 0) emitters[eEmitterKind.Jammer] = [suite.emission];
+  if (suite.jammer.power_kW > 0) emitters[eEmitterKind.Jammer] = [suite.emission];
   const hypothesis: Hypothesis = {
     category: eCategory.Vessel, label: FLEET_CLASSES[bp.fleetClass].name, fleetClass: bp.fleetClass, rank: rankOf(mass.wet), side,
     blueprintId: bp.id,
@@ -162,9 +170,12 @@ function buildHypotheses(): Hypothesis[] {
   const flare = SENSOR_TUNING.flare;
   out.push({ category: eCategory.Decoy, label: 'Flare', rcs: null, maxAccel: 0, spectrum: eSpectralGroup.Flare, heat: { lo: ln(flare.ir * c.faded), hi: ln(flare.ir) }, emitters: {}, lnPrior: ln(prior.flare) });
   out.push({ category: eCategory.Rock, label: 'Rock', rcs: { lo: ln(c.rock.rcsMin), hi: ln(c.rock.rcsMax) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.rock) });
-  // A wreck's fragments: a share of a hull's cross-section, from the smallest design to the largest.
-  const hulls = designs.map(({ bp }) => hullRcs(bp) * WEAPON_TUNING.debris.rcsShare);
-  out.push({ category: eCategory.Debris, label: 'Debris', rcs: { lo: ln(Math.min(...hulls) * SENSOR_TUNING.rcs.nose / SENSOR_TUNING.rcs.beam), hi: ln(Math.max(...hulls)) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.debris) });
+  // A wreck's pieces: from a drive blast's small fragment of the smallest design to the stern piece
+  // a broken hull of the largest leaves.
+  const hulls = designs.map(({ bp }) => hullRcs(bp));
+  const lo = Math.min(...hulls) * WEAPON_TUNING.fragments.rcsShare * SENSOR_TUNING.rcs.nose / SENSOR_TUNING.rcs.beam;
+  const hi = Math.max(...hulls) * WEAPON_TUNING.sternPiece.rcsShare;
+  out.push({ category: eCategory.Debris, label: 'Debris', rcs: { lo: ln(lo), hi: ln(hi) }, maxAccel: 0, spectrum: null, emitters: {}, lnPrior: ln(prior.debris) });
   // Noise: whatever fits nothing else. It is never shown; it only keeps the rungs honest.
   out.push({ category: null, label: 'Noise', rcs: { lo: ln(c.flatRcs.lo), hi: ln(c.flatRcs.hi) }, maxAccel: Infinity, spectrum: null, emitters: {}, lnPrior: ln(prior.noise) });
   return out;
@@ -570,9 +581,10 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   // time alone (an absence or a silence) refresh within `refresh_s`, not on every moving tick.
   const stamp = track.classified;
   if (stamp && stamp.time >= track.lastUpdate && stamp.iff === track.iff && stamp.declared === track.declaredSide
+    && stamp.hostileAct === track.hostileAct
     && stamp.library === context.library && stamp.irst === context.irst && stamp.esm === context.esm
     && context.time - stamp.time < c.refresh_s) return;
-  track.classified = { time: context.time, iff: track.iff, declared: track.declaredSide,
+  track.classified = { time: context.time, iff: track.iff, declared: track.declaredSide, hostileAct: track.hostileAct,
     library: context.library, irst: context.irst, esm: context.esm };
   const emitters = (track.emitters ?? []).map(emitterEvidence);
   const { ll, lines } = likelihoods(track, context, emitters);
@@ -580,6 +592,8 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   for (let i = 0; i < ll.length; i++) ll[i] += hulls.lnF[i];
   const p = posterior(ll);
   const list = allHypotheses();
+  // The evidence alone, without the priors: what the observed features say of each hypothesis.
+  const evidence = ll.map((value, i) => value - list[i].lnPrior);
   const show = c.show;
   const firm = c.firm;
 
@@ -617,26 +631,47 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   // Its LOCK on us is hostile behaviour, whatever its navy.
   const lockedUs = track.emitters?.some((estimate) => estimate.kind === eEmitterKind.FireControl) ?? false;
   if (lockedUs) lines.push('LOCK ON US');
-  track.identity = standardIdentity(track, context, p, lockedUs);
+  track.identity = standardIdentity(track, context, p, evidence, lockedUs);
   track.clues = lines;
 }
 
-function standardIdentity(track: Track, context: ClassifierContext, p: readonly number[], lockedUs: boolean): eStandardIdentity {
+/**
+ * The standard identity. HOSTILE needs a hostile act (it attacked us) or evidence only the enemy
+ * explains: features that some enemy design shows and no friendly or neutral design does, by a
+ * likelihood margin the priors cannot supply. A probable enemy, or a LOCK on us, is SUSPECT.
+ */
+function standardIdentity(track: Track, context: ClassifierContext, p: readonly number[], evidence: readonly number[], lockedUs: boolean): eStandardIdentity {
   const c = SENSOR_TUNING.classifier;
   const reply = track.iff ?? (track.iff === null ? undefined : track.lastIff);
   if (reply && reply.side === context.side) return eStandardIdentity.Friend;
-  if (lockedUs) return eStandardIdentity.Hostile;
+  if (track.hostileAct !== undefined) return eStandardIdentity.Hostile;
   const list = allHypotheses();
   const of = (side: eSide) => list.reduce((sum, h, i) => sum + (h.side === side ? p[i] : 0), 0);
   const enemies = [eSide.Blue, eSide.Red].filter((side) => side !== context.side && context.side !== eSide.Neutral);
   const hostile = enemies.reduce((sum, side) => sum + of(side), 0);
   if (context.side !== eSide.Neutral) {
-    if (hostile >= c.firm) return eStandardIdentity.Hostile;
-    if (hostile >= c.show) return eStandardIdentity.Suspect;
+    if (hostile >= c.firm && enemyOnly(list, evidence, enemies) >= c.enemyOnly) return eStandardIdentity.Hostile;
+    if (hostile >= c.show || lockedUs) return eStandardIdentity.Suspect;
     if (of(context.side) >= c.show) return eStandardIdentity.AssumedFriend;
   }
   if (of(eSide.Neutral) >= c.firm) return eStandardIdentity.Neutral;
   // A round of unknown origin coming our way is a suspect.
   if (track.category === eCategory.Ordnance) return eStandardIdentity.Suspect;
   return eStandardIdentity.Unknown;
+}
+
+/**
+ * How much better the best enemy design explains the evidence than the best design of any other
+ * navy, ln: large only when some feature fits enemy designs and no one else's.
+ */
+function enemyOnly(list: readonly Hypothesis[], evidence: readonly number[], enemies: readonly eSide[]): number {
+  let enemy = -Infinity;
+  let other = -Infinity;
+  for (let i = 0; i < list.length; i++) {
+    const side = list[i].side;
+    if (side === undefined) continue;
+    if (enemies.includes(side)) enemy = Math.max(enemy, evidence[i]);
+    else other = Math.max(other, evidence[i]);
+  }
+  return enemy - other;
 }

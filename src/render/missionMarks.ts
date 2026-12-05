@@ -17,12 +17,16 @@ export interface GuideMark {
 }
 
 /**
- * Guide lines (MARKS [O]): a thin line from our ship to each mark, with its name, true bearing and
- * range near our ship, so the player always knows the way to the tasks and to the base. These are
- * directions to known places, not sensor bearings: dotted, faint and in the mark's colour.
+ * Guide lines (MARKS [O]): a thin line from our ship to each mark, so the player always knows the
+ * way to the tasks and to the base. These are directions to known places, not sensor bearings:
+ * dotted, faint and in the mark's colour. A mark on the plot carries its own name; one off the
+ * plot gets its name, true bearing and range at the plot's edge, where its line leaves.
  */
 export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: Vec2, marks: readonly GuideMark[]): void {
   const from = worldToScreen(cam, own);
+  const margin = 8;
+  const box = { left: margin, top: margin, right: cam.widthPx - margin, bottom: cam.heightPx - margin };
+  const inside = (p: Vec2) => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
   ctx.save();
   ctx.font = '10px monospace';
   ctx.lineWidth = 1;
@@ -40,16 +44,31 @@ export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: 
     ctx.moveTo(from.x, from.y);
     ctx.lineTo(to.x, to.y);
     ctx.stroke();
-    // The caption sits a fixed screen distance out along the line, so it stays readable when the
-    // mark itself is off the plot.
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
-    const out = Math.min(length / 2, 90);
-    const at = { x: from.x + (to.x - from.x) / length * out, y: from.y + (to.y - from.y) / length * out };
+    if (inside(to)) continue;
+    const edge = edgePoint(inside(from) ? from : { x: cam.widthPx / 2, y: cam.heightPx / 2 }, to, box);
     const bearing = ((90 - Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
+    const text = `${mark.label} ${String(Math.round(bearing) % 360).padStart(3, '0')}° ${Math.round(range).toLocaleString('en-US')} km`;
+    // The caption hangs inward from the edge it sits on.
+    ctx.textAlign = edge.x >= box.right - 1 ? 'right' : edge.x <= box.left + 1 ? 'left' : 'center';
+    ctx.textBaseline = edge.y >= box.bottom - 1 ? 'bottom' : edge.y <= box.top + 1 ? 'top' : 'middle';
+    const width = ctx.measureText(text).width;
+    const x = ctx.textAlign === 'center' ? Math.min(box.right - width / 2, Math.max(box.left + width / 2, edge.x)) : edge.x;
     ctx.globalAlpha = 0.85;
-    ctx.fillText(`${mark.label} ${String(Math.round(bearing) % 360).padStart(3, '0')}° ${Math.round(range).toLocaleString('en-US')} km`, at.x + 4, at.y - 4);
+    ctx.fillText(text, x, edge.y);
   }
   ctx.restore();
+}
+
+/** Where the line from `from` (inside the box) to `to` (outside it) crosses the box's edge. */
+function edgePoint(from: Vec2, to: Vec2, box: { left: number; top: number; right: number; bottom: number }): Vec2 {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  let t = 1;
+  if (dx > 0) t = Math.min(t, (box.right - from.x) / dx);
+  if (dx < 0) t = Math.min(t, (box.left - from.x) / dx);
+  if (dy > 0) t = Math.min(t, (box.bottom - from.y) / dy);
+  if (dy < 0) t = Math.min(t, (box.top - from.y) / dy);
+  return { x: from.x + dx * Math.max(0, t), y: from.y + dy * Math.max(0, t) };
 }
 
 export function drawMissionMarks(ctx: CanvasRenderingContext2D, cam: Camera, missions: readonly Mission[]): void {
