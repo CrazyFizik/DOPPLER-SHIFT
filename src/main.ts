@@ -73,8 +73,11 @@ const pointForecasts = {
   [eFlightModelId.M7]: createFlightForecast(),
   [eFlightModelId.M8]: createFlightForecast(),
 };
-// Each page load is a new run: the seed comes from the wall clock here, outside the simulation.
-const run = createSectorRun(points[model], Date.now() >>> 0);
+// Each page load is a new run: the seed comes from the wall clock here, outside the simulation,
+// unless the address names one (?seed=N) to replay a run. COMM and the loss screen show it.
+const seedParam = Number(new URLSearchParams(location.search).get('seed'));
+const runSeed = Number.isInteger(seedParam) && seedParam > 0 ? seedParam >>> 0 : Date.now() >>> 0;
+const run = createSectorRun(points[model], runSeed);
 const duel = run.duel;
 const { player, encounter } = duel;
 
@@ -247,7 +250,12 @@ const settings = new SandboxSettings(document.getElementById('bridge-settings')!
 settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
 settings.updateSimulationStep(run.simulationRate);
 const effects = createBridgeEffects(document.getElementById('app')!);
-const showRunOver = createRunOverlay(document.getElementById('app')!, () => location.reload());
+// NEW RUN starts a fresh sector: a replayed seed is dropped from the address.
+const showRunOver = createRunOverlay(document.getElementById('app')!, () => {
+  const url = new URL(location.href);
+  url.searchParams.delete('seed');
+  location.assign(url);
+});
 const updateMission = createDuelControls(topbar, document.getElementById('station-communication')!, {
   request: (kind) => requestService(run, kind),
   report: (call) => radioCall(run, call, selectedContact?.kind === 'track' ? selectedContact.number : null),

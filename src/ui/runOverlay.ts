@@ -21,6 +21,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
       <div><dt>SCORE</dt><dd data-stat="score"></dd></div>
       <div><dt>KILLS</dt><dd data-stat="kills"></dd></div>
       <div><dt>TASKS DONE</dt><dd data-stat="tasks"></dd></div>
+      <div><dt>SEED</dt><dd data-stat="seed"></dd></div>
     </dl>
     <button type="button" id="run-new">NEW RUN [N]</button>`;
   root.append(panel);
@@ -37,6 +38,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
     set('score', String(run.score));
     set('kills', String(run.kills));
     set('tasks', String(run.missions.filter(mission => mission.status === eMissionStatus.Done).length));
+    set('seed', String(run.seed));
     panel.hidden = false;
     panel.querySelector<HTMLButtonElement>('#run-new')!.focus();
   };

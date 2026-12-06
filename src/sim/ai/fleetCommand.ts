@@ -21,8 +21,9 @@
 //               hull lost, carry on with weight the share left (one spin per report)
 //   WINCHESTER  a group with no torpedoes left in any armed member is recalled
 //   SOS         every ship hears it; captains of the side decide to answer (hunter.ts)
-//   (holding)   a PATROL group holds its area: its captains fight only inside it (the route's
-//               circle widened by `holdMargin_km`) unless fired on; a HUNTER group goes anywhere
+//   (post)      a PATROL group holds a post, the circle round its patrol route: its captains see
+//               everything, and the post's pull weighs going out and breaking off (hunter.ts
+//               `postPull`); a HUNTER group goes anywhere. A group's leader always searches.
 //   READY       the group asks for an order: RECON where the enemy was last reported if that is
 //               fresh, else a datum search around the caller; a recalled group asking at the
 //               rally point is released first
@@ -33,7 +34,7 @@ import { RANK_VALUE } from '../ship/registry';
 import type { SpaceShip } from '../ship/spaceShip';
 import { add, fromAngle, type Vec2 } from '../vec';
 import { CRUISE_TUNING } from './cruise';
-import { AiCaptain, type CaptainOrder, type HoldArea, type Report } from './hunter';
+import { AiCaptain, type CaptainOrder, type Post, type Report } from './hunter';
 import { roulette } from './stateMachine/roulette';
 import { eRank, eService, type eSide } from '../ship/enums';
 import { eGroupRole } from './enums';
@@ -49,11 +50,6 @@ export const COMMAND_TUNING = {
   searchPoints: 4,
   /** A datum search's smallest radius, km: a box several legs across, not one leg. */
   searchMin_km: 2_500,
-  /**
-   * A patrol group holds its area: the circle round its patrol route widened by this, km. Its
-   * captains fight only inside it unless fired on; a hunter group fights wherever it finds the enemy.
-   */
-  holdMargin_km: 3_000,
 } as const;
 
 export interface Group {
@@ -208,24 +204,29 @@ export class FleetCommand {
     if (group.guarded === null) this.captain(group.leader)?.command(this.held(group, task));
   }
 
-  /** The order as the leader gets it: a patrol group's own patrol carries the area it holds. */
-  private held(group: Group, task: GeneralOrder): GeneralOrder {
-    const area = task === group.home ? this.area(group) : null;
-    return area && task.kind === 'patrol' ? { ...task, hold: area } : task;
+  /**
+   * The order as the leader gets it: it leads while the group has more than one ship, and a patrol
+   * group's own patrol carries the post it holds.
+   */
+  private held(group: Group, task: GeneralOrder): CaptainOrder {
+    const leads = () => group.members.length > 1;
+    if (task.kind !== 'patrol') return { ...task, leads };
+    const post = task === group.home ? this.post(group) : null;
+    return post ? { ...task, post, leads } : { ...task, leads };
   }
 
-  /** The area a patrol group holds: round its formed patrol route, widened by the margin. Null for others. */
-  private area(group: Group): HoldArea | null {
+  /** The post a patrol group holds: the circle round its formed patrol route. Null for others. */
+  private post(group: Group): Post | null {
     if (group.role !== eGroupRole.Patrol || group.home.kind !== 'patrol' || group.home.route.length === 0) return null;
     const route = group.home.route;
     const center = { x: route.reduce((sum, p) => sum + p.x, 0) / route.length, y: route.reduce((sum, p) => sum + p.y, 0) / route.length };
     const reach = Math.max(...route.map((p) => Math.hypot(p.x - center.x, p.y - center.y)));
-    return { center, radius_km: reach + COMMAND_TUNING.holdMargin_km };
+    return { center, radius_km: reach };
   }
 
   /** Give the leader the group's order and every other member its escort station. */
   private assign(group: Group): void {
-    const area = this.area(group);
+    const post = this.post(group);
     for (const id of group.members) {
       if (id === group.leader) {
         this.captain(id)?.command(this.held(group, group.task));
@@ -240,7 +241,7 @@ export class FleetCommand {
         },
         // The leader searches for the group; the escort's radar joins once it is engaged.
         alert: () => this.captain(leader)?.engaged ?? false,
-        hold: () => (group.task === group.home ? area : null),
+        post: () => (group.task === group.home ? post : null),
       });
     }
   }

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import { bearingColor, CONTACT_COLORS, drawTracks, SOURCE_COLORS } from '../src/render/tracks';
 import { RWR_COLORS } from '../src/render/receiverWarning';
 import { MISSION_COLOR } from '../src/render/missionMarks';
@@ -11,14 +11,14 @@ import { applyOrder } from '../src/sim/ship/spaceShip';
 import { stepEsm, stepInfrared } from '../src/sim/sensors/passive';
 import { createRadar, stepRadar, lockInterval, type RadarPlot } from '../src/sim/sensors/radar';
 import { detectionProbability, esmSnr, SNR_REF, thresholdFor } from '../src/sim/sensors/signature';
-import { searchRange, searchSnrPerM2 } from '../src/sim/sensors/radarEquation';
+import { esmPowerOf, searchRange, searchSnrPerM2 } from '../src/sim/sensors/radarEquation';
 import { RADARS } from '../src/sim/sensors/radarBlueprints';
 import { createTracker, updateTracker } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { REFERENCE_RADAR } from './fixtures/radar';
 import { at, illumination, REFERENCE_RCS, searching, duel } from './fixtures/sensors';
 import { eShipTypeCode, eSide, eRelation, eFleetClass } from '../src/sim/ship/enums';
-import { eRangeSensor, eObjectKind, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
+import { eBearingFilter, eRangeSensor, eObjectKind, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 
 
 const SCAN = SENSOR_TUNING.radar.scan_s;
@@ -162,7 +162,9 @@ test('IR sees heat sources in one resolution cell as one spot, tagged with the b
 
 test('an active range measurement fuses into an existing ESM bearing contact without changing its number', () => {
   const own = at(1, 0, 0);
-  const target = at(2, 4_000, 0, searching());
+  // The corvette set as ESM hears it through its sidelobes: the strength the tracker expects of a
+  // search radar at that range (§7.1), not the unit power of the ESM range tests.
+  const target = at(2, 4_000, 0, searching(esmPowerOf(RADARS.mr25, false)));
   const tracker = createTracker();
   const random = createRng(7);
   for (let time = 0; time < 3; time++) updateTracker(tracker, [], stepEsm(own, [target], 1, random), time, own.pos);
@@ -193,7 +195,13 @@ test('each CHAFF kit releases one reflector and one flare; an empty dispenser re
   expect(encounter.environment.objects).toHaveLength(2 * kits);
 });
 
-test('a bearing-only track turns smoothly: its bearing error shrinks with the smoothing time', () => {
+// Every bearing filter smooths a steady bearing below a third of one intercept's error.
+test.each([[eBearingFilter.AlphaBetaGamma, () => 1 / 3], [eBearingFilter.Kalman, () => 1 / 3], [eBearingFilter.Imm, () => 1 / 3]])(
+  'a bearing-only track turns smoothly: its bearing error shrinks with the smoothing time (%s)', (filter, ratio) => {
+  const tuning = SENSOR_TUNING.tracker as { bearingFilter: eBearingFilter };
+  const before = tuning.bearingFilter;
+  tuning.bearingFilter = filter;
+  onTestFinished(() => { tuning.bearingFilter = before; });
   const tracker = createTracker();
   const random = createRng(3);
   const emitter = at(2, 50_000, 0, searching());
@@ -206,7 +214,7 @@ test('a bearing-only track turns smoothly: its bearing error shrinks with the sm
   const plotSigma = 2 * Math.PI / 180 / Math.sqrt(esmSnr(50_000, 1));
   const tail = bearings.slice(900);
   const rms = Math.sqrt(tail.reduce((sum, b) => sum + b * b, 0) / tail.length);
-  expect(rms).toBeLessThan(plotSigma / 3);
+  expect(rms).toBeLessThan(plotSigma * ratio());
   const steps = tail.slice(1).map((b, i) => Math.abs(b - tail[i]));
   expect(Math.max(...steps)).toBeLessThan(plotSigma);
 });

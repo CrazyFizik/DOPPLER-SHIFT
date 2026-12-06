@@ -1,5 +1,5 @@
 import { eSide } from '../ship/enums';
-import { eTrackSource } from './enums';
+import { eBearingFilter, eBearingSensor, eBearingTracking, eTrackSource } from './enums';
 
 // Sensor tuning: the starting values of docs/sensors/sensor-model.md §9 and §11, in one plain
 // object. Every time is in game seconds: the default warp is ×60, so one real second is a game
@@ -218,15 +218,33 @@ export const SENSOR_TUNING = {
     /** Fixed calibration: the historical 3.5 MN, 35 km/s drive's F·Ve/2. Never follows a blueprint edit. */
     referenceJetPower_MW: 61_250,
     /**
-     * A full reference plume gives one look SNR 1 at this range; SNR falls as I·(rangeRef/R)².
-     * Where 76,000 km comes from (owner, 05.12; sensor-model §5.1): the wide-field IRST's noise is
-     * the stars in its 1° cell, about 60 Jy against the Milky Way (confusion noise from the IRAS
-     * 12 µm source counts). It averages down as √t, so the range reached grows as t^¼. The star-field
-     * estimate pulls a source out at SNR 5 in a 1 s stare at 43,000 km; one 10 s frame reaches
-     * 43,000·10^¼ ≈ 76,000 km. The owner adopted that frame range as the reference here.
+     * A full reference plume (I = 1) gives SNR 1 at this range; SNR falls as I·(rangeRef/R)².
+     * Where it comes from (sensor-model §5.1): the wide-field IRST's noise is the stars in its 1°
+     * cell, about 60 Jy against the Milky Way (confusion noise from the IRAS 12 µm source counts),
+     * which pulls a full plume out at SNR 5 in a 1 s stare at 43,000 km. The noise averages down
+     * as √t: the `integration_s` average gains √10, as the 10 s IR look of 30.11–05.12 did (an
+     * agent chose that look on 30.11; on 05.12 the owner named the 43,000 km in 1 s as the reference,
+     * 76,000 km also acceptable, assuming a 10 s frame). UNVERIFIED: sensor-model §5.1,
+     * so SNR 5 at 43,000·10^¼ ≈ 76,500 km and SNR 1 at 76,500·√5 ≈ 171,000 km.
      */
-    rangeRef_km: 76_000,
+    rangeRef_km: 171_000,
+    /**
+     * A spot is reported when its averaged signal clears 5σ of the star-field noise, the threshold
+     * of the calibration above: Pd = Φ(SNR − 5), Pd 50 % for a full plume at 76,500 km. Nothing
+     * fainter ever makes a plot: at SNR 0 a cell crosses it once in 3.5 million looks (Φ(−5)), and
+     * a star is in the catalogue, not a contact.
+     */
+    detectionSnr: 5,
+    /**
+     * The IRST stares at the whole sky and averages each spot's frames with this time constant
+     * (an exponential moving average, weight 1 − e^(−1/5) = 0.18 per 1 s look). Its noise falls
+     * to √((1 − ρ)/(1 + ρ)) = 1/√10 of one frame's, the gain of a 10 s frame, while a bearing
+     * still comes every second; the frame noise and the centroid's error wander over seconds.
+     */
+    integration_s: 5,
+    /** Bearing error at SNR 1, σ = 1°/SNR (the 1° cell, centroided: 0.2° at the threshold), never better than `bearingFloor_deg`. */
     bearingSigma_deg: 1,
+    bearingFloor_deg: 0.05,
     /**
      * The detector's resolution cell (the 1° cell of §5.1): heat sources closer in bearing than this
      * are one spot on the array. Their intensity adds, the plot sits at the intensity-weighted centre
@@ -235,7 +253,7 @@ export const SENSOR_TUNING = {
     resolution_deg: 1,
     /** A reactor flash saturates the IRST: its bearing is good to the detector's resolution. */
     flashSigma_deg: 0.2,
-    update_s: 10,
+    update_s: 1,
     /** IR integrates even longer than ESM: received intensity, IR evidence windows and PSV bearing corrections settle over minutes. */
     smoothing_s: 300,
     /**
@@ -246,12 +264,11 @@ export const SENSOR_TUNING = {
     radiator_perMW: 2e-4,
     hotelShare: 0.3,
     /**
-     * One look's relative error in the received intensity, at SNR 1: σ = intensitySigma/√SNR.
      * The calibrated spectral class (a nuclear/fusion drive, a chemical motor, a flare, a cool
-     * radiator) is read right with probability 1 − exp(−SNR/spectralSnr).
+     * radiator) is read right with probability 1 − exp(−SNR/spectralSnr). 63 keeps the ranges it
+     * was read at before 06.12, when it was 4 on a 1 s look's SNR (the averaged SNR is 5·√10 that).
      */
-    intensitySigma: 0.5,
-    spectralSnr: 4,
+    spectralSnr: 63,
   },
   jamming: {
     /**
@@ -430,6 +447,45 @@ export const SENSOR_TUNING = {
     bearingTurningPrior: 0.5,
     bearingModeSwitch_s: 300,
     bearingMemoryWiden: 2,
+    /**
+     * Bearing-only smoothing (§5.3, `eBearingFilter`). ALPHA_BETA_GAMMA, the default: bearing, rate
+     * and acceleration, each derivative estimated once the looks resolve it against the steepest
+     * pass (`kalman`), then an exponential moving average whose memory follows the intercept's
+     * error, τ = `alphaBetaGamma.memory`·(σ/jerk)^⅓ game seconds (1: the optimal filter's
+     * bandwidth; larger is steadier and lags a turning bearing more). Its gate is the prediction's
+     * error over the intercept's, `centroid.gate`. KALMAN, an option, uses `kalman`. The kept IMM
+     * uses `bearingWalkDensity`, `bearingRateSigma0_rads`, `bearingAccelDensity`,
+     * `bearingTurningPrior` and `bearingModeSwitch_s`.
+     */
+    bearingFilter: eBearingFilter.AlphaBetaGamma as eBearingFilter,
+    alphaBetaGamma: { memory: 1 },
+    /**
+     * KALMAN: the steepest line-of-sight motion it follows, a straight pass at `passSpeed_kms`
+     * with closest range `passRange_km`: bearing rate up to v/d, acceleration up to (3√3/8)(v/d)²,
+     * jerk up to 2(v/d)³. The rate and acceleration are a new track's prior, the jerk the process
+     * noise. Its gate is the predicted bearing's error over the intercept's, the bearing part held
+     * to `gateSigma_deg`.
+     */
+    kalman: { passSpeed_kms: 3, passRange_km: 1000, gateSigma_deg: 1 },
+    /**
+     * Bearing-only tracking (sensor-model §5.3). CENTROID, the default: per look each track takes
+     * the SNR-weighted centroid of every intercept in its gate (`gate`, d², χ² 99.9 % at one
+     * degree of freedom); when `share` of one track's intercepts on a look also fed another, their
+     * gates overlap and they are one group; a track's glow, like a phosphor's, rises by `attack` of what is left at each look
+     * that detects it and fades with `decay_s` of its slowest sensor: CONFIRMED above `confirm`
+     * (three looks in a row), LOST (a tentative one dropped) below `lost`. A source that falls
+     * silent is forgotten in about decay_s·ln(1/lost): 46 s of ESM or IRST, both looking every second. The kept
+     * NEAREST_NEIGHBOUR method uses `confirmPlots`, `confirmFrames`, `score` and `bearingLost_s`.
+     */
+    bearingTracking: eBearingTracking.Centroid as eBearingTracking,
+    centroid: {
+      gate: 10.8,
+      share: 1,
+      attack: 0.4,
+      confirm: 0.75,
+      lost: 0.1,
+      decay_s: { [eBearingSensor.Esm]: 20, [eBearingSensor.Ir]: 20 } as Record<eBearingSensor, number>,
+    },
     /** A TENTATIVE track that gets no second plot is dropped after this long: three frames. */
     tentative_s: 180,
     /** A LOST track stays at its last position, greyed, this long (IEC 62288: a lost target keeps its place). */

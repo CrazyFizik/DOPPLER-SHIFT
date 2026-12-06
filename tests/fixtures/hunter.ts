@@ -27,12 +27,12 @@ export function fixture(options: { reaction_s?: number; seed?: number } = {}) {
   return { patrol, ship, captain };
 }
 
-export function onWatchDuel() {
+export function onWatchDuel(options: { reaction_s?: number } = {}) {
   const playerHelm = new PlayerHelm();
   // Identity logic, not sensor pace: both ships carry the fast reference radar.
   const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint: REFERENCE_BLUEPRINT }, playerHelm);
   const patrol = [{ x: 6000, y: 3000 }, { x: 3000, y: 6000 }];
-  const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: REFERENCE_BLUEPRINT }, new AiCaptain(patrol));
+  const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: REFERENCE_BLUEPRINT }, new AiCaptain(patrol, 0, 1, options));
   raider.helm.s.pos = patrol[0];
   const encounter = createEncounter(1, [player, raider], sandboxEnvironment());
   return { player, playerHelm, raider, encounter };

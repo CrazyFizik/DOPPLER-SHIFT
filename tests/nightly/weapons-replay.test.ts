@@ -207,14 +207,15 @@ test('a chaff cloud in the seeker basket, stronger than the ship, takes the torp
   order({ kind: 'launch', track: raiderTrack(player, raider) });
   step(1);
   const near = () => Math.hypot(encounter.torpedoes[0].pos.x - raider.helm.s.pos.x, encounter.torpedoes[0].pos.y - raider.helm.s.pos.y);
-  for (let s = 0; s < 1_500 && near() > TORPEDOES.fast.seeker.range_km + 300; s++) step(1);
+  for (let s = 0; s < 1_500 && near() > TORPEDOES.fast.datalink!.handover_km + 300; s++) step(1);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [{ kind: 'chaff' }];
   step(SIM_DT);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [];
   // A kit's bloom is drawn per kit; this one blooms stronger than the ship at any aspect (m²).
   const strong = 2 * hullRcs(raider.blueprint);
   for (const object of encounter.environment.objects) if (object.kind === eObjectKind.Chaff) object.rcs = object.initial = strong;
-  for (let s = 0; s < 1_500 && !encounter.torpedoes.some((t) => t.seekerOn); s++) step(1);
+  // The seeker opens at handover and searches: it takes what it finds first (seeker.ts reaches).
+  for (let s = 0; s < 1_500 && !encounter.torpedoes.some((t) => t.seekerOn && t.homing !== null); s++) step(1);
   const torpedo = encounter.torpedoes.find((t) => t.seekerOn);
   const chaff = encounter.environment.objects.filter((o) => o.kind === eObjectKind.Chaff).map((o) => o.id);
   expect(chaff).toContain(torpedo?.homing);

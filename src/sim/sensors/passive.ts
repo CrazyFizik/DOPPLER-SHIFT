@@ -3,10 +3,10 @@
 //   Passive radar — other radars' echoes, ranged only when the illuminator is independently known.
 //                   Bistatic SNR from the illuminator's search energy per steradian (radarEquation.ts).
 //   ESM           — the emitters themselves: radars and jammers, a bearing and the emitter type.
-//   Wide-field IR — plumes and flares, deliberately half-blind: a coarse bearing every 10 s.
+//   Wide-field IR — plumes and flares: a staring array integrated over seconds, a bearing every second.
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, wrapAngle, type Vec2 } from '../vec';
 import type { RadarPlot } from './radar';
-import { crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, radialVelocity, thresholdFor, type Signature } from './signature';
+import { crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, irCorrelation, radialVelocity, thresholdFor, type Signature } from './signature';
 import { bistaticSnrPerM2 } from './radarEquation';
 import { measureParams } from './emission';
 import { bearingCandidates, hasRecentSource, onBearing, trackPosition, trackUncertainty, trackVelocity, trackVelocityVariance, type BearingCandidate, type Track } from './tracker';
@@ -206,15 +206,31 @@ export function stepEsm(own: Signature, others: readonly Signature[], effectiven
 const SPECTRA: readonly eSpectralClass[] = [eSpectralClass.Ntr, eSpectralClass.Fusion, eSpectralClass.Chemical, eSpectralClass.Flare, eSpectralClass.Radiator];
 
 /**
- * Wide-field IR: plumes and flares, Pd = 1 − exp(−SNR), SNR = I·(R_ir/R)², a fixed coarse bearing (§5).
+ * The IRST's integration, kept between looks: for each spot it sees, the moving average of its
+ * frames (`signal`, in SNR units, noise σ 1) and of its centroid's error (`bearing`, in units of
+ * that look's σ). Keyed by the spot's brightest source; a spot not seen on a look is dropped.
+ */
+export interface IrstMemory { spots: Map<number, { signal: number; bearing: number }> }
+
+export function createIrstMemory(): IrstMemory {
+  return { spots: new Map() };
+}
+
+/**
+ * Wide-field IR (§5.1): a staring array whose noise is the star field. Each spot's signal is
+ * averaged over `integration_s` (an exponential moving average, so frame noise and the centroid's
+ * error wander over seconds instead of jumping every look). The look reports a spot whose averaged
+ * signal clears `detectionSnr` (5σ): Pd = Φ(SNR − 5), and nothing fainter ever makes a plot.
+ * SNR = I·(R_ir/R)², bearing σ = 1°/SNR (the 1° cell, centroided), never better than the floor.
  * Sources in one resolution cell are one spot (`resolution_deg`): a cold hull beside a burning one
- * adds its little heat to that spot and gives no plot of its own.
+ * adds its little heat to that spot and gives no plot of its own. The spot's centroid is no better
+ * than the intensity-weighted spread of its sources (two equal ones 0.8° apart: 0.4°). Without `memory` every look
+ * starts from the stationary average, as a sensor that has stared at the sky all along.
  */
 export function stepInfrared(own: Signature, others: readonly Signature[], effectiveness: number,
-  random: () => number): BearingPlot[] {
+  random: () => number, memory: IrstMemory = createIrstMemory()): BearingPlot[] {
   const plots: BearingPlot[] = [];
   const ir = SENSOR_TUNING.ir;
-  const err = ir.bearingSigma_deg * DEG;
   const seen: { index: number; source: Signature; bearing: number; snr: number }[] = [];
   others.forEach((source, index) => {
     if (source.ir <= 0) return;
@@ -225,27 +241,44 @@ export function stepInfrared(own: Signature, others: readonly Signature[], effec
     seen.push({ index, source, bearing, snr: source.ir * ratio * ratio * effectiveness });
   });
   // Each spot grows from its brightest source; a dimmer one inside its cell joins it.
-  const spots: { index: number; source: Signature; bearing: number; snr: number; weighted: number }[] = [];
+  const spots: { index: number; source: Signature; bearing: number; snr: number; weighted: number; moment: number }[] = [];
   for (const item of [...seen].sort((a, b) => b.snr - a.snr || a.index - b.index)) {
     const spot = spots.find((candidate) => Math.abs(wrapAngle(item.bearing - candidate.bearing)) < ir.resolution_deg * DEG);
     if (spot) {
-      spot.weighted += item.snr * wrapAngle(item.bearing - spot.bearing);
+      const offset = wrapAngle(item.bearing - spot.bearing);
+      spot.weighted += item.snr * offset;
+      spot.moment += item.snr * offset * offset;
       spot.snr += item.snr;
-    } else spots.push({ ...item, weighted: 0 });
+    } else spots.push({ ...item, weighted: 0, moment: 0 });
   }
+  // One look's weight in the average is 1 − ρ; a frame's noise is scaled so the average's is 1.
+  const rho = irCorrelation();
+  const frameNoise = Math.sqrt((1 + rho) / (1 - rho));
+  const kept = new Map<number, { signal: number; bearing: number }>();
   // In the order the sources come, so a sky without merged spots draws the same random numbers.
   for (const spot of spots.sort((a, b) => a.index - b.index)) {
     const snr = spot.snr;
-    if (random() >= 1 - Math.exp(-snr)) continue;
-    const bearing = wrapAngle(spot.bearing + spot.weighted / snr);
-    // The intensity as received, with its noise; the spectrum read right more often the brighter it is.
-    const intensity = Math.max(0, snr * (1 + ir.intensitySigma / Math.sqrt(snr) * gaussian(random)));
+    const before = memory.spots.get(spot.source.id);
+    const state = before
+      ? { signal: rho * before.signal + (1 - rho) * (snr + frameNoise * gaussian(random)),
+        bearing: rho * before.bearing + Math.sqrt(1 - rho * rho) * gaussian(random) }
+      : { signal: snr + gaussian(random), bearing: gaussian(random) };
+    kept.set(spot.source.id, state);
+    const measured = state.signal;
+    if (measured < ir.detectionSnr) continue;
+    const centre = spot.weighted / snr;
+    const bearing = wrapAngle(spot.bearing + centre);
+    // An unresolved spot is no better than the spread of its sources about their centre.
+    const spread = Math.sqrt(Math.max(0, spot.moment / snr - centre * centre));
+    // The intensity as received is the averaged signal; the spectrum read right more often the brighter it is.
     const truth = spot.source.irClass ?? eSpectralClass.Radiator;
-    const spectral = random() < 1 - Math.exp(-snr / ir.spectralSnr) ? truth : SPECTRA[Math.floor(random() * SPECTRA.length)];
+    const spectral = random() < 1 - Math.exp(-measured / ir.spectralSnr) ? truth : SPECTRA[Math.floor(random() * SPECTRA.length)];
+    const err = Math.hypot(ir.bearingFloor_deg * DEG, ir.bearingSigma_deg * DEG / measured, spread);
     plots.push({
-      kind: eBearingSensor.Ir, objectId: spot.source.id, bearing: wrapAngle(bearing + err * gaussian(random)), err, radial: 0,
-      origin: { ...own.pos }, emitter: 'plume', snr, intensity, spectral,
+      kind: eBearingSensor.Ir, objectId: spot.source.id, bearing: wrapAngle(bearing + err * state.bearing), err, radial: 0,
+      origin: { ...own.pos }, emitter: 'plume', snr: measured, intensity: measured, spectral, correlation_s: ir.integration_s,
     });
   }
+  memory.spots = kept;
   return plots;
 }

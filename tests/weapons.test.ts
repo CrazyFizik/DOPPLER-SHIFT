@@ -324,14 +324,15 @@ test('a torpedo whose Δv runs out coasts for fuelOut_s, then disarms and is los
 
 test('a torpedo that burns its last Δv keeps flying until the coast runs out, then disarms', () => {
   const { player, encounter, step } = duel();
-  // Far from every ship, in the infrared terminal phase, drifting across its line of sight: pure
-  // pursuit spends its last 0.1 km/s damping the drift.
+  // An ARM far from every ship, in the infrared terminal phase, drifting across its line of sight:
+  // pure pursuit spends its last 0.1 km/s damping the drift.
   const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 0.1);
-  Object.assign(round, { seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
+  Object.assign(round, { type: 'arm', seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
   const laws = WEAPON_TUNING.guidance.laws as Record<string, string>;
   laws.infrared = 'pursuit';
   try {
-    step(10);
+    // ARM's motor, 0.008 km/s², spends 0.1 km/s in 12.5 s.
+    step(20);
   } finally {
     laws.infrared = 'proportional';
   }
@@ -564,9 +565,10 @@ test('a reactor that goes up leaves small fast fragments that radar tracks for a
 
 test('an infrared seeker picks a plume up as far as its brightness allows: the range grows with its square root', () => {
   // Full Kestrel plume: the rated range; a quarter of it: half the range; a coasting drive: nothing.
-  expect(irPickupRange('fast', 1)).toBe(TORPEDOES.fast.seeker.irRange_km);
-  expect(irPickupRange('fast', 0.25)).toBeCloseTo(TORPEDOES.fast.seeker.irRange_km / 2, 9);
-  expect(irPickupRange('fast', 0)).toBe(0);
-  // ARM's eye reaches four times as far as FAST's: the round for a quiet, blind search.
-  expect(irPickupRange('arm', 1)).toBe(4 * irPickupRange('fast', 1));
+  expect(irPickupRange('arm', 1)).toBe(TORPEDOES.arm.seeker.infrared!.range_km);
+  expect(irPickupRange('arm', 0.25)).toBeCloseTo(TORPEDOES.arm.seeker.infrared!.range_km / 2, 9);
+  expect(irPickupRange('arm', 0)).toBe(0);
+  // FAST has no infrared seeker (owner, 06.12): it sees no plume at all.
+  expect(TORPEDOES.fast.seeker.infrared).toBeUndefined();
+  expect(irPickupRange('fast', 1)).toBe(0);
 });

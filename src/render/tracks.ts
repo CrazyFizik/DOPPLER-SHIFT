@@ -113,8 +113,11 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
   const from = worldToScreen(cam, origin);
   const edge = (offset: number): Vec2 => worldToScreen(cam, add(origin, fromAngle(track.bearing + offset, reach)));
   const spread = 2 * track.errCross;
+  // Like a phosphor: a line lit by one stray intercept is faint, a held one full (§5.3, glow).
+  const lit = selected || track.glow === undefined ? 1
+    : Math.max(0.2, Math.min(1, track.glow / SENSOR_TUNING.tracker.centroid.confirm));
   ctx.save();
-  ctx.globalAlpha = selected ? 0.26 : 0.12;
+  ctx.globalAlpha = (selected ? 0.26 : 0.12) * lit;
   ctx.beginPath();
   ctx.moveTo(from.x, from.y);
   const left = edge(-spread);
@@ -123,7 +126,7 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
   ctx.lineTo(right.x, right.y);
   ctx.closePath();
   ctx.fill();
-  ctx.globalAlpha = selected ? 1 : 0.6;
+  ctx.globalAlpha = (selected ? 1 : 0.6) * lit;
   ctx.lineWidth = selected ? 2.5 : 1.5;
   ctx.setLineDash(selected ? [] : [6, 4]);
   ctx.beginPath();

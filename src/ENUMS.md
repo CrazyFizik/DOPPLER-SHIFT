@@ -76,6 +76,8 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eEmitterKind](sim/sensors/enums.ts) | Radio emitter: `radar`, `fc`, `jammer`, `iff`, `xpdr`, `seeker`, `equipment`. `fc` means fire control; `xpdr` means transponder. Equipment leakage is a set of measured frequency lines, without an exposed model or hull ID. |
 | [eRangeSensor](sim/sensors/enums.ts) | Ranged measurement provenance: `radar` (our active radar) or `passive` (bistatic radar). |
 | [eBearingSensor](sim/sensors/enums.ts) | Bearing measurement provenance: `esm` or `ir`. |
+| [eBearingTracking](sim/sensors/enums.ts) | Bearing-only tracking method (`tracker.bearingTracking`): `centroid` (default: gated centroid, groups, glow) or `nearestNeighbour` (kept: nearest neighbour, M of N, Wald). |
+| [eBearingFilter](sim/sensors/enums.ts) | Bearing-only smoothing (`tracker.bearingFilter`): `alphaBetaGamma` (default: bearing, rate and acceleration, each derivative once its looks resolve it, then a moving average whose memory follows the intercept's error), `kalman` (option: the same states, its gate the bounded innovation) or `imm` (kept: steady and turning models). |
 | [eTrackSource](sim/sensors/enums.ts) | Bridge source lamps: `R` active radar, `P` passive radar, `E` ESM, `I` infrared. |
 | [eSensorUnitKey](sim/sensors/enums.ts) | Installed sensor/processing unit: `cms`, `esm`, `irst`, `pcl`. The search and fire-control radars are separate installations. |
 | [eTrackStatus](sim/sensors/enums.ts) | Track lifecycle: `tentative`, `confirmed`, `coasting`, `lost`. |
@@ -88,12 +90,12 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 
 | Enum and definition | Meaning and stable values |
 |---|---|
-| [eSeekerMode](sim/weapons/enums.ts) | `semiActive`, `active`, `antiRadiation`, `infrared`: the terminal sensing method. A `null` mode means no terminal seeker mode yet, not an extra enum member. |
+| [eSeekerMode](sim/weapons/enums.ts) | `semiActive`, `active`, `antiRadiation`, `infrared`: the terminal sensing method, and the key of the seeker component that provides it in `data/torpedoes.json` (a round has only the modes it carries components for). A `null` mode means no terminal seeker mode yet, not an extra enum member. |
 | [eGuidanceLaw](sim/weapons/enums.ts) | `proportional` navigation or `pursuit` steering. Distinct from the seeker that supplies its measurements. |
 | [ePastEstimate](sim/weapons/enums.ts) | Without a seeker fix after passing the estimate: `seek` turns back toward the estimate, `coast` continues ahead. |
 | [eDisarmReason](sim/weapons/enums.ts) | `fuel`, `lost`, `unfound`: why a torpedo ended without a burst. |
 | [eStreamPurpose](sim/enums.ts) | Independent seeded RNG consumers: `radar`, `passive`, `esm`, `ir`, `tracker`, `ai`, `ew`, `weapons`, `damage`, `faults`, `fuse`, `events`. Preserve the explicit allocation order. |
-| [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol` (holds its area), `convoy`. |
+| [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol` (holds a post: its route's circle), `convoy`. |
 | [eGroupTemplate](sim/ai/enums.ts) | A group's make-up, keyed in [data/groupTemplates.json](../data/groupTemplates.json): `csg` (capital ship group), `squadron` (two to four ships of one class). |
 | [eDuelStatus](game/enums.ts) | Historical duel result lifecycle: `active`, `resolving`, `victory`, `defeat`, `mutual-loss`, `disarmed`. A duel result does not terminate the surviving sector. |
 | [eMissionKind](game/enums.ts) | Task objective: `navigate`, `hunt`, `convoy`, `strike`, `destroy`, `identify`; Fleet Command's net orders `patrol`, `attack`, `recon`, `rtb`. |

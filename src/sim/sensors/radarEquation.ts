@@ -6,6 +6,8 @@
 //     SNR = cal · P_av · A_e · T_frame · σ / (4π · Ω · R⁴ · k · T_sys · L)
 //   Track (a fire-control dwell τ on one beam position, gain G = 4π·A_e/λ²):
 //     SNR = cal · P_av · τ · G · A_e · σ / ((4π)² · R⁴ · k · T_sys · L)
+//   Bistatic track (a LOCK's dwell τ at gain G_t, heard on another receiver's aperture A_r):
+//     SNR = cal · P_av · τ · G_t · A_r · σ / ((4π)² · R_t² · R_r² · k · T_sys · L), receiver's T_sys and L
 //   Bistatic (passive receiver of aperture A_r; the illuminator's search energy per steradian):
 //     SNR = cal · loss · P_av · T_frame · σ · A_r / (4π · Ω · R_t² · R_r² · k · T_sys · L)
 //   ESM (one way: the pulse's peak power through the antenna's gain toward the listener):
@@ -86,6 +88,18 @@ export function trackSnrPerM2(set: TrackSet, range_km: number, effectiveness = 1
   const r = range_km * KM;
   return SENSOR_TUNING.radar.calibration * effectiveness * set.averagePower_kW * KM * set.dwell_s * antennaGain(set) * set.aperture_m2
     / (FOUR_PI ** 2 * r ** 4 * noiseEnergy(set));
+}
+
+/**
+ * Bistatic SNR of one square metre lit by a fire-control dwell at `illuminatorToTarget_km` and heard
+ * on `receiver` at `targetToReceiver_km`: a semi-active seeker's echo of its launcher's LOCK.
+ */
+export function bistaticTrackSnrPerM2(set: TrackSet, receiver: Receiver, illuminatorToTarget_km: number, targetToReceiver_km: number,
+  effectiveness = 1): number {
+  const rt = illuminatorToTarget_km * KM;
+  const rr = targetToReceiver_km * KM;
+  return SENSOR_TUNING.radar.calibration * effectiveness * set.averagePower_kW * KM * set.dwell_s * antennaGain(set) * receiver.aperture_m2
+    / (FOUR_PI ** 2 * rt ** 2 * rr ** 2 * noiseEnergy(receiver));
 }
 
 /** A radar transmitter as ESM hears it: its average power, its antenna and its pulse pattern. */

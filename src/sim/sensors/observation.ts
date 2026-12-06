@@ -24,6 +24,11 @@ export interface BearingPlot {
   bearing: number;
   /** Bearing error, radians. */
   err: number;
+  /**
+   * How long this sensor's bearing errors stay alike, s (its integration's time constant): a look
+   * repeats much of the last one's error. Absent for independent looks.
+   */
+  correlation_s?: number;
   /** ESM: the carrier Doppler, roughly; IR: none (0). km/s, positive opening. */
   radial: number;
   origin: Vec2;

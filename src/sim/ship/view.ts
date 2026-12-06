@@ -44,6 +44,8 @@ export interface TrackView {
   /** One-sigma errors along and across the line of sight, km (across: radians for a bearing-only track). */
   errAlong: number;
   errCross: number;
+  /** A bearing-only track's glow, 0 to 1 (sensor-model §5.3): how bright its line is drawn. */
+  glow?: number;
   bearing: number;
   origin: Vec2;
   /** Seconds since the last plot: the LDT. */
@@ -60,6 +62,8 @@ export interface TrackView {
   mode?: eTrackMode;
   /** One-sigma position uncertainty now, km, growing while the track coasts. */
   uncertainty: number;
+  /** Its radar cross-section as the CMS measured it from the echoes' amplitudes, m² (§7.6); none before a radar look. */
+  rcs?: number;
   /** Course and speed are known (TRK, velocity error under a third of the speed): vector, CRS, SPD, CPA. */
   mature: boolean;
   emitter?: eEmitterKind;
@@ -181,13 +185,14 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
     vel: { ...trackVelocity(track) }, radial: radial?.value ?? 0,
     radialAvailable: radial !== undefined, radialEstimated: radial?.estimated ?? false,
-    errAlong: track.errAlong, errCross: track.errCross,
+    errAlong: track.errAlong, errCross: track.errCross, glow: track.pos === null ? track.glow : undefined,
     bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
     iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment,
     category: track.category, categorySure: track.categorySure, rankGuess: track.rankGuess, rankSure: track.rankSure, classGuess: track.classGuess,
     classSure: track.classSure, sideSure: track.sideSure, hull: track.hull, hullSure: track.hullSure, identity: track.identity, clues: track.clues,
     emitters: track.emitters?.map((emitter) => ({ ...emitter })),
     uncertainty: track.pos === null ? 0 : trackUncertainty(track, track.lostAt ?? time),
+    rcs: track.rcs,
     mature: motionKnown(track, time),
     };
   });

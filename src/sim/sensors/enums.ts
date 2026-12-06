@@ -90,6 +90,30 @@ export enum eBearingSensor {
   Ir = 'ir',
 }
 
+/**
+ * How bearing-only tracks take intercepts, confirm and are lost (sensor-model §5.3). Values are
+ * stable serialized identifiers.
+ */
+export enum eBearingTracking {
+  /** The default: gated centroid per look, group merging, phosphor-like glow for confirmation and loss. */
+  Centroid = 'centroid',
+  /** Kept for comparison: global nearest neighbour, M of N confirmation, Wald's missed-look test. */
+  NearestNeighbour = 'nearestNeighbour',
+}
+
+/**
+ * How a bearing-only track smooths its line of sight (sensor-model §5.3). Values are stable
+ * serialized identifiers.
+ */
+export enum eBearingFilter {
+  /** The default: a fading-memory alpha-beta-gamma filter on bearing, its rate and acceleration, inside a set tracking gate. */
+  AlphaBetaGamma = 'alphaBetaGamma',
+  /** A Kalman filter on bearing, its rate and acceleration: each intercept weighed by its own error, its gate its innovation, bounded. */
+  Kalman = 'kalman',
+  /** Kept for comparison: an interacting multiple model of a steady and a turning bearing. */
+  Imm = 'imm',
+}
+
 /** Observation sources contributing to a track. Stable values are the bridge source-lamp codes. */
 export enum eTrackSource {
   /** Own active radar supplied a ranged plot. */

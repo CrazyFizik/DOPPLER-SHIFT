@@ -113,10 +113,15 @@ test('the CMS calls a ranged contact new once its track holds past ACQ, never be
   // A short scope range: 30 s frames, so ACQ to TRK (`trackUpdates` frames) takes ten minutes.
   owner.sensors.radar.range_km = 2_000;
   const calls = () => combatFeedback(encounter, owner.id).filter(r => r.report === eReport.NewContact);
+  const calledFor = (number: number) => calls().filter(r => r.text.startsWith(`NEW CONTACT T${String(number).padStart(2, '0')}`));
+  // The IRST may see its radiators first: a confirmed bearing is called, and the radar's range
+  // then joins that track under its number. Only a radar ACQ must not be called.
+  const calledOnBearing = new Set<number>();
   for (let t = 0; t < 800; t += SIM_DT) {
     stepEncounter(encounter, SIM_DT);
+    for (const track of owner.sensors.tracker.tracks) if (track.pos === null && calledFor(track.number).length > 0) calledOnBearing.add(track.number);
     const ranged = owner.sensors.tracker.tracks.find(track => track.pos !== null);
-    if (ranged?.acquiring && !ranged.classSure) expect(calls().filter(r => r.text.startsWith(`NEW CONTACT T${String(ranged.number).padStart(2, '0')}`))).toHaveLength(0);
+    if (ranged?.acquiring && !ranged.classSure && !calledOnBearing.has(ranged.number)) expect(calledFor(ranged.number)).toHaveLength(0);
   }
   expect(calls()).toHaveLength(1);
   expect(calls()[0].text).toMatch(/^NEW CONTACT T\d{2}, BRG 000$/);

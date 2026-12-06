@@ -1,6 +1,7 @@
-import { fixture, onWatchDuel, stepHunterDuel, decisions, contact, KESTREL_IFF } from './fixtures/hunter';
+import { fixture, onWatchDuel, stepHunterDuel, decisions, contact, KESTREL_IFF, DECIDE_TICKS } from './fixtures/hunter';
 import { expect, test } from 'vitest';
 import { AiCaptain, HUNTER_TUNING, legToward } from '../src/sim/ai/hunter';
+import { seekerChance } from '../src/sim/ai/weaponChoice';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, stepEncounter, TORPEDO_IDS } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
@@ -11,7 +12,8 @@ import { eShipTypeCode, eSide, eFleetClass } from '../src/sim/ship/enums';
 import { eTrackSource, eEmitterKind, eBroadcastRole } from '../src/sim/sensors/enums';
 
 test('IFF outranks closer anonymous returns; loss clears the contact order and restores patrol', () => {
-  const { ship, captain, patrol } = fixture();
+  // A trial captain goes out to its target at once (`reaction_s` 0): the choice of target is tested.
+  const { ship, captain, patrol } = fixture({ reaction_s: 0 });
   const known = contact(17, { key: -15, pos: { x: 10_000, y: 0 }, radial: -2,
     iff: { name: 'Kestrel', fleetClass: eFleetClass.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue } });
   ship.sensors.tracker.tracks = [contact(18, {}), known];
@@ -150,9 +152,14 @@ test('a launch declaration cannot create an observation, position or pennant for
 });
 
 test('switching off a transponder leaves its earlier reply on the same continuous track', () => {
-  const duel = onWatchDuel();
+  const duel = onWatchDuel({ reaction_s: 0 });
   duel.playerHelm.push({ kind: 'radar', on: true });
-  for (let i = 0; i < 300 / SIM_DT && duel.raider.sensors.radar.lock === null; ++i) stepHunterDuel(duel);
+  // The raider's weapons take the LOCK onto the player once they work up a shot (a probe may hold it first).
+  const lockedOnPlayer = () => {
+    const view = shipView(duel.raider, null, duel.encounter.tick * SIM_DT);
+    return view.tracks.find(track => track.number === view.lock)?.iff?.pennant === 'F11';
+  };
+  for (let i = 0; i < 3_600 / SIM_DT && (i % DECIDE_TICKS !== 0 || !lockedOnPlayer()); ++i) stepHunterDuel(duel);
   const before = shipView(duel.raider, null, duel.encounter.tick * SIM_DT);
   const identified = before.tracks.find(track => track.number === before.lock);
   expect(identified?.iff?.pennant).toBe('F11');
@@ -196,37 +203,45 @@ test('out of contact the captain shares its tubes by the mix aboard; in contact 
 });
 
 test('the roulette fires a lone shot with the chance its seeker finds the target', () => {
-  // A FAST track whose error equals the seeker basket: the target is inside it with 1 − 1/e.
-  const chance = 1 - Math.exp(-1);
+  // A FAST track with an 800 km error: the only shot, fired with the chance the shot model gives
+  // it (weaponChoice.seekerChance), whatever that is.
   let fired = 0;
+  let chance = 0;
   const runs = 400;
   for (let seed = 1; seed <= runs; seed++) {
     const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
     const captain = new AiCaptain([{ x: 0, y: 0 }], 0, seed, { reaction_s: 0 });
-    const basket = 400;
-    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, cov: { pp: basket ** 2 / 2, pv: 0, vv: 0 }, iff: KESTREL_IFF })];
+    const error = 800;
+    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, cov: { pp: error ** 2 / 2, pv: 0, vv: 0 }, iff: KESTREL_IFF })];
+    chance = seekerChance('fast', shipView(ship, null, 0).tracks[0], ship);
     // The first decision readies the solution; the second is the one roulette spin measured.
     if (decisions(captain, ship, 2).some(order => order.kind === 'launch')) fired++;
   }
+  expect(chance).toBeGreaterThan(0.2);
+  expect(chance).toBeLessThan(0.8);
   expect(fired / runs).toBeGreaterThan(chance - 0.08);
   expect(fired / runs).toBeLessThan(chance + 0.08);
 });
 
 test('a crew needs time for a fire solution: the first salvo comes after a scattered delay, not at once', () => {
   const first: number[] = [];
-  for (let seed = 1; seed <= 60; seed++) {
+  const runs = 400;
+  for (let seed = 1; seed <= runs; seed++) {
     const { ship, captain } = fixture({ seed });
     ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
-    for (let decision = 0; decision < 4 * HUNTER_TUNING.reaction_s / HUNTER_TUNING.decide_s; decision++) {
+    // The weapons work on their own: the helm going out to the target is not what fires.
+    for (let decision = 0; decision < 12 * HUNTER_TUNING.reaction_s / HUNTER_TUNING.decide_s; decision++) {
       if (decisions(captain, ship, 1).some(order => order.kind === 'launch')) {
         first.push(decision * HUNTER_TUNING.decide_s);
         break;
       }
     }
   }
-  // Nearly every crew fires within four mean reaction times, but hardly any at the first decisions.
-  expect(first.length).toBeGreaterThan(50);
-  expect(first.filter(t => t <= 2 * HUNTER_TUNING.decide_s).length).toBeLessThan(5);
+  // Nearly every crew fires within four mean reaction times (1 − e⁻⁴ = 98 %),
+  // but hardly any by the third decision: that needs the solution on one of the first two,
+  // 1 − e^(−2·decide_s/reaction_s) = 3.3 %; 6 % is three binomial deviations above it over 400 crews.
+  expect(first.filter(t => t <= 4 * HUNTER_TUNING.reaction_s).length / runs).toBeGreaterThan(0.9);
+  expect(first.filter(t => t <= 2 * HUNTER_TUNING.decide_s).length / runs).toBeLessThan(0.06);
   const mean = first.reduce((a, b) => a + b, 0) / first.length;
   expect(mean).toBeGreaterThan(0.5 * HUNTER_TUNING.reaction_s);
   expect(mean).toBeLessThan(1.5 * HUNTER_TUNING.reaction_s);
@@ -236,7 +251,8 @@ test('a seeker on a captain in contact: it evades or fights on by chance, and th
   let evaded = 0;
   const runs = 200;
   for (let seed = 1; seed <= runs; seed++) {
-    const { ship, captain } = fixture({ seed });
+    // A trial captain (`reaction_s` 0) is in contact at the first decision.
+    const { ship, captain } = fixture({ seed, reaction_s: 0 });
     ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
     decisions(captain, ship, 1, true);
     // In contact long enough for a new choice; then the seeker.

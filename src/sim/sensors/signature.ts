@@ -99,6 +99,30 @@ export function esmSnr(range: number, power: number): number {
   return power * ratio * ratio;
 }
 
+/** The error function (Abramowitz and Stegun 7.1.26, |error| < 1.5e-7). */
+export function erf(x: number): number {
+  const s = Math.sign(x);
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return s * y;
+}
+
+/** The standard normal distribution function Φ(x). */
+export function normalCdf(x: number): number {
+  return 0.5 * (1 + erf(x / Math.SQRT2));
+}
+
+/** ln Φ(x), with the Mills-ratio tail below −5 where Φ itself loses its digits. */
+export function lnNormalCdf(x: number): number {
+  if (x > -5) return Math.log(normalCdf(x));
+  return -0.5 * x * x - Math.log(-x * Math.sqrt(2 * Math.PI)) + Math.log(1 - 1 / (x * x));
+}
+
+/** One IR look's correlation with the last: ρ = exp(−look/integration) of the IRST's moving average (§5.1). */
+export function irCorrelation(): number {
+  return Math.exp(-SENSOR_TUNING.ir.update_s / SENSOR_TUNING.ir.integration_s);
+}
+
 /** A standard normal deviate from a uniform stream (Box–Muller). */
 export function gaussian(random: () => number): number {
   const u = Math.max(random(), Number.MIN_VALUE);

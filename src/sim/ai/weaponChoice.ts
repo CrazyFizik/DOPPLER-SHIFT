@@ -1,16 +1,25 @@
 // What a captain's weapons officer weighs (doppler-shift.md §5): for each torpedo it could fire
 // now, the chance its seeker finds the target, times the warhead. No hand-set weights: every
-// number comes from the torpedo blueprint and the ship's own track.
+// number comes from the torpedo's components (torpedoBlueprints.ts), their physics (seeker.ts,
+// the same the round uses in flight) and what our own track says of the target.
 //
-//   FAST (datalink, semi-active then active): the seeker looks within `basket_km` of the aim
-//   point. The track's error is a circular Gaussian whose RMS radius is the shown uncertainty U,
-//   so the chance the target is inside the basket R is 1 − exp(−R²/U²).
-//   ARM (anti-radiation, no datalink): flies down the line it was launched on and takes a
-//   transmitter within half its gate of that line. With a one-sigma bearing error σ the chance is
-//   erf(½gate / (σ√2)). It needs a target that transmits: a radar or a jammer heard on ESM now.
-import type { SpaceShip } from '../ship/spaceShip';
+// The round's seeker components are tried in turn; each misses on its own, so the chance is
+// 1 − Π(1 − p) over the components it carries:
+//   semiActive, active  the seeker looks within its field of view θ of the aim point from the
+//     farthest it can detect the target: the handover, or nearer if its radar equation (on the
+//     track's measured cross-section) reaches less far. That footprint has radius R = L·tan θ; the
+//     track's error is a circular Gaussian whose RMS radius is the shown uncertainty U, so the
+//     chance the target is inside it is 1 − exp(−R²/U²). Semi-active needs our LOCK on it: fire
+//     control working and the target within its range. A track no radar has measured has no
+//     cross-section yet; its footprint is taken at the handover.
+//   antiRadiation, infrared  the round looks down the line it flies, within θ of it. With a
+//     one-sigma bearing error σ the chance is erf(θ / (σ√2)). Anti-radiation needs a target that
+//     transmits (a radar or a jammer heard on ESM now), infrared one whose plume we see now.
+import { fireControlEffectiveness, type SpaceShip } from '../ship/spaceShip';
 import type { TrackView } from '../ship/view';
-import { TORPEDOES, TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { seekerModes, TORPEDOES, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { activeReach_km, semiActiveReach_km } from '../weapons/seeker';
+import { eSeekerMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
 import { eTrackSource, eEmitterKind } from '../sensors/enums';
 
@@ -30,22 +39,39 @@ export function transmitting(track: TrackView): boolean {
   return (track.emitter === eEmitterKind.Radar || track.emitter === eEmitterKind.FireControl || track.emitter === eEmitterKind.Jammer) && track.sources.includes(eTrackSource.Esm);
 }
 
-/** The chance a torpedo of this type finds this contact, 0–1. */
-export function seekerChance(type: TorpedoType, track: TrackView, own: Vec2): number {
+/** The chance a torpedo of this type, fired by `ship`, finds this contact, 0–1. */
+export function seekerChance(type: TorpedoType, track: TrackView, ship: SpaceShip): number {
   const spec = TORPEDOES[type];
-  if (spec.datalink) {
+  let missed = 1;
+  for (const mode of seekerModes(spec)) missed *= 1 - componentChance(spec, mode, track, ship);
+  return 1 - missed;
+}
+
+function componentChance(spec: TorpedoBlueprint, mode: eSeekerMode, track: TrackView, ship: SpaceShip): number {
+  const own = ship.helm.s.pos;
+  const range = track.pos ? Math.hypot(track.pos.x - own.x, track.pos.y - own.y) : Infinity;
+  if (mode === eSeekerMode.SemiActive || mode === eSeekerMode.Active) {
     if (!track.pos) return 0;
-    if (track.uncertainty <= 0) return 1;
-    return 1 - Math.exp(-((spec.seeker.basket_km / track.uncertainty) ** 2));
+    let reach: number;
+    if (mode === eSeekerMode.SemiActive) {
+      const effectiveness = fireControlEffectiveness(ship);
+      if (effectiveness <= 0 || range > ship.units.avionics.fireControl.spec.range_km) return 0;
+      reach = track.rcs === undefined ? Infinity
+        : semiActiveReach_km(spec.seeker.semiActive!, ship.sensors.radar.spec.fireControl, effectiveness, track.rcs, range);
+    } else {
+      reach = track.rcs === undefined ? Infinity : activeReach_km(spec.seeker.active!, track.rcs);
+    }
+    const look = Math.min(spec.datalink?.handover_km ?? range, reach);
+    if (track.uncertainty <= 0) return look > 0 ? 1 : 0;
+    const footprint = look * Math.tan(spec.seeker[mode]!.fov_deg * DEG);
+    return 1 - Math.exp(-((footprint / track.uncertainty) ** 2));
   }
-  if (!transmitting(track)) return 0;
+  if (mode === eSeekerMode.AntiRadiation ? !transmitting(track) : !track.sources.includes(eTrackSource.Infrared)) return 0;
   // One-sigma bearing error: a bearing-only track keeps it in radians; a ranged one has its
   // position error (per axis U/√2) seen from our range.
-  const sigma = track.pos
-    ? track.uncertainty / Math.SQRT2 / Math.max(Math.hypot(track.pos.x - own.x, track.pos.y - own.y), 1e-9)
-    : track.errCross;
+  const sigma = track.pos ? track.uncertainty / Math.SQRT2 / Math.max(range, 1e-9) : track.errCross;
   if (sigma <= 0) return 1;
-  return erf((spec.seeker.gate_deg * DEG / 2) / (sigma * Math.SQRT2));
+  return erf((spec.seeker[mode]!.fov_deg * DEG) / (sigma * Math.SQRT2));
 }
 
 export interface FireOption {
@@ -74,7 +100,7 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
     const damage = TORPEDOES[type].warhead.damage;
     for (const track of targets) {
       if (TORPEDOES[type].datalink && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > datalinkRange_km)) continue;
-      const chance = seekerChance(type, track, own);
+      const chance = seekerChance(type, track, ship);
       if (chance <= 0) continue;
       options.push({ track: track.number, type, value: chance * damage, shortfall: (1 - chance) * damage });
     }

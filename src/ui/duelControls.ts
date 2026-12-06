@@ -86,6 +86,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
             <div><dt>KILLS</dt><dd id="run-kills">0</dd></div>
             <div><dt>TASKS</dt><dd id="run-tasks">0 / 0</dd></div>
             <div><dt>NEW KHIVA</dt><dd id="run-dock">AWAY</dd></div>
+            <div><dt>SEED</dt><dd id="run-seed">0</dd></div>
           </dl>
           <p id="hunter-detail" hidden></p>
         </section>
@@ -154,6 +155,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const kills = communication.querySelector<HTMLElement>('#run-kills')!;
   const tasks = communication.querySelector<HTMLElement>('#run-tasks')!;
   const dock = communication.querySelector<HTMLElement>('#run-dock')!;
+  const seed = communication.querySelector<HTMLElement>('#run-seed')!;
   let inboxKey = '';
   let readKey = '';
   /** The message on the reader: the briefing until another is chosen. */
@@ -266,6 +268,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     const done = run.missions.filter((m) => m.status === eMissionStatus.Done).length;
     tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === eMissionStatus.Open).length} open`;
     dock.textContent = run.docked ? 'RESTOCKING' : 'AWAY';
+    seed.textContent = String(run.seed);
     const all = messages(run, time);
     const unseen = all.filter((m) => m.lamp === 'NEW').length;
     unreadCount.textContent = unseen > 0 ? `${unseen} NEW` : '';

@@ -66,6 +66,8 @@ test('a fresh IR observation clears negative evidence even when received through
 
 test('repeated calls between IR samples cannot manufacture extra opportunities', () => {
   const { tracker, track } = held();
-  for (let time = 1_210; time < 1_220; time++) updateTracker(tracker, [], [], time, origin, { irLook: online });
+  // Four calls inside one IR look interval are one opportunity.
+  const look = SENSOR_TUNING.ir.update_s;
+  for (let k = 0; k < 4; k++) updateTracker(tracker, [], [], 1_210 + k * look / 4, origin, { irLook: online });
   expect(track.irAbsence?.misses).toHaveLength(1);
 });

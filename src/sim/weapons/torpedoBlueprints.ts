@@ -1,17 +1,23 @@
 // Torpedoes as built (doppler-shift.md §5): each type is a set of components, as a radar set is.
-// The flight model stays a point mass steered by proportional navigation (torpedo.ts); the
-// components only set its numbers and the order in which its seeker modes are tried.
+// A component the type carries is used; one it does not carry does not exist (owner, 06.12): no
+// zero stands in for a missing part. The flight model stays a point mass steered by proportional
+// navigation (torpedo.ts); the components set its numbers.
 //
-//   Seeker   — how the terminal phase finds its target:
-//              semiActive     the reflection of our own fire-control LOCK: silent; the target hears
-//                             only the LOCK. Needs the LOCK held on that target to the end.
-//              active         its own small radar: the target's RWR warns of it; chaff can win.
-//              antiRadiation  a passive receiver homing on a radar or jammer: silent and far-seeing,
-//                             but blind to a target that stops transmitting. It takes the
-//                             transmitter nearest its line to the target, not the loudest.
-//   Datalink — whether the launching ship's track steers the midcourse. An anti-radiation torpedo
-//              has none: it flies on its own seeker from the tube, so it can be fired at a
-//              bearing-only ESM contact.
+//   Seeker   — how the terminal phase finds its target: one component per mode, tried in the
+//              order the data lists them. Each looks within its field of view (`fov_deg`) of the
+//              line to its aim point, and finds only what its own physics detects (seeker.ts):
+//              semiActive     the reflection of our own fire-control LOCK, received on its own
+//                             aperture (bistatic radar equation): silent; the target hears only
+//                             the LOCK. Needs the LOCK held on that target to the end.
+//              active         its own small radar (monostatic radar equation): the target's RWR
+//                             warns of it; chaff can win.
+//              antiRadiation  a passive receiver homing on a radar or jammer: blind to a target
+//                             that stops transmitting. It takes the transmitter nearest its line
+//                             to the target, not the loudest.
+//              infrared       the hottest plume or flare, picked up as far as its brightness allows.
+//   Datalink — the launching ship's track steers the midcourse, and the seeker opens `handover_km`
+//              from the aim point. A type without one flies on its own seeker from the tube, so it
+//              can be fired down a bearing its seeker can follow.
 //   Motor    — acceleration, its own Δv, and the closing speed the midcourse builds to.
 //   Warhead  — damage at the centre and the radius of its fragment field.
 //   Fuse     — safe until the round is clear of its launcher by its fragment radius with a margin
@@ -21,53 +27,69 @@
 //              every ship inside it.
 
 import torpedoes from '../../../data/torpedoes.json';
-import { checkOneOf, checkShape, withIds } from '../data';
+import { checkOneOf, checkShape, dataError, withIds } from '../data';
 import { checkEmission, type Emission } from '../sensors/emission';
 import { eTrackSource } from '../sensors/enums';
 import { eSeekerMode } from './enums';
+
+/** A seeker receiver's own noise: what its aperture collects against. */
+export interface SeekerReceiver {
+  /** Effective receiving aperture, m². */
+  aperture_m2: number;
+  /** System noise temperature, K. */
+  noiseTemperature_K: number;
+  /** Total losses, dB. */
+  losses_dB: number;
+}
+
+/** Every seeker component looks within this angle of the line to its aim point, degrees (half-angle). */
+interface FieldOfView {
+  fov_deg: number;
+}
+
+/** The reflection of the launcher's LOCK on its own receiver. */
+export type SemiActiveSeeker = FieldOfView & SeekerReceiver;
+
+/** Its own radar: transmitter, dwell and receiver. */
+export interface ActiveSeeker extends FieldOfView, SeekerReceiver {
+  /** Peak power of a pulse, kW. */
+  peakPower_kW: number;
+  /** One dwell on a target, s: the energy each look puts on it. */
+  dwell_s: number;
+  /** Its radar channel (interference, §3.5). */
+  channel: number;
+  /** What it transmits (§5.2.1): an ESM hears a homing round by it. */
+  emission: Emission;
+}
+
+/** A passive receiver of any transmitter on the air. */
+export type AntiRadiationSeeker = FieldOfView;
+
+/** A plume or flare's heat. */
+export interface InfraredSeeker extends FieldOfView {
+  /**
+   * The farthest a full Kestrel plume is picked up, km. Flux falls as 1/R², so a source of
+   * brightness b (1: Kestrel at full thrust) is picked up at range·√b (irPickupRange).
+   */
+  range_km: number;
+}
+
+/** The seeker's components, in the order its modes are tried; a missing one is no mode at all. */
+export interface SeekerComponents {
+  semiActive?: SemiActiveSeeker;
+  active?: ActiveSeeker;
+  antiRadiation?: AntiRadiationSeeker;
+  infrared?: InfraredSeeker;
+}
 
 export interface TorpedoBlueprint {
   id: string;
   /** Short code on the weapons panel. */
   code: string;
   name: string;
-  seeker: {
-    /** Modes tried in order when the terminal phase opens (and again if the current one loses its target). */
-    modes: readonly eSeekerMode[];
-    /** The terminal phase opens this far from the aim point, km. */
-    range_km: number;
-    /** Active and semi-active: a target within this distance of the aim point, km. */
-    basket_km: number;
-    /** Anti-radiation: a transmitter within this angle of the line to the aim point, degrees. */
-    gate_deg: number;
-    /**
-     * Infrared, the fallback of every type when no other channel holds a target: the hottest
-     * source (a burning drive, a flare) within this angle of the line to the aim point, degrees.
-     */
-    irGate_deg: number;
-    /**
-     * Infrared: the farthest a full Kestrel plume is picked up, km. A plume's flux falls as 1/R²,
-     * so a source of brightness b (1: Kestrel at full thrust) is picked up at irRange·√b
-     * (irPickupRange): a quarter-throttle drive at half the range, a coasting one not at all.
-     * FAST carries a weak eye (a 60° cone, ±30°, 1,500 km); ARM a wide, sensitive one (a 120°
-     * cone, ±60°, 6,000 km, sixteen times FAST's sensitivity): fired blind down a bearing it finds
-     * a burning drive four times as far, the round for a quiet search. The cones are wide because
-     * a round sent down a bearing flies to a fixed line while its target crosses it.
-     */
-    irRange_km: number;
-    /**
-     * An active seeker's transmitter: peak power of a pulse, kW, and its dish's aperture, m² (0: no
-     * active mode). Its main lobe on the target it homes on carries thousands of km; its sidelobes
-     * reach a bystander's ESM only from close by (radarEquation.esmPowerOf).
-     */
-    peakPower_kW: number;
-    aperture_m2: number;
-    activeChannel: number;
-    /** What an active seeker transmits (§5.2.1): an ESM hears a homing round by it. */
-    emission: Emission;
-  };
-  /** The launching ship's track steers the midcourse (false: the seeker alone, from the tube). */
-  datalink: boolean;
+  seeker: SeekerComponents;
+  /** The launching ship's track steers the midcourse; the seeker opens `handover_km` from the aim point. */
+  datalink?: { handover_km: number };
   motor: {
     accel_kms2: number;
     deltaV_kms: number;
@@ -93,22 +115,43 @@ export interface TorpedoBlueprint {
 
 const SEEKER_MODES: readonly eSeekerMode[] = [eSeekerMode.SemiActive, eSeekerMode.Active, eSeekerMode.AntiRadiation, eSeekerMode.Infrared];
 
+const receiver = { aperture_m2: 0, noiseTemperature_K: 0, losses_dB: 0 };
+/** The shape each seeker component must have in the data. */
+const COMPONENT_SHAPES: Record<eSeekerMode, object> = {
+  [eSeekerMode.SemiActive]: { fov_deg: 0, ...receiver },
+  [eSeekerMode.Active]: { fov_deg: 0, peakPower_kW: 0, ...receiver, dwell_s: 0, channel: 0, emission: { band_GHz: 0, prf_kHz: 0, pulse_us: 0, draw_MW: 0 } },
+  [eSeekerMode.AntiRadiation]: { fov_deg: 0 },
+  [eSeekerMode.Infrared]: { fov_deg: 0, range_km: 0 },
+};
+
 /** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
-/**
- * Whether a round of this type can be sent down a bearing heard from these sources: an ESM bearing
- * (a transmitter) only to a round that homes on radiation (ARM); an infrared bearing (a plume) to
- * any round, all of which fall back to infrared. A ranged track takes any round.
- */
-export function bearingEngageable(type: TorpedoType, sources: readonly eTrackSource[]): boolean {
-  if (sources.includes(eTrackSource.Infrared)) return true;
-  return sources.includes(eTrackSource.Esm) && TORPEDOES[type].seeker.modes.includes(eSeekerMode.AntiRadiation);
+export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
+checkShape('torpedoes.json', torpedoes, torpedoes.fast, ['seeker', 'datalink']);
+for (const [type, spec] of Object.entries(TORPEDOES)) {
+  const modes = Object.keys(spec.seeker ?? {});
+  if (modes.length === 0) dataError('torpedoes.json', `${type}.seeker`, 'no seeker component');
+  for (const mode of modes) {
+    checkOneOf('torpedoes.json', `${type}.seeker`, mode, SEEKER_MODES);
+    checkShape('torpedoes.json', { [`${type}.seeker.${mode}`]: (spec.seeker as Record<string, unknown>)[mode] as Record<string, unknown> }, COMPONENT_SHAPES[mode as eSeekerMode]);
+  }
+  if (spec.seeker.active) checkEmission('torpedoes.json', `${type}.seeker.active.emission`, spec.seeker.active.emission);
+  if (spec.datalink) checkShape('torpedoes.json', { [`${type}.datalink`]: spec.datalink as unknown as Record<string, unknown> }, { handover_km: 0 });
 }
 
-export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
-checkShape('torpedoes.json', torpedoes, torpedoes.fast);
-for (const [type, spec] of Object.entries(TORPEDOES)) {
-  spec.seeker.modes.forEach((mode, i) => checkOneOf('torpedoes.json', `${type}.seeker.modes[${i}]`, mode, SEEKER_MODES));
-  checkEmission('torpedoes.json', `${type}.seeker.emission`, spec.seeker.emission);
+/** The seeker modes a torpedo carries, in the order they are tried. */
+export function seekerModes(spec: TorpedoBlueprint): eSeekerMode[] {
+  return Object.keys(spec.seeker) as eSeekerMode[];
+}
+
+/**
+ * Whether a round of this type can be sent down a bearing heard from these sources: one with a
+ * seeker for what the bearing shows, radiation for an ESM bearing, heat for an infrared one. A
+ * ranged track takes any round.
+ */
+export function bearingEngageable(type: TorpedoType, sources: readonly eTrackSource[]): boolean {
+  const spec = TORPEDOES[type];
+  return (sources.includes(eTrackSource.Infrared) && spec.seeker.infrared !== undefined)
+    || (sources.includes(eTrackSource.Esm) && spec.seeker.antiRadiation !== undefined);
 }
 
 export type TorpedoType = keyof typeof TORPEDOES;
@@ -129,5 +172,6 @@ export function fragmentDamage(spec: TorpedoBlueprint, d: number): number {
 
 /** How far a seeker of this type picks up an infrared source of brightness `heat` (1: a full Kestrel plume), km. */
 export function irPickupRange(type: TorpedoType, heat: number): number {
-  return TORPEDOES[type].seeker.irRange_km * Math.sqrt(Math.max(0, heat));
+  const infrared = TORPEDOES[type].seeker.infrared;
+  return infrared ? infrared.range_km * Math.sqrt(Math.max(0, heat)) : 0;
 }

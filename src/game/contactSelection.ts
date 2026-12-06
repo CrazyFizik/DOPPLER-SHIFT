@@ -138,8 +138,8 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   else if (track.status === eTrackStatus.Lost) reason = 'Track lost';
   // A coasting contact (DR, DATUM) is a remembered estimate: no sensor holds it to guide a torpedo.
   else if (track.status === eTrackStatus.Coasting) reason = 'Dead reckoning · no sensor holds it';
-  // A bearing-only contact is sent a round down the bearing on its own seeker: an ESM bearing an
-  // ARM (it homes on the transmitter), an infrared one any round (all fall back to infrared).
+  // A bearing-only contact is sent a round down the bearing on its own seeker: only an ARM, which
+  // homes on the transmitter or the plume; a FAST has no seeker for a bearing.
   else if (!track.pos && !track.sources.includes(eTrackSource.Esm) && !track.sources.includes(eTrackSource.Infrared)) reason = 'No range · no bearing to follow';
   else if (track.status === eTrackStatus.Tentative) reason = 'Select a track';
   else if (track.mode === eTrackMode.Datum) reason = 'Datum: contact lost, only where it was';
@@ -155,7 +155,7 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   const tubeFires = w.tubeLoads.map((load, i) => tubeEngages[i] && load !== null && w.tubeReadyIn[i] <= 0 && !w.destroyed);
   const readyForTarget = tubeFires.filter(Boolean).length;
   const salvoAllowed = !fireReason && tubeEngages.some(Boolean);
-  if (!fireReason && !salvoAllowed) fireReason = track && !track.pos ? 'No range · ESM bearing: load ARM' : 'No tube can engage this contact';
+  if (!fireReason && !salvoAllowed) fireReason = track && !track.pos ? 'No range · bearing only: load ARM' : 'No tube can engage this contact';
   // With none ready, say whether a load is coming.
   const loading = w.tubeLoads.some((load) => load !== null) || w.tubeLoaders.some((type) => w.stores[type] > 0);
   if (!fireReason && readyForTarget === 0) fireReason = loading ? 'Tubes reloading' : 'Nothing to load: set a loader';

@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'vitest';
-import { eBearingSensor, eEmitterKind, eTrackStatus } from '../src/sim/sensors/enums';
+import { describe, expect, onTestFinished, test } from 'vitest';
+import { eBearingFilter, eBearingSensor, eBearingTracking, eEmitterKind, eTrackStatus } from '../src/sim/sensors/enums';
 import type { BearingPlot } from '../src/sim/sensors/observation';
 import { createTracker, updateTracker, type Tracker } from '../src/sim/sensors/tracker';
 import type { Vec2 } from '../src/sim/vec';
+import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 
 /** A seeded Gaussian (Park–Miller, sum of twelve uniforms): the test owns its noise. */
 function gaussian(seed: number): () => number {
@@ -39,6 +40,14 @@ function listen(emitters: Emitter[], observer: (time: number) => Vec2, seconds: 
 }
 
 const still = (at: Vec2) => () => at;
+
+/** Run the rest of this test under one bearing filter, then restore the default. */
+function underFilter(filter: eBearingFilter): void {
+  const tuning = SENSOR_TUNING.tracker as { bearingFilter: eBearingFilter };
+  const before = tuning.bearingFilter;
+  tuning.bearingFilter = filter;
+  onTestFinished(() => { tuning.bearingFilter = before; });
+}
 const held = (tracker: Tracker) => tracker.tracks.filter((track) => track.status === eTrackStatus.Confirmed);
 
 describe('a bearing-only track follows a moving bearing (steady and turning models)', () => {
@@ -48,13 +57,18 @@ describe('a bearing-only track follows a moving bearing (steady and turning mode
     expect(held(tracker)).toHaveLength(1);
   });
 
-  test('a close crossing at 300 km, sweeping some 160°, stays one track', () => {
+  // Combat runs at thousands of kilometres. A pass this close, or a hard burn of one's own, turns
+  // the bearing faster than the default filter's steepest pass (`tracker.kalman`, 3 km/s at
+  // 1,000 km) and may break its track; the kept IMM follows them.
+  test('a close crossing at 300 km, sweeping some 160°, stays one track (the kept IMM)', () => {
+    underFilter(eBearingFilter.Imm);
     const { tracker, numbers } = listen([{ id: 2, at: still({ x: 300, y: 0 }) }], (t) => ({ x: 0, y: -1500 + 2.9 * t }), 1000, 0.5);
     expect(numbers.size).toBe(1);
     expect(held(tracker)).toHaveLength(1);
   });
 
-  test('a lateral burn by the observer (0.02 km/s² for 300 s) at 1,000 km stays one track', () => {
+  test('a lateral burn by the observer (0.02 km/s² for 300 s) at 1,000 km stays one track (the kept IMM)', () => {
+    underFilter(eBearingFilter.Imm);
     const observer = (t: number) => {
       const burn = Math.min(t, 300);
       return { x: 0, y: 0.01 * burn * burn + 6 * Math.max(0, t - 300) };
@@ -75,9 +89,15 @@ describe('a bearing-only track follows a moving bearing (steady and turning mode
     expect(held(tracker)).toHaveLength(2);
   });
 
-  test('the bearing error of a steady bearing settles well below one intercept\'s', () => {
+  // Every bearing filter averages a steady bearing well below one intercept's error.
+  test.each([[eBearingFilter.AlphaBetaGamma, 0.4], [eBearingFilter.Kalman, 0.4], [eBearingFilter.Imm, 0.4]])(
+    'the bearing error of a steady bearing settles below one intercept\'s (%s)', (filter, ratio) => {
+    const tuning = SENSOR_TUNING.tracker as { bearingFilter: eBearingFilter };
+    const before = tuning.bearingFilter;
+    tuning.bearingFilter = filter;
+    onTestFinished(() => { tuning.bearingFilter = before; });
     const { tracker } = listen([{ id: 2, at: still({ x: 2000, y: 0 }) }], still({ x: 0, y: 0 }), 900, 0.5);
-    expect(tracker.tracks[0].errCross).toBeLessThan(0.4 * 0.5 * Math.PI / 180);
+    expect(tracker.tracks[0].errCross).toBeLessThan(ratio * 0.5 * Math.PI / 180);
     expect(Math.abs(tracker.tracks[0].bearing)).toBeLessThan(3 * tracker.tracks[0].errCross);
   });
 
@@ -105,8 +125,17 @@ describe('a bearing-only track follows a moving bearing (steady and turning mode
     expect(held(tracker)).toHaveLength(2);
   });
 
-  test.each([[3, 1, 0.5], [5, 1.5, 0.4], [8, 1.5, 0.4]])('two faint IR sources %d° apart (σ %d°, Pd %d) rarely fragment', (apartDeg, errDeg, pd) => {
-    // Sparse noisy looks barely show a bearing rate: the steady model keeps such a track in place.
+  // The centroid method may first hold two faint sources as one group between them and split them
+  // later, when they are farther apart than its gate: a group and its two tracks are three numbers.
+  // The kept nearest-neighbour method takes one intercept per track and keeps two.
+  test.each([[3, 1, 0.5, eBearingTracking.Centroid, 3], [5, 1.5, 0.4, eBearingTracking.Centroid, 3], [8, 1.5, 0.4, eBearingTracking.Centroid, 3],
+    [3, 1, 0.5, eBearingTracking.NearestNeighbour, 2], [5, 1.5, 0.4, eBearingTracking.NearestNeighbour, 2], [8, 1.5, 0.4, eBearingTracking.NearestNeighbour, 2],
+  ])('two faint IR sources %d° apart (σ %d°, Pd %d) rarely fragment (%s)', (apartDeg, errDeg, pd, method, numbersAllowed) => {
+    const tuning = SENSOR_TUNING.tracker as { bearingTracking: eBearingTracking };
+    const before = tuning.bearingTracking;
+    tuning.bearingTracking = method;
+    onTestFinished(() => { tuning.bearingTracking = before; });
+    const counts: number[] = [];
     let fragmented = 0;
     for (let seed = 1; seed <= 20; seed++) {
       let state = seed;
@@ -123,9 +152,10 @@ describe('a bearing-only track follows a moving bearing (steady and turning mode
         updateTracker(tracker, [], plots, time, origin);
         for (const track of tracker.tracks) if (track.status !== eTrackStatus.Tentative) numbers.add(track.number);
       }
-      if (numbers.size > 2) fragmented++;
+      counts.push(numbers.size);
+      if (numbers.size > numbersAllowed) fragmented++;
     }
-    expect(fragmented).toBeLessThanOrEqual(2);
+    expect(fragmented, `numbers per run ${counts.join(' ')}`).toBeLessThanOrEqual(2);
   });
 
 });

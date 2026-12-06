@@ -199,7 +199,7 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(weaponControls(view, sensor).fireReason).toBe('Ship offline');
 });
 
-test('a bearing takes the rounds that can home along it: an ESM bearing only ARM, an IR bearing any', () => {
+test('a bearing takes only the rounds that can home along it: ARM, never FAST', () => {
   const view = ownView();
   const heard = { ...track, pos: null, sources: [eTrackSource.Esm] as TrackView['sources'] };
   const weapons = { ...view.weapons, tubeLoads: ['fast', 'fast', 'arm', 'arm'] as const, tubeReadyIn: [0, 0, 0, 0], tubesReady: 4 };
@@ -211,11 +211,14 @@ test('a bearing takes the rounds that can home along it: an ESM bearing only ARM
   expect(controls.tubeNoChannel).toEqual([true, true, false, false]);
   const fastOnly = { ...weapons, tubeLoads: ['fast', 'fast', 'fast', 'fast'] as const };
   expect(weaponControls({ ...view, tracks: [heard], weapons: fastOnly }, sensor)).toMatchObject({
-    fireReason: 'No range · ESM bearing: load ARM', salvoAllowed: false,
+    fireReason: 'No range · bearing only: load ARM', salvoAllowed: false,
   });
-  // An infrared bearing: every round falls back to infrared, so FAST too.
+  // An infrared bearing: the ARM's infrared mode homes on the plume; FAST has none (owner, 06.12).
   const plume = { ...heard, sources: [eTrackSource.Infrared] as TrackView['sources'] };
-  expect(weaponControls({ ...view, tracks: [plume], weapons: fastOnly }, sensor)).toMatchObject({ fireReason: '', salvoAllowed: true });
+  expect(weaponControls({ ...view, tracks: [plume], weapons: fastOnly }, sensor)).toMatchObject({ fireReason: 'No range · bearing only: load ARM', salvoAllowed: false });
+  const mixed = weaponControls({ ...view, tracks: [plume], weapons }, sensor);
+  expect(mixed.tubeFires).toEqual([false, false, true, true]);
+  expect(mixed.tubeNoChannel).toEqual([true, true, false, false]);
 });
 
 test('a click on a radar warning bearing selects the emitter we hold on that bearing', () => {

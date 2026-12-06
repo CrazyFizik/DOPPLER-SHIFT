@@ -2,8 +2,8 @@
 // general order and recalls whole groups; captains report up and act on the situation.
 import { expect, test } from 'vitest';
 
-import { AiCaptain, HUNTER_TUNING } from '../src/sim/ai/hunter';
-import { COMMAND_TUNING, FleetCommand } from '../src/sim/ai/fleetCommand';
+import { AiCaptain, HUNTER_TUNING, postPull } from '../src/sim/ai/hunter';
+import { FleetCommand } from '../src/sim/ai/fleetCommand';
 import { fleetProject } from '../src/sim/fleetBlueprints';
 import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
@@ -107,30 +107,112 @@ test('a formation-service type never forms a group alone; an independent type ma
   expect(command.form([captainShip(5)], eGroupRole.Hunter, patrol({ x: 0, y: 0 })).members).toEqual([5]);
 });
 
-test('radar discipline: the leader searches for the group; the escort lights up once the leader is engaged', () => {
+test('radar discipline: a group leader always searches; the escort lights up once the leader is engaged', () => {
   const leader = captainShip(3);
   const wing = captainShip(4, { x: 60, y: 0 });
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
   command.form([leader, wing], eGroupRole.Hunter, patrol(leader.helm.s.pos), [{ x: 0, y: 0 }, { x: 60, y: 0 }]);
   command.step([leader, wing], 0);
-  for (const ship of [leader, wing]) ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
-  // The wing decides first: the leader is not yet engaged, so the wing stays dark.
-  expect(radarOn(wing)).toBe(false);
+  // Nothing about: the leader searches all the same, the wing stays dark.
   expect(radarOn(leader)).toBe(true);
-  expect((leader.controller as AiCaptain).engaged).toBe(true);
+  expect(radarOn(wing)).toBe(false);
+  for (const ship of [leader, wing]) ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
+  const captain = leader.controller as AiCaptain;
+  // The leader goes out at the crew's pace (mean `reaction_s`); until then the wing stays dark.
+  let decisions = 0;
+  while (!captain.engaged && decisions < 2_000) {
+    expect(radarOn(wing)).toBe(false);
+    radarOn(leader);
+    decisions++;
+  }
+  expect(captain.engaged).toBe(true);
   expect(radarOn(wing)).toBe(true);
 });
 
-test('a patrol group holds its area: its captains do not chase an enemy far outside it', () => {
-  const leader = captainShip(3);
+test('a ship on its own lights its radar only while an enemy or an unknown is about', () => {
+  const ship = captainShip(3);
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
-  command.form([leader], eGroupRole.Patrol, { kind: 'patrol', route: [{ x: 1_000, y: 0 }, { x: -1_000, y: 0 }] });
-  command.step([leader], 0);
-  const captain = leader.controller as AiCaptain;
-  leader.sensors.tracker.tracks = [enemy({ x: 1_000 + COMMAND_TUNING.holdMargin_km + 2_000, y: 0 })];
-  radarOn(leader);
-  expect(captain.engaged).toBe(false);
-  leader.sensors.tracker.tracks = [enemy({ x: 2_500, y: 0 })];
-  radarOn(leader);
-  expect(captain.engaged).toBe(true);
+  command.form([ship], eGroupRole.Hunter, patrol(ship.helm.s.pos));
+  command.step([ship], 0);
+  expect(radarOn(ship)).toBe(false);
+  ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
+  expect(radarOn(ship)).toBe(true);
+});
+
+// A patrol leader at the centre of its post (the route's circle, radius 1,000 km), one target held.
+const POST_ROUTE = [{ x: 1_000, y: 0 }, { x: -1_000, y: 0 }];
+const postCaptain = (seed: number, at = { x: 0, y: 0 }, reaction_s: number = HUNTER_TUNING.reaction_s) => {
+  const flight = createDefaultFlight();
+  flight.s.pos = { ...at };
+  const ship = createSpaceShip(3, { side: eSide.Red, hullNumber: 3 }, flight, new AiCaptain([at], 0, seed, { reaction_s }));
+  const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(seed));
+  command.form([ship], eGroupRole.Patrol, { kind: 'patrol', route: POST_ROUTE });
+  command.step([ship], 0);
+  return ship;
+};
+const decisions = (s: number) => Math.round(s / HUNTER_TUNING.decide_s);
+
+test.each([
+  // [target's distance outside the post, km; seconds watched; crew's reaction, s]. The far case
+  // takes a quick crew: the rate is the same law, and the trial stays short.
+  [0, 600, HUNTER_TUNING.reaction_s],
+  [12_000, 600, HUNTER_TUNING.reaction_s],
+  [24_000, 720, 60],
+])('the post pulls: a target %i km outside it draws the captain out at w/reaction_s', (outside, watched, reaction_s) => {
+  const expected = 1 - Math.exp(-watched * Math.exp(-((outside / HUNTER_TUNING.fireRange_km) ** 2)) / reaction_s);
+  expect(postPull({ center: { x: 0, y: 0 }, radius_km: 1_000 }, { x: 1_000 + outside, y: 0 })).toBeCloseTo(Math.exp(-((outside / HUNTER_TUNING.fireRange_km) ** 2)), 12);
+  const runs = 300;
+  let out = 0;
+  for (let seed = 1; seed <= runs; seed++) {
+    const ship = postCaptain(seed, undefined, reaction_s);
+    ship.sensors.tracker.tracks = [enemy({ x: 1_000 + outside, y: 0 })];
+    for (let i = 0; i < decisions(watched) && !(ship.controller as AiCaptain).engaged; i++) radarOn(ship);
+    if ((ship.controller as AiCaptain).engaged) out++;
+  }
+  // Binomial spread over 300 runs is at most 0.03; 0.08 is well over two and a half of it.
+  expect(Math.abs(out / runs - expected)).toBeLessThan(0.08);
+});
+
+test('a target far beyond a torpedo shot almost never draws the captain from its post; a LOCK on it does', () => {
+  let out = 0;
+  let locked = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const free = postCaptain(seed);
+    free.sensors.tracker.tracks = [enemy({ x: 37_000, y: 0 })];
+    for (let i = 0; i < decisions(3_600) && !(free.controller as AiCaptain).engaged; i++) radarOn(free);
+    if ((free.controller as AiCaptain).engaged) out++;
+    // Under a LOCK the post's pull is gone: the crew's pace alone (10 min: 1 − e⁻² of the time).
+    const fired = postCaptain(seed);
+    fired.rwr.lock = true;
+    fired.sensors.tracker.tracks = [enemy({ x: 37_000, y: 0 })];
+    for (let i = 0; i < decisions(600) && !(fired.controller as AiCaptain).engaged; i++) radarOn(fired);
+    if ((fired.controller as AiCaptain).engaged) locked++;
+  }
+  expect(out).toBeLessThanOrEqual(2);
+  expect(locked / 100).toBeGreaterThan(0.75);
+});
+
+test('away from its post a captain breaks off at (1 − w(own))/dwell_s; at its post it never does', () => {
+  const brokeOff = (at: { x: number; y: number }, seed: number) => {
+    const ship = postCaptain(seed, at);
+    // A target close by: the captain goes out to it.
+    ship.sensors.tracker.tracks = [enemy({ x: at.x + 500, y: 0 })];
+    const captain = ship.controller as AiCaptain;
+    for (let i = 0; i < decisions(7_200) && !captain.engaged; i++) radarOn(ship);
+    expect(captain.engaged).toBe(true);
+    for (let i = 0; i < decisions(HUNTER_TUNING.dwell_s + 600); i++) {
+      radarOn(ship);
+      if (!captain.engaged) return true;
+    }
+    return false;
+  };
+  let far = 0;
+  let home = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    // 12,000 km outside the post: a break-off about every 190 s once the dwell has passed.
+    if (brokeOff({ x: 13_000, y: 0 }, seed)) far++;
+    if (brokeOff({ x: 0, y: 0 }, seed)) home++;
+  }
+  expect(far / 100).toBeGreaterThan(0.85);
+  expect(home).toBe(0);
 });

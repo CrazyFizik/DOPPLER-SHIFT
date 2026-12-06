@@ -26,6 +26,7 @@ import { WEAPON_TUNING } from '../weapons/tuning';
 import { carrierVariance, modelDistance, pulseModelDistance, unitDistance, type Emission, type EmitterEstimate, type EmitterParams } from './emission';
 import { FIRE_CONTROL, RADARS } from './radarBlueprints';
 import { SENSOR_TUNING } from './tuning';
+import { irCorrelation, lnNormalCdf, normalCdf } from './signature';
 import { firmSpectrum, type Track } from './tracker';
 import type { Vec2 } from '../vec';
 import { eNavy, eStandardIdentity, eFleetClass, type eRank, eSide } from '../ship/enums';
@@ -160,7 +161,7 @@ function buildHypotheses(): Hypothesis[] {
     const spec = TORPEDOES[type];
     out.push({
       category: eCategory.Ordnance, label: spec.code, rcs: { mean: ln(spec.rcs), spread: c.rcsSpread }, maxAccel: spec.motor.accel_kms2,
-      spectrum: eSpectralGroup.Motor, heat: { lo: ln(spec.ir * c.faded), hi: ln(spec.ir) }, emitters: spec.seeker.emission.prf_kHz > 0 ? { [eEmitterKind.Seeker]: [spec.seeker.emission] } : {},
+      spectrum: eSpectralGroup.Motor, heat: { lo: ln(spec.ir * c.faded), hi: ln(spec.ir) }, emitters: spec.seeker.active ? { [eEmitterKind.Seeker]: [spec.seeker.active.emission] } : {},
       lnPrior: ln(prior.ordnance / TORPEDO_TYPES.length),
     });
   }
@@ -193,7 +194,7 @@ function paramSpan(): { carrier: number; prf: number; pulse: number } {
   const pulsed: Emission[] = [
     ...Object.values(RADARS).map((radar) => radar.emission), ...Object.values(FIRE_CONTROL).map((fc) => fc.emission),
     ...Object.values(SENSOR_TUNING.iff.interrogator), SENSOR_TUNING.iff.transponder,
-    ...TORPEDO_TYPES.map((type) => TORPEDOES[type].seeker.emission),
+    ...TORPEDO_TYPES.flatMap((type) => TORPEDOES[type].seeker.active ? [TORPEDOES[type].seeker.active.emission] : []),
   ].filter((emission) => emission.prf_kHz > 0);
   const span = (values: number[]) => Math.max(1, ln(Math.max(...values) / Math.min(...values)));
   const carriers = [...pulsed.map(e => e.band_GHz), ...knownDesigns().flatMap(({ bp }) => equipmentEmissions(bp).map(e => e.band_GHz))];
@@ -208,14 +209,7 @@ function mixture(lnModel: number, lnFlat: number, epsilon: number): number {
   return top === -Infinity ? -Infinity : top + ln(Math.exp(a - top) + Math.exp(b - top));
 }
 
-/** The error function (Abramowitz and Stegun 7.1.26, |error| < 1.5e-7). */
-function erf(x: number): number {
-  const s = Math.sign(x);
-  const t = 1 / (1 + 0.3275911 * Math.abs(x));
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return s * y;
-}
-const phi = (x: number) => 0.5 * (1 + erf(x / Math.SQRT2));
+const phi = normalCdf;
 
 /** ln of a log-scale density: a normal (mean, spread) or an even spread [lo, hi], blurred by the measurement's σ. */
 function lnDensity(x: number, sigma: number, model: { mean: number; spread: number } | { lo: number; hi: number }): number {
@@ -282,16 +276,21 @@ function likelihoods(track: Track, context: ClassifierContext, emitters: readonl
       lines.push(`HEAT ${(track.irRadiant * 1e4).toFixed(1)}e-4`);
     }
   } else if (ranged && context.irst > 0) {
-    // P(no detection) = exp(−Σ SNR): only actual, clear receiver opportunities count, at the
-    // range estimated then. Repairing IRST or moving closer cannot manufacture earlier looks.
-    const exposure = (track.irAbsence?.misses ?? []).reduce((sum, look) =>
-      sum + (context.time - look.time < ir.smoothing_s ? look.exposure : 0), 0);
+    // A look misses a source of intensity I when its averaged signal stays under the threshold:
+    // P(miss) = Φ(T − I·x), x the look's SNR per unit intensity (§5.1). The IRST's moving average
+    // makes successive looks alike: N looks weigh as N·(1 − ρ)/(1 + ρ) independent ones. Only
+    // actual, clear receiver opportunities count, at the range estimated then. Repairing IRST or
+    // moving closer cannot manufacture earlier looks.
+    const looks = (track.irAbsence?.misses ?? []).filter((look) => context.time - look.time < ir.smoothing_s);
+    const rho = irCorrelation();
+    const independent = (1 - rho) / (1 + rho);
     let telling = false;
     add((h) => {
       if (!h.radiators) return 0;
-      const expected = exposure * Math.exp(h.radiators.lo);
-      telling ||= expected >= 1;
-      return mixture(-expected, 0, c.epsilon.ir);
+      const intensity = Math.exp(h.radiators.lo);
+      const lnMiss = independent * looks.reduce((sum, look) => sum + lnNormalCdf(ir.detectionSnr - intensity * look.exposure), 0);
+      telling ||= lnMiss <= -1;
+      return mixture(lnMiss, 0, c.epsilon.ir);
     });
     if (telling) lines.push('IR none');
   }
@@ -335,7 +334,10 @@ function nameOf(emission: Emission): string | undefined {
     for (const [id, fc] of Object.entries(FIRE_CONTROL)) modelNames.set(fc.emission, `fire control ${id}`);
     for (const [side, mode] of Object.entries(SENSOR_TUNING.iff.interrogator)) modelNames.set(mode, `${side} IFF mode`);
     modelNames.set(SENSOR_TUNING.iff.transponder, 'transponder');
-    for (const type of TORPEDO_TYPES) modelNames.set(TORPEDOES[type].seeker.emission, `${TORPEDOES[type].code} seeker`);
+    for (const type of TORPEDO_TYPES) {
+      const active = TORPEDOES[type].seeker.active;
+      if (active) modelNames.set(active.emission, `${TORPEDOES[type].code} seeker`);
+    }
   }
   return modelNames.get(emission);
 }
@@ -346,7 +348,7 @@ const KIND_MODELS = (): Record<eEmitterKind, Emission[]> => ({
   [eEmitterKind.Jammer]: [],
   [eEmitterKind.Iff]: Object.values(SENSOR_TUNING.iff.interrogator),
   [eEmitterKind.Transponder]: [SENSOR_TUNING.iff.transponder],
-  [eEmitterKind.Seeker]: TORPEDO_TYPES.map((type) => TORPEDOES[type].seeker.emission).filter((e) => e.prf_kHz > 0),
+  [eEmitterKind.Seeker]: TORPEDO_TYPES.flatMap((type) => TORPEDOES[type].seeker.active ? [TORPEDOES[type].seeker.active.emission] : []),
   [eEmitterKind.Equipment]: knownDesigns().flatMap(({ bp }) => [...equipmentEmissions(bp)]),
 });
 let kindModels: Record<eEmitterKind, Emission[]> | undefined;

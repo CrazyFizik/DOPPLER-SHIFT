@@ -13,6 +13,7 @@ import { createRadar, setRadarLock, setRadarRange, type RadarState } from '../se
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { DrfmGhost } from '../sensors/signature';
 import { createTracker, type Track, type Tracker } from '../sensors/tracker';
+import { createIrstMemory, type IrstMemory } from '../sensors/passive';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { ePowerState, type eShipLoss, type eSide, type eSection, eUnitStatus } from './enums';
@@ -118,8 +119,8 @@ export interface SpaceShip {
   identity: ShipIdentity;
   /** The transponder answers IFF interrogation while it is on (EMCON turns it off). */
   transponder: { on: boolean };
-  /** The avionics' working state: the radar and the tracker with the ship's own tracks. */
-  sensors: { radar: RadarState; tracker: Tracker };
+  /** The avionics' working state: the radar, the IRST's integration and the tracker with the ship's own tracks. */
+  sensors: { radar: RadarState; irst: IrstMemory; tracker: Tracker };
   ew: ShipEw;
   weapons: ShipWeapons;
   lastHit: { unit: string; section: eSection; status: eUnitStatus } | null;
@@ -210,7 +211,7 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
     set hull(percent: number) { units.hull.structure.hitPoints = percent / WEAPON_TUNING.hull.points * units.hull.structure.spec.maxPoints; },
     get destroyed() { return units.hull.structure.status === eUnitStatus.Destroyed; },
   };
-  const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set, controller instanceof PlayerHelm), tracker: createTracker() }, ew,
+  const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set, controller instanceof PlayerHelm), irst: createIrstMemory(), tracker: createTracker() }, ew,
     weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
     sosBeacon: false, reactorLost: false, loss: null, air: 1, power: ePowerState.On,
     units, helm, controller, lastHit: null, repairStack: [], autoRepair: !(controller instanceof PlayerHelm) };
