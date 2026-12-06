@@ -15,13 +15,13 @@
 //   antiRadiation, infrared  the round looks down the line it flies, within θ of it. With a
 //     one-sigma bearing error σ the chance is erf(θ / (σ√2)). Anti-radiation needs a target that
 //     transmits (a radar or a jammer heard on ESM now), infrared one whose plume we see now.
-import { fireControlEffectiveness, type SpaceShip } from '../ship/spaceShip';
+import { fireControlEffectiveness, fireControlTrack, sensorEffectiveness, type SpaceShip } from '../ship/spaceShip';
 import type { TrackView } from '../ship/view';
-import { seekerModes, TORPEDOES, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { launchRequiresIllumination, seekerModes, TORPEDOES, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { activeReach_km, semiActiveReach_km } from '../weapons/seeker';
-import { eSeekerMode } from '../weapons/enums';
+import { eGuidanceMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
-import { eTrackSource, eEmitterKind } from '../sensors/enums';
+import { eTrackSource, eEmitterKind, eSensorUnitKey, eTrackStatus } from '../sensors/enums';
 
 const DEG = Math.PI / 180;
 
@@ -47,13 +47,17 @@ export function seekerChance(type: TorpedoType, track: TrackView, ship: SpaceShi
   return 1 - missed;
 }
 
-function componentChance(spec: TorpedoBlueprint, mode: eSeekerMode, track: TrackView, ship: SpaceShip): number {
+function componentChance(spec: TorpedoBlueprint, mode: eGuidanceMode, track: TrackView, ship: SpaceShip): number {
+  if (mode === eGuidanceMode.Command) {
+    if (!track.pos || track.status !== eTrackStatus.Confirmed || sensorEffectiveness(ship, eSensorUnitKey.Cms) <= 0) return 0;
+    return track.uncertainty > 0 ? 1 - Math.exp(-((spec.fuse.proximity_km / track.uncertainty) ** 2)) : 1;
+  }
   const own = ship.helm.s.pos;
   const range = track.pos ? Math.hypot(track.pos.x - own.x, track.pos.y - own.y) : Infinity;
-  if (mode === eSeekerMode.SemiActive || mode === eSeekerMode.Active) {
+  if (mode === eGuidanceMode.SemiActive || mode === eGuidanceMode.Active) {
     if (!track.pos) return 0;
     let reach: number;
-    if (mode === eSeekerMode.SemiActive) {
+    if (mode === eGuidanceMode.SemiActive) {
       const effectiveness = fireControlEffectiveness(ship);
       if (effectiveness <= 0 || range > ship.units.avionics.fireControl.spec.range_km) return 0;
       reach = track.rcs === undefined ? Infinity
@@ -61,12 +65,12 @@ function componentChance(spec: TorpedoBlueprint, mode: eSeekerMode, track: Track
     } else {
       reach = track.rcs === undefined ? Infinity : activeReach_km(spec.seeker.active!, track.rcs);
     }
-    const look = Math.min(spec.datalink?.handover_km ?? range, reach);
+    const look = Math.min(spec.midcourse?.handover_km ?? range, reach);
     if (track.uncertainty <= 0) return look > 0 ? 1 : 0;
     const footprint = look * Math.tan(spec.seeker[mode]!.fov_deg * DEG);
     return 1 - Math.exp(-((footprint / track.uncertainty) ** 2));
   }
-  if (mode === eSeekerMode.AntiRadiation ? !transmitting(track) : !track.sources.includes(eTrackSource.Infrared)) return 0;
+  if (mode === eGuidanceMode.AntiRadiation ? !transmitting(track) : !track.sources.includes(eTrackSource.Infrared)) return 0;
   // One-sigma bearing error: a bearing-only track keeps it in radians; a ranged one has its
   // position error (per axis U/√2) seen from our range.
   const sigma = track.pos ? track.uncertainty / Math.SQRT2 / Math.max(range, 1e-9) : track.errCross;
@@ -89,17 +93,20 @@ export function readyTubes(ship: SpaceShip, time: number, type: TorpedoType): nu
 }
 
 /**
- * Every torpedo the ship could fire now at one of these contacts. A datalink torpedo needs a
- * ranged track within `datalinkRange_km` (it flies on our track and, semi-active, on our LOCK);
+ * Every torpedo the ship could fire now at one of these contacts. A supported torpedo needs a
+ * ranged track within `supportedRange_km`; semi-active support also needs fire control.
  * an anti-radiation one needs a transmitter and nothing else.
  */
-export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: readonly TrackView[], datalinkRange_km: number): FireOption[] {
+export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: readonly TrackView[], supportedRange_km: number): FireOption[] {
   const options: FireOption[] = [];
   for (const type of TORPEDO_TYPES) {
     if (readyTubes(ship, time, type).length === 0) continue;
     const damage = TORPEDOES[type].warhead.damage;
     for (const track of targets) {
-      if (TORPEDOES[type].datalink && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > datalinkRange_km)) continue;
+      // A semi-active round (FAST) leaves only under our LOCK: fire control must hold the track.
+      const spec = TORPEDOES[type];
+      if (spec.midcourse && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
+      if (launchRequiresIllumination(spec) && !fireControlTrack(ship, track.number)) continue;
       const chance = seekerChance(type, track, ship);
       if (chance <= 0) continue;
       options.push({ track: track.number, type, value: chance * damage, shortfall: (1 - chance) * damage });

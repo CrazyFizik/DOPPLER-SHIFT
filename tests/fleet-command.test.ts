@@ -21,6 +21,7 @@ function captainShip(id: number, pos = { x: 0, y: 0 }) {
 }
 
 const enemy = (pos: { x: number; y: number }): Track => ({
+  createdAt: 0,
   number: 9, key: 1, status: eTrackStatus.Confirmed, sources: [eTrackSource.Radar], sourceSeen: {}, cov: { pp: 0.5, pv: 0, vv: 0 }, pos, vel: { x: 0, y: 0 },
   radial: 0, errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 }, rangePlots: [], bearingPlots: [], lastRange: 0,
   lastBearing: 0, lastUpdate: 0, updates: 3, iff: { name: 'Kestrel', fleetClass: eFleetClass.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue },

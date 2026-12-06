@@ -1,9 +1,14 @@
 import { describe, expect, onTestFinished, test } from 'vitest';
 import { eBearingFilter, eBearingSensor, eBearingTracking, eEmitterKind, eTrackStatus } from '../src/sim/sensors/enums';
 import type { BearingPlot } from '../src/sim/sensors/observation';
-import { createTracker, updateTracker, type Tracker } from '../src/sim/sensors/tracker';
+import { createTracker, updateTracker, type Tracker, type Track } from '../src/sim/sensors/tracker';
 import type { Vec2 } from '../src/sim/vec';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
+import { createIrstMemory, stepEsm, stepInfrared } from '../src/sim/sensors/passive';
+import { createRng } from '../src/sim/rng';
+import { RADARS } from '../src/sim/sensors/radarBlueprints';
+import { esmPowerOf } from '../src/sim/sensors/radarEquation';
+import { at } from './fixtures/sensors';
 
 /** A seeded Gaussian (Park–Miller, sum of twelve uniforms): the test owns its noise. */
 function gaussian(seed: number): () => number {
@@ -49,6 +54,78 @@ function underFilter(filter: eBearingFilter): void {
   onTestFinished(() => { tuning.bearingFilter = before; });
 }
 const held = (tracker: Tracker) => tracker.tracks.filter((track) => track.status === eTrackStatus.Confirmed);
+const radiating = (id: number, x: number, y: number) => at(id, x, y, {
+  ir: 1, transmissions: [{ kind: eEmitterKind.Radar, power: esmPowerOf(RADARS.mr25, false),
+    params: { carrier_GHz: 9.4, prf_kHz: 1.2, pulse_us: 20 } }],
+});
+
+test.each(['ir', 'esm', 'both'])('two steady sources keep their independently resolved tracks with %s', (mode) => {
+  const tracker = createTracker();
+  const own = at(1, 0, 0);
+  const angle = 1.8 * Math.PI / 180;
+  const targets = [radiating(2, 10_000, 0), radiating(3, 10_000 * Math.cos(angle), 10_000 * Math.sin(angle))];
+  const ir = createRng(71), esm = createRng(72), memory = createIrstMemory();
+  const confirmed = new Set<Track>();
+  for (let time = 1; time <= 900; time++) {
+    const plots = [
+      ...(mode !== 'ir' ? stepEsm(own, targets, 1, esm) : []),
+      ...(mode !== 'esm' ? stepInfrared(own, targets, 1, ir, memory) : []),
+    ];
+    updateTracker(tracker, [], plots, time, own.pos);
+    for (const track of held(tracker)) confirmed.add(track);
+  }
+  // ESM cannot resolve this pair; IR can, with or without the coarser ESM bearings.
+  expect(confirmed.size).toBe(mode === 'esm' ? 1 : 2);
+  expect(held(tracker)).toHaveLength(mode === 'esm' ? 1 : 2);
+});
+
+test.each(['ir', 'esm', 'both'])('the %s receiver holds a 100 km close pass without a fan of replacement contacts', (mode) => {
+  const own = at(1, 0, 0), tracker = createTracker(), memory = createIrstMemory();
+  const ir = createRng(71), esm = createRng(72);
+  const confirmed = new Set<Track>();
+  let peak = 0;
+  for (let time = 1; time <= 900; time++) {
+    const target = radiating(2, 100, -1500 + 3 * time);
+    const plots = [
+      ...(mode !== 'ir' ? stepEsm(own, [target], 1, esm) : []),
+      ...(mode !== 'esm' ? stepInfrared(own, [target], 1, ir, memory) : []),
+    ];
+    updateTracker(tracker, [], plots, time, own.pos);
+    peak = Math.max(peak, tracker.tracks.filter(track => track.status !== eTrackStatus.Lost).length);
+    for (const track of held(tracker)) confirmed.add(track);
+  }
+  expect(confirmed.size).toBe(1);
+  expect(peak).toBeLessThanOrEqual(2);
+  expect(held(tracker)).toHaveLength(1);
+});
+
+test('adding ESM and then losing IR preserves one contact without bearing jumps', () => {
+  const own = at(1, 0, 0), tracker = createTracker(), memory = createIrstMemory();
+  const target = radiating(2, 10_000, 0);
+  const ir = createRng(71), esm = createRng(72);
+  const confirmed = new Set<Track>();
+  let before: number | undefined;
+  let largestStep = 0;
+  let largestStepAt = 0;
+  for (let time = 1; time <= 900; time++) {
+    const plots = [
+      ...(time >= 300 ? stepEsm(own, [target], 1, esm) : []),
+      ...(time < 600 ? stepInfrared(own, [target], 1, ir, memory) : []),
+    ];
+    updateTracker(tracker, [], plots, time, own.pos);
+    for (const track of held(tracker)) confirmed.add(track);
+    const current = held(tracker)[0];
+    if (current) {
+      if (before !== undefined && Math.abs(current.bearing - before) > largestStep) {
+        largestStep = Math.abs(current.bearing - before);
+        largestStepAt = time;
+      }
+      before = current.bearing;
+    }
+  }
+  expect(confirmed.size).toBe(1);
+  expect(largestStep * 180 / Math.PI, `largest step at ${largestStepAt}s`).toBeLessThan(0.1);
+});
 
 describe('a bearing-only track follows a moving bearing (steady and turning models)', () => {
   test('a stationary emitter crossed at 2.9 km/s at 2,000 km stays one track', () => {
@@ -57,9 +134,7 @@ describe('a bearing-only track follows a moving bearing (steady and turning mode
     expect(held(tracker)).toHaveLength(1);
   });
 
-  // Combat runs at thousands of kilometres. A pass this close, or a hard burn of one's own, turns
-  // the bearing faster than the default filter's steepest pass (`tracker.kalman`, 3 km/s at
-  // 1,000 km) and may break its track; the kept IMM follows them.
+  // The retained IMM is also checked independently of the default adaptive smoother.
   test('a close crossing at 300 km, sweeping some 160°, stays one track (the kept IMM)', () => {
     underFilter(eBearingFilter.Imm);
     const { tracker, numbers } = listen([{ id: 2, at: still({ x: 300, y: 0 }) }], (t) => ({ x: 0, y: -1500 + 2.9 * t }), 1000, 0.5);

@@ -246,8 +246,7 @@
       "fireControl": "mk1",
       "ew": "boat",
       "loadout": {
-        "fast": 3,
-        "arm": 1
+        "fast": 4
       },
       "tubes": 1,
       "pds": "boat",

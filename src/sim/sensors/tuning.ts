@@ -184,7 +184,7 @@ export const SENSOR_TUNING = {
   classifier: {
     show: 0.7,
     firm: 0.9,
-    /** The posterior is recomputed on new evidence, and at least this often (evidence of absence grows with time), s. */
+    /** Firm class/navy estimates refresh at this cadence; changed IFF and hostile acts bypass it, s. */
     refresh_s: 10,
     prior: { vessel: 0.45, ordnance: 0.1, chaff: 0.07, flare: 0.03, rock: 0.1, debris: 0.1, noise: 0.15 },
     /** One design's cross-section spread on a log scale besides its aspect: its load and fittings. */
@@ -453,12 +453,15 @@ export const SENSOR_TUNING = {
      * pass (`kalman`), then an exponential moving average whose memory follows the intercept's
      * error, τ = `alphaBetaGamma.memory`·(σ/jerk)^⅓ game seconds (1: the optimal filter's
      * bandwidth; larger is steadier and lags a turning bearing more). Its gate is the prediction's
-     * error over the intercept's, `centroid.gate`. KALMAN, an option, uses `kalman`. The kept IMM
+     * error over the intercept's, `centroid.gate`. Observed turn rate/acceleration and sustained
+     * excess innovation shorten the memory on a close pass; missed looks grow its gate.
+     * KALMAN, an option, uses `kalman`. The kept IMM
      * uses `bearingWalkDensity`, `bearingRateSigma0_rads`, `bearingAccelDensity`,
      * `bearingTurningPrior` and `bearingModeSwitch_s`.
      */
     bearingFilter: eBearingFilter.AlphaBetaGamma as eBearingFilter,
-    alphaBetaGamma: { memory: 1 },
+    /** Huber-bounded corrections keep a single noisy intercept from jerking the bearing. */
+    alphaBetaGamma: { memory: 1, correctionSigma: 1.5 },
     /**
      * KALMAN: the steepest line-of-sight motion it follows, a straight pass at `passSpeed_kms`
      * with closest range `passRange_km`: bearing rate up to v/d, acceleration up to (3√3/8)(v/d)²,
@@ -473,7 +476,8 @@ export const SENSOR_TUNING = {
      * degree of freedom); when `share` of one track's intercepts on a look also fed another, their
      * gates overlap and they are one group; a track's glow, like a phosphor's, rises by `attack` of what is left at each look
      * that detects it and fades with `decay_s` of its slowest sensor: CONFIRMED above `confirm`
-     * (three looks in a row), LOST (a tentative one dropped) below `lost`. A source that falls
+     * (three looks in a row), LOST (a tentative one dropped) below `lost`. A tentative track also
+     * expires when no observation remains in its confirmation window. A source that falls
      * silent is forgotten in about decay_s·ln(1/lost): 46 s of ESM or IRST, both looking every second. The kept
      * NEAREST_NEIGHBOUR method uses `confirmPlots`, `confirmFrames`, `score` and `bearingLost_s`.
      */
@@ -488,7 +492,7 @@ export const SENSOR_TUNING = {
     },
     /** A TENTATIVE track that gets no second plot is dropped after this long: three frames. */
     tentative_s: 180,
-    /** A LOST track stays at its last position, greyed, this long (IEC 62288: a lost target keeps its place). */
+    /** A LOST track stays in contact memory this long; neither its symbol nor its bearing is drawn. */
     lostShown_s: 900,
     /**
      * Contacts no sensor holds (DR, DATUM, LOST) the CMS keeps at most: past that the oldest are

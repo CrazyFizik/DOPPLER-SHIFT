@@ -8,6 +8,12 @@ import { FIRE_CONTROL, type FireControlMark } from '../src/sim/sensors/radarBlue
 import { updateTracker } from '../src/sim/sensors/tracker';
 import { eUnitStatus, eSide } from '../src/sim/ship/enums';
 import { eRangeSensor } from '../src/sim/sensors/enums';
+import { eFireControlMode } from '../src/sim/sensors/enums';
+import { eGuidanceMode } from '../src/sim/weapons/enums';
+import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
+import { requiresIllumination } from '../src/sim/weapons/torpedo';
+import { shipView } from '../src/sim/ship/view';
+import { placedRound } from './fixtures/weapons';
 
 /** A corvette whose radar set carries the given fire-control mark. */
 function blueprint(mark: FireControlMark): ShipBlueprint {
@@ -96,4 +102,100 @@ test('without its fire-control radar a ship cannot LOCK, though its search radar
   applyOrder(locker, { kind: 'fireControl', on: true });
   expect(locker.sensors.radar.on).toBe(true);
   expect(locker.sensors.radar.fireControlOn).toBe(false);
+});
+
+test('TRACK becomes ILLUM at launch and stays red while the opened semi-active seeker searches', () => {
+  const { locker, target, encounter, number } = lockAt(15_000);
+  const view = () => shipView(locker, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+  expect(view().radar.fireControlMode).toBe(eFireControlMode.Track);
+  applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+  stepEncounter(encounter, SIM_DT);
+  const round = encounter.torpedoes[0];
+  expect(round).toBeDefined();
+  expect(round.seekerOn).toBe(false);
+  expect(view().radar.fireControlMode).toBe(eFireControlMode.Illuminate);
+  expect(view().radar.illuminating).toBe(true);
+  expect(target.rwr.launchBearings).toHaveLength(1);
+  expect(target.rwr.lockBearings).toHaveLength(0);
+
+  // Force the open receiver far outside acquisition range; support must not depend on a fix.
+  round.seekerOn = true;
+  round.pos = { x: -100_000, y: 0 };
+  stepEncounter(encounter, SIM_DT);
+  expect(round.homing).toBeNull();
+  expect(round.mode).toBe(eGuidanceMode.Active);
+  expect(target.rwr.launch).toBe(true);
+  expect(view().radar.fireControlMode).toBe(eFireControlMode.Illuminate);
+
+  locker.units.avionics.fireControl.condition = { status: eUnitStatus.Offline, health: 0 };
+  stepEncounter(encounter, SIM_DT);
+  expect(view().radar.fireControlMode).toBe(eFireControlMode.Off);
+  expect(target.rwr.launchBearings).toHaveLength(0);
+});
+
+test('a fitted datalink updates midcourse without FC and never produces an illumination warning', () => {
+  const spec = TORPEDOES.fast, before = spec.midcourse, receivers = spec.seeker;
+  try {
+    spec.seeker = { command: {}, ...receivers };
+    spec.midcourse = { mode: eGuidanceMode.Command, handover_km: 3_000 };
+    const { locker, target, encounter, number } = lockAt(15_000);
+    applyOrder(locker, { kind: 'fireControl', on: false });
+    applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+    stepEncounter(encounter, SIM_DT);
+    const round = encounter.torpedoes[0];
+    expect(round).toBeDefined();
+    expect(round.mode).toBe(eGuidanceMode.Command);
+    expect(requiresIllumination(round)).toBe(false);
+    const previousFix = round.aim.time;
+    stepEncounter(encounter, SIM_DT);
+    expect(round.aim.time).toBeGreaterThan(previousFix);
+    expect(target.rwr.lock || target.rwr.launch || target.rwr.seeker).toBe(false);
+  } finally {
+    spec.midcourse = before;
+    spec.seeker = receivers;
+  }
+});
+
+test('an autonomous-first seeker frees illumination after acquisition; semi-active priority does not', () => {
+  const { locker, target, encounter, number } = lockAt(15_000);
+  const round = placedRound(encounter, locker.id, { x: 12_000, y: 0 }, 0);
+  Object.assign(round, { trackNumber: number, seekerOn: true, mode: eGuidanceMode.Active, homing: target.id });
+  const preferredActive = { ...TORPEDOES.fast,
+    seeker: { active: TORPEDOES.fast.seeker.active, semiActive: TORPEDOES.fast.seeker.semiActive } };
+  expect(requiresIllumination(round)).toBe(true);
+  expect(requiresIllumination(round, preferredActive)).toBe(false);
+  round.homing = null;
+  round.mode = null;
+  expect(requiresIllumination(round, preferredActive)).toBe(true);
+});
+
+test('a command receiver follows the observed estimate, not hidden truth, and loses updates with its CMS', () => {
+  const spec = TORPEDOES.fast, midcourse = spec.midcourse, receivers = spec.seeker;
+  try {
+    spec.midcourse = undefined;
+    spec.seeker = { command: {}, semiActive: receivers.semiActive };
+    const { locker, target, encounter, number } = lockAt(15_000);
+    applyOrder(locker, { kind: 'fireControl', on: false });
+    const track = locker.sensors.tracker.byNumber.get(number)!;
+    track.pos = { x: 15_000, y: 1_000 };
+    applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+    stepEncounter(encounter, SIM_DT);
+    const round = encounter.torpedoes[0];
+    expect(round.mode).toBe(eGuidanceMode.Command);
+    expect(round.homing).toBeNull();
+    expect(round.aim.pos.y).toBeGreaterThan(500);
+    expect(round.held).toBe(true);
+    expect(requiresIllumination(round)).toBe(false);
+    expect(target.rwr.launch || target.rwr.seeker).toBe(false);
+
+    const lastCommand = round.aim.time;
+    locker.units.avionics.cms.condition = { status: eUnitStatus.Offline, health: 0 };
+    stepEncounter(encounter, SIM_DT);
+    expect(round.aim.time).toBe(lastCommand);
+    expect(round.homing).toBeNull();
+    expect(round.mode).not.toBe(eGuidanceMode.Command);
+  } finally {
+    spec.midcourse = midcourse;
+    spec.seeker = receivers;
+  }
 });

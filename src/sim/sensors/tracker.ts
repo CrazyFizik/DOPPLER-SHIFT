@@ -14,13 +14,15 @@ import { inArc, type RadarPlot } from './radar';
 import { detectionProbability, normalCdf, thresholdFor, type Signature } from './signature';
 import { foldParams, isBurst, paramDistance, type EmitterEstimate, type MeasuredParams } from './emission';
 import { SENSOR_TUNING } from './tuning';
-import { esmAmplitudeRatio, esmNewSourceDensity, heardShift, rangeShift, type AmplitudeShift, type HeardEmitter } from './esmEvidence';
+import { esmAmplitudeRatio, esmNewSourceDensity, rangeShift, type AmplitudeShift } from './esmEvidence';
 import type { eRank, eSide, eStandardIdentity } from '../ship/enums';
 import { eBearingFilter, eBearingSensor, eBearingTracking, eRangeSensor, eTrackSource, type eCategory, eSpectralClass, eEmitterKind, eTrackStatus, type eAssessment, eTrackMode, eSpectralGroup } from './enums';
 
 export interface Track {
   /** Track number shown to the player. */
   number: number;
+  /** First observation time; fusion keeps the older contact's identity, not the smallest recycled number. */
+  createdAt: number;
   /**
    * Truth tag: the object (or DRFM false target) behind the last ranged plot it took (a
    * bearing-only track's: its centroid's strongest intercept), or a negative key while only noise
@@ -56,6 +58,8 @@ export interface Track {
   bearingSmoother?: BearingSmoother;
   /** Bearing-only Kalman filter (§5.3, `eBearingFilter.Kalman`) at `lastBearing`; unset as `bearingFilter` is. */
   bearingKalman?: BearingKalman;
+  /** Recent passive geometry while range coasts; its angular gate must not inherit the lost range's error. */
+  bearingFix?: { bearing: number; err: number; rate: number; rateError: number; time: number };
   /** Where the observer was for the last bearing. */
   origin: Vec2;
   /** ESM: what it hears, the main emitter (a burst only when nothing else is heard). */
@@ -159,10 +163,12 @@ export interface Track {
   score?: number;
   /**
    * Its echo's mean SNR s̄ as the CMS estimates it from the measured amplitudes (each plot's excess
-   * over the threshold, less one, is an unbiased look at s̄), smoothed: what a look at it is expected
-   * to detect, and what the signal term of its score weighs a new echo against.
+   * over the threshold, less one, is an unbiased look at s̄), smoothed for classification quality.
+   * A detection opportunity must use its own channel calibration, not this mixed history.
    */
   snr?: number;
+  /** Search-only history for missed looks; FC and PCL cannot refresh or amplify it. */
+  searchSignal?: { snr: number; time: number };
   /**
    * Its estimated radar cross-section, relative to the reference corvette in profile: the mean of
    * (amplitude − T − 1) / perRcs over its looks (§7.6). `rcsLooks` counts them.
@@ -225,7 +231,10 @@ export interface BearingKalman { bearing: number; rate: number; accel: number; p
  * variance, the prediction's variance over it, and `inflation`, how much more a filter output varies
  * when the intercepts' errors are correlated than when they are independent, (1 + ρ)/(1 − ρ).
  */
-export interface BearingSmoother { rate: number; accel: number; looks: number; variance: number; predicted: number; inflation: number }
+export interface BearingSmoother {
+  rate: number; accel: number; looks: number; variance: number; predicted: number; inflation: number;
+  innovation: number;
+}
 
 /** The interacting multiple model of a bearing (§5.3): [steady, turning] and their probabilities. */
 export interface BearingFilter { modes: [BearingMode, BearingMode]; prob: [number, number] }
@@ -322,7 +331,7 @@ export function createTracker(): Tracker {
 
 function newTrack(tracker: Tracker, key: number, time: number, origin: Vec2, listed = true): Track {
   const track: Track = {
-    number: listed ? tracker.nextFreeNumber() : 0, key, status: eTrackStatus.Tentative, sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
+    number: listed ? tracker.nextFreeNumber() : 0, createdAt: time, key, status: eTrackStatus.Tentative, sources: [], sourceSeen: {}, pos: null, vel: { x: 0, y: 0 }, radial: 0,
     errAlong: 0, errCross: 0, bearing: 0, origin: { ...origin }, rangePlots: [], bearingPlots: [],
     lastRange: -Infinity, lastBearing: -Infinity, lastUpdate: time, updates: 0, cov: { pp: 0, pv: 0, vv: 0 },
     acquiring: true, steady: 0, steadySince: time, missed: 0,
@@ -596,6 +605,10 @@ function applyRange(track: Track, plot: RadarPlot, time: number, origin: Vec2, o
   if (projection) track.velocityProjection = { ...projection, time };
   const looked = excess(plot) - 1;
   track.snr = track.snr === undefined ? looked : track.snr + (looked - track.snr) * SENSOR_TUNING.tracker.snrSmoothing;
+  if (plot.kind === eRangeSensor.Radar && !plot.lock) {
+    const before = track.searchSignal?.snr;
+    track.searchSignal = { snr: before === undefined ? looked : before + (looked - before) * SENSOR_TUNING.tracker.snrSmoothing, time };
+  }
   if (plot.perRcs > 0) {
     track.rcsLooks = (track.rcsLooks ?? 0) + 1;
     // A running mean that turns into a sliding one: the cross-section changes with aspect.
@@ -687,10 +700,11 @@ function bearingPrior(track: Track, time: number): { bearing: number; tt: number
   }
   const smoother = track.bearingSmoother;
   if (smoother !== undefined) {
-    // The tracking gate is a set threshold around the prediction, over the intercept's error and
-    // the filter's own: it does not grow while the track goes unheard.
     const dt = Math.max(0, time - track.lastBearing);
-    return { bearing: wrapAngle(track.bearing + smoother.rate * dt + smoother.accel * dt * dt / 2), tt: smoother.predicted * smoother.variance };
+    const missed = Math.max(0, dt - SENSOR_TUNING.ir.update_s);
+    const turn = passBounds(smoother.rate, smoother.accel).accel * missed * dt / 2;
+    return { bearing: wrapAngle(track.bearing + smoother.rate * dt + smoother.accel * dt * dt / 2),
+      tt: smoother.predicted * smoother.variance + turn * turn };
   }
   const filter = track.bearingFilter;
   if (filter === undefined) return { bearing: track.bearing, tt: track.errCross ** 2 };
@@ -748,7 +762,7 @@ function mixInto(a: BearingMode, b: BearingMode, w0: number, w1: number, out: Be
   return out;
 }
 
-function applyBearing(track: Track, plot: BearingPlot, time: number, filter = true): void {
+function applyBearing(track: Track, plot: BearingPlot, time: number, filter = true, attributes = true): void {
   if (track.pos !== null && positionMeaningless(track, plot.origin, time)) dropPosition(track, time);
   if (track.pos !== null) correctAcross(track, plot, time);
   if (track.pos === null) {
@@ -790,10 +804,12 @@ function applyBearing(track: Track, plot: BearingPlot, time: number, filter = tr
       track.errCross = Math.sqrt(combined.tt);
     }
     track.origin = { ...plot.origin };
-    if (plot.kind === eBearingSensor.Esm) track.radial = plot.radial;
+    if (attributes && plot.kind === eBearingSensor.Esm) track.radial = plot.radial;
   }
-  if (plot.kind === eBearingSensor.Esm) (track.radialObservations ??= {})[eTrackSource.Esm] = { value: plot.radial, time };
-  if (plot.kind === eBearingSensor.Esm && plot.emitter !== 'plume') {
+  if (attributes && plot.kind === eBearingSensor.Esm) (track.radialObservations ??= {})[eTrackSource.Esm] = { value: plot.radial, time };
+  // An intercept several tracks may own steers each of them, but says what it is only of the one
+  // it surely came from (`attributedTo`).
+  if (attributes && plot.kind === eBearingSensor.Esm && plot.emitter !== 'plume') {
     // The main emitter: what it hunts or hides with; a burst only while nothing else is heard.
     if (track.emitter === undefined || emitterPriority(plot.emitter) >= emitterPriority(track.emitter)) track.emitter = plot.emitter;
     if (plot.params) foldEmitter(track, plot.emitter, plot, time);
@@ -802,7 +818,7 @@ function applyBearing(track: Track, plot: BearingPlot, time: number, filter = tr
     foldInfrared(track, plot, time);
     if (track.irAbsence) { track.irAbsence = undefined; track.classified = undefined; }
   }
-  if (plot.broadcastRole) track.broadcastRole = plot.broadcastRole;
+  if (attributes && plot.broadcastRole) track.broadcastRole = plot.broadcastRole;
   track.lastBearing = time;
   if (track.pos === null) {
     track.bearingScore = track.status === eTrackStatus.Tentative ? 0
@@ -839,27 +855,38 @@ function smoothBearing(track: Track, plot: BearingPlot, time: number): void {
   if (smoother === undefined) {
     track.bearing = plot.bearing;
     track.errCross = plot.err;
-    track.bearingSmoother = { rate: 0, accel: 0, looks: 1, variance, predicted: 2, inflation: 1 };
+    const fix = track.bearingFix;
+    const rate = fix && time - fix.time <= 2 * SENSOR_TUNING.ir.update_s ? fix.rate : 0;
+    track.bearingSmoother = { rate, accel: 0, looks: 1, variance, predicted: 2, inflation: 1, innovation: 1 };
     return;
   }
   if (time <= track.lastBearing) return;
   const dt = time - track.lastBearing;
   const n = ++smoother.looks;
-  const weight = 1 / Math.min(n, 1 + smoothingTime(plot.err) / dt);
+  const predicted = wrapAngle(track.bearing + smoother.rate * dt + smoother.accel * dt * dt / 2);
+  const innovation = wrapAngle(plot.bearing - predicted);
+  const manoeuvre = SENSOR_TUNING.tracker.manoeuvre;
+  const innovationVariance = Math.max(1e-18, variance + smoother.predicted * smoother.variance);
+  const nis = innovation * innovation / innovationVariance;
+  smoother.innovation += (nis - smoother.innovation) * manoeuvre.weight;
+  // A sustained excess innovation shortens memory before the contact leaves its gate.
+  const response = Math.min(manoeuvre.processScale, Math.max(1, smoother.innovation));
+  const memory = smoothingTime(plot.err, smoother.rate, smoother.accel) / Math.cbrt(response);
+  const correction = SENSOR_TUNING.tracker.alphaBetaGamma.correctionSigma * Math.sqrt(innovationVariance);
+  const residual = Math.max(-correction, Math.min(correction, innovation));
+  const weight = 1 / Math.min(n, 1 + memory / dt);
   smoother.variance += (variance - smoother.variance) * weight;
   // Correlated intercepts (IR's moving average, §5.1) repeat their error: N of them are worth
   // N·(1 − ρ)/(1 + ρ) independent ones, ρ = exp(−Δt/τ) for errors alike over τ. The filter's
   // memory is far longer than τ, so its variance grows by (1 + ρ)/(1 − ρ), never past one look's.
   const rho = plot.correlation_s ? Math.exp(-dt / plot.correlation_s) : 0;
   smoother.inflation += ((1 + rho) / (1 - rho) - smoother.inflation) * weight;
-  const fit = growingFit(n, Math.sqrt(smoother.inflation * smoother.variance), dt);
-  const theta = Math.exp(-dt / smoothingTime(plot.err));
+  const fit = growingFit(n, Math.sqrt(smoother.inflation * smoother.variance), dt, smoother.rate, smoother.accel);
+  const theta = Math.exp(-dt / memory);
   const fade = 1 - theta;
   const alpha = Math.max(1 - theta ** 3, fit.alpha);
   const beta = Math.max(1.5 * fade * fade * (1 + theta), fit.beta);
   const gamma = Math.max(fade ** 3, fit.gamma);
-  const predicted = wrapAngle(track.bearing + smoother.rate * dt + smoother.accel * dt * dt / 2);
-  const residual = wrapAngle(plot.bearing - predicted);
   track.bearing = wrapAngle(predicted + alpha * residual);
   smoother.rate += smoother.accel * dt + beta * residual / dt;
   smoother.accel += gamma * residual / (dt * dt);
@@ -877,16 +904,16 @@ function smoothBearing(track: Track, plot: BearingPlot, time: number): void {
  * Butterworth filter, the optimal one), so τ = `alphaBetaGamma.memory`·(σ/j)^⅓, with j the steepest
  * pass's jerk (`passBounds`). A precise intercept is followed closely, a noisy one smoothed long.
  */
-function smoothingTime(err: number): number {
-  return SENSOR_TUNING.tracker.alphaBetaGamma.memory * Math.cbrt(err / passBounds().jerk);
+function smoothingTime(err: number, rate = 0, accel = 0): number {
+  return SENSOR_TUNING.tracker.alphaBetaGamma.memory * Math.cbrt(err / passBounds(rate, accel).jerk);
 }
 
 /**
  * The expanding-memory gains of look n (from 1) for the highest degree its looks resolve
  * (`smoothBearing`), and the fit's one-look-ahead variance over one look's.
  */
-function growingFit(n: number, err: number, dt: number): { alpha: number; beta: number; gamma: number; predicted: number } {
-  const bounds = passBounds();
+function growingFit(n: number, err: number, dt: number, rate = 0, accel = 0): { alpha: number; beta: number; gamma: number; predicted: number } {
+  const bounds = passBounds(rate, accel);
   const k = n - 1;
   const span = n * (n * n - 1);
   if (n >= 3 && err * Math.sqrt(720 / (span * (n * n - 4))) / (dt * dt) < bounds.accel) {
@@ -906,9 +933,9 @@ function growingFit(n: number, err: number, dt: number): { alpha: number; beta: 
  * pass at speed v and closest range d turns the bearing at up to v/d, with acceleration up to
  * (3√3/8)(v/d)² and jerk up to 2(v/d)³ (rad/s, rad/s², rad/s³).
  */
-function passBounds(): { rate: number; accel: number; jerk: number } {
+function passBounds(observedRate = 0, observedAccel = 0): { rate: number; accel: number; jerk: number } {
   const { passSpeed_kms, passRange_km } = SENSOR_TUNING.tracker.kalman;
-  const rate = passSpeed_kms / passRange_km;
+  const rate = Math.max(passSpeed_kms / passRange_km, Math.abs(observedRate), Math.sqrt(Math.abs(observedAccel) * 8 / (3 * Math.sqrt(3))));
   return { rate, accel: 3 * Math.sqrt(3) / 8 * rate * rate, jerk: 2 * rate ** 3 };
 }
 
@@ -1033,8 +1060,12 @@ function dropPosition(track: Track, time: number): void {
   const estimate = trackPosition(track, time)!;
   const line = sub(estimate, track.origin);
   const range = Math.max(1, length(line));
-  track.bearing = Math.atan2(line.y, line.x);
-  track.errCross = Math.min(Math.PI / 2, Math.hypot(track.errCross, track.bias?.sigma ?? 0) / range);
+  const fix = track.bearingFix;
+  const age = fix ? time - fix.time : Infinity;
+  track.bearing = fix && age <= 2 * SENSOR_TUNING.ir.update_s
+    ? wrapAngle(fix.bearing + fix.rate * age) : Math.atan2(line.y, line.x);
+  track.errCross = fix && age <= 2 * SENSOR_TUNING.ir.update_s
+    ? Math.hypot(fix.err, fix.rateError * age) : Math.min(Math.PI / 2, trackUncertainty(track, time) / range);
   track.bearingFilter = undefined;
   track.bearingSmoother = undefined;
   track.bearingKalman = undefined;
@@ -1044,6 +1075,8 @@ function dropPosition(track: Track, time: number): void {
   track.bias = undefined;
   track.shown = undefined;
   track.bearingPlots = [];
+  track.glow = track.status === eTrackStatus.Tentative ? 0 : 1;
+  track.glowAt = time;
 }
 
 /**
@@ -1078,9 +1111,9 @@ function correctAcross(track: Track, plot: BearingPlot, time: number): void {
 /** The detector threshold every look is held to. */
 const THRESHOLD = thresholdFor(SENSOR_TUNING.radar.pfa);
 
-/** What a look at this track is expected to detect: from the smoothed SNR of its plots. */
-function expectedPd(track: Track): number {
-  return Math.min(0.99, Math.max(0.05, detectionProbability(track.snr ?? 0, THRESHOLD)));
+/** A detection probability for one channel's predicted signal. */
+function expectedPd(snr: number): number {
+  return Math.min(0.99, detectionProbability(Math.max(0, snr), THRESHOLD));
 }
 
 /**
@@ -1213,9 +1246,19 @@ function predictedBearing(track: Track, origin: Vec2, time: number): { bearing: 
     const prior = bearingPrior(track, time);
     return { bearing: prior.bearing, sigma: Math.min(Math.PI, Math.sqrt(prior.tt)) };
   }
-  const at = trackPosition(track, time)!;
+  const fix = track.bearingFix;
+  const age = fix ? Math.max(0, time - fix.time) : Infinity;
+  if (fix && time - track.lastRange > SENSOR_TUNING.tracker.coast_s && age <= 2 * SENSOR_TUNING.ir.update_s) {
+    return { bearing: wrapAngle(fix.bearing + fix.rate * age), sigma: Math.hypot(fix.err, fix.rateError * age) };
+  }
+  const { position: at, prior } = gatePrediction(track, time);
   const range = Math.max(1, Math.hypot(at.x - origin.x, at.y - origin.y));
-  return { bearing: Math.atan2(at.y - origin.y, at.x - origin.x), sigma: Math.min(Math.PI, trackUncertainty(track, time) / range) };
+  const bearing = Math.atan2(at.y - origin.y, at.x - origin.x);
+  const along = Math.sin(bearing - track.bearing) ** 2;
+  const variance = track.errAlong ** 2 * along + track.errCross ** 2 * (1 - along)
+    + Math.max(0, prior.pp - track.cov.pp);
+  // PCL delay uncertainty is mostly along the ray, not uncertainty about its measured bearing.
+  return { bearing, sigma: Math.min(Math.PI, Math.sqrt(variance) / range) };
 }
 
 /**
@@ -1337,11 +1380,14 @@ function amplitudeGain(plot: BearingPlot, shift: AmplitudeShift | undefined, rec
   return esmAmplitudeRatio(plot.emitter, Math.log(plot.snr!), shift, receiver);
 }
 
-/** Where a track's contact would be heard: from its range if it has one, else from what it was heard sending (`heardShift`). */
+/**
+ * Where a track's contact would be heard: from its range. A track with no range says nothing of
+ * how loud its contact is (several ships on one bearing are one group track until resolved).
+ */
 function trackShift(track: Track, plot: BearingPlot, time: number, receiver: number): AmplitudeShift | undefined {
-  const at = trackPosition(track, time);
-  if (at) return rangeShift(Math.hypot(at.x - plot.origin.x, at.y - plot.origin.y), trackUncertainty(track, time), receiver);
-  return heardShift(track.emitters ?? [], time, plot.radial, receiver);
+  if (track.pos === null) return undefined;
+  const { position: at, prior } = gatePrediction(track, time);
+  return rangeShift(Math.hypot(at.x - plot.origin.x, at.y - plot.origin.y), Math.sqrt(prior.pp), receiver);
 }
 
 /**
@@ -1365,19 +1411,13 @@ function fits(track: Track, plot: BearingPlot, time: number, cache: BearingCache
   return plot.kind !== eBearingSensor.Esm || esmGain(track, plot, time, cache, receiver) > 0;
 }
 
-/**
- * Does an intercept no track took belong with a new cluster's? By bearing, and for ESM by the same
- * likelihood a track applies (`esmGain`), the cluster's contact placed by what its members were
- * heard sending on this look.
- */
-function joinsCluster(members: readonly BearingPlot[], plot: BearingPlot, time: number, receiver: number, gate: number): boolean {
+/** Does an intercept no track took belong with a new cluster's? By bearing, as a track with no range takes it. */
+function joinsCluster(members: readonly BearingPlot[], plot: BearingPlot, _time: number, _receiver: number, gate: number): boolean {
   const first = members[0];
   const variance = Math.max(1e-12, plot.err ** 2 + first.err ** 2);
   const d2 = wrapAngle(plot.bearing - first.bearing) ** 2 / variance;
   if (d2 > gate) return false;
-  if (plot.kind !== eBearingSensor.Esm) return true;
-  const heard: HeardEmitter[] = members.flatMap((member) => member.emitter === 'plume' ? [] : [{ kind: member.emitter, snr: member.snr, heard: time }]);
-  return esmBearingGain(d2, variance) + amplitudeGain(plot, heardShift(heard, time, plot.radial, receiver), receiver) > 0;
+  return plot.kind !== eBearingSensor.Esm || esmBearingGain(d2, variance) > 0;
 }
 
 /**
@@ -1473,22 +1513,35 @@ function associateBearings(tracker: Tracker, plots: readonly BearingPlot[], time
  * intercepts between them, and tracks fed by the same intercepts are one group (`mergeBearingGroups`). Intercepts in no gate
  * gather the same way into new tracks. Returns which sensors detected each track on this look.
  */
-function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], time: number, receiver = 1): Map<Track, Set<eBearingSensor>> {
+interface BearingAssociations {
+  detected: Map<Track, Set<eBearingSensor>>;
+  look: Map<Track, BearingPlot[]>;
+}
+
+function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], time: number, receiver = 1): BearingAssociations {
   const gate = SENSOR_TUNING.tracker.centroid.gate;
   const detected = new Map<Track, Set<eBearingSensor>>();
   const live = tracker.tracks.filter((track) => track.status !== eTrackStatus.Lost);
+  // Correlated IR can have prediction variance above one look's even on a held track.
+  // That uncertainty must not demote it behind a stray tentative contact.
+  const young = (track: Track) => track.status === eTrackStatus.Tentative;
+  // What each track took on this look from every sensor: groups are judged on all of it, and the
+  // filter takes all of it as one bearing (`applyLook`).
+  const look = new Map<Track, BearingPlot[]>();
+  const centroids = new Map<Track, Centroid[]>();
   for (const sensor of [eBearingSensor.Esm, eBearingSensor.Ir]) {
-    const look = plots.filter((plot) => plot.kind === sensor);
-    if (look.length === 0) continue;
+    const heard = plots.filter((plot) => plot.kind === sensor);
+    if (heard.length === 0) continue;
     const cache: BearingCache = new Map();
     // Every gate is judged against the predictions before this look, then the tracks are updated.
     // Held tracks gather every intercept in their gates first (maintenance before initiation): a
     // new track, its bearing rate still unknown, has a wide gate and must not draw in a held one's.
     const gathered = new Map<Track, BearingPlot[]>();
+    const born = new Set<Track>();
     const taken = new Set<BearingPlot>();
     for (const track of live) {
-      if (track.status === eTrackStatus.Tentative) continue;
-      const inGate = look.filter((plot) => fits(track, plot, time, cache, receiver, gate));
+      if (young(track)) continue;
+      const inGate = heard.filter((plot) => fits(track, plot, time, cache, receiver, gate));
       if (inGate.length === 0) continue;
       gathered.set(track, inGate);
       for (const plot of inGate) taken.add(plot);
@@ -1496,7 +1549,7 @@ function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], tim
     // What no held gate took gathers into clusters: each intercept joins the first cluster whose
     // first intercept it fits (a hull's several tones are one cluster).
     const clusters: BearingPlot[][] = [];
-    for (const plot of look) {
+    for (const plot of heard) {
       if (taken.has(plot)) continue;
       const cluster = clusters.find((members) => joinsCluster(members, plot, time, receiver, gate));
       if (cluster) cluster.push(plot);
@@ -1508,7 +1561,7 @@ function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], tim
     const strongestOf = (members: readonly BearingPlot[]) => members.reduce((best, plot) => (plot.snr ?? 0) > (best.snr ?? 0) ? plot : best);
     const pairs: { track: Track; cluster: BearingPlot[]; d: number }[] = [];
     for (const track of live) {
-      if (track.status !== eTrackStatus.Tentative) continue;
+      if (!young(track)) continue;
       for (const cluster of clusters) {
         const lead = strongestOf(cluster);
         if (!fits(track, lead, time, cache, receiver, gate)) continue;
@@ -1525,41 +1578,151 @@ function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], tim
     for (const cluster of clusters) {
       if (paired.has(cluster)) continue;
       const strongest = strongestOf(cluster);
-      gathered.set(newTrack(tracker, strongest.objectId, time, strongest.origin), cluster);
+      const track = newTrack(tracker, strongest.objectId, time, strongest.origin);
+      born.add(track);
+      gathered.set(track, cluster);
+    }
+    const attributed = sensor === eBearingSensor.Esm ? attributedTo(gathered, born, time, cache, receiver) : undefined;
+    // An intercept in several gates came from one source: it is shared out by how likely it is
+    // each track's, N(Δθ; S) from the track's prediction, over all the tracks that took it (the
+    // JPDA weights of one intercept, with no joint hypotheses). A track born on this look has no
+    // prediction yet and owns what it took.
+    const likelihood = new Map<Track, number[]>();
+    const total = new Map<BearingPlot, number>();
+    for (const [track, members] of gathered) {
+      const values = members.map((plot) => {
+        if (born.has(track)) return 1;
+        const predicted = cachedBearing(track, plot.origin, time, cache);
+        const variance = Math.max(1e-12, plot.err ** 2 + predicted.sigma ** 2);
+        return Math.exp(-(wrapAngle(plot.bearing - predicted.bearing) ** 2) / variance / 2) / Math.sqrt(variance);
+      });
+      likelihood.set(track, values);
+      members.forEach((plot, i) => total.set(plot, (total.get(plot) ?? 0) + values[i]));
     }
     for (const [track, members] of gathered) {
-      applyCentroid(tracker, track, members, time);
+      const shares = likelihood.get(track)!.map((value, i) => value / Math.max(1e-300, total.get(members[i])!));
+      (centroids.get(track) ?? centroids.set(track, []).get(track)!).push(centroidOf(members, shares, attributed?.get(track)));
       (detected.get(track) ?? detected.set(track, new Set()).get(track)!).add(sensor);
+      (look.get(track) ?? look.set(track, []).get(track)!).push(...members);
     }
-    mergeBearingGroups(tracker, gathered);
   }
-  return detected;
+  for (const [track, parts] of centroids) applyLook(tracker, track, parts, time);
+  return { detected, look };
 }
 
 /**
- * One look's intercepts in a track's gate as one measurement (§5.3): the SNR-weighted centroid of
- * their bearings. Its error is their weighted mean error: one receiver's look errs alike on every
- * intercept (a hull's ten tones are not ten independent bearings). The filter takes it once; the
- * strongest intercept carries the attributes (the IR intensity and spectrum, the truth tag), and
- * every ESM intercept's emitter is folded in, as one hull's several tones are.
+ * Which track each ESM intercept of a look says what it is of: an intercept in several held gates
+ * came from one source, so its emitter joins only the track that explains it best (`esmGain`);
+ * the others still steer by its bearing (the centroid).
  */
-function applyCentroid(tracker: Tracker, track: Track, members: readonly BearingPlot[], time: number): void {
-  const weights = members.map((plot) => Math.max(1e-9, plot.snr ?? 1));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  const index = weights.indexOf(Math.max(...weights));
-  const strongest = members[index];
+function attributedTo(gathered: ReadonlyMap<Track, readonly BearingPlot[]>, born: ReadonlySet<Track>, time: number, cache: BearingCache, receiver: number): Map<Track, Set<BearingPlot>> {
+  const best = new Map<BearingPlot, { track: Track; gain: number; total: number }>();
+  for (const [track, members] of gathered) {
+    for (const plot of members) {
+      if (born.has(track)) {
+        best.set(plot, { track, gain: 0, total: 1 });
+        continue;
+      }
+      const gain = esmGain(track, plot, time, cache, receiver);
+      const held = best.get(plot);
+      if (!held) best.set(plot, { track, gain, total: 1 + Math.exp(-gain) });
+      else if (gain > held.gain) best.set(plot, { track, gain, total: 1 + held.total * Math.exp(held.gain - gain) });
+      else held.total += Math.exp(gain - held.gain);
+    }
+  }
+  const owned = new Map<Track, Set<BearingPlot>>();
+  for (const track of gathered.keys()) owned.set(track, new Set());
+  for (const [plot, { track, total }] of best) {
+    if (1 / total >= SENSOR_TUNING.classifier.firm) owned.get(track)!.add(plot);
+  }
+  return owned;
+}
+
+/** One sensor's intercepts in a track's gate on one look, and the ones it may take attributes from. */
+interface Centroid {
+  members: readonly BearingPlot[];
+  strongest: BearingPlot;
+  /** The SNR-weighted centroid of their bearings and their weighted mean error, rad. */
+  bearing: number;
+  err: number;
+  /** How much of what it gathered is this track's, 0–1 (shared intercepts count in part). */
+  share: number;
+  owns: (plot: BearingPlot) => boolean;
+}
+
+/**
+ * One sensor's intercepts in a track's gate as one measurement (§5.3): the centroid of their
+ * bearings, each weighted by its share of the intercept (the track's part of it) over its variance.
+ * Its error is their weighted mean error: one receiver's look errs alike on every intercept (a
+ * hull's ten tones are not ten independent bearings). `share` is the weighted mean share: how much
+ * of what it gathered is this track's. The strongest carries the attributes.
+ */
+function centroidOf(members: readonly BearingPlot[], shares: readonly number[], attributed?: ReadonlySet<BearingPlot>): Centroid {
+  const strongest = members.reduce((best, plot) => (plot.snr ?? 0) > (best.snr ?? 0) ? plot : best);
+  const precision = members.map((plot) => 1 / Math.max(1e-18, plot.err ** 2));
+  const weights = precision.map((p, i) => p * shares[i]);
+  const total = Math.max(1e-300, weights.reduce((sum, weight) => sum + weight, 0));
   let offset = 0;
   let err = 0;
   members.forEach((plot, i) => {
     offset += weights[i] * wrapAngle(plot.bearing - strongest.bearing);
     err += weights[i] * plot.err;
   });
-  applyBearing(track, { ...strongest, bearing: wrapAngle(strongest.bearing + offset / total), err: err / total }, time);
+  const share = total / precision.reduce((sum, p) => sum + p, 0);
+  return { members, strongest, bearing: wrapAngle(strongest.bearing + offset / total), err: err / total, share,
+    owns: (plot) => !attributed || attributed.has(plot) };
+}
+
+/**
+ * A track's look from every sensor (§5.3). A bearing-only track's filter takes one bearing: the
+ * sensors' centroids weighted by 1/σ², so the finer measurement steers whichever sensor gave it
+ * (two ships one wide ESM centroid holds together and a finer IRST look resolves are not dragged
+ * onto each other). The strongest intercept of each sensor carries its attributes (the IR intensity
+ * and spectrum, the truth tag: the finest sensor's), and every ESM intercept's emitter is folded
+ * in, as one hull's several tones are. A track with a range corrects its position by each sensor's
+ * centroid in turn.
+ */
+function applyLook(tracker: Tracker, track: Track, parts: readonly Centroid[], time: number): void {
+  const finest = parts.reduce((best, part) => part.err ** 2 / part.share < best.err ** 2 / best.share ? part : best);
+  let weight = 0;
+  let offset = 0;
+  for (const part of parts) {
+    const w = part.share / Math.max(1e-18, part.err ** 2);
+    weight += w;
+    offset += w * wrapAngle(part.bearing - finest.bearing);
+  }
+  const joint = { ...finest.strongest, bearing: wrapAngle(finest.bearing + offset / weight), err: 1 / Math.sqrt(weight) };
+  if (track.pos !== null) {
+    const before = track.bearingFix;
+    const dt = before ? time - before.time : 0;
+    track.bearingFix = {
+      bearing: joint.bearing, err: joint.err, time,
+      rate: before && dt > 0 ? wrapAngle(joint.bearing - before.bearing) / dt : 0,
+      rateError: before && dt > 0 ? Math.hypot(joint.err, before.err) / dt : passBounds().rate,
+    };
+    if (positionMeaningless(track, joint.origin, time)
+      || (track.acquiring && (time - track.lastRange > SENSOR_TUNING.tracker.coast_s || (track.score ?? 0) < DROP_SCORE))) {
+      dropPosition(track, time);
+    }
+  }
+  if (track.pos !== null) {
+    for (const part of parts) {
+      applyBearing(track, { ...part.strongest, bearing: part.bearing, err: part.err }, time, true, part.owns(part.strongest));
+      for (const plot of part.members) {
+        if (plot !== part.strongest && plot.kind === eBearingSensor.Esm && part.owns(plot)) applyBearing(track, plot, time, false);
+      }
+    }
+    return;
+  }
+  applyBearing(track, joint, time, true, finest.owns(finest.strongest));
   // The truth tag of a bearing-only track follows the source that dominates its centroid.
-  if (track.pos === null) tracker.tag(track, strongest.objectId);
+  tracker.tag(track, finest.strongest.objectId);
   // At the same time the filter is not stepped again: these add only what was heard.
-  if (track.pos === null && strongest.kind === eBearingSensor.Esm) {
-    members.forEach((plot, i) => { if (i !== index) applyBearing(track, plot, time, false); });
+  for (const part of parts) {
+    for (const plot of part.members) {
+      if (plot === finest.strongest || (plot.kind === eBearingSensor.Ir && plot !== part.strongest)) continue;
+      applyBearing(track, plot, time, false, part.owns(plot));
+    }
   }
 }
 
@@ -1573,27 +1736,29 @@ function applyCentroid(tracker: Tracker, track: Track, members: readonly Bearing
  */
 function mergeBearingGroups(tracker: Tracker, gathered: ReadonlyMap<Track, readonly BearingPlot[]>): void {
   const share = SENSOR_TUNING.tracker.centroid.share;
-  const groups = [...gathered].filter(([track]) => track.pos === null);
+  const groups = [...gathered].filter(([track]) => track.pos === null && track.status !== eTrackStatus.Lost
+    && tracker.byNumber.get(track.number) === track).sort(([a], [b]) => identityPriority(tracker, a, b));
   const gone = new Set<Track>();
   for (let i = 0; i < groups.length; i++) {
     for (let j = i + 1; j < groups.length; j++) {
       const [a, plotsA] = groups[i], [b, plotsB] = groups[j];
-      if (gone.has(a) || gone.has(b)) continue;
+      if (gone.has(a) || gone.has(b) || !canFuse(tracker, a, b)) continue;
       const common = plotsA.filter((plot) => plotsB.includes(plot)).length;
       if (common < share * Math.max(plotsA.length, plotsB.length)) continue;
+      // One look's shared gates may be chance: two tracks of one source, fed the same intercepts,
+      // converge onto one bearing; two sources keep their gap. They are one only when their
+      // bearings agree within one standard error of the difference.
+      if (wrapAngle(a.bearing - b.bearing) ** 2 > a.errCross ** 2 + b.errCross ** 2) continue;
       // The older track carries on, its number on its own bearing: a number never moves to another.
-      const held = (track: Track) => track.status !== eTrackStatus.Tentative;
-      const [keep, drop] = held(a) !== held(b) ? (held(a) ? [a, b] : [b, a]) : a.number < b.number ? [a, b] : [b, a];
+      const [keep, drop] = identityPriority(tracker, a, b) <= 0 ? [a, b] : [b, a];
       for (const t of drop.bearingPlots) if (!keep.bearingPlots.includes(t)) keep.bearingPlots.push(t);
       keep.bearingPlots.sort((x, y) => x - y);
       // The survivor's filter stands at its own last bearing.
       const lastBearing = keep.lastBearing;
       const glow = Math.max(keep.glow ?? 0, drop.glow ?? 0);
-      const number = keep.number;
       fuse(tracker, keep, drop);
       keep.lastBearing = lastBearing;
       keep.glow = glow;
-      if (keep.number !== number) tracker.renumber(keep, number);
       gone.add(drop);
     }
   }
@@ -1655,46 +1820,54 @@ function missedBearingLooks(tracker: Tracker, time: number, receiver: PassiveLoo
 }
 
 /**
- * Track-to-track fusion (§5.3): a confirmed bearing-only track whose gate holds exactly one
- * confirmed ranged track, with emitters that agree, and which is the only confirmed bearing-only
- * track in that direction, is the same contact heard or seen. The ranged track takes over its
- * sources, what it heard and its number, which the player already knows. (A tentative bearing,
- * a stray intercept, is no track yet: it neither fuses nor stands in the way.)
+ * Track-to-track fusion (§5.3): a confirmed bearing-only track whose gate holds a confirmed
+ * ranged track, with emitters that agree, is the same contact heard or seen. The ranged track takes
+ * over its sources, what it heard and its number, which the player already knows; several ships on
+ * one bearing are paired one to one, nearest first. (A tentative bearing, a stray intercept, is no
+ * track yet: it neither fuses nor stands in the way.)
  */
 function fuseBearingTracks(tracker: Tracker, time: number, receiver: number): void {
   const gate = SENSOR_TUNING.esm.bearingGate;
   const bearingOnly = tracker.tracks.filter((track) => track.pos === null && (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting));
   if (bearingOnly.length === 0) return;
-  const ranged = tracker.tracks.filter((track) => track.pos !== null && (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting));
-  const pairs: [Track, Track][] = [];
-  // All pair discovery precedes fusion, so these bearings remain valid throughout the search.
-  const pairCounts = new Map<Track, number>();
-  // Each ranged track's place and error do not depend on who looks: predictedBearing's parts, once.
-  const places = ranged.map((track) => ({ at: trackPosition(track, time)!, uncertainty: trackUncertainty(track, time) }));
+  const ranged = tracker.tracks.filter((track) => track.pos !== null && time - track.lastRange <= SENSOR_TUNING.tracker.coast_s
+    && (track.status === eTrackStatus.Confirmed || track.status === eTrackStatus.Coasting));
+  if (ranged.length === 0) return;
+  const cache: BearingCache = new Map();
+  const pairs: { track: Track; other: Track }[] = [];
+  const candidatesPerRange = new Map<Track, number>();
   for (const other of bearingOnly) {
-    let match: Track | undefined;
-    let count = 0;
     const heard = predictedBearing(other, other.origin, time);
-    for (let i = 0; i < ranged.length; i++) {
-      const track = ranged[i];
-      const { at, uncertainty } = places[i];
-      const origin = other.origin;
-      const range = Math.max(1, Math.hypot(at.x - origin.x, at.y - origin.y));
-      const predicted = { bearing: Math.atan2(at.y - origin.y, at.x - origin.x), sigma: Math.min(Math.PI, uncertainty / range) };
+    const compatible: Track[] = [];
+    for (const track of ranged) {
+      if (!canFuse(tracker, track, other)) continue;
+      const predicted = cachedBearing(track, other.origin, time, cache);
       const d2 = wrapAngle(heard.bearing - predicted.bearing) ** 2 / Math.max(1e-12, heard.sigma ** 2 + predicted.sigma ** 2);
       if (d2 > gate || !emittersAgree(track, other, time, receiver)) continue;
-      match = track;
-      if (++count > 1) break;
+      compatible.push(track);
+      candidatesPerRange.set(track, (candidatesPerRange.get(track) ?? 0) + 1);
     }
-    if (count === 1) {
-      pairs.push([match!, other]);
-      pairCounts.set(match!, (pairCounts.get(match!) ?? 0) + 1);
-    }
+    if (compatible.length === 1) pairs.push({ track: compatible[0], other });
   }
-  for (const [track, other] of pairs) {
-    // Two bearing-only tracks in one ranged track's direction: which is which is not known.
-    if (pairCounts.get(track) === 1) fuse(tracker, track, other);
+  // A coarse range must not erase two bearings a finer sensor resolves. Require uniqueness
+  // in both directions, after every report in this update has been associated.
+  for (const { track, other } of pairs) {
+    if (candidatesPerRange.get(track) === 1) fuse(tracker, track, other);
   }
+}
+
+function canFuse(tracker: Tracker, a: Track, b: Track): boolean {
+  if (tracker.reserved.has(a.number) && tracker.reserved.has(b.number)) return false;
+  // Observed replies can contradict a merge; inferred class/navy guesses cannot veto evidence.
+  const first = a.iff ?? a.lastIff;
+  const second = b.iff ?? b.lastIff;
+  return !first || !second || (first.side === second.side && first.pennant === second.pennant);
+}
+
+function identityPriority(tracker: Tracker, a: Track, b: Track): number {
+  return Number(tracker.reserved.has(b.number)) - Number(tracker.reserved.has(a.number))
+    || Number(b.status !== eTrackStatus.Tentative) - Number(a.status !== eTrackStatus.Tentative)
+    || a.createdAt - b.createdAt || a.number - b.number;
 }
 
 /**
@@ -1710,12 +1883,14 @@ function emittersAgree(track: Track, other: Track, time: number, receiver: numbe
     const mine = track.emitters?.find((candidate) => candidate.kind === emitter.kind);
     if (mine && paramDistance(mine, { ...emitter, sigma: 1 / Math.sqrt(emitter.weight) }) > SENSOR_TUNING.esm.paramGate) return false;
   }
-  const at = trackPosition(track, time);
+  if (receiver <= 0) return true;
+  const prediction = track.pos === null ? undefined : gatePrediction(track, time);
+  const at = prediction?.position;
   const sounding = (other.emitters ?? []).filter((emitter) => (emitter.snr ?? 0) > 0);
   if (!at || sounding.length === 0) return true;
   const latest = Math.max(...sounding.map((emitter) => emitter.heard));
   const range_km = Math.max(1, Math.hypot(at.x - other.origin.x, at.y - other.origin.y));
-  const shift = rangeShift(range_km, trackUncertainty(track, time), receiver);
+  const shift = rangeShift(range_km, Math.sqrt(prediction!.prior.pp), receiver);
   // Since that look the range may have changed by the radial speed times the time gone.
   const moved = 2 * (Math.abs(track.radial) + SENSOR_TUNING.esm.radialSigma_kms) * (time - latest) / range_km;
   const blurred = { ...shift, sigma: Math.hypot(shift.sigma, moved) };
@@ -1726,6 +1901,7 @@ function emittersAgree(track: Track, other: Track, time: number, receiver: numbe
 
 /** The ranged track takes over the bearing-only one. */
 function fuse(tracker: Tracker, track: Track, other: Track): void {
+  const inheritNumber = identityPriority(tracker, other, track) < 0;
   for (const source of other.sources) if (!track.sources.includes(source)) track.sources.push(source);
   for (const [source, seen] of Object.entries(other.sourceSeen) as [eTrackSource, number][]) {
     track.sourceSeen[source] = Math.max(seen, track.sourceSeen[source] ?? -Infinity);
@@ -1747,17 +1923,26 @@ function fuse(tracker: Tracker, track: Track, other: Track): void {
     track.spectra ??= {};
     for (const [spectral, count] of Object.entries(other.spectra) as [eSpectralClass, number][]) track.spectra[spectral] = (track.spectra[spectral] ?? 0) + count;
   }
-  track.lastIff ??= other.lastIff;
+  if (track.iff === undefined) track.iff = other.iff;
+  track.lastIff ??= other.iff ?? other.lastIff;
+  if (other.searchSignal && other.searchSignal.time > (track.searchSignal?.time ?? -Infinity)) {
+    track.searchSignal = { ...other.searchSignal };
+  }
   track.declaredSide ??= other.declaredSide;
   track.assessment ??= other.assessment;
   track.hitAt ??= other.hitAt;
   track.miaAt ??= other.miaAt;
+  track.hostileAct ??= other.hostileAct;
+  track.classified = undefined;
   // The CMS has called out what either knew: a fused contact is not called new again under its number.
   if (other.calls) track.calls = { ...other.calls, ...track.calls };
   track.plumeAt = Math.max(track.plumeAt ?? -Infinity, other.plumeAt ?? -Infinity);
   if (track.plumeAt === -Infinity) track.plumeAt = undefined;
   track.lastBearing = Math.max(track.lastBearing, other.lastBearing);
-  const number = other.status === eTrackStatus.Confirmed || other.status === eTrackStatus.Coasting ? other.number : undefined;
+  track.lastUpdate = Math.max(track.lastUpdate, other.lastUpdate);
+  const otherHeld = other.status === eTrackStatus.Confirmed || other.status === eTrackStatus.Coasting;
+  const number = otherHeld && inheritNumber ? other.number : undefined;
+  track.createdAt = Math.min(track.createdAt, other.createdAt);
   tracker.retainTracks((candidate) => candidate !== other);
   if (number !== undefined && track.status !== eTrackStatus.Tentative) tracker.renumber(track, number);
 }
@@ -1766,7 +1951,7 @@ function fuse(tracker: Tracker, track: Track, other: Track): void {
 function hit(tracker: Tracker, track: Track, plot: RadarPlot, inGate: Gate, time: number, origin: Vec2, context: Context): void {
   const t = SENSOR_TUNING.tracker;
   tracker.associated.set(plot, track);
-  const gain = scoreGain(track, inGate, falseDensity(plot.pos, context)) + signalGain(track.snr ?? 0, plot);
+  const gain = associationGain(track, plot, inGate, falseDensity(plot.pos, context));
   track.score = Math.min(t.score.max, (track.score ?? 0) + gain);
   detectManoeuvre(track, plot, inGate, time);
   if (track.acquiring && track.status !== eTrackStatus.Tentative) {
@@ -1781,16 +1966,15 @@ function hit(tracker: Tracker, track: Track, plot: RadarPlot, inGate: Gate, time
   track.missed = 0;
   applyRange(track, plot, time, origin, context.ownVel);
   if (plot.objectId !== null) tracker.tag(track, plot.objectId);
-  confirmIfProven(tracker, track, time, context.esmLook?.effectiveness ?? 1);
+  confirmIfProven(track, time);
 }
 
 /** Wald's test passed: the tentative track is confirmed (ACQ), and starts counting its steady echo. */
-function confirmIfProven(tracker: Tracker, track: Track, time: number, receiver: number): void {
+function confirmIfProven(track: Track, time: number): void {
   if (track.status !== eTrackStatus.Tentative || (track.score ?? 0) < CONFIRM_SCORE) return;
   track.status = eTrackStatus.Confirmed;
   track.steady = 0;
   track.steadySince = time;
-  fuseBearingTracks(tracker, time, receiver);
 }
 
 /** The measured amplitude's excess over the detection threshold (§7.1). */
@@ -1832,8 +2016,22 @@ function detectManoeuvre(track: Track, plot: RadarPlot, inGate: Gate, time: numb
 }
 
 /** What a plot in the gates adds to the track's score: ln(Pd·N(residual; S) / λ) (§7.1). */
-function scoreGain(track: Track, inGate: Gate, density: number): number {
-  return Math.log(expectedPd(track) / density) - inGate.logArea - inGate.d2 / 2;
+function scoreGain(inGate: Gate, density: number, snr: number): number {
+  return Math.log(expectedPd(snr) / density) - inGate.logArea - inGate.d2 / 2;
+}
+
+function predictedSnr(track: Track, plot: RadarPlot): number {
+  return track.rcs !== undefined && plot.perRcs > 0 ? track.rcs * plot.perRcs : track.snr ?? 0;
+}
+
+function associationGain(track: Track, plot: RadarPlot, inGate: Gate, density: number): number {
+  const snr = predictedSnr(track, plot);
+  return scoreGain(inGate, density, snr) + signalGain(snr, plot);
+}
+
+function initialGain(plot: RadarPlot, density: number): number {
+  return Math.log(SENSOR_TUNING.tracker.score.newTargets_km2 / density)
+    + signalGain(Math.max(0, excess(plot) - 1), plot);
 }
 
 /**
@@ -1842,26 +2040,25 @@ function scoreGain(track: Track, inGate: Gate, density: number): number {
  * (the two plots become a tentative track), or waits as an initiator itself.
  */
 function startTrack(tracker: Tracker, plot: RadarPlot, time: number, origin: Vec2, context: Context,
-  updated: Set<Track>, initiatorPredictions: Map<Track, GatePrediction>): void {
+  initiatorPredictions: Map<Track, GatePrediction>): void {
   // L₁ = ln(β_NT / λ) + the signal term (Blackman and Popoli §6.2): where false plots are dense
   // (a strobe, a debris field) a new track starts low; a strong echo makes up for it at once. The
   // echo's mean SNR is not known yet, so the signal term takes its likeliest value, the plot's own.
-  const score = Math.min(SENSOR_TUNING.tracker.score.max, Math.log(SENSOR_TUNING.tracker.score.newTargets_km2 / falseDensity(plot.pos, context))
-    + signalGain(Math.max(0, excess(plot) - 1), plot));
+  const score = Math.min(SENSOR_TUNING.tracker.score.max, initialGain(plot, falseDensity(plot.pos, context)));
   if (score < DROP_SCORE) {
-    initiate(tracker, plot, score, time, origin, context, updated, initiatorPredictions);
+    initiate(tracker, plot, score, time, origin, context, initiatorPredictions);
     return;
   }
   const track = newTrack(tracker, plot.objectId ?? tracker.nextFalseKey--, time, origin);
   tracker.associated.set(plot, track);
   track.score = score;
   applyRange(track, plot, time, origin, context.ownVel);
-  confirmIfProven(tracker, track, time, context.esmLook?.effectiveness ?? 1);
+  confirmIfProven(track, time);
 }
 
 /** A low-scoring plot: the second plot of an initiator in whose gates it falls, or an initiator itself. */
 function initiate(tracker: Tracker, plot: RadarPlot, score: number, time: number, origin: Vec2, context: Context,
-  updated: Set<Track>, predictions: Map<Track, GatePrediction>): void {
+  predictions: Map<Track, GatePrediction>): void {
   let best: { index: number; gate: Gate } | undefined;
   const density = falseDensity(plot.pos, context);
   const observed = gateObservation(plot, context.ownVel);
@@ -1874,14 +2071,13 @@ function initiate(tracker: Tracker, plot: RadarPlot, score: number, time: number
       predictions.set(initiator, prediction);
     }
     const inGate = gate(initiator, plot, time, prediction, observed);
-    if (inGate && scoreGain(initiator, inGate, density) > 0 && (!best || inGate.d2 < best.gate.d2)) best = { index, gate: inGate };
+    if (inGate && associationGain(initiator, plot, inGate, density) > 0 && (!best || inGate.d2 < best.gate.d2)) best = { index, gate: inGate };
   });
   if (best) {
     const [track] = tracker.initiators.splice(best.index, 1);
     track.number = tracker.nextFreeNumber();
     tracker.addTrack(track);
     hit(tracker, track, plot, best.gate, time, origin, context);
-    updated.add(track);
     return;
   }
   const track = newTrack(tracker, plot.objectId ?? tracker.nextFalseKey--, time, origin, false);
@@ -1891,47 +2087,81 @@ function initiate(tracker: Tracker, plot: RadarPlot, score: number, time: number
   tracker.initiators.push(track);
 }
 
+/** Canonical ordering uses reported measurements only, never the hidden objectId. */
+function compareRangePlots(a: RadarPlot, b: RadarPlot): number {
+  return a.pos.x - b.pos.x || a.pos.y - b.pos.y || a.bearing - b.bearing || a.range - b.range
+    || (a.radial ?? 0) - (b.radial ?? 0)
+    || (a.errRadial ?? 0) - (b.errRadial ?? 0)
+    || (a.velocityProjection?.axis.x ?? 0) - (b.velocityProjection?.axis.x ?? 0)
+    || (a.velocityProjection?.axis.y ?? 0) - (b.velocityProjection?.axis.y ?? 0)
+    || (a.velocityProjection?.value ?? 0) - (b.velocityProjection?.value ?? 0)
+    || (a.velocityProjection?.error ?? 0) - (b.velocityProjection?.error ?? 0)
+    || a.errAlong - b.errAlong || a.errCross - b.errCross || a.amplitude - b.amplitude || a.perRcs - b.perRcs
+    || a.snr - b.snr || a.accuracy_km - b.accuracy_km || a.refinement - b.refinement;
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareBearingPlots(a: BearingPlot, b: BearingPlot): number {
+  return compareText(a.kind, b.kind) || wrapAngle(a.bearing) - wrapAngle(b.bearing)
+    || a.err - b.err || a.radial - b.radial || (a.snr ?? 0) - (b.snr ?? 0)
+    || (a.intensity ?? 0) - (b.intensity ?? 0) || (a.correlation_s ?? 0) - (b.correlation_s ?? 0)
+    || compareText(a.emitter, b.emitter) || compareText(a.spectral ?? '', b.spectral ?? '')
+    || compareText(a.broadcastRole ?? '', b.broadcastRole ?? '')
+    || (a.params?.carrier_GHz ?? 0) - (b.params?.carrier_GHz ?? 0)
+    || (a.params?.prf_kHz ?? 0) - (b.params?.prf_kHz ?? 0)
+    || (a.params?.pulse_us ?? 0) - (b.params?.pulse_us ?? 0)
+    || (a.params?.sigma ?? 0) - (b.params?.sigma ?? 0)
+    || a.origin.x - b.origin.x || a.origin.y - b.origin.y;
+}
+
 /**
- * Global nearest neighbour (§7.1): every plot of one sensor's batch against every live ranged
- * track, the pairs inside the gates taken cheapest first, one plot per track. A plot left over
- * starts a track: a contact the gates do not know, or the second of two contacts that a better
- * look has just resolved (a split: the one nearer the prediction keeps the track).
+ * Global nearest neighbour (§7.1): one plot per track within each receiver report.
+ * Unassigned plots start tracks only after the complete report has been matched.
  */
-function associate(tracker: Tracker, plots: readonly RadarPlot[], time: number, origin: Vec2, context: Context, updated: Set<Track>): void {
+function associate(tracker: Tracker, plots: readonly RadarPlot[], time: number, origin: Vec2, context: Context): void {
   if (plots.length === 0) return;
+  const ordered = plots.length > 1 ? [...plots].sort(compareRangePlots) : plots;
   // A held track whose score has run down below the drop threshold is a memory (DR, DATUM): the
   // looks say nothing is there, so a plot in its wide gates starts a new track instead.
   const live = tracker.tracks.filter((track) => track.status !== eTrackStatus.Lost && track.pos !== null
     && (track.score === undefined || track.score >= DROP_SCORE));
   const predictions = live.map(track => gatePrediction(track, time));
   const pairs: { index: number; track: Track; gate: Gate; cost: number }[] = [];
-  plots.forEach((plot, index) => {
+  ordered.forEach((plot, index) => {
     const observed = gateObservation(plot, context.ownVel);
     const density = falseDensity(plot.pos, context);
+    const alternative = Math.max(0, initialGain(plot, density));
     for (let candidate = 0; candidate < live.length; candidate++) {
       const track = live[candidate];
       const inGate = gate(track, plot, time, predictions[candidate], observed);
       // The plot must be likelier this track's echo than a false one there. A track long without
       // an echo has wide gates: in a strobe of interference or jamming it would otherwise take
       // a false plot, jump to it and fly off on the velocity that jump implies.
-      if (inGate && scoreGain(track, inGate, density) > 0) pairs.push({ index, track, gate: inGate, cost: inGate.d2 + 2 * inGate.logArea });
+      if (!inGate) continue;
+      const gain = associationGain(track, plot, inGate, density);
+      // A reliably detected echo can fluctuate. A weak old hypothesis must also beat a new
+      // target, rather than inheriting any strong reacquisition inside its expanded gate.
+      const required = expectedPd(predictedSnr(track, plot)) >= SENSOR_TUNING.tracker.missPdMin ? 0 : alternative;
+      if (gain > required) pairs.push({ index, track, gate: inGate, cost: -gain });
     }
   });
-  pairs.sort((a, b) => a.cost - b.cost);
+  pairs.sort((a, b) => a.cost - b.cost || a.index - b.index || identityPriority(tracker, a.track, b.track));
   const taken = new Array<boolean>(plots.length).fill(false);
   const busy = new Set<Track>();
   for (const pair of pairs) {
     if (taken[pair.index] || busy.has(pair.track) || pair.track.status === eTrackStatus.Lost) continue;
     taken[pair.index] = true;
     busy.add(pair.track);
-    hit(tracker, pair.track, plots[pair.index], pair.gate, time, origin, context);
-    updated.add(pair.track);
+    hit(tracker, pair.track, ordered[pair.index], pair.gate, time, origin, context);
   }
   // An initiator is unchanged until promotion removes it. New initiators from this batch
   // have lastRange === time and cannot pair yet, so no cache entry needs invalidation.
   const initiatorPredictions = new Map<Track, GatePrediction>();
-  plots.forEach((plot, index) => {
-    if (!taken[index]) startTrack(tracker, plot, time, origin, context, updated, initiatorPredictions);
+  ordered.forEach((plot, index) => {
+    if (!taken[index]) startTrack(tracker, plot, time, origin, context, initiatorPredictions);
   });
 }
 
@@ -1945,6 +2175,8 @@ export interface RadarSweep {
   /** The search frame, s, and the beam width, radians. */
   frame_s: number;
   beam: number;
+  /** This receiver's search SNR per m² at an estimated position; evaluated only on a judged miss. */
+  perRcsAt?: (pos: Vec2) => number;
 }
 
 /** A passive sensor's look: its receiver's effectiveness and our drive (its baffles). */
@@ -2031,13 +2263,14 @@ function recordInfraredLook(tracker: Tracker, plots: readonly BearingPlot[], tim
  * little off the prediction), with no plot for half a frame. Only a look expected to detect it
  * counts (§7.1): its score falls by ln(1 − Pd), and a run of them breaks an ACQ's steady echo.
  */
-function missedLooks(tracker: Tracker, sweep: RadarSweep, time: number, updated: ReadonlySet<Track>): void {
+function missedLooks(tracker: Tracker, sweep: RadarSweep, time: number): void {
   // A look that should have seen an initiator and did not ends it: its score is below the drop
   // threshold already, and a judged look is what Wald's test waits for.
-  if (tracker.initiators.length > 0) tracker.initiators = tracker.initiators.filter((initiator) => !missedLook(initiator, sweep, time));
+  if (tracker.initiators.length > 0) tracker.initiators = tracker.initiators.filter((initiator) => missedSearchProbability(initiator, sweep, time) === undefined);
   for (const track of tracker.tracks) {
-    if (track.status === eTrackStatus.Lost || track.pos === null || updated.has(track) || !missedLook(track, sweep, time)) continue;
-    const pd = expectedPd(track);
+    if (track.status === eTrackStatus.Lost || track.pos === null) continue;
+    const pd = missedSearchProbability(track, sweep, time);
+    if (pd === undefined) continue;
     track.missed = (track.missed ?? 0) + 1;
     // Every look that should have seen it and did not lowers its score, a held track's too: one
     // whose echo has gone (a wreck the sector removed, a contact that slipped away) runs down to
@@ -2047,17 +2280,21 @@ function missedLooks(tracker: Tracker, sweep: RadarSweep, time: number, updated:
 }
 
 /** Did this tick's sweep look where the track should be, expecting to see it (Pd ≥ `missPdMin`), and see nothing? */
-function missedLook(track: Track, sweep: RadarSweep, time: number): boolean {
+function missedSearchProbability(track: Track, sweep: RadarSweep, time: number): number | undefined {
   // Every track and initiator, every swept tick: plain numbers, the cheapest test first.
-  if (time - track.lastRange <= sweep.frame_s / 2) return false;
+  if (time - (track.searchSignal?.time ?? track.createdAt) <= sweep.frame_s / 2) return undefined;
   const dt = Math.max(0, time - track.lastRange);
   const dx = (track.pos!.x + track.vel.x * dt) - sweep.origin.x;
   const dy = (track.pos!.y + track.vel.y * dt) - sweep.origin.y;
   const range = Math.hypot(dx, dy);
-  if (range < sweep.blind_km || range > sweep.range_km) return false;
+  if (range < sweep.blind_km || range > sweep.range_km) return undefined;
   const margin = Math.min(Math.PI / 4, sweep.beam + 3 * Math.hypot(track.errCross, track.bias?.sigma ?? 0) / Math.max(range, 1));
-  if (!inArc(Math.atan2(dy, dx) + margin, sweep.from, sweep.swept)) return false;
-  return expectedPd(track) >= SENSOR_TUNING.tracker.missPdMin;
+  if (!inArc(Math.atan2(dy, dx) + margin, sweep.from, sweep.swept)) return undefined;
+  const snr = sweep.perRcsAt && track.rcs !== undefined
+    ? Math.max(0, track.rcs) * sweep.perRcsAt({ x: dx + sweep.origin.x, y: dy + sweep.origin.y })
+    : track.searchSignal?.snr ?? 0;
+  const pd = expectedPd(snr);
+  return pd >= SENSOR_TUNING.tracker.missPdMin ? pd : undefined;
 }
 
 /**
@@ -2068,21 +2305,32 @@ function missedLook(track: Track, sweep: RadarSweep, time: number): boolean {
 export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[], bearingPlots: readonly BearingPlot[],
   time: number, origin: Vec2, context: TrackerContext = {}): boolean {
   const full: Context = { ...context, ownVel: context.ownVel ?? { x: 0, y: 0 } };
-  const updated = new Set<Track>();
   tracker.associated.clear();
   // One sensor report at a time, each a batch of its own (sequential updates): the search frame,
   // the LOCK dwell and passive radar may all see one contact in a tick, and each updates it.
-  associate(tracker, rangePlots.filter((plot) => plot.kind === eRangeSensor.Radar && !plot.lock), time, origin, full, updated);
-  associate(tracker, rangePlots.filter((plot) => plot.lock), time, origin, full, updated);
-  associate(tracker, rangePlots.filter((plot) => plot.kind === eRangeSensor.Passive), time, origin, full, updated);
-  if (context.sweep) missedLooks(tracker, context.sweep, time, updated);
+  associate(tracker, rangePlots.filter((plot) => plot.kind === eRangeSensor.Radar && !plot.lock), time, origin, full);
+  associate(tracker, rangePlots.filter((plot) => plot.lock), time, origin, full);
+  const passive = new Map<number, RadarPlot[]>();
+  for (const plot of rangePlots) {
+    if (plot.kind !== eRangeSensor.Passive) continue;
+    const look = plot.look ?? 0;
+    const batch = passive.get(look);
+    if (batch) batch.push(plot);
+    else passive.set(look, [plot]);
+  }
+  for (const [, batch] of [...passive].sort(([a], [b]) => a - b)) associate(tracker, batch, time, origin, full);
+  if (context.sweep) missedLooks(tracker, context.sweep, time);
   const centroid = SENSOR_TUNING.tracker.bearingTracking === eBearingTracking.Centroid;
   let detected: ReadonlyMap<Track, ReadonlySet<eBearingSensor>> = new Map();
+  let bearingLook: ReadonlyMap<Track, readonly BearingPlot[]> = new Map();
   if (bearingPlots.length > 0) {
     const receiver = context.esmLook?.effectiveness ?? 1;
-    fuseBearingTracks(tracker, time, receiver);
-    if (centroid) detected = associateCentroids(tracker, bearingPlots, time, receiver);
-    else associateBearings(tracker, bearingPlots, time, receiver);
+    const ordered = bearingPlots.length > 1 ? [...bearingPlots].sort(compareBearingPlots) : bearingPlots;
+    if (centroid) {
+      const associations = associateCentroids(tracker, ordered, time, receiver);
+      detected = associations.detected;
+      bearingLook = associations.look;
+    } else associateBearings(tracker, ordered, time, receiver);
   }
   if (centroid) {
     glowBearingTracks(tracker, detected, time);
@@ -2111,7 +2359,7 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
       if (centroid && track.pos === null) {
         // The glow confirms a bearing-only track, or lets it go.
         if ((track.glow ?? 0) >= t.centroid.confirm) track.status = eTrackStatus.Confirmed;
-        else if ((track.glow ?? 0) < t.centroid.lost) return false;
+        else if ((track.glow ?? 0) < t.centroid.lost || track.bearingPlots.length === 0) return false;
       } else if (track.pos === null && track.bearingPlots.length >= t.confirmPlots) track.status = eTrackStatus.Confirmed;
       // Kept M of N: a bearing-only track that took no bearing in the confirmation window failed it.
       else if (track.pos === null && track.bearingPlots.length === 0) return false;
@@ -2145,6 +2393,10 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
     }
     return true;
   });
+  if (rangePlots.length > 0 || bearingPlots.length > 0) {
+    fuseBearingTracks(tracker, time, context.esmLook?.effectiveness ?? 1);
+    if (centroid) mergeBearingGroups(tracker, bearingLook);
+  }
   forgetOldestMemories(tracker, time);
   return true;
 }

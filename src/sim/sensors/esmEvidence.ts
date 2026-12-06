@@ -114,35 +114,6 @@ export function rangeShift(range_km: number, rangeSigma_km: number, receiver: nu
   return { lo: shift, hi: shift, sigma: Math.max(1e-3, 2 * rangeSigma_km / r) };
 }
 
-/** An intercept as amplitude evidence: its kind, its SNR and when it was heard. */
-export interface HeardEmitter { kind: eEmitterKind; snr?: number; heard: number }
-
-/**
- * The shift of a contact with no range, from what it was heard sending on its latest look: each
- * intercept of kind k at x_k puts the shift in [x_k − hi_k, x_k − lo_k], and all of them must hold
- * at once (a transponder, its power known, fixes it). Since that look the range may have changed
- * by the radial speed (`radial_kms`, plus the ESM's error on it) times the time gone, at most
- * 2·v·Δt/R in the shift, R the nearest range the shift allows. None, or intercepts that no one
- * contact explains (a group of two, a damaged transmitter): undefined, and strength says nothing.
- */
-export function heardShift(heard: readonly HeardEmitter[], time: number, radial_kms: number, receiver: number): AmplitudeShift | undefined {
-  const sounding = heard.filter((emitter) => (emitter.snr ?? 0) > 0);
-  if (sounding.length === 0) return undefined;
-  const latest = Math.max(...sounding.map((emitter) => emitter.heard));
-  const spans = esmPowerSpans();
-  let lo = -Infinity, hi = Infinity;
-  for (const emitter of sounding) {
-    if (emitter.heard < latest) continue;
-    const x = Math.log(emitter.snr!);
-    lo = Math.max(lo, x - spans[emitter.kind].hi);
-    hi = Math.min(hi, x - spans[emitter.kind].lo);
-  }
-  if (lo > hi) return undefined;
-  const nearest = SENSOR_TUNING.esm.rangeRef_km * Math.exp((Math.log(receiver) - hi) / 2);
-  const speed = Math.abs(radial_kms) + SENSOR_TUNING.esm.radialSigma_kms;
-  return { lo, hi, sigma: Math.max(1e-3, 2 * speed * Math.max(0, time - latest) / Math.max(1, nearest)) };
-}
-
 /**
  * ln p(x | the contact) − ln p(x | another source) for an intercept of `kind` at ln SNR `x` (§7.1).
  * The contact would be heard over its kind's span shifted by `shift`. Each hypothesis keeps the ESM

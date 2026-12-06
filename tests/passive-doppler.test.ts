@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { stepPassiveRadar } from '../src/sim/sensors/passive';
-import { eBroadcastRole, eObjectKind, eRangeSensor } from '../src/sim/sensors/enums';
+import { eBroadcastRole, eObjectKind, eRangeSensor, eTrackStatus } from '../src/sim/sensors/enums';
 import type { Signature } from '../src/sim/sensors/signature';
 import { createTracker, radialEstimate, updateTracker } from '../src/sim/sensors/tracker';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
@@ -28,6 +28,27 @@ test('passive Doppler measures a bistatic velocity projection, not fictitious re
 
 test('an uncharted illuminator without an observed position supplies no passive range', () => {
   expect(stepPassiveRadar(own, [illuminator, target], 1, 60, zeroNoise, [], 0)).toEqual([]);
+});
+
+test('independent PCL illuminators update one target track in the same tick', () => {
+  const observer = signature(1, 0, 0);
+  const lamps = [2_000, -2_000].map((y, index) => ({
+    ...signature(10 + index, 0, y), rcs: 0, broadcastRole: eBroadcastRole.Nav,
+    radar: { power: 1, channel: 0, ...illumination() },
+  }));
+  const target = signature(2, 1_000, 0);
+  const plots = stepPassiveRadar(observer, [...lamps, target], 1, 60, zeroNoise, [], 0);
+  expect(plots).toHaveLength(2);
+  const run = (input: typeof plots) => {
+    const tracker = createTracker();
+    updateTracker(tracker, input, [], 0, origin);
+    return tracker;
+  };
+  const forward = run(plots), reverse = run([...plots].reverse());
+  expect(forward.tracks).toHaveLength(1);
+  expect(forward.tracks[0].status).toBe(eTrackStatus.Confirmed);
+  expect(forward.tracks[0].updates).toBe(2);
+  expect(reverse.tracks).toEqual(forward.tracks);
 });
 
 test('illuminator velocity uncertainty widens passive Doppler error and its estimate supplies the correction', () => {

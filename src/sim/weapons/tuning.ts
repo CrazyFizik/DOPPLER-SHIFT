@@ -1,19 +1,20 @@
-import { eSeekerMode, eGuidanceLaw, ePastEstimate } from './enums';
+import { eGuidanceMode, eGuidanceLaw, ePastEstimate } from './enums';
 
 // Weapon tuning (docs/design/doppler-shift.md §5), in one plain object. Times in game seconds,
 // distances in km, accelerations in km/s².
 
-const GUIDANCE_LAWS: Readonly<Record<eSeekerMode, eGuidanceLaw>> = {
-  [eSeekerMode.SemiActive]: eGuidanceLaw.Proportional,
-  [eSeekerMode.Active]: eGuidanceLaw.Proportional,
-  [eSeekerMode.AntiRadiation]: eGuidanceLaw.Proportional,
-  [eSeekerMode.Infrared]: eGuidanceLaw.Proportional,
+const GUIDANCE_LAWS: Readonly<Record<eGuidanceMode, eGuidanceLaw>> = {
+  [eGuidanceMode.SemiActive]: eGuidanceLaw.Proportional,
+  [eGuidanceMode.Active]: eGuidanceLaw.Proportional,
+  [eGuidanceMode.AntiRadiation]: eGuidanceLaw.Proportional,
+  [eGuidanceMode.Infrared]: eGuidanceLaw.Proportional,
+  [eGuidanceMode.Command]: eGuidanceLaw.Proportional,
 };
 
 interface GuidanceTuning {
   lostLifetime_s: number;
   fuelOut_s: number;
-  laws: Readonly<Record<eSeekerMode, eGuidanceLaw>>;
+  laws: Readonly<Record<eGuidanceMode, eGuidanceLaw>>;
   pursuitTime_s: number;
   pastEstimate: ePastEstimate;
   navigationConstant: number;

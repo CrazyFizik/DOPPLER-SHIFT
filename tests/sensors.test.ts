@@ -8,7 +8,7 @@ import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
 import { emptyEnvironment } from '../src/sim/ship/encounter';
 import { applyOrder } from '../src/sim/ship/spaceShip';
-import { stepEsm, stepInfrared } from '../src/sim/sensors/passive';
+import { createIrstMemory, stepEsm, stepInfrared } from '../src/sim/sensors/passive';
 import { createRadar, stepRadar, lockInterval, type RadarPlot } from '../src/sim/sensors/radar';
 import { detectionProbability, esmSnr, SNR_REF, thresholdFor } from '../src/sim/sensors/signature';
 import { esmPowerOf, searchRange, searchSnrPerM2 } from '../src/sim/sensors/radarEquation';
@@ -54,6 +54,14 @@ test('one receiver frame puts co-channel interference on the emitter bearing and
   expect(sameChannel.every(plot => plot.objectId === null)).toBe(true);
   for (const plot of sameChannel) expect(Math.abs(plot.bearing - Math.PI / 2)).toBeLessThan(REFERENCE_RADAR.beamWidth_deg * Math.PI / 180);
   expect(frame(1)).toEqual([]);
+});
+
+test('an unavailable search receiver produces neither echoes nor interference plots', () => {
+  const radar = { ...createRadar(), on: true };
+  const emitter = at(2, 0, 20_000, searching());
+  const plots = stepRadar(radar, at(1, 0, 0), [emitter], emptyEnvironment(), 0, SCAN, () => 0.25);
+  expect(plots).toEqual([]);
+  expect(radar.sweep).toBeNull();
 });
 
 test('one receiver frame loses an echo behind a noise jammer and paints its strobe', () => {
@@ -158,6 +166,29 @@ test('IR sees heat sources in one resolution cell as one spot, tagged with the b
   const apart = at(7, 31_000, 31_000 * Math.tan(10 * Math.PI / 180), { ir: 1 });
   const both = Array.from({ length: 50 }, (_, i) => stepInfrared(facingAway, [apart, burning], 1, createRng(i)).length);
   expect(Math.max(...both)).toBe(2);
+});
+
+test('an IR receiver stops a warm integration on shutdown and restarts from the current scene', () => {
+  const own = at(1, 0, 0);
+  const memory = createIrstMemory();
+  const random = createRng(71);
+  const bright = at(2, 1_000, 0, { ir: 1 });
+  expect(stepInfrared(own, [bright], 1, random, memory)).toHaveLength(1);
+  expect(stepInfrared(own, [bright], 0, random, memory)).toEqual([]);
+  expect(memory.spots.size).toBe(0);
+  const far = { ...bright, pos: { x: 1_000_000, y: 0 } };
+  expect(stepInfrared(own, [far], 1, random, memory)).toEqual([]);
+  const restored = stepInfrared(own, [bright], 1, random, memory);
+  expect(restored).toHaveLength(1);
+  expect(Number.isFinite(restored[0].bearing) && Number.isFinite(restored[0].err)).toBe(true);
+});
+
+test('coincident sources have no measurable passive line of sight', () => {
+  const own = at(1, 0, 0);
+  const source = at(2, 0, 0, { ...searching(), ir: 1 });
+  expect(stepEsm(own, [source], 1, createRng(1))).toEqual([]);
+  expect(stepEsm(own, [source], 0, createRng(1))).toEqual([]);
+  expect(stepInfrared(own, [source], 1, createRng(1))).toEqual([]);
 });
 
 test('an active range measurement fuses into an existing ESM bearing contact without changing its number', () => {
@@ -265,6 +296,27 @@ test('a LOCK searches our estimate of the target, not the target: outside that a
   expect(lockPlots({ pos: { x: 4_000, y: 600 }, uncertainty: 500 })).toBeGreaterThan(10);
   // A virtual target that has drifted away from the real one: the beam looks at empty space.
   expect(lockPlots({ pos: { x: 4_000, y: 1_500 }, uncertainty: 100 })).toBe(0);
+});
+
+test('LOST contacts draw neither a bearing nor a selected-contact overlay', () => {
+  const view = shipView(duel().player, null);
+  const camera = { center: { x: 0, y: 0 }, kmPerPx: 10, widthPx: 800, heightPx: 600, followOffset: null };
+  const track: TrackView = {
+    number: 1, pos: null, vel: { x: 0, y: 0 }, radial: 0, sources: [eTrackSource.Infrared],
+    status: eTrackStatus.Lost, errAlong: 0, errCross: 0.01, bearing: 0, origin: { x: 0, y: 0 },
+    age: 100, uncertainty: 0, mature: false, glow: 0.098,
+  };
+  let strokes = 0;
+  const ctx: Partial<CanvasRenderingContext2D> = {
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    fill() {}, setLineDash() {}, fillText() {}, stroke() { strokes++; },
+    measureText() { throw new Error('A lost contact must not draw a label'); },
+  };
+  for (const pos of [null, { x: 100, y: 0 }]) {
+    drawTracks(ctx as CanvasRenderingContext2D, camera, { ...view, tracks: [{ ...track, pos }] });
+    drawTracks(ctx as CanvasRenderingContext2D, camera, { ...view, tracks: [{ ...track, pos }] }, { kind: 'track', number: 1 });
+  }
+  expect(strokes).toBe(0);
 });
 
 test('a bearing takes the colour of the sensor that gives it, never an affiliation, RWR or task colour', () => {

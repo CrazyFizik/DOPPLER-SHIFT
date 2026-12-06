@@ -1,7 +1,7 @@
 // Hunter reads the same contacts and warnings as the player. Its patrol and escape legs are
 // scenario waypoints. Unidentified contacts can prompt a search while patrol continues.
 //
-// The captain is two probabilistic state machines (stateMachine/machine.ts) stepped together on
+// The captain is three probabilistic state machines (stateMachine/machine.ts) stepped together on
 // each decision:
 //   HELM     patrol ⇄ contact; a seeker on us sends a ship with no target to evade, while one in
 //            contact chooses: evade (`evade`) or fight on. A captain with a post
@@ -14,19 +14,21 @@
 //            one, not all at once. From aim a roulette over every torpedo it could fire now and
 //            "wait", weighted by expected damage (weaponChoice.ts), so a good shot is near-certain
 //            and a poor one is sometimes taken, sometimes held for a better track.
-//   LOCK     one per ship, the weapons' first: on the datalink shot being worked up and on the
-//            track its torpedoes ride (semi-active terminal homing); else a probe of an unknown.
-//            The helm's target and the weapons' are independent (owner, 06.12).
+//   LOCK     support, a new shot, identification and going dark compete by weight. Staying is a
+//            weighted choice too, not a compulsory hold. The helm's target is independent.
 // A contact is hostile once identified: by IFF, by a launch, or by ESM recognising its radar set.
 import { DecisionClock, SIM_DT } from '../clock';
-import { createRng } from '../rng';
+import { createRng, mix } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
 import { trackRelation } from '../ship/registry';
 import { shipView, type ShipView, type TrackView } from '../ship/view';
-import { TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { launchRequiresIllumination, TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { requiresIllumination } from '../weapons/torpedo';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { StateMachine, type Choice, type State } from './stateMachine/machine';
-import { fireOptions, loaderPlan, readyTubes, type FireOption } from './weaponChoice';
+import { fireOptions, loaderPlan, readyTubes, seekerChance, type FireOption } from './weaponChoice';
+import { eFireControlDecision } from './enums';
+import { eGuidanceMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
 import { type eRank, eRelation, eUnitStatus } from '../ship/enums';
 import { eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
@@ -59,6 +61,18 @@ export const HUNTER_TUNING = {
    * 7.6), at the price of a warning on the other ship's RWR. Two minutes, a search frame or two.
    */
   probe_s: 120,
+  /** Dimensionless FC utilities. Every feasible alternative keeps a nonzero chance. */
+  fireControl: {
+    support: 4,
+    attack: 1,
+    dark: 0.05,
+    threatenedDark: 2,
+    escortDark: 4,
+    /** Support is less valuable after an autonomous receiver has already acquired. */
+    autonomousSupport: 0.25,
+    /** Soft persistence: reconsider with probability 1 - exp(-decide_s / reconsider_s). */
+    reconsider_s: 60,
+  },
   /**
    * The longest leg of any move order. A goTo far away is flown bang-bang (full thrust to the
    * midpoint, then braking) and peaks at √(a·d): 5 km/s over 10,000 km. Legs of this length keep
@@ -164,10 +178,9 @@ export class AiCaptain implements Controller {
   private readonly helm: StateMachine<Decision>;
   /** When the helm last chose (entered a state or chose to fight on), s: for `dwell_s`. */
   private helmSince = -Infinity;
-  /** The unidentified track the LOCK is on to identify it, or null. */
-  private probing: number | null = null;
-  /** The track of the last salvo, held by the LOCK until its torpedoes show over the datalink. */
-  private shot: number | null = null;
+  private readonly fireControl: StateMachine<Decision>;
+  private fireControlTarget: number | null = null;
+  private fireControlDecided = false;
   private readonly random: () => number;
   private readonly weapons: StateMachine<Decision>;
   /** The commander's order beyond the standing patrol, or null. */
@@ -199,12 +212,14 @@ export class AiCaptain implements Controller {
     this.random = createRng(seed);
     this.helm = new StateMachine(this.helmStates(), 'patrol', this.random);
     this.weapons = new StateMachine(this.weaponStates(), 'hold', this.random);
+    this.fireControl = new StateMachine(this.fireControlStates(), eFireControlDecision.Idle, createRng(mix(seed, 0x4643)));
   }
 
   orders(ship: SpaceShip, dt = SIM_DT): Order[] {
     const time = this.decisions.advance(dt);
     if (time === undefined) return [];
-    const view = shipView(ship, null, time);
+    // The value of supporting our own rounds comes from their telemetry, not enemy truth.
+    const view = shipView(ship, null, time, undefined, ship.weapons.rounds);
     // The captain sees every held contact; a post weighs its choices (`pull`), it hides nothing.
     const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker;
     const tracks = view.tracks.filter(t => t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting);
@@ -213,8 +228,9 @@ export class AiCaptain implements Controller {
     d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
     this.report(d);
     this.helm.step(d);
+    this.fireControl.step(d);
+    this.fireControlDecided = true;
     this.weapons.step(d);
-    this.lockOrders(d);
     return d.orders;
   }
 
@@ -489,50 +505,79 @@ export class AiCaptain implements Controller {
     return d.tracks.filter(t => t.broadcastRole !== eBroadcastRole.Nav && !t.classSure && trackRelation(d.view.identity.side, t) === eRelation.Unknown);
   }
 
-  /**
-   * The one LOCK the ship has. The helm only manoeuvres and never touches it: the attack comes
-   * first (`attackTrack`), and only a LOCK the attack does not need probes an unknown (owner, 06.12).
-   */
-  private lockOrders(d: Decision): void {
-    const attack = this.attackTrack(d);
-    if (!attack) return this.probe(d);
-    this.probing = null;
-    this.holdLock(d, attack);
+  private fireControlStates(): Record<eFireControlDecision, State<Decision>> {
+    const release = (d: Decision) => {
+      if (d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: false });
+    };
+    const next = (d: Decision) => this.fireControlChoices(d);
+    return {
+      [eFireControlDecision.Idle]: { next, enter: () => { this.fireControlTarget = null; }, act: release },
+      [eFireControlDecision.Dark]: {
+        next, enter: () => { this.fireControlTarget = null; },
+        act: d => {
+          release(d);
+          // Override any emission orders the helm proposed earlier in this decision.
+          d.orders.push({ kind: 'radar', on: false }, { kind: 'jammer', on: false });
+        },
+      },
+      [eFireControlDecision.Track]: {
+        next,
+        enter: (_d, number) => {
+          if (typeof number !== 'number') throw new Error('Fire-control choice requires a track number');
+          this.fireControlTarget = number;
+        },
+        act: d => {
+          const track = d.tracks.find(t => t.number === this.fireControlTarget);
+          if (!track) throw new Error('Fire-control choice lost its track during a decision');
+          this.holdLock(d, track);
+        },
+      },
+    };
   }
 
-  /**
-   * The track the weapons want the LOCK on: the datalink shot being worked up or just fired, else
-   * the track our datalink torpedoes ride, for a semi-active seeker in the terminal phase. None
-   * while dark, without fire control, or beyond its reach: the torpedo then rides the track and
-   * homes actively or on infrared, as the player's does.
-   */
-  private attackTrack(d: Decision): TrackView | undefined {
-    if (this.dark(d) || !d.view.radar.fireControlAvailable) return undefined;
-    let number: number | null = null;
-    if (this.weapons.state === 'salvo') number = this.shot;
-    else if (this.weapons.state === 'aim') {
-      const options = fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km).filter((option) => TORPEDOES[option.type].datalink);
-      if (options.length > 0) number = options.reduce((a, b) => (b.value > a.value ? b : a)).track;
+  private fireControlChoices(d: Decision): Choice[] {
+    if (!d.view.radar.fireControlAvailable) return [{ to: eFireControlDecision.Idle, weight: 1 }];
+    const tuning = HUNTER_TUNING.fireControl;
+    const weights = new Map<number, number>();
+    const reachable = d.tracks.filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
+    for (const round of d.ship.weapons.rounds) {
+      if (!requiresIllumination(round)) continue;
+      const track = reachable.find(t => t.number === round.trackNumber);
+      if (!track) continue;
+      const autonomous = round.seekerOn && round.mode !== eGuidanceMode.SemiActive
+        && (round.homing !== null || round.mode === eGuidanceMode.Command);
+      const value = tuning.support * seekerChance(round.type, track, d.ship) * (autonomous ? tuning.autonomousSupport : 1);
+      weights.set(track.number, (weights.get(track.number) ?? 0) + value);
     }
-    number ??= d.view.torpedoes.find((t) => TORPEDOES[t.type].datalink && t.trackAvailable)?.targetTrack ?? null;
-    const track = d.tracks.find((t) => t.number === number);
-    return track?.pos && range(d, track) <= d.view.radar.fireControlRange_km ? track : undefined;
-  }
-
-  /**
-   * Light an unidentified contact in fire-control range with the LOCK to identify it sooner: a
-   * constant chance per decision (mean `probe_s`), then the LOCK stays on it until it is
-   * identified or lost. With nothing to probe, fire control goes off.
-   */
-  private probe(d: Decision): void {
-    const candidates = this.dark(d) ? [] : this.unidentified(d).filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
-    let track = candidates.find(t => t.number === this.probing);
-    if (!track && candidates.length > 0 && this.random() < 1 - Math.exp(-HUNTER_TUNING.decide_s / HUNTER_TUNING.probe_s)) {
-      track = candidates.reduce((a, b) => (range(d, b) < range(d, a) ? b : a));
+    if (d.time - this.lastSalvo > HUNTER_TUNING.salvoInterval_s) {
+      const attacks = new Map<number, number>();
+      for (const option of fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km)) {
+        if (!launchRequiresIllumination(TORPEDOES[option.type])) continue;
+        const value = tuning.attack * option.value / TORPEDOES[option.type].warhead.damage;
+        attacks.set(option.track, Math.max(attacks.get(option.track) ?? 0, value));
+      }
+      for (const [number, value] of attacks) weights.set(number, (weights.get(number) ?? 0) + value);
     }
-    this.probing = track?.number ?? null;
-    if (track) this.holdLock(d, track);
-    else if (d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: false });
+    const dark = tuning.dark + (d.threat ? tuning.threatenedDark : 0) + (this.dark(d) ? tuning.escortDark : 0);
+    const combat = [...weights.values()].some(weight => weight > 0);
+    const probes = this.unidentified(d).filter(t => reachable.includes(t));
+    const probeChance = 1 - Math.exp(-HUNTER_TUNING.decide_s / HUNTER_TUNING.probe_s);
+    for (const track of probes) {
+      const value = this.fireControlTarget === track.number ? 1 : dark * probeChance / (1 - probeChance) / probes.length;
+      weights.set(track.number, (weights.get(track.number) ?? 0) + value);
+    }
+    const choices: Choice[] = [...weights].filter(([, weight]) => weight > 0)
+      .map(([number, weight]) => ({ to: eFireControlDecision.Track, weight, data: number }));
+    if (choices.length === 0) return [{ to: eFireControlDecision.Idle, weight: 1 }];
+    choices.push({ to: combat ? eFireControlDecision.Dark : eFireControlDecision.Idle, weight: dark });
+    const total = choices.reduce((sum, choice) => sum + choice.weight, 0);
+    const current = this.fireControlDecided ? choices.find(choice => choice.to === this.fireControl.state
+      && (choice.to !== eFireControlDecision.Track || choice.data === this.fireControlTarget)) : undefined;
+    // The idle-to-probe weight already contains its per-decision rate; do not slow it twice.
+    const reconsider = current && current.to !== eFireControlDecision.Idle
+      ? 1 - Math.exp(-HUNTER_TUNING.decide_s / tuning.reconsider_s) : 1;
+    for (const choice of choices) choice.weight = reconsider * choice.weight / total + (choice === current ? 1 - reconsider : 0);
+    return choices;
   }
 
   /** Fire control on and the LOCK on the target: it refines the track (§7.2.1) and guides FAST. */
@@ -561,10 +606,14 @@ export class AiCaptain implements Controller {
           const options = fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km);
           // The shot is gone (the track lost, out of range, tubes empty): the solution with it.
           if (options.length === 0) return [{ to: 'hold', weight: 1 }];
+          // Do not queue a semi-active launch on the LOCK this decision is releasing or moving.
+          const ready = options.filter((option) => !launchRequiresIllumination(TORPEDOES[option.type])
+            || (d.view.lock === option.track && this.fireControlTarget === option.track));
+          if (ready.length === 0) return [{ to: 'aim', weight: 1 }];
           // Waiting can at best turn the best shot now into a perfect one: that is what it is worth.
           const best = options.reduce((a, b) => (b.value > a.value ? b : a));
           return [
-            ...options.map((option) => ({ to: 'salvo', weight: option.value, data: option })),
+            ...ready.map((option) => ({ to: 'salvo', weight: option.value, data: option })),
             { to: 'aim', weight: best.shortfall },
           ];
         },
@@ -576,7 +625,6 @@ export class AiCaptain implements Controller {
             d.orders.push({ kind: 'launch', track: option.track, tube });
           }
           this.lastSalvo = d.time;
-          this.shot = option.track;
         },
         next: () => [{ to: 'hold', weight: 1 }],
       },

@@ -1,8 +1,8 @@
 // Torpedo sensing, steering and termination reasons.
 // Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
 
-/** Terminal acquisition channels, tried in each torpedo catalogue entry's declared order. */
-export enum eSeekerMode {
+/** Guidance modes; fitted terminal receivers are tried in catalogue order. */
+export enum eGuidanceMode {
   /** Follow reflected energy from the launching ship's fire-control radar. */
   SemiActive = 'semiActive',
   /** Search with the torpedo's own transmitting radar. */
@@ -11,6 +11,8 @@ export enum eSeekerMode {
   AntiRadiation = 'antiRadiation',
   /** Follow an infrared source such as an engine plume. */
   Infrared = 'infrared',
+  /** Follow command updates received from the launching ship over datalink. */
+  Command = 'command',
 }
 
 /** Torpedo steering laws (torpedo.ts). */

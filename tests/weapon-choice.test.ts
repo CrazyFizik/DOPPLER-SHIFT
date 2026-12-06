@@ -28,7 +28,7 @@ test('a FAST chance is its components footprints, each 1 − exp(−R²/U²), mi
   const fast = TORPEDOES.fast;
   const { semiActive, active } = fast.seeker;
   // No radar has measured the echo yet: both footprints are taken at the handover.
-  const footprint = fast.datalink!.handover_km * Math.tan(semiActive!.fov_deg * DEG);
+  const footprint = fast.midcourse!.handover_km * Math.tan(semiActive!.fov_deg * DEG);
   expect(active!.fov_deg).toBe(semiActive!.fov_deg);
   expect(seekerChance('fast', view({ uncertainty: footprint }), ship)).toBeCloseTo(1 - Math.exp(-2), 6);
   expect(seekerChance('fast', view({ uncertainty: 10 }), ship)).toBeGreaterThan(0.999);
@@ -37,13 +37,13 @@ test('a FAST chance is its components footprints, each 1 − exp(−R²/U²), mi
   // the LOCK's reflection still reaches the handover.
   const rcs = 2;
   const reach = activeReach_km(active!, rcs);
-  expect(reach).toBeLessThan(fast.datalink!.handover_km);
+  expect(reach).toBeLessThan(fast.midcourse!.handover_km);
   const lit = semiActiveReach_km(semiActive!, ship.sensors.radar.spec.fireControl, 1, rcs, 5_000);
-  expect(lit).toBeGreaterThan(fast.datalink!.handover_km);
+  expect(lit).toBeGreaterThan(fast.midcourse!.handover_km);
   const u = 200;
   const p = (look: number, fov: number) => 1 - Math.exp(-((look * Math.tan(fov * DEG) / u) ** 2));
   expect(seekerChance('fast', view({ uncertainty: u, rcs }), ship))
-    .toBeCloseTo(1 - (1 - p(fast.datalink!.handover_km, semiActive!.fov_deg)) * (1 - p(reach, active!.fov_deg)), 6);
+    .toBeCloseTo(1 - (1 - p(fast.midcourse!.handover_km, semiActive!.fov_deg)) * (1 - p(reach, active!.fov_deg)), 6);
   // Beyond fire-control range there is no LOCK to ride: the active radar alone.
   const far = ship.units.avionics.fireControl.spec.range_km + 1_000;
   expect(seekerChance('fast', view({ pos: { x: far, y: 0 }, uncertainty: u, rcs }), ship)).toBeCloseTo(p(reach, active!.fov_deg), 6);

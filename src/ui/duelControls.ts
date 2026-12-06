@@ -173,7 +173,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       body: [
         `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
         'NAV is the plot and helm. RMB, or COURSE [C] then a click, sets a destination; SHIFT+RMB, or PLOT [T] then a click per point, lays waypoints; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
-        'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. FAST rides your LOCK; ARM homes on a radar or jammer.',
+        'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. TRACK continuously follows the contact before launch; ILLUM supports a round afterward. FAST prefers semi-active guidance, so keep illumination to maintain that channel, even after seeker opening. You may release LOCK or change targets: unsupported FAST follows its last estimate until its active seeker can acquire. Another shot at the same target does not interrupt support. ARM follows radar or jammer emissions, then heat, without LOCK. A true datalink uses ship track updates, not illumination; neither fitted round uses it. Yellow RWR bearings mean tracking; red means illumination or an active seeker.',
         'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
         first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
       ],

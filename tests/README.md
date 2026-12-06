@@ -48,6 +48,50 @@ replays retain 120 seconds. These limits detect hangs; they are not performance
 assertions. Aim for under two minutes for fast tests plus build on the development
 machine, then inspect the slowest cases if it grows. Timings vary with CPU load.
 
+## Sensor validation scope
+
+The game requires useful uncertainty, not perfect detection. Weak contacts,
+unresolved groups, coherent false returns and mistaken hypotheses can be valid
+outcomes. NaN, double-counted reports, hidden-truth association and artificial
+certainty are not. Test quality and information age as well as contact counts.
+
+| Entity or boundary | Representative tests |
+|---|---|
+| Receiver physics and availability | [sensors](sensors.test.ts), [sensor channels](sensor-channels.test.ts), [infrared absence](infrared-absence.test.ts), [passive Doppler](passive-doppler.test.ts) |
+| Bearing filtering, resolution and handoff | [bearing rate](bearing-rate.test.ts), [fragments and groups](bearing-fragments.test.ts), [uncertainty](bearing-uncertainty.test.ts) |
+| Association, fusion and identity | [ESM association](esm-association.test.ts), [track identity](track-identity.test.ts), [initiators](track-initiators.test.ts), [track modes](track-modes.test.ts), [classifier](classifier.test.ts), [truth boundary](truth-firewall.test.ts) |
+| Guidance, warning and captain decisions | [RWR](rwr.test.ts), [weapons](weapons.test.ts), [weapon choice](weapon-choice.test.ts), [captain](hunter-captain.test.ts) |
+| Long receiver and encounter behaviour | [sensors](nightly/sensors-long.test.ts), [radar pace](nightly/radar-pace.test.ts), [weapons](nightly/weapons-replay.test.ts), [captain](nightly/hunter-replay.test.ts), [opening](nightly/sector-opening.test.ts) |
+
+This is targeted coverage, not a complete matrix of IR, ESM, PCL, SEARCH and FC.
+Some cases use controlled observations to isolate a tracker contract; others
+exercise real receivers and encounters. Keep that distinction explicit.
+The captain's first-choice samples do not establish the distribution of
+long-running LOCK retention. A successful shot or a quiet opening does not
+calibrate a fleet-wide hit or false-attack probability.
+
+Future measurements should compare information gained with exposure paid:
+passive watch, brief/continuous search, support/release/retargeting, burn/coast
+and timed EW/decoy manoeuvres. Record the opponent's detection and firing
+opportunities too. Use fixed observation tapes for algorithm comparisons and
+paired full encounters for tactical outcomes. Do not silently substitute zero
+for a contact or identification that never occurred before a run ended.
+
+### Proposed grouping, not yet applied
+
+Group sensor tests by signatures/receivers, tracking/fusion/lifecycle and
+identification, with separate guidance/RWR integration and captain-policy
+groups. Fast versus nightly remains an execution-cost axis, not an entity.
+Statistical tests can stay fast when their runtime permits it.
+
+Start with a mechanical move that preserves test names, seeds, time steps,
+durations, assertions and tolerances. Reuse the existing [fixtures](fixtures/)
+and restore every temporary tuning/catalogue override. Add missing behaviours
+afterward; do not use the move to hide failures or freeze provisional balance
+numbers as permanent contracts.
+
+## Continuous integration
+
 The standalone [CI workflow](../.github/workflows/tests.yml) runs fast tests and
 a build on pushes to `main` and pull requests. The complete suite and build run
 daily at 21:23 UTC (02:23 at UTC+05:00) and on manual dispatch. This workflow is

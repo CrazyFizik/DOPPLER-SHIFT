@@ -49,10 +49,13 @@ test.each([true, false])('her own emissions give her away: the captain attacks w
 
 test('a public launch declaration identifies the firing faction only on an independently observed track', () => {
   const duel = onWatchDuel();
+  // Keep the setup independent of the captain's probabilistic early shot and emission choices.
+  for (const tube of duel.raider.weapons.tubes) tube.readyAt = Infinity;
   duel.playerHelm.push({ kind: 'transponder', on: false });
   duel.playerHelm.push({ kind: 'radar', on: true });
   for (let i = 0; i < 300 / SIM_DT; i++) stepHunterDuel(duel);
   expect(duel.raider.weapons.totalLaunches).toBe(0);
+  for (const tube of duel.raider.weapons.tubes) tube.readyAt = 0;
   const assigned = duel.player.sensors.tracker.tracks.find(t => t.key === duel.raider.id && t.status === eTrackStatus.Confirmed)!;
   duel.playerHelm.push({ kind: 'launch', track: assigned.number });
   // The raider answers once its own track is precise enough to shoot (seeker chance times warhead, weighed by roulette).

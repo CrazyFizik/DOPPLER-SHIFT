@@ -19,7 +19,7 @@ import { EW_SUITES } from '../src/sim/sensors/ewBlueprints';
 import { eUnitStatus, eSide, eSection, eHitSide } from '../src/sim/ship/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 import { eRangeSensor } from '../src/sim/sensors/enums';
-import { eSeekerMode } from '../src/sim/weapons/enums';
+import { eGuidanceMode } from '../src/sim/weapons/enums';
 
 function ship() {
   return createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
@@ -143,7 +143,7 @@ test('offline sensors receive no plots and an offline PDS cannot fire', () => {
   const encounter = createEncounter(7, [target, other]);
   encounter.torpedoes.push({
     id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: target.id, trackNumber: 1, pos: { x: 30, y: 0 }, vel: { x: 0, y: 0 },
-    deltaVLeft: 0, homing: other.id, seekerOn: true, type: 'fast', mode: eSeekerMode.Active, closest: null, burning: false,
+    deltaVLeft: 0, homing: other.id, seekerOn: true, type: 'fast', mode: eGuidanceMode.Active, closest: null, burning: false,
     aim: { pos: { ...other.helm.s.pos }, vel: { x: 0, y: 0 }, time: 0 }, launched: 0,
   });
   const ammo = pdsAmmo(other);
@@ -167,6 +167,8 @@ test('an impaired bay reloads more slowly while an offline bay keeps its magazin
       }], [], time, target.helm.s.pos);
     }
     const track = target.sensors.tracker.tracks[0];
+    applyOrder(target, { kind: 'fireControl', on: true });
+    applyOrder(target, { kind: 'lock', track: track.number });
     applyOrder(target, { kind: 'launch', track: track.number });
     stepEncounter(encounter, SIM_DT);
     const bay = target.units.weapons.bay.effectiveness();

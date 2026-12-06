@@ -26,6 +26,8 @@ test('SALVO shows the next occupied tube reloading for 600 game seconds, includi
   const view = () => shipView(player, null, encounter.tick * SIM_DT).weapons;
   expect(view()).toMatchObject({ tubesReady: 4, nextTubeReadyIn: 0, tubeReadyIn: [0, 0, 0, 0] });
   const track = raiderTrack(player, raider);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
   order({ kind: 'launch', track });
   step(SIM_DT);
   expect(view()).toMatchObject({ tubesReady: 3, nextTubeReadyIn: 600, tubeReadyIn: [600, 0, 0, 0] });
@@ -188,7 +190,10 @@ test('automatic point defence intercepts the incoming torpedo, spends ammunition
   const { player, raider, encounter, step, order } = duel(3_000, SURE_PDS);
   order({ kind: 'radar', on: true });
   step(4 * SENSOR_TUNING.radar.scan_s);
-  order({ kind: 'launch', track: raiderTrack(player, raider) });
+  const track = raiderTrack(player, raider);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
+  order({ kind: 'launch', track });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
   const full = pdsAmmo(raider);
@@ -204,10 +209,13 @@ test('a chaff cloud in the seeker basket, stronger than the ship, takes the torp
   const { player, raider, encounter, step, order } = duel();
   order({ kind: 'radar', on: true });
   step(4 * SENSOR_TUNING.radar.scan_s);
-  order({ kind: 'launch', track: raiderTrack(player, raider) });
+  const track = raiderTrack(player, raider);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
+  order({ kind: 'launch', track });
   step(1);
   const near = () => Math.hypot(encounter.torpedoes[0].pos.x - raider.helm.s.pos.x, encounter.torpedoes[0].pos.y - raider.helm.s.pos.y);
-  for (let s = 0; s < 1_500 && near() > TORPEDOES.fast.datalink!.handover_km + 300; s++) step(1);
+  for (let s = 0; s < 1_500 && near() > TORPEDOES.fast.midcourse!.handover_km + 300; s++) step(1);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [{ kind: 'chaff' }];
   step(SIM_DT);
   (raider.controller as unknown as { orders: () => Order[] }).orders = () => [];

@@ -564,6 +564,11 @@ function hullFactors(emitters: readonly EmitterEvidence[], library: readonly Hul
 /** The categories whose objects never transmit: an ESM intercept on their bearing is of something else. */
 const SILENT: readonly (eCategory | null)[] = [eCategory.Rock, eCategory.Debris, eCategory.Decoy, null];
 
+function sameReply(a: IffReply | null | undefined, b: IffReply | null | undefined): boolean {
+  return a === b || (!!a && !!b && a.side === b.side && a.pennant === b.pennant
+    && a.fleetClass === b.fleetClass && a.prefix === b.prefix && a.rank === b.rank && a.name === b.name);
+}
+
 /**
  * Classify one track: its posterior, the ladder's rungs it has reached, its standard identity, and
  * the evidence lines for its contact card. Identification starts once the CMS holds the track: TRK,
@@ -582,7 +587,8 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   // IFF answer, declaration, library or receiver effectiveness changed. Observer movement and
   // time alone (an absence or a silence) refresh within `refresh_s`, not on every moving tick.
   const stamp = track.classified;
-  if (stamp && stamp.time >= track.lastUpdate && stamp.iff === track.iff && stamp.declared === track.declaredSide
+  if (stamp && (stamp.time >= track.lastUpdate || (track.classSure && track.sideSure))
+    && sameReply(stamp.iff, track.iff) && stamp.declared === track.declaredSide
     && stamp.hostileAct === track.hostileAct
     && stamp.library === context.library && stamp.irst === context.irst && stamp.esm === context.esm
     && context.time - stamp.time < c.refresh_s) return;
@@ -631,7 +637,8 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   for (let i = 0; i < list.length; i++) if (SILENT.includes(list[i].category)) silent += p[i];
   track.silent = silent >= firm;
   // Its LOCK on us is hostile behaviour, whatever its navy.
-  const lockedUs = track.emitters?.some((estimate) => estimate.kind === eEmitterKind.FireControl) ?? false;
+  const lockedUs = track.emitters?.some((estimate) => estimate.kind === eEmitterKind.FireControl
+    && context.time - estimate.heard <= 2 * SENSOR_TUNING.esm.update_s) ?? false;
   if (lockedUs) lines.push('LOCK ON US');
   track.identity = standardIdentity(track, context, p, evidence, lockedUs);
   track.clues = lines;

@@ -4,7 +4,7 @@ import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
-import { eSeekerMode, eGuidanceLaw } from '../sim/weapons/enums';
+import { eGuidanceMode, eGuidanceLaw } from '../sim/weapons/enums';
 import { eRelation, eStandardIdentity } from '../sim/ship/enums';
 import { eAssessment, eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
 
@@ -17,7 +17,7 @@ import { eAssessment, eTrackMode, eTrackSource, eTrackStatus } from '../sim/sens
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const marks = { [eRelation.Friendly]: '○', [eRelation.Neutral]: '△', [eRelation.Hostile]: '◇', [eRelation.Unknown]: '□' } as const satisfies Record<eRelation, string>;
-const SEEKERS = { [eSeekerMode.SemiActive]: 'SARH', [eSeekerMode.Active]: 'ARH', [eSeekerMode.AntiRadiation]: 'ARM', [eSeekerMode.Infrared]: 'IR' } as const satisfies Record<eSeekerMode, string>;
+const SEEKERS = { [eGuidanceMode.SemiActive]: 'SARH', [eGuidanceMode.Active]: 'ARH', [eGuidanceMode.AntiRadiation]: 'ARM', [eGuidanceMode.Infrared]: 'IR', [eGuidanceMode.Command]: 'CMD' } as const satisfies Record<eGuidanceMode, string>;
 /** Standard identity, short enough for one row. */
 const IDENTITIES = {
   [eStandardIdentity.Pending]: 'PENDING', [eStandardIdentity.Unknown]: 'UNKNOWN', [eStandardIdentity.AssumedFriend]: 'ASM FRIEND',

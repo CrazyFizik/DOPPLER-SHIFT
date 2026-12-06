@@ -213,6 +213,10 @@ test('HOSTILE needs a hostile act or evidence only the enemy explains; a LOCK on
   classifyTrack(locking, blind);
   expect(locking.clues).toContain('LOCK ON US');
   expect(locking.identity).toBe(eStandardIdentity.Suspect);
+  const silentLocker = held();
+  silentLocker.emitters = locking.emitters.map(emitter => ({ ...emitter, heard: 1_190 }));
+  classifyTrack(silentLocker, blind);
+  expect(silentLocker.clues).not.toContain('LOCK ON US');
   // A round it guides at us: a hostile act.
   locking.hostileAct = 1_200;
   classifyTrack(locking, blind);

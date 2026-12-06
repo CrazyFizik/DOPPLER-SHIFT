@@ -92,6 +92,16 @@ describe('gated centroid with glow (the default)', () => {
     for (; k < silent + forget + 2; k++) updateTracker(tracker, [], [], k, origin);
     expect(live(tracker)).toHaveLength(0);
   });
+
+  test('an isolated unconfirmed intercept expires when its confirmation window closes', () => {
+    const tracker = createTracker();
+    updateTracker(tracker, [], [tone(40)], 0, origin);
+    expect(live(tracker)).toHaveLength(1);
+    for (let time = 1; time <= SENSOR_TUNING.tracker.confirmFrames * SENSOR_TUNING.esm.update_s + 1; time++) {
+      updateTracker(tracker, [], [], time, origin);
+    }
+    expect(tracker.tracks).toHaveLength(0);
+  });
 });
 
 describe('nearest neighbour, M of N and Wald (kept)', () => {

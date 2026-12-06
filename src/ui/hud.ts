@@ -670,7 +670,7 @@ export function createHud(
       let fireControlState = 'OFF';
       if (fcOffline) fireControlState = 'OFFLINE';
       // The key shows the mode only: the locked track's number is on the TARGET card.
-      else if (w.radar.fireControlOn) fireControlState = w.lock === null ? 'STBY' : w.radar.illuminating ? 'ILLUM' : 'LOCK';
+      else if (w.radar.fireControlOn) fireControlState = w.radar.fireControlMode ?? (w.lock === null ? 'STBY' : w.radar.illuminating ? 'ILLUM' : 'TRACK');
       // One key drives both radars: it shows the lock when there is one, else what transmits.
       let radarState = searchState;
       if (!sensorsOffline) {

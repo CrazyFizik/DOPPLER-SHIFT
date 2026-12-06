@@ -1,6 +1,6 @@
 // Torpedoes: a point mass with a vector drive and its own Δv budget, guided in two phases.
-//   Midcourse — the launching ship's track of the target, sent over the datalink every tick
-//               while that track exists; otherwise the last estimate.
+//   Midcourse — the fitted channel: semi-active illumination or datalink track updates.
+//               Without support the round keeps its last estimate.
 //   Terminal  — the seeker opens near the aim point in the first of its type's modes that finds
 //               a target in its basket (torpedoBlueprints.ts).
 // The midcourse and the radar seekers steer by proportional navigation, a = N·Vc·λ̇ across the
@@ -10,9 +10,9 @@
 // phase. Only the fuse bursts; a round that misses, has spent its Δv for a while, or has outlived
 // its last fix on the target disarms and is lost (encounter.ts).
 import { add, length, scale, sub, type Vec2 } from '../vec';
-import { TORPEDOES, type TorpedoType } from './torpedoBlueprints';
+import { seekerModes, TORPEDOES, type TorpedoBlueprint, type TorpedoType } from './torpedoBlueprints';
 import { WEAPON_TUNING } from './tuning';
-import { type eSeekerMode, eGuidanceLaw } from './enums';
+import { eGuidanceMode, eGuidanceLaw } from './enums';
 
 export interface Torpedo {
   id: number;
@@ -22,8 +22,8 @@ export interface Torpedo {
   /** The owner's assigned contact number, stable even after that track is lost. */
   trackNumber: number;
   type: TorpedoType;
-  /** The seeker mode in use once the terminal phase is open (null: still searching, or midcourse). */
-  mode: eSeekerMode | null;
+  /** Midcourse mode or terminal receiver currently tried; `homing` tells whether it acquired. */
+  mode: eGuidanceMode | null;
   /** Distance to the nearest hostile ship last tick, km: the fuse bursts on the way out of a near miss. */
   closest: number | null;
   pos: Vec2;
@@ -50,6 +50,17 @@ export interface Torpedo {
 export interface AimPoint {
   pos: Vec2;
   vel: Vec2;
+}
+
+/** Preserve configured priority: opening the seeker is not an autonomous handoff. */
+export function requiresIllumination(torpedo: Torpedo, spec: TorpedoBlueprint = TORPEDOES[torpedo.type]): boolean {
+  if (!torpedo.seekerOn) return spec.midcourse?.mode === eGuidanceMode.SemiActive;
+  const modes = seekerModes(spec);
+  const semi = modes.indexOf(eGuidanceMode.SemiActive);
+  if ((torpedo.homing === null && torpedo.mode !== eGuidanceMode.Command) || torpedo.mode === null) {
+    return semi >= 0 || spec.midcourse?.mode === eGuidanceMode.SemiActive;
+  }
+  return semi >= 0 && semi <= modes.indexOf(torpedo.mode);
 }
 
 /** The steering law in use: the seeker mode's once the terminal phase is open. */

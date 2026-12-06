@@ -1,4 +1,4 @@
-import { ewEffectiveness, fireControlEffectiveness, radarEffectiveness, sensorEffectiveness } from './spaceShip';
+import { ewEffectiveness, fireControlEffectiveness, fireControlMode, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
 import { esmPowerOf, esmReach_km, searchRange } from '../sensors/radarEquation';
 import { SNR_REF } from '../sensors/signature';
@@ -24,8 +24,8 @@ import { guidanceLaw, type Torpedo } from '../weapons/torpedo';
 
 import type { TorpedoType } from '../weapons/torpedoBlueprints';
 import type { ePowerState, eRank, eSide, eStandardIdentity } from './enums';
-import { eSensorUnitKey, type eEmitterKind, type eAssessment, eTrackMode, type eTrackSource, eTrackStatus, type eCategory } from '../sensors/enums';
-import { type eGuidanceLaw, eSeekerMode } from '../weapons/enums';
+import { eFireControlMode, eSensorUnitKey, type eEmitterKind, type eAssessment, eTrackMode, type eTrackSource, eTrackStatus, type eCategory } from '../sensors/enums';
+import { type eGuidanceLaw, eGuidanceMode } from '../weapons/enums';
 
 /** One of the ship's own tracks, as its tracker holds it. */
 export interface TrackView {
@@ -99,8 +99,8 @@ export interface OwnTorpedoView {
   vel: Vec2;
   seekerOn: boolean;
   type: TorpedoType;
-  /** The seeker mode in use once the terminal phase is open. */
-  mode: eSeekerMode | null;
+  /** The midcourse guidance mode or the terminal receiver currently tried. */
+  mode: eGuidanceMode | null;
   /** The steering law in use: proportional navigation, or pure pursuit on an infrared seeker. */
   law: eGuidanceLaw;
   /** The fuse is armed (clear of its launcher); false: still safe. */
@@ -131,7 +131,9 @@ export interface ShipView extends WorldView {
     fireControlAvailable: boolean;
     /** The fire-control radar's range, km: no LOCK farther, and the WPN scope's widest RANGE. */
     fireControlRange_km: number;
-    /** It illuminates the locked contact for our semi-active torpedo in the terminal phase (ILLUM). */
+    /** Commanded mode; omitted only by legacy hand-built display fixtures. */
+    fireControlMode?: eFireControlMode;
+    /** It supports a semi-active round from launch, including terminal search and reacquisition. */
     illuminating: boolean };
   /** ESM, IR and passive radar work (the shared sensor electronics). */
   /** ESM and its radar warning receiver work. */
@@ -205,7 +207,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     view.mature = false;
   }
   const radar = ship.sensors.radar;
-  const lockKey = radar.illuminated ?? undefined;
+  const fcMode = fireControlMode(ship, torpedoes);
   const radarAvailable = radarEffectiveness(ship) > 0;
   const fireControlAvailable = fireControlEffectiveness(ship) > 0;
   const drfm = ship.ew.drfm;
@@ -221,8 +223,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
       sees_km: Math.min(radar.range_km, searchRange(radar.spec, radarFrame(radar), hullRcs(ship.blueprint), SNR_REF, radarEffectiveness(ship))),
       heard_km: esmReach_km(esmPowerOf(radar.spec, false, radarEffectiveness(ship))),
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
-      illuminating: fireControlAvailable && radar.fireControlOn && lockKey !== undefined && torpedoes.some((t) => t.ownerId === ship.id
-        && t.seekerOn && t.mode === eSeekerMode.SemiActive && t.homing === lockKey) },
+      fireControlMode: fcMode, illuminating: fcMode === eFireControlMode.Illuminate },
     esmAvailable: sensorEffectiveness(ship, eSensorUnitKey.Esm) > 0,
     cmsAvailable: sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,

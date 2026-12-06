@@ -40,12 +40,13 @@ function illuminatorTrack(candidates: readonly BearingCandidate[], bearing: numb
  */
 export function stepPassiveRadar(own: Signature, others: readonly Signature[], effectiveness: number, dt: number,
   random: () => number, tracks: readonly Track[], time: number): RadarPlot[] {
+  if (effectiveness <= 0) return [];
   const t = SENSOR_TUNING.radar;
   const threshold = thresholdFor(t.pfa);
   const plots: RadarPlot[] = [];
   // The tracks a direct pulse may come from: ranged, seen by our own radar. Nothing here changes them.
   let lit: BearingCandidate[] | undefined;
-  for (const illuminator of others) {
+  for (const [look, illuminator] of others.entries()) {
     if (!illuminator.radar || illuminator.radar.power <= 0) continue;
     const charted = illuminator.broadcastRole === eBroadcastRole.Nav;
     let held: Track | undefined;
@@ -158,7 +159,7 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
         };
       }
       plots.push({
-        kind: eRangeSensor.Passive, objectId: target.id, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
+        kind: eRangeSensor.Passive, look, objectId: target.id, pos: { x: own.pos.x + pos.x, y: own.pos.y + pos.y },
         velocityProjection,
         bearing, range: measured, errAlong, errCross: measured * errBearing, snr, amplitude,
         perRcs: bistaticSnrPerM2(illuminator.radar, Math.max(1, pathEstimate), measured, effectiveness),
@@ -177,6 +178,7 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
  */
 export function stepEsm(own: Signature, others: readonly Signature[], effectiveness: number,
   random: () => number): BearingPlot[] {
+  if (effectiveness <= 0) return [];
   const plots: BearingPlot[] = [];
   const esm = SENSOR_TUNING.esm;
   for (const emitter of others) {
@@ -184,6 +186,7 @@ export function stepEsm(own: Signature, others: readonly Signature[], effectiven
     if (!transmissions || transmissions.length === 0) continue;
     const offset = sub(emitter.pos, own.pos);
     const range = length(offset);
+    if (range === 0) continue;
     const bearing = angleOf(offset);
     if (inBaffles(own, bearing)) continue;
     for (const transmission of transmissions) {
@@ -229,13 +232,19 @@ export function createIrstMemory(): IrstMemory {
  */
 export function stepInfrared(own: Signature, others: readonly Signature[], effectiveness: number,
   random: () => number, memory: IrstMemory = createIrstMemory()): BearingPlot[] {
+  if (effectiveness <= 0) {
+    memory.spots.clear();
+    return [];
+  }
   const plots: BearingPlot[] = [];
   const ir = SENSOR_TUNING.ir;
   const seen: { index: number; source: Signature; bearing: number; snr: number }[] = [];
   others.forEach((source, index) => {
     if (source.ir <= 0) return;
     const offset = sub(source.pos, own.pos);
-    const ratio = ir.rangeRef_km / length(offset);
+    const range = length(offset);
+    if (range === 0) return;
+    const ratio = ir.rangeRef_km / range;
     const bearing = angleOf(offset);
     if (inBaffles(own, bearing)) return;
     seen.push({ index, source, bearing, snr: source.ir * ratio * ratio * effectiveness });

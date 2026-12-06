@@ -7,14 +7,15 @@ import type { Base } from '../game/sectorMap';
 import { baseColor } from '../render/sectorChart';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
-import { eSeekerMode, eGuidanceLaw } from '../sim/weapons/enums';
+import { eGuidanceMode, eGuidanceLaw } from '../sim/weapons/enums';
 import { eRelation } from '../sim/ship/enums';
 import { eTrackMode, eTrackSource, eTrackStatus, eAssessment } from '../sim/sensors/enums';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const marks = { [eRelation.Friendly]: '○', [eRelation.Neutral]: '△', [eRelation.Hostile]: '◇', [eRelation.Unknown]: '□' } as const satisfies Record<eRelation, string>;
-const SEEKER_NAMES = { [eSeekerMode.SemiActive]: 'semi-active', [eSeekerMode.Active]: 'active',
-  [eSeekerMode.AntiRadiation]: 'anti-radiation', [eSeekerMode.Infrared]: 'infrared' } as const satisfies Record<eSeekerMode, string>;
+const SEEKER_NAMES = { [eGuidanceMode.SemiActive]: 'semi-active', [eGuidanceMode.Active]: 'active',
+  [eGuidanceMode.AntiRadiation]: 'anti-radiation', [eGuidanceMode.Infrared]: 'infrared',
+  [eGuidanceMode.Command]: 'command' } as const satisfies Record<eGuidanceMode, string>;
 
 interface Readout {
   label: string;

@@ -10,12 +10,12 @@ import { drawTracks } from '../src/render/tracks';
 import { navContactDetails } from '../src/ui/navContactCard';
 import { eFleetClass, eShipTypeCode, eSide, eRelation } from '../src/sim/ship/enums';
 import { eTrackMode, eTrackStatus, eTrackSource } from '../src/sim/sensors/enums';
-import { eSeekerMode } from '../src/sim/weapons/enums';
+import { eGuidanceMode } from '../src/sim/weapons/enums';
 
 function munition(id: number, ownerId: number, launchNumber: number): Torpedo {
   return {
     id, ownerId, launchNumber, pos: { x: 100, y: 50 }, vel: { x: 2, y: 0 },
-    trackNumber: 99, launched: 30, deltaVLeft: 7, homing: 77, seekerOn: true, type: 'fast', mode: eSeekerMode.Active, closest: null, burning: false,
+    trackNumber: 99, launched: 30, deltaVLeft: 7, homing: 77, seekerOn: true, type: 'fast', mode: eGuidanceMode.Active, closest: null, burning: false,
     aim: { pos: { x: 200, y: 80 }, vel: { x: 0, y: 0 }, time: 30 },
   };
 }
@@ -251,7 +251,7 @@ test('a dead-reckoned contact (coasting) cannot be fired on: no sensor holds it'
 
 test('an own torpedo card shows its steering law and fuse state; another ship\'s rounds have no card', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  const ours = { ...munition(7, 1, 2), mode: eSeekerMode.Infrared as const };
+  const ours = { ...munition(7, 1, 2), mode: eGuidanceMode.Infrared as const };
   const view = (armed: boolean) => shipView(ship, null, 42, undefined, [{ ...ours, armed }, { ...munition(8, 2, 1), armed: true }]);
   const safe = view(false);
   expect(safe.torpedoes).toHaveLength(1);

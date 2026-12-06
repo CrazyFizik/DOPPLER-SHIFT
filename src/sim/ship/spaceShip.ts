@@ -16,8 +16,9 @@ import { createTracker, type Track, type Tracker } from '../sensors/tracker';
 import { createIrstMemory, type IrstMemory } from '../sensors/passive';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
+import { requiresIllumination, type Torpedo } from '../weapons/torpedo';
 import { ePowerState, type eShipLoss, type eSide, type eSection, eUnitStatus } from './enums';
-import { eTrackSource, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
+import { eFireControlMode, eTrackSource, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
 
 /** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
 export type Order =
@@ -68,6 +69,11 @@ export interface ShipWeapons {
   totalLaunches: number;
   /** Game time until which a launch publicly declares our faction to observers of this contact. */
   declarationUntil: number;
+  /**
+   * Our own rounds in flight, as the weapons officer follows them (the launch log and the LOCK
+   * they ride): the encounter refreshes the list before the captain's orders.
+   */
+  rounds: readonly Torpedo[];
   /** Launches requested this tick (track number, tube or null for the first ready). The encounter validates them. */
   launches: { track: number; tube: number | null }[];
   /** Point defence: each mount's loaded seconds of fire and reload end (0: not reloading), and the reserve. */
@@ -202,7 +208,7 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
     get magazine() {
       return TORPEDO_TYPES.reduce((sum, type) => sum + this.stores[type], 0) + this.tubes.filter((tube) => tube.loaded).length;
     },
-    launches: [], totalLaunches: 0, declarationUntil: 0,
+    launches: [], rounds: [], totalLaunches: 0, declarationUntil: 0,
     pds: {
       mounts: Array.from({ length: blueprint.pds.mounts }, () => ({ ammo_s: blueprint.pds.magazine_s, reloadUntil: 0 })),
       reserve_s: blueprint.pds.reserve_s,
@@ -380,6 +386,24 @@ export function fireControlTrack(ship: SpaceShip, number: number | null) {
   if (!track || fireControlEffectiveness(ship) <= 0) return undefined;
   const own = ship.helm.s.pos;
   return Math.hypot(track.pos!.x - own.x, track.pos!.y - own.y) <= ship.units.avionics.fireControl.spec.range_km ? track : undefined;
+}
+
+/**
+ * A track our LOCK lights: fire control on, the LOCK on it and within reach. A semi-active round
+ * (FAST) is launched only at such a track and rides the LOCK's echo from the tube (sensor-model §6).
+ */
+export function lockedTrack(ship: SpaceShip, number: number) {
+  const radar = ship.sensors.radar;
+  return radar.fireControlOn && radar.lock === number ? fireControlTrack(ship, number) : undefined;
+}
+
+/** Commanded RF mode. Whether its beam actually reaches a target is separate physical evidence. */
+export function fireControlMode(ship: SpaceShip, rounds: readonly Torpedo[] = ship.weapons.rounds): eFireControlMode {
+  const radar = ship.sensors.radar;
+  if (!radar.fireControlOn || fireControlEffectiveness(ship) <= 0) return eFireControlMode.Off;
+  if (!fireControlTrack(ship, radar.lock)) return eFireControlMode.Standby;
+  return rounds.some(round => round.ownerId === ship.id && round.trackNumber === radar.lock && requiresIllumination(round))
+    ? eFireControlMode.Illuminate : eFireControlMode.Track;
 }
 
 /** Point defence ammunition aboard, s of fire: loaded in the mounts plus the reserve. */

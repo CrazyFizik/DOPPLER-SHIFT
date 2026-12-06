@@ -6,10 +6,19 @@ The jam release uses the ship’s former name, *Kestrel*.
 
 ## Your first patrol
 
-1. **Read the briefing on COMM.** You start at rest at New Khiva with both radars and the transponder off. Time starts at ×1. The first task names one Royal patrol boat and marks Hunting Zone Alpha on NAV. The circle has a radius of 800 km and its centre lies 2,500–3,500 km from New Khiva.
+1. **Read the briefing on COMM.** You start at rest at New Khiva with both radars and the transponder off. Time starts at ×1. Fleet Command leads you through a navigation mark and a reconnaissance point before the hunt. The Royal patrol begins far from the base; follow each new order rather than expecting an immediate close-range duel.
 2. **Plot an approach on NAV.** Right-click a destination, or press **COURSE [C]** and click once. To add waypoints, use Shift + right-click or activate **PLOT [T]** and click each point. Press **T** again to leave PLOT. **KEEP [K]** starts on, so the autopilot flies through the final point. Switch KEEP off to arrive at rest, or use **STOP [H]** to brake now. Opening NAV sets time to ×60.
-3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV switches on search and fire control together. Bearing colour shows the sensor: magenta for ESM, violet for IR. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
-4. **Choose a target on NAV or WPN.** Fire control follows an eligible selected ranged track within its own range. FAST uses ranged track updates in flight and can home on fire-control illumination near the target. An ESM-only bearing needs ARM. Both torpedoes can launch on an IR bearing and use their infrared seekers. A yellow tube key means its loaded weapon has no firing channel to that contact. SALVO fires eligible ready tubes. WPN lets you choose a loader for each tube. Point defence engages incoming torpedoes automatically while it has ammunition.
+3. **Build a contact.** ESM hears transmitters and IR sees heat. Both can give you a bearing before you know the range. RADAR on NAV and WPN switches search and fire control together. Bearing colour shows the sensor: magenta for ESM, violet for IR. Click a symbol, bearing or CONTACTS row to inspect it. Radial speed is labelled **RV** on the NAV contact card and **Vr** on WPN. A negative value means the contact is closing and a positive value means it is opening. Symbol colour and shape show the affiliation your ship has observed.
+4. **Choose a target on NAV or WPN.** Fire control continuously follows an eligible ranged track in TRACK mode. FAST requires LOCK at launch and changes fire control to ILLUM. Keep illumination to maintain semi-active guidance; opening the seeker at 3,000 km is not an automatic handoff. You may release LOCK or retarget: the unsupported round follows its last estimate until its active radar can acquire, and can miss. Another shot at the same target does not interrupt support. ARM can launch down an ESM or IR bearing and home on emissions or heat without LOCK. FAST has no infrared seeker. Yellow RWR bearings warn of tracking; red bearings warn of illumination or an active seeker. A yellow tube key means its loaded weapon has no firing channel to that contact. SALVO fires eligible ready tubes. WPN lets you choose a loader for each tube. Point defence engages incoming torpedoes automatically while it has ammunition.
+
+### Read the uncertainty
+
+The plot is your ship's estimate, not a view of hidden truth. Read source, age
+and uncertainty together. Nearby ships can share a contact until the sensors
+resolve them; a remembered identity is not a fresh reply. Passive observation
+keeps deliberate transmitters quiet but may leave range and identity unknown.
+SEARCH and FC improve the solution while exposing emissions. Coasting removes
+the main plume, not all radiator heat or equipment emissions.
 
 ### The rest of the run
 
@@ -24,6 +33,9 @@ After the main tasks in a round close, the next orders arrive after 15 minutes o
 
 NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WPN keeps its radar scope centred on the ship. ENG shows subsystem condition by section, propulsion and power. A **REACTOR SCRAM** cuts thrust and normal ship power until the drive restarts. The battery-backed SOS remains available on COMM, alongside orders, Fleet Command requests, bulletins and the combat log. Click a station tab, or focus the tab strip with Tab and use Left/Right to change stations.
 
+Fire control follows the selected ranged contact. Selecting an own torpedo,
+a bearing without range or empty space releases that LOCK.
+
 | Control | Action |
 |---|---|
 | Right-click / Shift + right-click | NAV sets a destination / appends a waypoint. On WPN right-click sets a fly-through course. |
@@ -31,8 +43,10 @@ NAV and WPN share contact selection. NAV puts orders beside a pannable chart. WP
 | WASD, arrows, or drag with any button | Pan NAV. **V** toggles following and centres the view when it turns following on. |
 | + / − or wheel | Change the NAV zoom or WPN scope range. |
 | T / C / H / K | PLOT: each click adds a waypoint / COURSE: the next click sets the destination / STOP: brake to a stop / KEEP: fly through the final waypoint. |
-| R | Toggle both radars on NAV or the search radar alone on WPN. |
-| L / F | WPN fire-control radar / next radar channel. |
+| Q | COAST: cut main thrust and drift; attitude stabilization may still use RCS. |
+| R | Toggle search and fire control together on NAV and WPN. |
+| F | Select the next radar channel. |
+| L | Prioritize the selected unit for the repair party on ENG. |
 | N / X | Toggle the moving-target filter / transponder replies. |
 | J / G / Z | Toggle the jammer / transmit false radar targets / deploy one chaff-and-flare kit. |
 | E | **CLR** removes dead-reckoned contacts, last-known positions and KIA wreck entries. |
@@ -73,6 +87,16 @@ when to run the complete suite. Long replays remain executable regression tests.
 The active catalogue has six projects: Burevestnik corvette, Swift patrol boat, Raven patrol ship, Resolute frigate, Pelican merchant and Verny auxiliary (the tug *Bogatyr*). Open **SETTINGS → KEY PARAMETERS** to compare their equipment and look up type codes and pennant groups. On the bridge, **FS · F11 · III** identifies a corvette, ship 11 in group F, rank III by registered mass. Each ship takes its engine, fuel, section layout and stores from its blueprint. [Ship register](data/ships.json) · [Hull layouts](data/hullLayouts.json) · [Equipment catalogues](data/)
 
 ## Release and credits
+
+The current post-jam update repairs receiver shutdown, contact fusion and
+SEARCH/FC confidence handling, and separates tracking from torpedo illumination.
+Captains weigh support, retargeting and going dark rather than holding LOCK
+unconditionally. Neither current torpedo fits command guidance.
+
+**Known limits:** very close formations can still create extra track churn.
+Tactical balance and dense-encounter performance at ×60 remain under evaluation;
+passing the regression suite is not a guarantee of perfect identification,
+every tactic's effectiveness or a fixed frame rate.
 
 The Game Off 2026 submission is tagged [game-off-2026](https://github.com/CrazyFizik/DOPPLER-SHIFT/tree/game-off-2026).
 

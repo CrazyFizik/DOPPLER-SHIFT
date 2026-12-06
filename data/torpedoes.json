@@ -25,7 +25,8 @@
         }
       }
     },
-    "datalink": {
+    "midcourse": {
+      "mode": "semiActive",
       "handover_km": 3000
     },
     "motor": {

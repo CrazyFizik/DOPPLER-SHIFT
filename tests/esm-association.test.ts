@@ -20,12 +20,6 @@ function echo(): RadarPlot {
   };
 }
 
-function reply(objectId: number, deg: number, snr: number): BearingPlot {
-  const err = Math.hypot(SENSOR_TUNING.esm.bearingFloor_deg, SENSOR_TUNING.esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
-  return { kind: eBearingSensor.Esm, emitter: eEmitterKind.Transponder, objectId, bearing: deg * DEG, err, radial: 0, origin, snr,
-    params: { carrier_GHz: 1.09, prf_kHz: 0.3, pulse_us: 0.45, sigma: 0.04 } };
-}
-
 function interrogation(objectId: number, deg: number, snr: number): BearingPlot {
   const err = Math.hypot(SENSOR_TUNING.esm.bearingFloor_deg, SENSOR_TUNING.esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
   return { kind: eBearingSensor.Esm, emitter: eEmitterKind.Iff, objectId, bearing: deg * DEG, err, radial: 0, origin, snr,
@@ -59,19 +53,19 @@ test('a faint interrogation far off is not the near contact on its line of sight
   expect(near.emitters?.some((emitter) => emitter.kind === eEmitterKind.Iff), 'the near contact keeps its own interrogation').toBe(true);
 });
 
-test('a contact heard with no range: its transponder tells how loud its interrogator would be', () => {
-  const spans = esmPowerSpans();
-  const look = { esmLook: { effectiveness: 1, heading: 0, throttle: 0 } };
-  const near = (power: number) => Math.exp(power) * (SENSOR_TUNING.esm.rangeRef_km / NEAR_KM) ** 2;
+test('an unresolved foreign interrogation cannot label either of two ranged contacts', () => {
   const tracker = createTracker();
-  // A near ship's reply, heard for a while: a bearing-only track.
-  for (let time = 0; time < 10; time++) updateTracker(tracker, [], [reply(1, 0, near(spans[eEmitterKind.Transponder].hi))], time, origin, look);
-  const track = tracker.tracks.find((candidate) => candidate.key === 1)!;
-  expect(track.pos).toBeNull();
-  // A far ship's faint interrogation one degree off, and the near ship's own a second later.
-  updateTracker(tracker, [], [interrogation(9, 1, 1.12)], 10, origin, look);
-  expect(tracker.tracks.find((candidate) => candidate.key === 9), 'the faint interrogation starts its own track').toBeDefined();
-  expect(track.emitters?.some((emitter) => emitter.kind === eEmitterKind.Iff)).toBe(false);
-  updateTracker(tracker, [], [interrogation(1, 0, near(spans[eEmitterKind.Iff].hi))], 11, origin, look);
-  expect(track.emitters?.some((emitter) => emitter.kind === eEmitterKind.Iff), 'the near ship keeps its own').toBe(true);
+  const span = esmPowerSpans()[eEmitterKind.Iff];
+  const snr = Math.exp(span.hi) * (SENSOR_TUNING.esm.rangeRef_km / NEAR_KM) ** 2;
+  for (let time = 0; time <= 100; time += 10) updateTracker(tracker, [echo()], [], time, origin);
+  const first = tracker.tracks[0];
+  const second = structuredClone(first);
+  second.key = 2;
+  second.number = 2;
+  tracker.addTrack(second);
+  for (let time = 101; time <= 120; time++) {
+    updateTracker(tracker, [], [interrogation(9, 0, snr)], time, origin);
+  }
+  expect(first.emitters).toBeUndefined();
+  expect(second.emitters).toBeUndefined();
 });

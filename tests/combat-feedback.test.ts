@@ -8,7 +8,7 @@ import { updateTracker } from '../src/sim/sensors/tracker';
 import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/combatReport';
 import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
-import { eSeekerMode } from '../src/sim/weapons/enums';
+import { eGuidanceMode } from '../src/sim/weapons/enums';
 import { eHitSide, eSection, eSide, eStandardIdentity, eUnitStatus } from '../src/sim/ship/enums';
 import { eReport, eReportLevel } from '../src/game/enums';
 import { eContactCall, eRangeSensor } from '../src/sim/sensors/enums';
@@ -22,6 +22,9 @@ test('successful launches start at W01 even with a partial magazine and retain t
     }], [], time, ship.helm.s.pos);
   }
   const track = ship.sensors.tracker.tracks[0].number;
+  // FAST rides the LOCK's illumination: it leaves the tube only at a track under the LOCK.
+  applyOrder(ship, { kind: 'fireControl', on: true });
+  applyOrder(ship, { kind: 'lock', track });
   for (const stock of [4, 0, 8]) {
     stockTorpedoes(ship, { fast: stock, arm: 0 });
     applyOrder(ship, { kind: 'launch', track });
@@ -40,7 +43,7 @@ test('miss and expiry give each owner one distinct terminal report at the exact 
   const encounter = createEncounter(1, [owner, target]);
   const shot: Torpedo = {
     id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 },
-    vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: eSeekerMode.Active, closest: null, burning: false, launched: 0,
+    vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: eGuidanceMode.Active, closest: null, burning: false, launched: 0,
     aim: { pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 }, time: 0 },
   };
   encounter.torpedoes.push(shot, {

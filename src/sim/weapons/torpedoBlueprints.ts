@@ -3,9 +3,9 @@
 // zero stands in for a missing part. The flight model stays a point mass steered by proportional
 // navigation (torpedo.ts); the components set its numbers.
 //
-//   Seeker   — how the terminal phase finds its target: one component per mode, tried in the
-//              order the data lists them. Each looks within its field of view (`fov_deg`) of the
-//              line to its aim point, and finds only what its own physics detects (seeker.ts):
+//   Receivers — one fitted component per guidance mode, tried in catalogue order. Physical
+//              seekers look within their field of view (`fov_deg`) of the aim point and find
+//              only what their own physics detects (seeker.ts):
 //              semiActive     the reflection of our own fire-control LOCK, received on its own
 //                             aperture (bistatic radar equation): silent; the target hears only
 //                             the LOCK. Needs the LOCK held on that target to the end.
@@ -15,9 +15,12 @@
 //                             that stops transmitting. It takes the transmitter nearest its line
 //                             to the target, not the loudest.
 //              infrared       the hottest plume or flare, picked up as far as its brightness allows.
-//   Datalink — the launching ship's track steers the midcourse, and the seeker opens `handover_km`
-//              from the aim point. A type without one flies on its own seeker from the tube, so it
-//              can be fired down a bearing its seeker can follow.
+//              command        the ship's observed track estimate, received over datalink; no
+//                             hidden target id, FC requirement or separate RF link-budget model.
+//   Midcourse — explicitly semi-active illumination or datalink track updates. FAST uses the
+//              former: LOCK required at launch, RWR hears illumination from the tube onward.
+//              The seeker opens `handover_km` from the aim point without changing its priority.
+//              No current catalogue round fits a true datalink midcourse component.
 //   Motor    — acceleration, its own Δv, and the closing speed the midcourse builds to.
 //   Warhead  — damage at the centre and the radius of its fragment field.
 //   Fuse     — safe until the round is clear of its launcher by its fragment radius with a margin
@@ -30,7 +33,7 @@ import torpedoes from '../../../data/torpedoes.json';
 import { checkOneOf, checkShape, dataError, withIds } from '../data';
 import { checkEmission, type Emission } from '../sensors/emission';
 import { eTrackSource } from '../sensors/enums';
-import { eSeekerMode } from './enums';
+import { eGuidanceMode } from './enums';
 
 /** A seeker receiver's own noise: what its aperture collects against. */
 export interface SeekerReceiver {
@@ -42,7 +45,7 @@ export interface SeekerReceiver {
   losses_dB: number;
 }
 
-/** Every seeker component looks within this angle of the line to its aim point, degrees (half-angle). */
+/** A physical seeker's angle about the line to its aim point, degrees (half-angle). */
 interface FieldOfView {
   fov_deg: number;
 }
@@ -74,12 +77,14 @@ export interface InfraredSeeker extends FieldOfView {
   range_km: number;
 }
 
-/** The seeker's components, in the order its modes are tried; a missing one is no mode at all. */
+/** Fitted guidance receivers, in priority order; an absent component supplies no mode. */
 export interface SeekerComponents {
   semiActive?: SemiActiveSeeker;
   active?: ActiveSeeker;
   antiRadiation?: AntiRadiationSeeker;
   infrared?: InfraredSeeker;
+  /** Ship-command receiver. Presence enables datalink; no separate RF link budget is simulated. */
+  command?: Record<string, never>;
 }
 
 export interface TorpedoBlueprint {
@@ -88,8 +93,8 @@ export interface TorpedoBlueprint {
   code: string;
   name: string;
   seeker: SeekerComponents;
-  /** The launching ship's track steers the midcourse; the seeker opens `handover_km` from the aim point. */
-  datalink?: { handover_km: number };
+  /** Support before acquisition; the seeker opens `handover_km` from the aim point. */
+  midcourse?: { mode: eGuidanceMode.SemiActive | eGuidanceMode.Command; handover_km: number };
   motor: {
     accel_kms2: number;
     deltaV_kms: number;
@@ -113,34 +118,45 @@ export interface TorpedoBlueprint {
   life_s: number;
 }
 
-const SEEKER_MODES: readonly eSeekerMode[] = [eSeekerMode.SemiActive, eSeekerMode.Active, eSeekerMode.AntiRadiation, eSeekerMode.Infrared];
+const GUIDANCE_MODES = Object.values(eGuidanceMode);
 
 const receiver = { aperture_m2: 0, noiseTemperature_K: 0, losses_dB: 0 };
-/** The shape each seeker component must have in the data. */
-const COMPONENT_SHAPES: Record<eSeekerMode, object> = {
-  [eSeekerMode.SemiActive]: { fov_deg: 0, ...receiver },
-  [eSeekerMode.Active]: { fov_deg: 0, peakPower_kW: 0, ...receiver, dwell_s: 0, channel: 0, emission: { band_GHz: 0, prf_kHz: 0, pulse_us: 0, draw_MW: 0 } },
-  [eSeekerMode.AntiRadiation]: { fov_deg: 0 },
-  [eSeekerMode.Infrared]: { fov_deg: 0, range_km: 0 },
+/** The shape each guidance receiver must have in the data. */
+const COMPONENT_SHAPES: Record<eGuidanceMode, object> = {
+  [eGuidanceMode.SemiActive]: { fov_deg: 0, ...receiver },
+  [eGuidanceMode.Active]: { fov_deg: 0, peakPower_kW: 0, ...receiver, dwell_s: 0, channel: 0, emission: { band_GHz: 0, prf_kHz: 0, pulse_us: 0, draw_MW: 0 } },
+  [eGuidanceMode.AntiRadiation]: { fov_deg: 0 },
+  [eGuidanceMode.Infrared]: { fov_deg: 0, range_km: 0 },
+  [eGuidanceMode.Command]: {},
 };
 
 /** The torpedoes as built: data/torpedoes.json (one entry per type; edit there). */
 export const TORPEDOES = withIds(torpedoes) as unknown as Readonly<Record<keyof typeof torpedoes, TorpedoBlueprint>>;
-checkShape('torpedoes.json', torpedoes, torpedoes.fast, ['seeker', 'datalink']);
+checkShape('torpedoes.json', torpedoes, torpedoes.fast, ['seeker', 'midcourse']);
 for (const [type, spec] of Object.entries(TORPEDOES)) {
   const modes = Object.keys(spec.seeker ?? {});
   if (modes.length === 0) dataError('torpedoes.json', `${type}.seeker`, 'no seeker component');
   for (const mode of modes) {
-    checkOneOf('torpedoes.json', `${type}.seeker`, mode, SEEKER_MODES);
-    checkShape('torpedoes.json', { [`${type}.seeker.${mode}`]: (spec.seeker as Record<string, unknown>)[mode] as Record<string, unknown> }, COMPONENT_SHAPES[mode as eSeekerMode]);
+    checkOneOf('torpedoes.json', `${type}.seeker`, mode, GUIDANCE_MODES);
+    checkShape('torpedoes.json', { [`${type}.seeker.${mode}`]: (spec.seeker as Record<string, unknown>)[mode] as Record<string, unknown> }, COMPONENT_SHAPES[mode as eGuidanceMode]);
   }
   if (spec.seeker.active) checkEmission('torpedoes.json', `${type}.seeker.active.emission`, spec.seeker.active.emission);
-  if (spec.datalink) checkShape('torpedoes.json', { [`${type}.datalink`]: spec.datalink as unknown as Record<string, unknown> }, { handover_km: 0 });
+  if (spec.midcourse) {
+    checkShape('torpedoes.json', { [`${type}.midcourse`]: { ...spec.midcourse } }, { mode: '', handover_km: 0 });
+    checkOneOf('torpedoes.json', `${type}.midcourse.mode`, spec.midcourse.mode, [eGuidanceMode.SemiActive, eGuidanceMode.Command]);
+    if (!spec.seeker[spec.midcourse.mode]) dataError('torpedoes.json', `${type}.midcourse.mode`, 'requires a fitted receiver');
+    if (spec.midcourse.handover_km <= 0) dataError('torpedoes.json', `${type}.midcourse.handover_km`, 'must be positive');
+  }
 }
 
-/** The seeker modes a torpedo carries, in the order they are tried. */
-export function seekerModes(spec: TorpedoBlueprint): eSeekerMode[] {
-  return Object.keys(spec.seeker) as eSeekerMode[];
+/** Fitted receiver modes, including command guidance, in priority order. */
+export function seekerModes(spec: TorpedoBlueprint): eGuidanceMode[] {
+  return Object.keys(spec.seeker) as eGuidanceMode[];
+}
+
+export function launchRequiresIllumination(spec: TorpedoBlueprint): boolean {
+  return spec.midcourse ? spec.midcourse.mode === eGuidanceMode.SemiActive
+    : seekerModes(spec).every(mode => mode === eGuidanceMode.SemiActive);
 }
 
 /**

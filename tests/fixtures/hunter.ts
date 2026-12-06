@@ -60,6 +60,7 @@ export function decisions(captain: AiCaptain, ship: Parameters<AiCaptain['orders
 
 export function contact(number: number, changes: Partial<Track>): Track {
   return {
+    createdAt: 0,
     number, key: 100 + number, status: eTrackStatus.Confirmed, sources: [eTrackSource.Radar], sourceSeen: {}, cov: { pp: 0.5, pv: 0, vv: 0 }, pos: { x: 3_000, y: 0 },
     vel: { x: 0, y: 0 }, radial: 0, errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 },
     rangePlots: [], bearingPlots: [], lastRange: 0, lastBearing: 0, lastUpdate: 0, updates: 3, ...changes,

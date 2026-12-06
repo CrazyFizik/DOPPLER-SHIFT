@@ -17,7 +17,7 @@ import { guidance, guidanceLaw, type Torpedo } from '../src/sim/weapons/torpedo'
 import { warningText } from '../src/game/bridgeWarnings';
 import { eSide, eUnitStatus } from '../src/sim/ship/enums';
 import { eTrackStatus, eObjectKind } from '../src/sim/sensors/enums';
-import { ePastEstimate, eSeekerMode } from '../src/sim/weapons/enums';
+import { ePastEstimate, eGuidanceMode } from '../src/sim/weapons/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
 /** The log without the contact picture's call-outs: these tests follow the rounds alone. */
@@ -80,6 +80,8 @@ test('SALVO fires every ready tube one after another; a tube key fires that tube
   order({ kind: 'radar', on: true });
   step(4 * SENSOR_TUNING.radar.scan_s);
   const track = raiderTrack(player, raider);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
   order({ kind: 'launch', track, tube: 2 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
@@ -97,6 +99,34 @@ test('SALVO fires every ready tube one after another; a tube key fires that tube
   expect(player.weapons.salvo).toBeNull();
   const times = combatFeedback(encounter, player.id).filter((event) => event.kind === 'launch').map((event) => event.time);
   expect(times[2] - times[1]).toBeCloseTo(WEAPON_TUNING.tubes.salvoInterval_s, 6);
+});
+
+test('FAST leaves only under the LOCK, and the target hears LAUNCH on the illuminator from the tube', () => {
+  const { player, raider, encounter, step, order } = duel();
+  order({ kind: 'radar', on: true });
+  step(4 * SENSOR_TUNING.radar.scan_s);
+  const track = raiderTrack(player, raider);
+  // No LOCK: no channel for a semi-active round, the tube stays loaded.
+  order({ kind: 'launch', track, tube: 0 });
+  step(SIM_DT);
+  expect(encounter.torpedoes).toHaveLength(0);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
+  step(SIM_DT);
+  expect(raider.rwr.lock).toBe(true);
+  expect(raider.rwr.launch).toBe(false);
+  order({ kind: 'launch', track, tube: 0 });
+  step(SIM_DT);
+  expect(encounter.torpedoes).toHaveLength(1);
+  expect(encounter.torpedoes[0].seekerOn).toBe(false);
+  expect(raider.rwr.launch).toBe(true);
+  const toPlayer = Math.atan2(player.helm.s.pos.y - raider.helm.s.pos.y, player.helm.s.pos.x - raider.helm.s.pos.x);
+  expect(Math.abs(Math.atan2(Math.sin(raider.rwr.launchBearings[0] - toPlayer), Math.cos(raider.rwr.launchBearings[0] - toPlayer)))).toBeLessThan(1e-6);
+  // The LOCK dropped: the illumination is gone with it.
+  order({ kind: 'lock', track: null });
+  order({ kind: 'fireControl', on: false });
+  step(SIM_DT);
+  expect(raider.rwr.launch).toBe(false);
 });
 
 test('each PDS mount engages one torpedo, nearest first; an empty mount reloads from the reserve', () => {
@@ -241,14 +271,14 @@ test('the AI hunter hears our radar, searches, locks and fires, from its own tra
 });
 
 test('an infrared seeker leads a crossing target by proportional navigation; pure pursuit would lag it', () => {
-  const round = (mode: eSeekerMode.Infrared | eSeekerMode.Active): Torpedo => ({
+  const round = (mode: eGuidanceMode.Infrared | eGuidanceMode.Active): Torpedo => ({
     id: 1, ownerId: 1, launchNumber: 1, trackNumber: 1, type: 'fast', mode, closest: null,
     pos: { x: 0, y: 0 }, vel: { x: 3, y: 1 }, deltaVLeft: TORPEDOES.fast.motor.deltaV_kms, homing: 2, seekerOn: true,
     burning: false, aim: { pos: { x: 1_000, y: 0 }, vel: { x: 0, y: 5 }, time: 0 }, launched: 0,
   });
   // The target crosses the line of sight to +y, the torpedo drifts across it to +y too.
   const target = { pos: { x: 1_000, y: 0 }, vel: { x: 0, y: 5 } };
-  const infrared = round(eSeekerMode.Infrared);
+  const infrared = round(eGuidanceMode.Infrared);
   expect(guidanceLaw(infrared)).toBe('proportional');
   expect(guidance(infrared, target, true).y).toBeGreaterThan(0);
   // Pure pursuit ignores the target's motion and damps its own drift: it steers to -y.
@@ -262,7 +292,7 @@ test('an infrared seeker leads a crossing target by proportional navigation; pur
     laws.infrared = 'proportional';
   }
   // Proportional navigation leads the crossing target: it steers to +y.
-  const proportional = round(eSeekerMode.Active);
+  const proportional = round(eGuidanceMode.Active);
   expect(guidanceLaw(proportional)).toBe('proportional');
   expect(guidance(proportional, target, true).y).toBeGreaterThan(0);
   // The midcourse always flies proportional navigation.
@@ -280,7 +310,7 @@ test('an anti-radiation round falls back to infrared, chases a fleeing burning s
   expect(raider.helm.thrust).toBeGreaterThan(0);
   const at = raider.helm.s.pos;
   encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: eSeekerMode.AntiRadiation,
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: eGuidanceMode.AntiRadiation,
     closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
     homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
     launched: encounter.tick * SIM_DT,
@@ -413,7 +443,7 @@ test('a flare dropped by a target that cuts its drive takes an infrared seeker; 
   step(30);
   const at = raider.helm.s.pos;
   encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: eSeekerMode.AntiRadiation,
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', mode: eGuidanceMode.AntiRadiation,
     closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
     homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
     launched: encounter.tick * SIM_DT,

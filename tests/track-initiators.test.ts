@@ -1,9 +1,12 @@
 import { expect, test } from 'vitest';
 import { eRangeSensor, eTrackStatus } from '../src/sim/sensors/enums';
-import type { RadarPlot } from '../src/sim/sensors/radar';
+import { createRadar, setRadarRange, stepRadar, strobeDensity, type RadarPlot } from '../src/sim/sensors/radar';
 import { thresholdFor } from '../src/sim/sensors/signature';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { createTracker, updateTracker } from '../src/sim/sensors/tracker';
+import { createRng } from '../src/sim/rng';
+import { emptyEnvironment } from '../src/sim/ship/encounter';
+import { at, searching } from './fixtures/sensors';
 
 const origin = { x: 0, y: 0 };
 const clutter = { clutter: () => 1e-5 };
@@ -47,4 +50,47 @@ test('coherent later echoes can confirm a false contact by exactly the same evid
   expect(physicalKey).toBe(77);
   expect(falseKey).toBeLessThan(0);
   expect(falseEvidence).toEqual(physicalEvidence);
+});
+
+test('a strong co-channel echo keeps its track at short RANGE instead of confirming a new one each scan', () => {
+  const own = at(1, 0, 0);
+  const target = at(2, 1_000, 0, searching());
+  const radar = createRadar();
+  radar.on = true;
+  setRadarRange(radar, 3_000);
+  const tracker = createTracker();
+  const random = createRng(2);
+  const confirmed = new Set();
+  for (let time = 1; time <= 1_800; time++) {
+    const plots = stepRadar(radar, own, [target], emptyEnvironment(), 1, 1, random);
+    updateTracker(tracker, plots, [], time, origin, {
+      sweep: radar.sweep ? { origin, ...radar.sweep } : null,
+      strobes: pos => strobeDensity(radar, own, [target], pos),
+    });
+    for (const track of tracker.tracks) {
+      if (track.key === target.id && track.status === eTrackStatus.Confirmed) confirmed.add(track);
+    }
+  }
+  expect(confirmed.size).toBe(1);
+  expect(tracker.tracks.find(track => track.key === target.id)?.updates).toBeGreaterThan(50);
+});
+
+test('ordinary co-channel noise does not turn an empty search area into a swarm of confirmed targets', () => {
+  const own = at(1, 0, 0);
+  const emitters = Array.from({ length: 6 }, (_, i) => at(10 + i,
+    20_000 * Math.cos(i), 20_000 * Math.sin(i), { ...searching(), rcs: 0 }));
+  const radar = createRadar();
+  radar.on = true;
+  const tracker = createTracker();
+  const random = createRng(2);
+  const confirmed = new Set();
+  for (let time = 1; time <= 1_800; time++) {
+    const plots = stepRadar(radar, own, emitters, emptyEnvironment(), 1, 1, random);
+    updateTracker(tracker, plots, [], time, origin, {
+      sweep: radar.sweep ? { origin, ...radar.sweep } : null,
+      strobes: pos => strobeDensity(radar, own, emitters, pos),
+    });
+    for (const track of tracker.tracks) if (track.status === eTrackStatus.Confirmed) confirmed.add(track);
+  }
+  expect(confirmed.size).toBeLessThanOrEqual(1);
 });

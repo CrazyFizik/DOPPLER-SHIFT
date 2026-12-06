@@ -148,6 +148,7 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
 }
 
 function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, vectors: boolean, selected = false): void {
+  if (track.status === eTrackStatus.Lost) return;
   ctx.save();
   const relation = trackRelation(view.identity.side, track);
   ctx.strokeStyle = CONTACT_COLORS[relation];
@@ -162,11 +163,6 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   const p = worldToScreen(cam, track.pos);
   // A tentative track is a single plot so far: it shows as that raw plot, not as a symbol.
   if (track.status === eTrackStatus.Tentative) {
-    ctx.restore();
-    return;
-  }
-  // A forgotten contact is gone from the plot.
-  if (track.status === eTrackStatus.Lost) {
     ctx.restore();
     return;
   }
@@ -402,7 +398,8 @@ export function drawTracks(ctx: CanvasRenderingContext2D, cam: Camera, view: Shi
   layers: TrackLayers = ALL_LAYERS): void {
   drawRadarRings(ctx, cam, view);
   if (layers.echoes) drawPlots(ctx, cam, view);
-  const selectedTrack = selected?.kind === 'track' ? view.tracks.find(track => track.number === selected.number) : undefined;
+  const selectedTrack = selected?.kind === 'track'
+    ? view.tracks.find(track => track.number === selected.number && track.status !== eTrackStatus.Lost) : undefined;
   queuedLabels = [];
   for (const track of view.tracks) {
     if (track !== selectedTrack || track.pos) drawTrack(ctx, cam, view, track, layers.vectors, track === selectedTrack);

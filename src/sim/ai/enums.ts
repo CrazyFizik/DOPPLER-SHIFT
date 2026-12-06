@@ -1,6 +1,13 @@
 // Fleet command assignments shared by captains and the sector director.
 // Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
 
+/** Captain's weighted emission choice; the physical FC mode is derived separately. */
+export enum eFireControlDecision {
+  Idle = 'idle',
+  Track = 'track',
+  Dark = 'dark',
+}
+
 /** What a group is for: hunters answer reports; patrols hold their post; convoys guard a ship. */
 export enum eGroupRole {
   /** Can be redirected to contact reports. */

@@ -102,6 +102,8 @@ export const CHANNEL_NAMES = ['A', 'B', 'C', 'D'] as const;
 
 export interface RadarPlot {
   kind: eRangeSensor;
+  /** Receiver-local report index for one PCL illuminator in this update, not a target identity. */
+  look?: number;
   /** A LOCK dwell's plot: a measurement of its own, apart from the search frame's (§7.1). */
   lock?: true;
   /** The hidden object (or DRFM false target) behind the plot, or null for noise and clutter. */
@@ -148,12 +150,23 @@ export function inArc(bearing: number, from: number, swept: number): boolean {
 function jammingTowards(spec: RadarBlueprint, own: Signature, jammers: readonly Signature[], bearing: number): number {
   let noise = 0;
   for (const jammer of jammers) {
+    if (jammer.jammer <= 0) continue;
     const offset = sub(jammer.pos, own.pos);
     const off = Math.abs(wrapAngle(angleOf(offset) - bearing));
     const lobe = off <= spec.beamWidth_deg * DEG / 2 ? 1 : SENSOR_TUNING.jamming.sidelobe;
     noise += jamToNoise(spec, length(offset), jammer.jammer) * lobe;
   }
   return noise;
+}
+
+/** Receiver-known search calibration at an estimated position, including current frame and noise. */
+export function searchSnrAt(radar: RadarState, own: Signature, others: readonly Signature[], pos: Vec2, effectiveness: number): number {
+  if (!radar.on || effectiveness <= 0) return 0;
+  const offset = sub(pos, own.pos);
+  const range = length(offset);
+  if (range <= 0 || range < radar.spec.minRange_km || range > radar.range_km) return 0;
+  return searchSnrPerM2(radar.spec, range, radarFrame(radar), effectiveness)
+    / (1 + jammingTowards(radar.spec, own, others, angleOf(offset)));
 }
 
 /**
@@ -333,7 +346,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   // Targets: one dwell per frame each, jamming noise added to the receiver noise. Echoes in one
   // resolution cell (range, beam and Doppler: the set's own) are one echo: their power adds, and
   // the plot sits at their power-weighted centre, under the strongest one's name (§5.3.1).
-  if (radar.on) {
+  if (radar.on && effectiveness > 0) {
     radar.phase = wrapAngle(radar.phase + swept);
     radar.sweep = { from, swept, blind_km: blind, range_km: radar.range_km, frame_s: frame, beam: spec.beamWidth_deg * DEG };
     const echoes: Echo[] = [];
@@ -398,7 +411,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       }
     }
   }
-  if (!radar.on) return plots;
+  if (!radar.on || effectiveness <= 0) return plots;
 
   // Thermal false alarms: N_cells·Pfa per frame (§3.2).
   for (let i = poisson(t.cells * t.pfa * perSecond, random); i > 0; i--) {

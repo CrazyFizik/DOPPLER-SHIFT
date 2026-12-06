@@ -1,6 +1,14 @@
 // Physical signatures, observation provenance and the observer contact picture.
 // Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
 
+/** Fire-control operating state, independent of the search radar. */
+export enum eFireControlMode {
+  Off = 'OFF',
+  Standby = 'STBY',
+  Track = 'TRACK',
+  Illuminate = 'ILLUM',
+}
+
 /** Physical object kind in simulation truth, never a sensor conclusion. Values are stable serialized identifiers. */
 export enum eObjectKind {
   /** A spacecraft represented by the ship simulation. */

@@ -10,6 +10,7 @@ import { shipView } from '../src/sim/ship/view';
 import { weaponControls } from '../src/game/contactSelection';
 import { eShipTypeCode, eSide, eFleetClass } from '../src/sim/ship/enums';
 import { eTrackSource, eEmitterKind, eBroadcastRole } from '../src/sim/sensors/enums';
+import { placedRound } from './fixtures/weapons';
 
 test('IFF outranks closer anonymous returns; loss clears the contact order and restores patrol', () => {
   // A trial captain goes out to its target at once (`reaction_s` 0): the choice of target is tested.
@@ -70,17 +71,77 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
   expect(ship.helm.route?.points).toEqual([patrol[1]]);
 });
 
-test('under a seeker warning the captain escapes but holds its lock and answers a good hostile track', () => {
-  const { ship, captain, patrol } = fixture({ reaction_s: 0 });
-  ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 },
-    iff: { name: 'Kestrel', fleetClass: eFleetClass.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue } })];
-  ship.rwr.seeker = true;
-  // First decision: evade, and the solution is ready (aim); the second fires.
-  const orders = decisions(captain, ship, 2);
-  expect(orders).toContainEqual({ kind: 'goTo', point: legToward(ship.helm.s.pos, patrol[1]) });
-  expect(orders).toContainEqual({ kind: 'jammer', on: true });
-  expect(orders).toContainEqual({ kind: 'lock', track: 17 });
-  expect(orders.filter(order => order.kind === 'launch')).toHaveLength(2);
+test('under a seeker warning the captain can escape firing or escape dark', () => {
+  let fired = 0, dark = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const { ship, captain, patrol } = fixture({ reaction_s: 0, seed });
+    ship.sensors.tracker.tracks = [contact(17, { pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF, lastIff: KESTREL_IFF })];
+    ship.rwr.seeker = true;
+    const orders = decisions(captain, ship, 2, true);
+    expect(orders).toContainEqual({ kind: 'goTo', point: legToward(ship.helm.s.pos, patrol[1]) });
+    if (orders.some(order => order.kind === 'launch')) fired++;
+    if (!ship.sensors.radar.fireControlOn) {
+      dark++;
+      expect(ship.sensors.radar.on || ship.ew.jammer).toBe(false);
+    }
+  }
+  expect(fired).toBeGreaterThan(0);
+  expect(dark).toBeGreaterThan(0);
+});
+
+test('support, target change and going dark all remain possible; rounds and threats change only their weights', () => {
+  const sample = (support: boolean, threat: boolean) => {
+    const counts = { keep: 0, change: 0, dark: 0 };
+    for (let seed = 1; seed <= 400; seed++) {
+      const { ship, captain } = fixture({ reaction_s: 0, seed });
+      ship.sensors.tracker.tracks = [
+        contact(17, { pos: { x: 10_000, y: 0 }, cov: { pp: 500 ** 2, pv: 0, vv: 0 }, iff: KESTREL_IFF }),
+        contact(18, { pos: { x: 3_000, y: 0 }, iff: { ...KESTREL_IFF, pennant: 'F12' } }),
+      ];
+      const encounter = createEncounter(1, [ship]);
+      const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 10);
+      Object.assign(round, { trackNumber: 17, seekerOn: true, homing: null });
+      ship.weapons.rounds = support ? [round] : [];
+      ship.rwr.seeker = threat;
+      for (const order of captain.orders(ship)) applyOrder(ship, order);
+      if (ship.sensors.radar.lock === 17) counts.keep++;
+      else if (ship.sensors.radar.lock === 18) counts.change++;
+      else {
+        expect(ship.sensors.radar.on || ship.sensors.radar.fireControlOn || ship.ew.jammer).toBe(false);
+        counts.dark++;
+      }
+    }
+    return counts;
+  };
+  const unsupported = sample(false, false), supported = sample(true, false), threatened = sample(true, true);
+  expect(supported.keep).toBeGreaterThan(unsupported.keep);
+  expect(supported.keep).toBeGreaterThan(supported.change);
+  expect(supported.change).toBeGreaterThan(0);
+  expect(supported.dark).toBeGreaterThan(0);
+  expect(threatened.dark).toBeGreaterThan(supported.dark);
+  expect(threatened.keep).toBeGreaterThan(0);
+});
+
+test('another salvo at the same contact does not reset LOCK; a dark decision never queues a FAST launch', () => {
+  let launched = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const { ship, captain } = fixture({ reaction_s: 0, seed });
+    ship.sensors.tracker.tracks = [contact(17, { iff: KESTREL_IFF })];
+    applyOrder(ship, { kind: 'fireControl', on: true });
+    applyOrder(ship, { kind: 'lock', track: 17 });
+    const encounter = createEncounter(1, [ship]);
+    const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 10);
+    round.trackNumber = 17;
+    ship.weapons.rounds = [round];
+    for (let decision = 0; decision < 2; decision++) {
+      const orders = decisions(captain, ship, 1, true);
+      if (!orders.some(order => order.kind === 'launch')) continue;
+      launched++;
+      expect(orders.some(order => order.kind === 'lock' || (order.kind === 'fireControl' && !order.on))).toBe(false);
+      expect(ship.sensors.radar.lock).toBe(17);
+    }
+  }
+  expect(launched).toBeGreaterThan(80);
 });
 
 test('a damaged captain releases one paired kit for a sustained alarm', () => {
@@ -202,11 +263,12 @@ test('out of contact the captain shares its tubes by the mix aboard; in contact 
   expect(engaged.captain.orders(engaged.ship).some(order => order.kind === 'tubeLoad')).toBe(false);
 });
 
-test('the roulette fires a lone shot with the chance its seeker finds the target', () => {
+test('with fire control maintained, the roulette fires a lone shot with its seeker chance', () => {
   // A FAST track with an 800 km error: the only shot, fired with the chance the shot model gives
   // it (weaponChoice.seekerChance), whatever that is.
   let fired = 0;
   let chance = 0;
+  let eligible = 0;
   const runs = 400;
   for (let seed = 1; seed <= runs; seed++) {
     const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
@@ -214,13 +276,19 @@ test('the roulette fires a lone shot with the chance its seeker finds the target
     const error = 800;
     ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, cov: { pp: error ** 2 / 2, pv: 0, vv: 0 }, iff: KESTREL_IFF })];
     chance = seekerChance('fast', shipView(ship, null, 0).tracks[0], ship);
-    // The first decision readies the solution; the second is the one roulette spin measured.
-    if (decisions(captain, ship, 2).some(order => order.kind === 'launch')) fired++;
+    decisions(captain, ship, 1, true);
+    const locked = ship.sensors.radar.lock === 17;
+    const orders = decisions(captain, ship, 1, true);
+    if (locked && ship.sensors.radar.lock === 17) {
+      eligible++;
+      if (orders.some(order => order.kind === 'launch')) fired++;
+    }
   }
   expect(chance).toBeGreaterThan(0.2);
   expect(chance).toBeLessThan(0.8);
-  expect(fired / runs).toBeGreaterThan(chance - 0.08);
-  expect(fired / runs).toBeLessThan(chance + 0.08);
+  expect(eligible).toBeGreaterThan(0.7 * runs);
+  expect(fired / eligible).toBeGreaterThan(chance - 0.08);
+  expect(fired / eligible).toBeLessThan(chance + 0.08);
 });
 
 test('a crew needs time for a fire solution: the first salvo comes after a scattered delay, not at once', () => {
@@ -228,10 +296,13 @@ test('a crew needs time for a fire solution: the first salvo comes after a scatt
   const runs = 400;
   for (let seed = 1; seed <= runs; seed++) {
     const { ship, captain } = fixture({ seed });
-    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
+    ship.sensors.tracker.tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF, lastIff: KESTREL_IFF })];
     // The weapons work on their own: the helm going out to the target is not what fires.
     for (let decision = 0; decision < 12 * HUNTER_TUNING.reaction_s / HUNTER_TUNING.decide_s; decision++) {
-      if (decisions(captain, ship, 1).some(order => order.kind === 'launch')) {
+      // This tests crew delay, not the falling value of a stale, never-updated contact.
+      const track = ship.sensors.tracker.tracks[0];
+      track.lastUpdate = track.lastRange = decision * HUNTER_TUNING.decide_s;
+      if (decisions(captain, ship, 1, true).some(order => order.kind === 'launch')) {
         first.push(decision * HUNTER_TUNING.decide_s);
         break;
       }
@@ -261,7 +332,7 @@ test('a seeker on a captain in contact: it evades or fights on by chance, and th
     const answer = decisions(captain, ship, 1, true);
     const evading = answer.some(order => order.kind === 'jammer' && order.on);
     if (evading) evaded++;
-    // A captain that fights on keeps its LOCK and does not reconsider before `dwell_s`.
+    // The helm choice stands; the separate fire-control choice may still go dark.
     if (!evading) {
       const next = decisions(captain, ship, HUNTER_TUNING.dwell_s / HUNTER_TUNING.decide_s - 1, true);
       expect(next.some(order => order.kind === 'jammer' && order.on)).toBe(false);
