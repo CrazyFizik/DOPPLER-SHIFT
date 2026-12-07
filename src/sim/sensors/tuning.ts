@@ -88,21 +88,23 @@ export const SENSOR_TUNING = {
   esm: {
     /**
      * The unit of ESM power (signature.esmSnr): an emitter of ESM power 1 is heard out to this
-     * range, R_esm ∝ √power. Every emitter's power is physical (radarEquation.esmPowerOfEirp: its
-     * watts over the receiver's threshold at this range); the range is only the unit. Kept from the
-     * first sensor model (30.11), where a full-power radar was heard at three times its 30,000 km reach.
+     * range, R_esm ∝ √power. radarEquation.esmPowerOfEirp normalizes received power by the
+     * effective receiver threshold at this distance; rangeRef is a normalization unit, not a cap.
      */
     rangeRef_km: 90_000,
     /**
-     * Receiver threshold, dBm: a pulse this strong gives ESM SNR 1. The sensitivity control, set
-     * (owner, 5 December) so ESM hears the corvette's search set at about twice the range that set
-     * sees Burevestnik: its pulse reaches the target and back at RADAR SEES, so one way it carries
-     * twice as far at the same receiver sensitivity.
+     * Fixed normalization threshold, dBm: emitter powers and isolated receiver fixtures use
+     * this reference. Installed ESM and ARM receivers apply their own catalogue threshold.
+     * One-way intercept range and two-way radar detection range have different link budgets;
+     * there is no universal factor of two between them.
      */
-    sensitivity_dBm: -77,
+    // Reference intercept threshold. Illustrative budget: -174 dBm/Hz + 1 MHz +
+    // 10 dB noise figure + 14 dB detection margin = -90 dBm; not a DANL rating.
+    // This model also uses signal/threshold for measurement precision, and caps range below.
+    referenceSensitivity_dBm: -90,
     /**
-     * The receiver's instrumented limit, km: nothing farther is reported, however loud (owner,
-     * 5 December: an unlimited ESM drew every emitter in the sector).
+     * The receiver's instrumented limit, km: nothing farther is reported, however loud.
+     * This bounds the sector picture independently of the physical sensitivity calculation.
      */
     maxRange_km: 60_000,
     /** The wide-open ESM antenna's gain, dBi. */

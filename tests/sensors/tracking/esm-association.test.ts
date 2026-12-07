@@ -1,0 +1,73 @@
+// ESM association by likelihood (sensor-model §7.1): an intercept joins a track only if the track's
+// contact explains its bearing and its strength better than another source would.
+import { expect, test } from 'vitest';
+import { createTracker, updateTracker } from '../../../src/sim/sensors/tracker';
+import type { RadarPlot } from '../../../src/sim/sensors/radar';
+import type { BearingPlot } from '../../../src/sim/sensors/observation';
+import { esmAmplitudeRatio, esmNewSourceDensity, esmPowerSpans, rangeShift } from '../../../src/sim/sensors/esmEvidence';
+import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { eBearingSensor, eEmitterKind, eRangeSensor, eTrackStatus } from '../../../src/sim/sensors/enums';
+
+const DEG = Math.PI / 180;
+const origin = { x: 0, y: 0 };
+const NEAR_KM = 54;
+
+/** A coarse echo of the near contact: 5 km of error at 54 km leaves its bearing uncertain by about 5°. */
+function echo(): RadarPlot {
+  return {
+    kind: eRangeSensor.Radar, objectId: 1, pos: { x: NEAR_KM, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000,
+    bearing: 0, range: NEAR_KM, errAlong: 5, errCross: 5, snr: 1_000, accuracy_km: 5, refinement: 1,
+  };
+}
+
+function interrogation(objectId: number, deg: number, snr: number): BearingPlot {
+  const err = Math.hypot(SENSOR_TUNING.esm.bearingFloor_deg, SENSOR_TUNING.esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
+  return { kind: eBearingSensor.Esm, emitter: eEmitterKind.Iff, objectId, bearing: deg * DEG, err, radial: 0, origin, snr,
+    params: { carrier_GHz: 1.03, prf_kHz: 0.45, pulse_us: 1.0, sigma: 0.04 } };
+}
+
+test('every emitter kind has a finite power span from the catalogues', () => {
+  for (const [kind, span] of Object.entries(esmPowerSpans())) {
+    expect(Number.isFinite(span.lo), kind).toBe(true);
+    expect(span.hi, kind).toBeGreaterThanOrEqual(span.lo);
+  }
+  expect(esmNewSourceDensity()).toBeGreaterThan(0);
+});
+
+test('a faint interrogation far off is not the near contact on its line of sight; its own is', () => {
+  const span = esmPowerSpans()[eEmitterKind.Iff];
+  const own = Math.exp(span.hi) * (SENSOR_TUNING.esm.rangeRef_km / NEAR_KM) ** 2;
+  // Keep the alternative physically inside the instrumented horizon when receiver sensitivity changes.
+  const farSignal = Math.exp(span.lo) * (SENSOR_TUNING.esm.rangeRef_km / (0.9 * SENSOR_TUNING.esm.maxRange_km)) ** 2;
+  expect(esmAmplitudeRatio(eEmitterKind.Iff, Math.log(own), rangeShift(NEAR_KM, 5, 1), 1)).toBeGreaterThan(0);
+  expect(esmAmplitudeRatio(eEmitterKind.Iff, Math.log(farSignal), rangeShift(NEAR_KM, 5, 1), 1)).toBeLessThan(-3);
+
+  const tracker = createTracker();
+  for (let time = 0; time <= 100; time += 10) updateTracker(tracker, [echo()], [], time, origin);
+  const near = tracker.tracks.find((track) => track.key === 1)!;
+  expect(near.status).toBe(eTrackStatus.Confirmed);
+  // The far ship's interrogation lies one degree off, well inside the near track's bearing gate.
+  updateTracker(tracker, [], [interrogation(1, 0, own), interrogation(9, 1, farSignal)], 101, origin,
+    { esmLook: { effectiveness: 1, heading: 0, throttle: 0 } });
+  const far = tracker.tracks.find((track) => track.key === 9);
+  expect(far, 'the faint interrogation starts its own bearing track').toBeDefined();
+  expect(far!.pos).toBeNull();
+  expect(near.emitters?.some((emitter) => emitter.kind === eEmitterKind.Iff), 'the near contact keeps its own interrogation').toBe(true);
+});
+
+test('an unresolved foreign interrogation cannot label either of two ranged contacts', () => {
+  const tracker = createTracker();
+  const span = esmPowerSpans()[eEmitterKind.Iff];
+  const snr = Math.exp(span.hi) * (SENSOR_TUNING.esm.rangeRef_km / NEAR_KM) ** 2;
+  for (let time = 0; time <= 100; time += 10) updateTracker(tracker, [echo()], [], time, origin);
+  const first = tracker.tracks[0];
+  const second = structuredClone(first);
+  second.key = 2;
+  second.number = 2;
+  tracker.addTrack(second);
+  for (let time = 101; time <= 120; time++) {
+    updateTracker(tracker, [], [interrogation(9, 0, snr)], time, origin);
+  }
+  expect(first.emitters).toBeUndefined();
+  expect(second.emitters).toBeUndefined();
+});

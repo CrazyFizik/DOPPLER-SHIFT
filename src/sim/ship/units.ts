@@ -1,5 +1,5 @@
 import { dataError } from '../data';
-import { SENSOR_UNITS } from '../sensors/sensorSuite';
+import { SENSOR_UNITS, type SensorUnitSpec } from '../sensors/sensorSuite';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { PdsBlueprint } from '../weapons/pdsBlueprints';
 import type { RadarBlueprint } from '../sensors/radarBlueprints';
@@ -75,9 +75,16 @@ export class EwSuite extends SubSystem<UnitSpec & { set: EwBlueprint }> {
  * One unit of the sensor suite (sensors/sensorSuite.ts): a passive receiver with its own
  * processing (ESM, IRST, PCL), or the combat management system that fuses their returns into tracks.
  */
-export class SensorUnit extends SubSystem {
+export class SensorUnit extends SubSystem<UnitSpec & { set: SensorUnitSpec }> {
   copy(): SensorUnit {
     return this.copyStateTo(new SensorUnit(this.spec));
+  }
+}
+
+/** Fleet terminal with the standard equipment lifecycle; message exchange is not implemented yet. */
+export class PpliTerminal extends SubSystem {
+  copy(): PpliTerminal {
+    return this.copyStateTo(new PpliTerminal(this.spec));
   }
 }
 
@@ -155,6 +162,7 @@ export interface ShipUnits {
   avionics: {
     cms: SensorUnit; esm: SensorUnit; irst: SensorUnit; pcl: SensorUnit;
     radar: Radar; fireControl: FireControlRadar; ew: EwSuite;
+    ppli: PpliTerminal;
   };
   weapons: { bay: MissionBay; pds: PointDefence };
   hull: { structure: Structure };
@@ -176,7 +184,7 @@ function sizedSpec(layout: HullLayout, role: SizedUnitRole, systemType: string, 
 function sensorUnits(layout: HullLayout, mass_t: number): Record<eSensorUnitKey, SensorUnit> {
   const sensor = (role: eSensorUnitKey) => {
     const model = SENSOR_UNITS[layout[role].model!];
-    return new SensorUnit(unitSpec(layout, role, model.systemType, { ...model, name: model.model }, mass_t * model.share));
+    return new SensorUnit({ ...unitSpec(layout, role, model.systemType, { ...model, name: model.model }, mass_t * model.share), set: model });
   };
   return { [eSensorUnitKey.Cms]: sensor(eSensorUnitKey.Cms), [eSensorUnitKey.Esm]: sensor(eSensorUnitKey.Esm), [eSensorUnitKey.Irst]: sensor(eSensorUnitKey.Irst), [eSensorUnitKey.Pcl]: sensor(eSensorUnitKey.Pcl) };
 }
@@ -188,6 +196,9 @@ const SECTION_MARGIN = 0.2;
 export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   const layout = HULL_LAYOUTS[bp.layout];
   const fitted = fittedUnits(bp, layout);
+  // Allocate the terminal from the existing frame budget, preserving total dry and wet mass.
+  const frameMass = bp.structure.mass_t - fitted.avionics.ppli.spec.mass_t;
+  if (frameMass < 0) dataError('ships.json', `${bp.id}.structure.mass_t`, 'PPLI mass exceeds the structural allocation');
   // Each section's mass limit, from what it carries.
   const capacity: Partial<Record<eSection, number>> = {};
   for (const group of Object.values(fitted)) {
@@ -206,7 +217,7 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   }
   return {
     ...fitted,
-    hull: { structure: new Structure({ ...sizedSpec(layout, 'structure', 'Structure', bp.structure.mass_t),
+    hull: { structure: new Structure({ ...sizedSpec(layout, 'structure', 'Structure', frameMass),
       maxPoints: massBudget(bp).wet, sectionCapacity_t: capacity, sectionShare: share }) },
   };
 }
@@ -215,6 +226,12 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
 function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hull'> {
   const t = bp.thruster;
   const fc = bp.radar.fireControl;
+  const computer = sizedModel('computer', layout.computer.model!);
+  const habitat = sizedModel('habitat', layout.habitat.model!);
+  if (bp.payload.command_t !== computer.mass_t)
+    dataError('ships.json', `${bp.id}.payload.command_t`, 'must match the fitted computer model mass');
+  if (bp.payload.habitat_t !== habitat.mass_t || bp.payload.crew !== habitat.crew)
+    dataError('ships.json', `${bp.id}.payload`, 'habitat mass and crew must match the fitted life-support model');
   const sensorMass = bp.payload.sensors_t - bp.radar.mass_t - fc.mass_t - bp.ew.mass_t;
   const bayMass = bp.payload.weapons_t + bp.payload.cargo_t - bp.pds.mass_t;
   if (sensorMass < 0) dataError('ships.json', `${bp.id}.payload.sensors_t`, 'fitted avionics exceed the mass budget');
@@ -228,7 +245,7 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
         translationThrust_kN: t.rcs.translationThrust_kN, angularAccel_degs2: t.rcs.angularAccel_degs2 }),
       tank: new PropellantTank({ ...sizedSpec(layout, 'tank', 'Fuel system', t.tanks_t),
         capacity_t: bp.propellant.capacity_t }),
-      computer: new FlightComputer(sizedSpec(layout, 'computer', 'Flight computer', bp.payload.command_t)),
+      computer: new FlightComputer(sizedSpec(layout, 'computer', 'Flight computer', computer.mass_t!)),
     },
     energy: {
       powerPlant: new PowerPlant({ ...sizedSpec(layout, 'powerPlant', 'Power plant', bp.powerPlant.mass_t),
@@ -240,6 +257,7 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
       fireControl: new FireControlRadar({ ...unitSpec(layout, 'fireControl', 'Fire-control radar', fc, fc.mass_t),
         range_km: fc.range_km, fitted: fc.id !== 'none' }),
       ew: new EwSuite({ ...unitSpec(layout, 'ew', 'EW suite', bp.ew, bp.ew.mass_t), set: bp.ew }),
+      ppli: new PpliTerminal(sizedSpec(layout, 'ppli', 'PPLI', sizedModel('ppli', layout.ppli.model!).mass_t!)),
     },
     weapons: {
       bay: new MissionBay(sizedSpec(layout, 'bay', 'Mission bay', bayMass, bp.tubes > 0 ? `${bp.tubes}-tube ` : '')),
@@ -247,7 +265,7 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
         set: bp.pds, fitted: bp.pds.id !== 'none' }),
     },
     crew: {
-      habitat: new Habitat({ ...sizedSpec(layout, 'habitat', 'Habitat', bp.payload.habitat_t, `${bp.payload.crew}-`), crew: bp.payload.crew }),
+      habitat: new Habitat({ ...sizedSpec(layout, 'habitat', 'Habitat', habitat.mass_t!), crew: habitat.crew! }),
     },
   };
 }
@@ -318,6 +336,7 @@ export function copyUnits(units: ShipUnits): ShipUnits {
     avionics: {
       cms: units.avionics.cms.copy(), esm: units.avionics.esm.copy(), irst: units.avionics.irst.copy(), pcl: units.avionics.pcl.copy(),
       radar: units.avionics.radar.copy(), fireControl: units.avionics.fireControl.copy(), ew: units.avionics.ew.copy(),
+      ppli: units.avionics.ppli.copy(),
     },
     weapons: { bay: units.weapons.bay.copy(), pds: units.weapons.pds.copy() },
     crew: { habitat: units.crew.habitat.copy() },

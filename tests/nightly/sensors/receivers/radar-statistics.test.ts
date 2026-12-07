@@ -1,0 +1,66 @@
+import { expect, test } from 'vitest';
+import { SIM_DT } from '../../../../src/sim/clock';
+import type { Environment } from '../../../../src/sim/environment';
+import { createRng } from '../../../../src/sim/rng';
+import { emptyEnvironment } from '../../../../src/sim/ship/encounter';
+import { createRadar, stepRadar } from '../../../../src/sim/sensors/radar';
+import type { Signature } from '../../../../src/sim/sensors/signature';
+import { SENSOR_TUNING } from '../../../../src/sim/sensors/tuning';
+import { REFERENCE_RADAR } from '../../../fixtures/radar';
+import { at, illumination } from '../../../fixtures/sensors';
+import { eObjectKind } from '../../../../src/sim/sensors/enums';
+
+
+const SCAN = SENSOR_TUNING.radar.scan_s;
+
+
+/** Run a lone radar for some frames against fixed signatures; return its plots. */
+function frames(count: number, others: Signature[], environment: Environment = emptyEnvironment(), setup = {}) {
+  const radar = { ...createRadar(0, REFERENCE_RADAR), on: true, ...setup };
+  const random = createRng(5);
+  const plots = [];
+  for (let k = 0; k < Math.round(count * SCAN / SIM_DT); k++) {
+    plots.push(...stepRadar(radar, at(1, 0, 0), others, environment, 1, SIM_DT, random));
+  }
+  return plots;
+}
+
+test('thermal false alarms: N_cells · Pfa per frame on average, within 10 % over 5000 frames (§10.2)', () => {
+  const radar = { ...createRadar(0, REFERENCE_RADAR), on: true };
+  const random = createRng(5);
+  let count = 0;
+  for (let k = 0; k < 4 * 5000; k++) count += stepRadar(radar, at(1, 0, 0), [], emptyEnvironment(), 1, SCAN / 4, random).length;
+  const expected = 5000 * SENSOR_TUNING.radar.cells * SENSOR_TUNING.radar.pfa;
+  expect(Math.abs(count - expected)).toBeLessThan(0.1 * expected);
+});
+
+test('a radar on our channel throws plots along its bearing; another channel removes them (§10.5)', () => {
+  const beacon = at(9, 0, 20_000, { kind: eObjectKind.Beacon, rcs: 0, aspectDependent: false, radar: { power: 1, channel: 0, ...illumination() } });
+  const along = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.abs(p.bearing - Math.PI / 2) < 0.02).length;
+  expect(along(frames(100, [beacon]))).toBeGreaterThan(300);
+  expect(along(frames(100, [beacon], emptyEnvironment(), { channel: 1 }))).toBeLessThan(10);
+});
+
+test('a jammer hides a target behind its noise and paints a strobe along its bearing', () => {
+  const target = at(2, 25_000, 0);
+  const jammer = at(3, 40_000, 0, { kind: eObjectKind.JammerBuoy, rcs: 0, aspectDependent: false, jammer: 1 });
+  const seen = (plots: ReturnType<typeof frames>) => plots.filter((p) => p.objectId === 2).length;
+  expect(seen(frames(200, [target]))).toBeGreaterThan(100);
+  expect(seen(frames(200, [target, jammer]))).toBeLessThan(10);
+  expect(frames(200, [jammer]).filter((p) => p.objectId === null && Math.abs(p.bearing) < 0.03).length).toBeGreaterThan(200);
+});
+
+test('clutter fills a debris field; MTI notches it out, and the asteroid moving with it', () => {
+  const environment: Environment = {
+    fields: [{ center: { x: 5_000, y: 0 }, radius_km: 1_000, vel: { x: 0.3, y: 0 }, clutterPerFrame: 30 }],
+    objects: [], nextId: 1000,
+  };
+  const rock = at(1001, 5_000, 300, { kind: eObjectKind.Asteroid, aspectDependent: false, vel: { x: 0.3, y: 0 } });
+  const inField = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.hypot(p.pos.x - 5_000, p.pos.y) < 1_100);
+  const plain = inField(frames(50, [rock], environment));
+  expect(plain.length).toBeGreaterThan(1000);
+  expect(plain.some((p) => p.objectId === 1001)).toBe(true);
+  const notched = inField(frames(50, [rock], environment, { mti: true }));
+  expect(notched.length).toBeLessThan(20);
+  expect(notched.some((p) => p.objectId === 1001)).toBe(false);
+});

@@ -27,4 +27,6 @@ export enum eStreamPurpose {
   Fuse = 'fuse',
   /** Bearings of one-off flashes and launch declarations. */
   Events = 'events',
+  /** Time to evacuate the complete crew after a survivable hull loss. Append only. */
+  Crew = 'crew',
 }

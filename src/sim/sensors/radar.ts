@@ -11,7 +11,8 @@ import {
   crossSection, DEG, detectionProbability, gaussian, poisson, radialVelocity, thresholdFor,
   type Signature,
 } from './signature';
-import { jamToNoise, searchSnrPerM2, trackSnrPerM2 } from './radarEquation';
+import { jamToNoise, jammingTowards, searchSnrPerM2, trackSnrPerM2 } from './radarEquation';
+import { drfmGeometry } from './radarEcho';
 import { SENSOR_TUNING } from './tuning';
 import { eRangeSensor } from './enums';
 import type { VelocityProjection } from './observation';
@@ -146,19 +147,6 @@ export function inArc(bearing: number, from: number, swept: number): boolean {
   return positive <= swept;
 }
 
-/** Jamming noise in the direction `bearing`: full in the jammer's main lobe, a sidelobe share elsewhere. */
-function jammingTowards(spec: RadarBlueprint, own: Signature, jammers: readonly Signature[], bearing: number): number {
-  let noise = 0;
-  for (const jammer of jammers) {
-    if (jammer.jammer <= 0) continue;
-    const offset = sub(jammer.pos, own.pos);
-    const off = Math.abs(wrapAngle(angleOf(offset) - bearing));
-    const lobe = off <= spec.beamWidth_deg * DEG / 2 ? 1 : SENSOR_TUNING.jamming.sidelobe;
-    noise += jamToNoise(spec, length(offset), jammer.jammer) * lobe;
-  }
-  return noise;
-}
-
 /** Receiver-known search calibration at an estimated position, including current frame and noise. */
 export function searchSnrAt(radar: RadarState, own: Signature, others: readonly Signature[], pos: Vec2, effectiveness: number): number {
   if (!radar.on || effectiveness <= 0) return 0;
@@ -166,7 +154,7 @@ export function searchSnrAt(radar: RadarState, own: Signature, others: readonly 
   const range = length(offset);
   if (range <= 0 || range < radar.spec.minRange_km || range > radar.range_km) return 0;
   return searchSnrPerM2(radar.spec, range, radarFrame(radar), effectiveness)
-    / (1 + jammingTowards(radar.spec, own, others, angleOf(offset)));
+    / (1 + jammingTowards(radar.spec, own.pos, others, angleOf(offset), radar.spec.beamWidth_deg * DEG / 2));
 }
 
 /**
@@ -287,18 +275,22 @@ function notched(radar: RadarState, own: Signature, environment: Environment, pl
   return plot.radial !== undefined && Math.abs(plot.radial - clutter) < SENSOR_TUNING.radar.notch_kms;
 }
 
+/** The installed fit's angular acquisition cone: pencil beam plus the track's ±2σ search. */
+export function fireControlBeam(spec: RadarBlueprint, from: Vec2, aim: { pos: Vec2; uncertainty: number }): { bearing: number; halfWidth: number } {
+  const offset = sub(aim.pos, from);
+  return { bearing: angleOf(offset), halfWidth: spec.beamWidth_deg * DEG / 2 + 2 * aim.uncertainty / Math.max(1, length(offset)) };
+}
+
 /**
- * The object the LOCK's pencil beam lies on (§3.7). The dwell steps over the track's ±2σ around
- * our estimate, so the beam lights whatever lies within that cone and that range window; of those,
- * the one nearest the estimate answers. Nothing there (the track has wandered off its contact, or
- * follows a false target) and the LOCK lights empty space: no echo, no warning, no reflection.
+ * The physical source answering the LOCK's observed gate (§3.7). The existing single-source
+ * illumination model chooses the nearest eligible return; a DRFM delay can occupy the range gate
+ * while its real source remains inside the angular beam. No eligible return means empty space.
  */
 export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: readonly Signature[],
   aim: { pos: Vec2; uncertainty: number }): number | null {
   const toAim = sub(aim.pos, own.pos);
   const aimRange = Math.max(1, length(toAim));
-  const aimBearing = angleOf(toAim);
-  const cone = spec.beamWidth_deg * DEG / 2 + 2 * aim.uncertainty / aimRange;
+  const { bearing: aimBearing, halfWidth: cone } = fireControlBeam(spec, own.pos, aim);
   const window = 2 * aim.uncertainty + spec.rangeResolution_km;
   let best: number | null = null;
   let bestMiss = Infinity;
@@ -306,8 +298,18 @@ export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: 
     if (other.id === own.id || other.ownerId === own.id) continue;
     const offset = sub(other.pos, own.pos);
     const range = length(offset);
-    if (Math.abs(range - aimRange) > window || Math.abs(wrapAngle(angleOf(offset) - aimBearing)) > cone) continue;
-    const miss = Math.hypot(other.pos.x - aim.pos.x, other.pos.y - aim.pos.y);
+    const bearing = angleOf(offset);
+    if (Math.abs(wrapAngle(bearing - aimBearing)) > cone) continue;
+    let miss = Math.abs(range - aimRange) <= window ? Math.hypot(other.pos.x - aim.pos.x, other.pos.y - aim.pos.y) : Infinity;
+    // A range gate filters returned delays, not the outgoing beam: a repeater at another range
+    // can answer in it. Only the physical source hears the illumination and gets an RWR warning.
+    for (const ghost of other.drfm ?? []) {
+      const echo = drfmGeometry(range, bearing, ghost);
+      if (!echo || echo.range > spec.fireControl.range_km || Math.abs(echo.range - aimRange) > window
+        || Math.abs(wrapAngle(echo.bearing - aimBearing)) > cone) continue;
+      const at = fromAngle(echo.bearing, echo.range);
+      miss = Math.min(miss, Math.hypot(own.pos.x + at.x - aim.pos.x, own.pos.y + at.y - aim.pos.y));
+    }
     if (miss < bestMiss) {
       best = other.id;
       bestMiss = miss;
@@ -358,14 +360,16 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       if (!inArc(bearing, from, swept)) continue;
       const range = Math.hypot(dx, dy);
       if (range < blind || range > radar.range_km) continue;
-      const noise = 1 + jammingTowards(spec, own, jammers, bearing);
+      const noise = 1 + jammingTowards(spec, own.pos, jammers, bearing, spec.beamWidth_deg * DEG / 2);
       const radial = radialVelocity(own, target);
       const perRcs = perM2(range) / noise;
       echoes.push({ id: target.id, range, bearing, radial, snr: perRcs * crossSection(target, own.pos), perRcs });
       // A DRFM jammer answers our pulse with its false targets at full repeater strength: each as
       // bright as the jamming ship in profile.
       for (const ghost of target.drfm ?? []) {
-        echoes.push({ id: ghost.key, range: range + ghost.range_km, bearing: bearing + ghost.bearing, radial: radial + ghost.radial_kms,
+        const echo = drfmGeometry(range, bearing, ghost);
+        if (!echo || echo.range < blind || echo.range > radar.range_km) continue;
+        echoes.push({ id: ghost.key, range: echo.range, bearing: echo.bearing, radial: radial + ghost.radial_kms,
           snr: perRcs * target.rcs, perRcs });
       }
     }
@@ -402,11 +406,25 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       }
       const positions = Math.max(1, 2 * spread / beam);
       const fireControl = { ...spec.fireControl, band_GHz: spec.fireControl.emission.band_GHz };
-      const perRcs = trackSnrPerM2(fireControl, range, fireControlEffectiveness) / (1 + jammingTowards(spec, own, jammers, bearing)) / positions;
-      const snr = perRcs * crossSection(target, own.pos);
+      // Angular footprint/resolution remain the installed fit's existing calibration; the FC
+      // receiver's own aperture, temperature and losses determine its collected jammer noise.
+      const perRcs = trackSnrPerM2(fireControl, range, fireControlEffectiveness)
+        / (1 + jammingTowards(fireControl, own.pos, jammers, bearing, beam / 2)) / positions;
       const inBeam = off <= beam / 2 + spread;
-      if (inBeam && range >= spec.minRange_km && random() < detectionProbability(snr, threshold)) {
-        fireControlPlot = { ...measure(spec, own, target.id, range, bearing, radialVelocity(own, target), snr, random, perRcs, true), lock: true };
+      const aimRange = lockAim ? length(sub(lockAim.pos, own.pos)) : range;
+      const window = lockAim ? 2 * lockAim.uncertainty + spec.rangeResolution_km : Infinity;
+      let echo: Echo | null = inBeam && range >= spec.minRange_km && Math.abs(range - aimRange) <= window
+        ? { id: target.id, range, bearing, radial: radialVelocity(own, target), snr: perRcs * crossSection(target, own.pos), perRcs } : null;
+      if (inBeam) for (const ghost of target.drfm ?? []) {
+        const geometry = drfmGeometry(range, bearing, ghost);
+        if (!geometry || geometry.range < spec.minRange_km || geometry.range > spec.fireControl.range_km
+          || Math.abs(geometry.range - aimRange) > window
+          || (lockAim && Math.abs(wrapAngle(geometry.bearing - angleOf(sub(lockAim.pos, own.pos)))) > beam / 2 + spread)) continue;
+        const snr = perRcs * target.rcs;
+        if (!echo || snr > echo.snr) echo = { id: ghost.key, ...geometry, radial: radialVelocity(own, target) + ghost.radial_kms, snr, perRcs };
+      }
+      if (echo && random() < detectionProbability(echo.snr, threshold)) {
+        fireControlPlot = { ...measure(spec, own, echo.id, echo.range, echo.bearing, echo.radial, echo.snr, random, echo.perRcs, true), lock: true };
         plots.push(fireControlPlot);
       }
     }

@@ -5,7 +5,7 @@ import type { ShipView } from '../sim/ship/view';
 import { length } from '../sim/vec';
 import { turnRateText, type HudModel } from './hud';
 import { HULL_SECTIONS } from '../sim/ship/subsystem';
-import { eUnitStatus, ePowerState } from '../sim/ship/enums';
+import { eUnitStatus, ePowerState, eCrewStatus } from '../sim/ship/enums';
 import { unitHitPoints } from '../sim/ship/damage';
 
 const tonnes = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
@@ -60,6 +60,8 @@ export interface DamageControl {
   leak(): number;
   /** Game seconds until our lost ship's reactor goes up, or null. */
   blastIn(): number | null;
+  /** Own crew outcome; escape craft are represented by the evacuation event for now. */
+  crew(): { status: eCrewStatus; count: number; evacuationIn: number | null };
 }
 
 /** Minutes of repair work, rounded up: the party restores a hit point a minute. */
@@ -123,7 +125,8 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
   // Lasting effects (damage-system.md §3) show only while they last.
   const air = readout(control, 'Air reserve');
   const leak = readout(control, 'Tank leak');
-  const blast = readout(control, 'Abandon ship');
+  const crewReadout = readout(control, 'Crew');
+  const blast = readout(control, 'Reactor');
   blast.classList.add('warn');
   const queue = document.createElement('ol');
   queue.className = 'repair-stack';
@@ -306,7 +309,8 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         // from −100 % (destroyed) to 100 %; the bar shows what is above zero.
         const word = unit === units.flight.mainEngine && unit.status === eUnitStatus.Offline ? 'SCRAM'
           : unit.powered ? unit.status.toUpperCase() : 'NO POWER';
-        const waiting = party && (unit.status === eUnitStatus.Damaged || unit.status === eUnitStatus.Repairing);
+        const waiting = party && party.crew().status === eCrewStatus.Aboard
+          && (unit.status === eUnitStatus.Damaged || unit.status === eUnitStatus.Repairing);
         setText(state, word);
         const points = unitHitPoints(unit);
         setText(hp, `${Math.round(unit.health * points)} / ${points}`);
@@ -315,6 +319,8 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         if (bar.style.width !== width) bar.style.width = width;
       }
       if (party) {
+        const crew = party.crew();
+        const aboard = crew.status === eCrewStatus.Aboard;
         const stack = party.stack();
         // A pick that can no longer be ordered (repaired, destroyed) gives way to the next DAMAGED unit not yet ordered.
         const next = unitCells.map(cell => cell.unit).find(unit => unit.status === eUnitStatus.Damaged && !stack.includes(unit));
@@ -327,10 +333,11 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         setText(chosen, current ? `${unitName(current)} · ${current.status.toUpperCase()} ${Math.round(current.health * unitHitPoints(current))} / ${unitHitPoints(current)} HP` : 'None');
         repairButton.disabled = !current || !party.repairable(current) || stack[0] === current;
         const head = stack[0];
-        setText(job, head ? `${unitName(head)} · ${minutes(party.timeLeft(head))} LEFT` : 'Standing by');
+        setText(job, !aboard ? (crew.status === eCrewStatus.Evacuating ? 'Evacuating' : 'No crew aboard')
+          : head ? `${unitName(head)} · ${minutes(party.timeLeft(head))} LEFT` : 'Standing by');
         job.classList.toggle('warn', head !== undefined);
         const reserve = party.air();
-        air.parentElement!.hidden = reserve.share >= 1;
+        air.parentElement!.hidden = !aboard || reserve.share >= 1;
         setText(air, `${Math.floor(reserve.share * 100)}%${Number.isFinite(reserve.left_s) ? ` · ${minutes(reserve.left_s)} LEFT` : ' · REFILLING'}`);
         air.classList.toggle('warn', Number.isFinite(reserve.left_s));
         const lost = party.leak();
@@ -338,6 +345,12 @@ export function createSupportStations(engineering: HTMLElement, switches?: UnitS
         setText(leak, `${tonnes.format(lost)} t/h`);
         leak.classList.toggle('warn', lost > 0);
         const blastIn = party.blastIn();
+        const crewText = crew.status === eCrewStatus.Evacuating
+          ? `${crew.count} EVACUATING${crew.evacuationIn === null ? '' : ` · ${minutes(crew.evacuationIn)} LEFT`}`
+          : crew.status === eCrewStatus.Evacuated ? `${crew.count} EVACUATED`
+          : crew.status === eCrewStatus.Dead ? 'ALL HANDS LOST' : `${crew.count} ABOARD`;
+        setText(crewReadout, crewText);
+        crewReadout.classList.toggle('warn', crew.status === eCrewStatus.Evacuating || crew.status === eCrewStatus.Dead);
         blast.parentElement!.hidden = blastIn === null;
         setText(blast, blastIn === null ? '' : `REACTOR BLAST IN ${minutes(blastIn)}`);
         const waitingKey = stack.slice(1).map(unit => unit.spec.installationId).join(',');

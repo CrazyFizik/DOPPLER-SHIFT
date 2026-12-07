@@ -13,7 +13,7 @@ export type InstallationId = SizedUnitRole | eSensorUnitKey | 'mainEngine' | 'ra
 
 const installationIds = [
   'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl, 'radar',
-  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat',
+  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat', 'ppli',
 ] as const satisfies readonly InstallationId[];
 const stations = Object.values(eStation);
 const sensorRoles = [eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl] as const;
@@ -52,12 +52,20 @@ export function hullLayoutId(value: string, at: string): HullLayoutId {
   return checkOneOf('ships.json', at, value, Object.keys(hullLayouts.layouts) as HullLayoutId[]);
 }
 
-interface SizedModel { name: string; description: string }
+interface SizedModel { name: string; description: string; mass_t?: number; crew?: number }
 const sizedModels: Readonly<Record<SizedUnitRole, Readonly<Record<string, SizedModel>>>> = freezeData(unitModels);
 for (const [role, models] of Object.entries(sizedModels)) {
-  checkShape('unitModels.json', models, { name: '', description: '' });
+  checkShape('unitModels.json', models, { name: '', description: '', mass_t: 0, crew: 0 }, ['mass_t', 'crew']);
   for (const [id, model] of Object.entries(models)) {
     if (!model.name.trim() || !model.description.trim()) dataError('unitModels.json', `${role}.${id}`, 'expected a model name and description');
+    if ((['ppli', 'computer', 'habitat'].includes(role) && model.mass_t === undefined)
+      || (model.mass_t !== undefined && (!Number.isFinite(model.mass_t) || model.mass_t <= 0))) {
+      dataError('unitModels.json', `${role}.${id}.mass_t`, 'expected a positive finite installed mass');
+    }
+    if ((role === 'habitat' && model.crew === undefined)
+      || (model.crew !== undefined && (!Number.isSafeInteger(model.crew) || model.crew <= 0))) {
+      dataError('unitModels.json', `${role}.${id}.crew`, 'expected a positive whole crew capacity');
+    }
   }
 }
 

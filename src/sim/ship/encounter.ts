@@ -4,35 +4,40 @@
 import { createRng } from '../rng';
 import { crossedInterval, SIM_DT, TICKS_PER_SECOND } from '../clock';
 import { setFlightStep, stepFlightState } from './flightState';
-import { applyOrder, emitterTrack, ewEffectiveness, ewSuite, fireControlEffectiveness, fireControlMode, fireControlTrack, interrogate, launchTrack, lockedTrack, radarEffectiveness, rangedTrack, sensorEffectiveness, type SpaceShip } from './spaceShip';
+import { applyOrder, emitterTrack, esmReceiveScale, ewEffectiveness, ewSuite, fireControlEffectiveness, fireControlMode, fireControlTrack, interrogate, launchTrack, lockedTrack, radarEffectiveness, rangedTrack, sensorEffectiveness, type SpaceShip } from './spaceShip';
 import { FLEET_CLASSES, iffReply, relationTo, type IffReply } from './registry';
 import { ENVIRONMENT_IDS, stepEnvironment, type Environment } from '../environment';
-import { illuminatedObject, radarFrame, recordAfterglow, searchSnrAt, setRadarLock, stepRadar, strobeDensity, type RadarPlot } from '../sensors/radar';
+import { fireControlBeam, illuminatedObject, radarFrame, recordAfterglow, searchSnrAt, setRadarLock, stepRadar, strobeDensity, type RadarPlot } from '../sensors/radar';
 import { stepEsm, stepInfrared, stepPassiveRadar, type BearingPlot } from '../sensors/passive';
 import { crossSection, DEG, gaussian, type Signature, type Transmission } from '../sensors/signature';
 import { averagePower_kW, eirp_W, esmPowerOf, esmPowerOfEirp, jammerDensity, jammerEsmPower, searchSolidAngle } from '../sensors/radarEquation';
 import { emittedParams, fingerprintOf, type Fingerprint } from '../sensors/emission';
 import { classifyTrack, hullRcs, type HullFile } from '../sensors/classifier';
 import { inTrackGate, recentSources, trackPosition, tracksOnBearing, trackUncertainty, trackVelocity, updateTracker, type Track } from '../sensors/tracker';
-import { guidance, missDistance, stepTorpedo, type AimPoint, type Torpedo } from '../weapons/torpedo';
+import { activeSeekerIllumination, guidance, hasSeekerTarget, stepTorpedo, type AimPoint, type Torpedo } from '../weapons/torpedo';
+import { positionAt, spherePass, type TorpedoDetonation } from '../weapons/fuse';
 import { fragmentDamage, irPickupRange, launchRequiresIllumination, TORPEDOES, bearingEngageable, seekerModes, type TorpedoType } from '../weapons/torpedoBlueprints';
-import { activeSnr, inView, SEEKER_SNR, semiActiveSnr } from '../weapons/seeker';
+import { activeSnr, antiRadiationMargin, inView, SEEKER_SNR, seekerNoise, semiActiveSnr } from '../weapons/seeker';
+import { drfmAim } from '../sensors/radarEcho';
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { reportCombat, type BridgeReports, type CombatDetail } from '../weapons/combatReport';
-import { applyShipDamage, DAMAGE_TUNING, stepShipEffects, stepUnitRepairs, syncFlightUnits } from './damage';
+import { applyShipDamage, DAMAGE_TUNING, loseShip, stepShipEffects, stepUnitRepairs, syncFlightUnits } from './damage';
 import { powerState } from './units';
 import { radiatorIntensity } from './electricalBudget';
 import { propulsionIntensity } from './thermalSignature';
 import { equipmentTransmissions } from './electromagneticSignature';
 import { SENSOR_TUNING } from '../sensors/tuning';
 import { add, angleOf, fromAngle, sub, wrapAngle, type Vec2 } from '../vec';
-import { ePropulsionCycle, eRelation, eShipLoss, eStandardIdentity } from './enums';
+import { eCrewStatus, ePropulsionCycle, eRelation, eShipLoss, eStandardIdentity } from './enums';
 import { eFireControlMode, eObjectKind, eBroadcastRole, eSpectralClass, eEmitterKind, eCategory, eAssessment, eTrackStatus, eSensorUnitKey, eTrackSource, eContactCall } from '../sensors/enums';
 import { eGuidanceMode, ePastEstimate, eDisarmReason } from '../weapons/enums';
 import { eStreamPurpose } from '../enums';
 
 /** Append only: a purpose's index seeds its stream. `events`: the bearings of one-off events (a flash, a declaration). */
-const PURPOSES: readonly eStreamPurpose[] = [eStreamPurpose.Radar, eStreamPurpose.Passive, eStreamPurpose.Esm, eStreamPurpose.Ir, eStreamPurpose.Tracker, eStreamPurpose.Ai, eStreamPurpose.Ew, eStreamPurpose.Weapons, eStreamPurpose.Damage, eStreamPurpose.Faults, eStreamPurpose.Fuse, eStreamPurpose.Events];
+const PURPOSES: readonly eStreamPurpose[] = [eStreamPurpose.Radar, eStreamPurpose.Passive, eStreamPurpose.Esm, eStreamPurpose.Ir, eStreamPurpose.Tracker, eStreamPurpose.Ai, eStreamPurpose.Ew, eStreamPurpose.Weapons, eStreamPurpose.Damage, eStreamPurpose.Faults, eStreamPurpose.Fuse, eStreamPurpose.Events, eStreamPurpose.Crew];
+
+/** A direct damage call can precede encounter dispatch; physical loss effects are emitted once. */
+const reportedLosses = new WeakMap<Encounter, WeakSet<SpaceShip>>();
 
 /** A chaff cloud's radius at `time`, km (0: a point reflector, the cloud model off). */
 function chaffRadius(object: { kind: eObjectKind; born?: number }, time: number): number {
@@ -57,6 +62,8 @@ export interface Encounter {
   combatReports: BridgeReports;
   /** The ids of the last rounds that disarmed and left without a burst (bounded), for the plot. */
   disarmed: number[];
+  /** Recent physical warhead bursts (bounded), including those between two render frames. */
+  detonations: TorpedoDetonation[];
   /**
    * Drive reactors that went up, newest last (bounded): where and when. A blast is a flash every
    * working IRST in the sector sees (kill confirmation) and a big burst on the plot.
@@ -92,10 +99,31 @@ export function shatter(encounter: Encounter, ship: SpaceShip, time: number, pos
  * hull parts: the bow drifts as the ship's hulk, and the stern piece, a separate contact, goes up
  * after the countdown. A lost bow or a derelict is a dark hulk.
  */
-export function shipLost(encounter: Encounter, ship: SpaceShip, loss: eShipLoss, time: number): void {
+export function shipLost(encounter: Encounter, ship: SpaceShip, loss: eShipLoss, time: number, pose = ship.helm.s,
+  eventPoses?: ReadonlyMap<number, SpaceShip['helm']['s']>): void {
+  let reported = reportedLosses.get(encounter);
+  if (!reported) {
+    reported = new WeakSet();
+    reportedLosses.set(encounter, reported);
+  }
+  if (reported.has(ship)) return;
+  loseShip(ship, loss, time);
+  loss = ship.loss!;
+  time = ship.lossAt!;
+  reported.add(ship);
   reportCombat(encounter.combatReports, ship.id, time, { kind: 'loss', loss });
+  const count = ship.blueprint.payload.crew;
+  if (ship.crew.status === eCrewStatus.Dead) {
+    reportCombat(encounter.combatReports, ship.id, ship.crew.resolvedAt!, { kind: 'crew-dead', count });
+  } else if (ship.crew.status === eCrewStatus.Evacuating) {
+    const { min, max } = DAMAGE_TUNING.evacuation_s;
+    ship.crew.evacuationAt ??= time + min + streamFor(encounter, ship.id, eStreamPurpose.Crew)() * (max - min);
+    reportCombat(encounter.combatReports, ship.id, time, {
+      kind: 'crew-evacuation-started', count, evacuationAt: ship.crew.evacuationAt,
+    });
+  }
   if (loss === eShipLoss.Reactor) {
-    explode(encounter, ship, ship.helm.s.pos, ship.helm.s.vel, time);
+    explode(encounter, ship, pose.pos, pose.vel, time, eventPoses);
     return;
   }
   if (loss !== eShipLoss.Stern && loss !== eShipLoss.Split) return;
@@ -106,20 +134,33 @@ export function shipLost(encounter: Encounter, ship: SpaceShip, loss: eShipLoss,
   if (loss === eShipLoss.Split) {
     const piece = WEAPON_TUNING.sternPiece;
     // The stern parts astern along the hull's axis.
-    const astern = fromAngle(ship.helm.s.heading + Math.PI);
+    const astern = fromAngle(pose.heading + Math.PI);
     pieceId = encounter.environment.nextId++;
     encounter.environment.objects.push({
-      id: pieceId, kind: eObjectKind.Debris, pos: { ...ship.helm.s.pos },
-      vel: add(ship.helm.s.vel, { x: piece.parting_kms * astern.x, y: piece.parting_kms * astern.y }),
+      id: pieceId, kind: eObjectKind.Debris, pos: { ...pose.pos },
+      vel: add(pose.vel, { x: piece.parting_kms * astern.x, y: piece.parting_kms * astern.y }),
       rcs: sizeFactor(ship) * piece.rcsShare, ir: 0, expires: Infinity,
     });
   }
   encounter.countdowns.push({ shipId: ship.id, pieceId, at });
 }
 
+/** Crew deadlines continue after hull loss. Crossing a deadline reports its scheduled time. */
+function stepCrew(encounter: Encounter, time: number): void {
+  for (const ship of encounter.ships) {
+    if (ship.loss !== null) shipLost(encounter, ship, ship.loss, ship.lossAt ?? time);
+    const crew = ship.crew;
+    if (crew.status !== eCrewStatus.Evacuating || crew.evacuationAt === null || crew.evacuationAt > time) continue;
+    crew.status = eCrewStatus.Evacuated;
+    crew.resolvedAt = crew.evacuationAt;
+    reportCombat(encounter.combatReports, ship.id, crew.resolvedAt, { kind: 'crew-evacuated', count: ship.blueprint.payload.crew });
+  }
+}
+
 /** A reactor goes up here: the flash every IRST sees and the fragments. */
-function explode(encounter: Encounter, ship: SpaceShip, pos: Vec2, vel: Vec2, time: number): void {
-  recordBlast(encounter, ship, time, pos);
+function explode(encounter: Encounter, ship: SpaceShip, pos: Vec2, vel: Vec2, time: number,
+  eventPoses?: ReadonlyMap<number, SpaceShip['helm']['s']>): void {
+  recordBlast(encounter, ship, time, pos, eventPoses);
   shatter(encounter, ship, time, pos, vel);
 }
 
@@ -175,23 +216,26 @@ function hullLibrary(encounter: Encounter): readonly HullFile[] {
 }
 
 /** A ship's reactor went up at `pos` (the ship, or its stern piece): recorded once, and seen by every working IRST. */
-export function recordBlast(encounter: Encounter, lost: SpaceShip, time: number, pos: Vec2 = lost.helm.s.pos): void {
+export function recordBlast(encounter: Encounter, lost: SpaceShip, time: number, pos: Vec2 = lost.helm.s.pos,
+  eventPoses?: ReadonlyMap<number, SpaceShip['helm']['s']>): void {
   if (encounter.blasts.some((blast) => blast.shipId === lost.id)) return;
   encounter.blasts.push({ shipId: lost.id, pos: { ...pos }, time });
   if (encounter.blasts.length > BLASTS_LIMIT) encounter.blasts.shift();
-  seeBlast(encounter, lost, pos, time);
+  seeBlast(encounter, lost, pos, time, eventPoses);
 }
 
 /**
  * A reactor going up is a flash every working IRST in the sector sees: each observer logs its
- * bearing, and the one track it holds on that bearing becomes KIA: nobody survives it. With two
- * or more tracks in the bearing gate the flash names none of them.
+ * bearing, and the one track it holds on that bearing becomes KIA. This is the contact's loss,
+ * not its crew's fate: an evacuated crew survives the wreck blast. With two or more tracks in
+ * the bearing gate the flash names none of them.
  */
-function seeBlast(encounter: Encounter, lost: SpaceShip, pos: Vec2, time: number): void {
+function seeBlast(encounter: Encounter, lost: SpaceShip, pos: Vec2, time: number,
+  eventPoses?: ReadonlyMap<number, SpaceShip['helm']['s']>): void {
   const err = SENSOR_TUNING.ir.flashSigma_deg * DEG;
   for (const observer of encounter.ships) {
     if (observer === lost || sensorEffectiveness(observer, eSensorUnitKey.Irst) === 0) continue;
-    const own = observer.helm.s.pos;
+    const own = eventPoses?.get(observer.id)?.pos ?? observer.helm.s.pos;
     const bearing = wrapAngle(angleOf(sub(pos, own)) + err * gaussian(streamFor(encounter, observer.id, eStreamPurpose.Events)));
     const seen = tracksOnBearing(observer.sensors.tracker.tracks, own, bearing, err, time);
     if (seen.length === 1) seen[0].assessment = eAssessment.Kia;
@@ -252,7 +296,7 @@ export function emptyEnvironment(): Environment {
 export function createEncounter(seed: number, ships: SpaceShip[], environment: Environment = emptyEnvironment()): Encounter {
   return {
     seed, tick: 0, timeTicks: 0, ships: [...ships].sort((a, b) => a.id - b.id), environment, streams: new Map(), snapshot: [],
-    torpedoes: [], nextTorpedoId: TORPEDO_IDS, combatReports: new Map(), disarmed: [], blasts: [], countdowns: [],
+    torpedoes: [], nextTorpedoId: TORPEDO_IDS, combatReports: new Map(), disarmed: [], detonations: [], blasts: [], countdowns: [],
   };
 }
 
@@ -280,7 +324,7 @@ function issueOrders(encounter: Encounter, dt: number): void {
     if (ship.weapons.destroyed) continue;
     ship.weapons.rounds = encounter.torpedoes.filter((torpedo) => torpedo.ownerId === ship.id);
     if (ship.helm.dt !== dt) setFlightStep(ship.helm, dt);
-    for (const order of ship.controller.orders(ship, dt)) applyOrder(ship, order);
+    for (const order of ship.controller.orders(ship, dt)) applyOrder(ship, order, encounterTime(encounter));
   }
 }
 
@@ -468,12 +512,13 @@ const NOBODY = -1;
  */
 function illuminate(encounter: Encounter, time: number): void {
   const everything: Signature[] = [];
-  for (const ship of encounter.ships) everything.push({ id: ship.id, pos: ship.helm.s.pos } as Signature);
+  for (const ship of encounter.ships) everything.push({ id: ship.id, pos: ship.helm.s.pos,
+    drfm: ewEffectiveness(ship) > 0 ? ship.ew.drfm.ghosts : null } as Signature);
   for (const object of encounter.environment.objects) everything.push({ id: object.id, pos: object.pos } as Signature);
   for (const torpedo of encounter.torpedoes) everything.push({ id: torpedo.id, pos: torpedo.pos, ownerId: torpedo.ownerId } as Signature);
   for (const ship of encounter.ships) {
     const radar = ship.sensors.radar;
-    const aim = radar.fireControlOn && fireControlTrack(ship, radar.lock) ? lockAim(ship, time) : undefined;
+    const aim = radar.fireControlOn && fireControlTrack(ship, radar.lock, time) ? lockAim(ship, time) : undefined;
     radar.illuminated = aim ? illuminatedObject(radar.spec, { id: ship.id, pos: ship.helm.s.pos } as Signature, everything, aim) : null;
   }
 }
@@ -485,7 +530,7 @@ function takeSnapshot(encounter: Encounter, time: number): void {
     const radar = ship.sensors.radar;
     const radarPower = radarEffectiveness(ship);
     const fcPower = fireControlEffectiveness(ship);
-    const held = radar.fireControlOn ? fireControlTrack(ship, radar.lock) : undefined;
+    const held = radar.fireControlOn ? fireControlTrack(ship, radar.lock, time) : undefined;
     const transmissions = transmissionsOf(ship, time, held);
     const plume = propulsionIntensity(ship.blueprint, ship.helm);
     const radiators = radiatorHeat(ship, transmissions);
@@ -517,12 +562,13 @@ function takeSnapshot(encounter: Encounter, time: number): void {
     const spec = TORPEDOES[torpedo.type];
     // Only an active seeker transmits; semi-active and anti-radiation seekers are silent.
     const active = torpedo.mode === eGuidanceMode.Active;
+    const illuminated = activeSeekerIllumination(torpedo);
     return {
       id: torpedo.id, kind: eObjectKind.Torpedo, pos: { ...torpedo.pos }, vel: { ...torpedo.vel }, heading: 0, rcs: spec.rcs,
       aspectDependent: false, ir: torpedo.burning ? spec.ir : 0, irClass: torpedo.burning ? eSpectralClass.Chemical : null, throttle: 0,
       // Its sidelobes reach everyone; the target it homes on sits in its main lobe.
       transmissions: active ? [{ kind: eEmitterKind.Seeker, power: seekerEsmPower(torpedo.type, false), params: emittedParams(spec.seeker.active!.emission, NO_DEVIATION),
-        boresight: torpedo.homing !== null ? { receiverId: torpedo.homing, power: seekerEsmPower(torpedo.type, true) } : undefined }] : [],
+        boresight: illuminated !== null ? { receiverId: illuminated, power: seekerEsmPower(torpedo.type, true) } : undefined }] : [],
       radar: active ? { ...seekerIllumination(torpedo.type), channel: spec.seeker.active!.channel } : null,
       jammer: 0, drfm: null, ownerId: torpedo.ownerId,
     };
@@ -566,7 +612,7 @@ function sense(encounter: Encounter, nextTime: number, time: number, dt: number)
       updateTracker(tracker, [], [], time, own.pos);
       for (const track of tracker.tracks) track.iff = undefined;
       if (sampleEsm) {
-        const esm = sensorEffectiveness(ship, eSensorUnitKey.Esm);
+        const esm = esmReceiveScale(ship);
         ship.rwr.radarSignal = esm > 0 && stepEsm(own, others, esm, streamFor(encounter, ship.id, eStreamPurpose.Esm))
           .some(plot => (plot.emitter === eEmitterKind.Radar || plot.emitter === eEmitterKind.FireControl) && plot.broadcastRole !== eBroadcastRole.Nav);
       }
@@ -575,11 +621,12 @@ function sense(encounter: Encounter, nextTime: number, time: number, dt: number)
     const rangePlots: RadarPlot[] = [
       ...stepRadar(ship.sensors.radar, own, others, encounter.environment, searchEffectiveness, dt, streamFor(encounter, ship.id, eStreamPurpose.Radar),
         ship.sensors.radar.illuminated, lockAim(ship, time), fireControlEffectiveness(ship)),
-      ...stepPassiveRadar(own, others, sensorEffectiveness(ship, eSensorUnitKey.Pcl), dt, streamFor(encounter, ship.id, eStreamPurpose.Passive), tracker.tracks, time),
+      ...stepPassiveRadar(own, others, sensorEffectiveness(ship, eSensorUnitKey.Pcl), dt, streamFor(encounter, ship.id, eStreamPurpose.Passive), tracker.tracks, time,
+        ship.units.avionics.pcl.spec.set.directReceiver),
     ];
     const bearingPlots: BearingPlot[] = [];
     if (sampleEsm) {
-      const emissions = stepEsm(own, others, sensorEffectiveness(ship, eSensorUnitKey.Esm), streamFor(encounter, ship.id, eStreamPurpose.Esm));
+      const emissions = stepEsm(own, others, esmReceiveScale(ship), streamFor(encounter, ship.id, eStreamPurpose.Esm));
       ship.rwr.radarSignal = emissions.some(plot => (plot.emitter === eEmitterKind.Radar || plot.emitter === eEmitterKind.FireControl) && plot.broadcastRole !== eBroadcastRole.Nav);
       bearingPlots.push(...emissions);
     }
@@ -613,11 +660,11 @@ function sense(encounter: Encounter, nextTime: number, time: number, dt: number)
       { ownVel: own.vel, sweep: sweep ? { origin: own.pos, ...sweep,
         perRcsAt: pos => searchSnrAt(ship.sensors.radar, own, others, pos, searchEffectiveness) } : null, clutter,
         irLook: sampleIr ? { effectiveness: sensorEffectiveness(ship, eSensorUnitKey.Irst), heading: own.heading, throttle: own.throttle } : undefined,
-        esmLook: sampleEsm ? { effectiveness: sensorEffectiveness(ship, eSensorUnitKey.Esm), heading: own.heading, throttle: own.throttle } : undefined,
+        esmLook: sampleEsm ? { effectiveness: esmReceiveScale(ship), heading: own.heading, throttle: own.throttle } : undefined,
         strobes: (pos) => strobeDensity(ship.sensors.radar, own, others, pos) });
     recordAfterglow(ship.sensors.radar, rangePlots, time, echoError);
     // The LOCK drops when the track goes, the contact leaves the fire-control range, or the set fails.
-    if (ship.sensors.radar.lock !== null && !fireControlTrack(ship, ship.sensors.radar.lock)) setRadarLock(ship.sensors.radar, null);
+    if (ship.sensors.radar.lock !== null && !fireControlTrack(ship, ship.sensors.radar.lock, time)) setRadarLock(ship.sensors.radar, null);
     // Active IFF can interrogate a fresh confirmed contact. The last signed reply stays with
     // that track while silent. A launch declaration contains only a faction and adds no plot.
     // It runs with the tracker's ageing pass, or when the radar was switched: only then can a
@@ -706,6 +753,10 @@ function lockAim(ship: SpaceShip, time: number): { pos: Vec2; uncertainty: numbe
 
 /** Where a torpedo aims: its seeker's target, the owner's track over the datalink, or its last estimate. */
 function aimFor(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip | undefined, time: number): AimPoint {
+  if (torpedo.virtualHoming != null) {
+    const age = time - torpedo.aim.time;
+    return { pos: add(torpedo.aim.pos, { x: torpedo.aim.vel.x * age, y: torpedo.aim.vel.y * age }), vel: torpedo.aim.vel };
+  }
   if (torpedo.homing !== null) {
     const target = encounter.snapshot.find((signature) => signature.id === torpedo.homing);
     if (target) {
@@ -720,7 +771,7 @@ function aimFor(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip | undef
   // and the lost-target clock runs.
   const mode = TORPEDOES[torpedo.type].midcourse?.mode;
   const locked = owner && sensorEffectiveness(owner, eSensorUnitKey.Cms) > 0
-    ? mode === eGuidanceMode.SemiActive ? lockedTrack(owner, torpedo.trackNumber)
+    ? mode === eGuidanceMode.SemiActive ? lockedTrack(owner, torpedo.trackNumber, time)
       : mode === eGuidanceMode.Command ? launchTrack(owner, torpedo.trackNumber) : undefined
     : undefined;
   const track = locked?.status === eTrackStatus.Confirmed ? locked : undefined;
@@ -746,7 +797,7 @@ function launchAim(ship: SpaceShip, track: NonNullable<ReturnType<typeof emitter
  * What a fitted receiver supplies: a detected physical target, a commanded track estimate, or
  * nothing. Command guidance never converts an observer's track into a hidden physical target.
  */
-function acquire(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip | undefined, mode: eGuidanceMode, center: Vec2, time: number): number | AimPoint | null {
+function acquire(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip | undefined, mode: eGuidanceMode, center: Vec2, time: number): number | (AimPoint & { ghostKey?: number; ghostSourceId?: number }) | null {
   if (mode === eGuidanceMode.Command) {
     const track = owner && sensorEffectiveness(owner, eSensorUnitKey.Cms) > 0 ? launchTrack(owner, torpedo.trackNumber) : undefined;
     return track ? { pos: trackPosition(track, time)!, vel: { ...trackVelocity(track) } } : null;
@@ -772,59 +823,74 @@ function acquire(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip | unde
     return best;
   }
   if (mode === eGuidanceMode.AntiRadiation) {
-    // The transmitter nearest the line to the aim point, in view.
+    // The strongest deliberate RF signal above this seeker's own intercept threshold.
     const line = angleOf(sub(center, torpedo.pos));
     let best: number | null = null;
-    let bestOff = seeker.antiRadiation!.fov_deg * DEG;
+    let bestPower = 0;
     for (const object of others) {
-      const loud = Math.max(object.radar?.power ?? 0, object.directedRadar?.power ?? 0, object.jammer);  // any transmitter on the air
-      if (loud <= 0) continue;
+      const loud = antiRadiationMargin(seeker.antiRadiation!, object, torpedo.id, torpedo.pos);
+      if (loud < 1) continue;
       const off = Math.abs(wrapAngle(angleOf(sub(object.pos, torpedo.pos)) - line));
-      if (off <= bestOff) {
+      if (off <= seeker.antiRadiation!.fov_deg * DEG && loud > bestPower) {
         best = object.id;
-        bestOff = off;
+        bestPower = loud;
       }
     }
     return best;
   }
   const rangeOf = (object: Signature) => Math.hypot(object.pos.x - torpedo.pos.x, object.pos.y - torpedo.pos.y);
-  let detects: (object: Signature) => boolean;
+  let snrOf: (object: Signature, rcs: number) => number;
+  let fov: number;
   let lit: Signature | undefined;
+  let illumination: ReturnType<typeof fireControlBeam> | undefined;
   if (mode === eGuidanceMode.SemiActive) {
     // The reflection of the owner's LOCK: only while it is held, on what that beam lights (the
     // locked object, and chaff, whose dipoles answer both radar channels).
     const semiActive = seeker.semiActive!;
-    if (!owner || !lockedTrack(owner, torpedo.trackNumber)) return null;
+    if (!owner || !lockedTrack(owner, torpedo.trackNumber, time)) return null;
     const key = owner.sensors.radar.illuminated;
     lit = key === null ? undefined : others.find((object) => object.id === key);
     if (!lit) return null;
     const fireControl = owner.sensors.radar.spec.fireControl;
     const effectiveness = fireControlEffectiveness(owner);
     const from = owner.helm.s.pos;
-    detects = (object) => inView(semiActive.fov_deg, torpedo.pos, center, object.pos)
-      && semiActiveSnr(semiActive, fireControl, effectiveness, crossSection(object, from),
-        Math.hypot(object.pos.x - from.x, object.pos.y - from.y), rangeOf(object)) >= SEEKER_SNR;
-    if (!detects(lit)) return null;
+    const aim = lockAim(owner, time);
+    if (!aim) return null;
+    illumination = fireControlBeam(owner.sensors.radar.spec, from, aim);
+    fov = semiActive.fov_deg;
+    const noise = seekerNoise(semiActive, torpedo.pos, center, encounter.snapshot);
+    snrOf = (object, rcs) => semiActiveSnr(semiActive, fireControl, effectiveness, rcs,
+      Math.hypot(object.pos.x - from.x, object.pos.y - from.y), rangeOf(object)) / noise;
   } else {
     const active = seeker.active!;
-    detects = (object) => inView(active.fov_deg, torpedo.pos, center, object.pos)
-      && activeSnr(active, crossSection(object, torpedo.pos), rangeOf(object)) >= SEEKER_SNR;
+    fov = active.fov_deg;
+    const noise = seekerNoise(active, torpedo.pos, center, encounter.snapshot);
+    snrOf = (object, rcs) => activeSnr(active, rcs, rangeOf(object)) / noise;
   }
   // Active: the strongest echo detected. Semi-active: the lit target or chaff it detects.
-  let best: number | null = null;
+  let best: number | (AimPoint & { ghostKey: number; ghostSourceId: number }) | null = null;
   let bestScore = 0;
   for (const object of others) {
     if (lit && object !== lit && object.kind !== eObjectKind.Chaff) continue;
-    if (!detects(object)) continue;
-    const miss = Math.max(0, Math.hypot(object.pos.x - center.x, object.pos.y - center.y) - chaffRadius(object, time));
+    if (illumination && Math.abs(wrapAngle(angleOf(sub(object.pos, owner!.helm.s.pos)) - illumination.bearing)) > illumination.halfWidth) continue;
+    // Active transmission and reception share the torpedo's basket. SARH receives there too,
+    // but only from physical sources lit by the launcher's separate beam (including chaff).
+    if (!inView(fov, torpedo.pos, center, object.pos)) continue;
     // The strongest echo (chaff can win): a ship's by its aspect to the round. The 50 km weighs
     // position against strength: lower (20 km) narrows a decoy's window, the held target sticks;
     // higher (100 km) lets a separated kit keep winning (countermeasures.md §3).
     const strength = crossSection(object, torpedo.pos);
-    const score = strength / (miss + 50);
-    if (score > bestScore) {
-      best = object.id;
-      bestScore = score;
+    const detected = snrOf(object, crossSection(object, lit ? owner!.helm.s.pos : torpedo.pos)) >= SEEKER_SNR;
+    if (detected) {
+      const miss = Math.max(0, Math.hypot(object.pos.x - center.x, object.pos.y - center.y) - chaffRadius(object, time));
+      const score = strength / (miss + 50);
+      if (score > bestScore) { best = object.id; bestScore = score; }
+    }
+    if (object.drfm?.length && snrOf(object, object.rcs) >= SEEKER_SNR) for (const ghost of object.drfm) {
+      const aim = drfmAim(torpedo.pos, object, ghost);
+      if (!aim || !inView(fov, torpedo.pos, center, aim.pos)) continue;
+      const score = object.rcs / (Math.hypot(aim.pos.x - center.x, aim.pos.y - center.y) + 50);
+      if (score > bestScore) { best = { ...aim, ghostKey: ghost.key, ghostSourceId: object.id }; bestScore = score; }
     }
   }
   return best;
@@ -847,6 +913,11 @@ function updateSeeker(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip |
     const target = acquire(encounter, torpedo, owner, mode, aim.pos, time);
     torpedo.mode = mode === eGuidanceMode.Command && target === null ? null : mode;
     torpedo.homing = typeof target === 'number' ? target : null;
+    const virtual = target !== null && typeof target !== 'number' ? target.ghostKey : undefined;
+    if (virtual !== undefined || torpedo.virtualHoming !== undefined) {
+      torpedo.virtualHoming = virtual ?? null;
+      torpedo.virtualSourceId = target !== null && typeof target !== 'number' ? target.ghostSourceId ?? null : null;
+    }
     if (target !== null && typeof target !== 'number') {
       torpedo.aim = { ...target, time };
       torpedo.held = true;
@@ -856,7 +927,8 @@ function updateSeeker(encounter: Encounter, torpedo: Torpedo, owner: SpaceShip |
 }
 
 /** Launches, torpedo guidance and fuses, point defence, and what the radar warning receivers see. */
-function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, SpaceShip>, time: number, dt: number): void {
+function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, SpaceShip>, time: number, dt: number,
+  shipStarts: ReadonlyMap<number, SpaceShip['helm']['s']>): void {
   const t = WEAPON_TUNING;
   for (const ship of encounter.ships) {
     const w = ship.weapons;
@@ -869,7 +941,7 @@ function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, Spa
       // the LOCK takes one.
       const spec = TORPEDOES[w.tubes[index].loaded!];
       if (launchRequiresIllumination(spec)) {
-        const locked = lockedTrack(ship, number);
+        const locked = lockedTrack(ship, number, time);
         return locked?.status === eTrackStatus.Confirmed ? locked : undefined;
       }
       const ranged = launchTrack(ship, number);
@@ -925,9 +997,15 @@ function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, Spa
     const aim = aimFor(encounter, torpedo, owner, time);
     const toAim = Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y);
     updateSeeker(encounter, torpedo, owner, aim, time);
+    // Launches occur at this step's end, after flight and sensing. Receivers can acquire now,
+    // but a new round cannot move, arm against the launcher's old pose, or hit before AWAY.
+    if (torpedo.launched >= time) {
+      survivors.push(torpedo);
+      continue;
+    }
     const before = { ...torpedo.pos };
     // Past its estimate with nothing in its seeker, a round either keeps seeking or coasts on.
-    if (torpedo.homing !== null) torpedo.passed = false;
+    if (hasSeekerTarget(torpedo)) torpedo.passed = false;
     const coasting = torpedo.passed === true && WEAPON_TUNING.guidance.pastEstimate === ePastEstimate.Coast;
     stepTorpedo(torpedo, coasting ? { x: 0, y: 0 } : guidance(torpedo, aimFor(encounter, torpedo, owner, time), torpedo.seekerOn), dt);
     // Fuse: safe until the round first clears its launcher by its fragment radius with a margin.
@@ -935,74 +1013,109 @@ function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, Spa
     // (whoever's: a passing civilian too), of an asteroid, a beacon, a buoy, a wreck, chaff or a
     // flare (decoys exist to set it off); or on the way out of a near miss of a live ship whose
     // closest approach fell inside the fragment field.
-    const passOf = (pos: Vec2, vel: Vec2) =>
-      missDistance(before, torpedo.pos, { x: pos.x - vel.x * dt, y: pos.y - vel.y * dt }, pos);
-    const shipPass = (ship: SpaceShip) => passOf(ship.helm.s.pos, ship.helm.s.vel);
-    // A hit is a burst on a hostile ship or on the ship the torpedo was fired at.
-    let nearest = Infinity;
-    let obstacle = Infinity;
-    for (const ship of encounter.ships) {
-      if (ship.id === torpedo.ownerId) continue;
-      if (ship.weapons.destroyed) obstacle = Math.min(obstacle, shipPass(ship));
-      else nearest = Math.min(nearest, shipPass(ship));
-    }
-    const launcher = owner?.helm.s.pos;
-    torpedo.armed ||= !launcher || Math.hypot(torpedo.pos.x - launcher.x, torpedo.pos.y - launcher.y)
-      >= spec.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin;
+    const after = torpedo.pos;
+    const armedAt = torpedo.armed || !owner ? 0 : spherePass(
+      sub(before, shipStarts.get(owner.id)!.pos), sub(after, owner.helm.s.pos),
+      spec.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin).exit;
+    torpedo.armed ||= armedAt <= 1;
     const armed = torpedo.armed;
+    const passOf = (start: Vec2, end: Vec2, radius = spec.fuse.proximity_km) =>
+      spherePass(sub(before, start), sub(after, end), radius, armedAt);
+    const closest: NonNullable<Torpedo['closest']>[number][] = [];
+    let burstAt = Infinity;
+    if (armed) for (const ship of encounter.ships) {
+      if (ship.id === torpedo.ownerId) continue;
+      const pass = passOf(shipStarts.get(ship.id)!.pos, ship.helm.s.pos);
+      burstAt = Math.min(burstAt, pass.entry);
+      if (ship.weapons.destroyed) continue;
+      if (pass.closest === 1 && pass.closest > armedAt && pass.distance <= spec.warhead.fragmentRadius_km) {
+        closest.push({ shipId: ship.id, distance: pass.distance });
+      }
+      // A real near miss turns from closing to opening inside the active interval. The memory
+      // covers a closest approach exactly on the previous step's boundary, without backdating it.
+      const turning = pass.closest > armedAt && pass.closest < 1;
+      const opening = armedAt === 0 && pass.closest === 0 && pass.opening
+        && torpedo.closest?.some(previous => previous.shipId === ship.id && pass.distance >= previous.distance);
+      if ((turning || opening) && pass.distance <= spec.warhead.fragmentRadius_km) {
+        burstAt = Math.min(burstAt, pass.closest);
+      }
+    }
     // A chaff cloud trips the fuse by chance: the thinner the cloud, the likelier a clean pass.
-    let dipole = false;
+    const clouds: { entry: number; probability: number }[] = [];
     const cloud = SENSOR_TUNING.chaffCloud;
     for (const object of encounter.environment.objects) {
-      const pass = passOf(object.pos, object.vel);
+      if (!armed) continue;
+      const start = { x: object.pos.x - object.vel.x * dt, y: object.pos.y - object.vel.y * dt };
+      const pass = passOf(start, object.pos);
       // Any body, and a kit's dense core, within the fuse distance: a certain burst.
-      if (!cloud.on || object.kind !== eObjectKind.Chaff || pass <= spec.fuse.proximity_km) {
-        obstacle = Math.min(obstacle, pass);
+      if (!cloud.on || object.kind !== eObjectKind.Chaff || pass.distance <= spec.fuse.proximity_km) {
+        burstAt = Math.min(burstAt, pass.entry);
         continue;
       }
       const r = Math.max(chaffRadius(object, time), spec.fuse.proximity_km);
-      if (!armed || dipole || pass > r) continue;
+      if (pass.distance > r) continue;
       const path = Math.hypot(torpedo.pos.x - before.x, torpedo.pos.y - before.y);
       const thinning = object.initial ? object.rcs / object.initial : 1;
-      if (streamFor(encounter, torpedo.ownerId, eStreamPurpose.Fuse)() < 1 - Math.exp(-cloud.fuseDensity * thinning * path / (Math.PI * r * r))) dipole = true;
+      clouds.push({ entry: passOf(start, object.pos, r).entry,
+        probability: 1 - Math.exp(-cloud.fuseDensity * thinning * path / (Math.PI * r * r)) });
     }
-    const fused = armed && (dipole || Math.min(nearest, obstacle) <= spec.fuse.proximity_km
-      || (torpedo.closest !== null && nearest > torpedo.closest && torpedo.closest <= spec.warhead.fragmentRadius_km));
+    // Preserve the per-cloud hazard and stop at the first successful draw, in physical entry
+    // order. An object's array position must not select a later burst over an earlier cloud.
+    clouds.sort((a, b) => a.entry - b.entry);
+    for (const candidate of clouds) {
+      if (streamFor(encounter, torpedo.ownerId, eStreamPurpose.Fuse)() < candidate.probability) {
+        burstAt = Math.min(burstAt, candidate.entry);
+        break;
+      }
+    }
     // The near-miss memory starts once the fuse is armed: a pass before then is not a miss.
-    torpedo.closest = armed ? nearest : null;
+    torpedo.closest = closest.length > 0 ? closest : null;
     if (torpedo.deltaVLeft <= 0) torpedo.dryAt ??= time;
-    if (fused) {
+    if (burstAt <= 1) {
+      const burstTime = time - dt + burstAt * dt;
+      torpedo.pos = positionAt(before, after, burstAt);
+      encounter.detonations.push({ id: torpedo.id, ownerId: torpedo.ownerId, homing: torpedo.homing,
+        pos: { ...torpedo.pos }, time: burstTime });
+      if (encounter.detonations.length > DISARMED_LIMIT) encounter.detonations.shift();
+      const eventPoses = new Map(encounter.ships.map(ship => {
+        const start = shipStarts.get(ship.id)!;
+        const end = ship.helm.s;
+        return [ship.id, { ...end, pos: positionAt(start.pos, end.pos, burstAt),
+          vel: positionAt(start.vel, end.vel, burstAt),
+          heading: start.heading + wrapAngle(end.heading - start.heading) * burstAt }];
+      }));
       // The fragment field strikes every ship inside it, whoever's.
       // Battle damage assessment: fragments striking a hull flash, and the owner sees the flash
       // where its track of the round's target stands (inside the fragment radius plus 3σ): HIT.
       const aimed = owner?.sensors.tracker.byNumber.get(torpedo.trackNumber);
-      const aimedAt = aimed && aimed.status !== eTrackStatus.Lost ? trackPosition(aimed, time) : null;
+      const aimedAt = aimed && aimed.status !== eTrackStatus.Lost ? trackPosition(aimed, burstTime) : null;
       const assessed = aimed && aimedAt && Math.hypot(aimedAt.x - torpedo.pos.x, aimedAt.y - torpedo.pos.y)
-        <= spec.warhead.fragmentRadius_km + 3 * trackUncertainty(aimed, time) ? aimed : undefined;
+        <= spec.warhead.fragmentRadius_km + 3 * trackUncertainty(aimed, burstTime) ? aimed : undefined;
       for (const ship of encounter.ships) {
         if (ship.weapons.destroyed) continue;
-        const damage = fragmentDamage(spec, shipPass(ship));
+        const pose = eventPoses.get(ship.id)!;
+        const damage = fragmentDamage(spec, Math.hypot(torpedo.pos.x - pose.pos.x, torpedo.pos.y - pose.pos.y));
         if (damage <= 0) continue;
         const hostile = relationTo(ship.identity.side, owner?.identity.side) === eRelation.Hostile;
-        const struck = applyShipDamage(ship, damage, streamFor(encounter, ship.id, eStreamPurpose.Damage), torpedo.pos, time);
+        const struck = applyShipDamage(ship, damage, streamFor(encounter, ship.id, eStreamPurpose.Damage), torpedo.pos, burstTime, pose);
         if (assessed && !assessed.assessment) {
           assessed.assessment = eAssessment.Hit;
-          assessed.hitAt = time;
+          assessed.hitAt = burstTime;
         }
         if (struck) {
-          reportCombat(encounter.combatReports, ship.id, time, { kind: 'damage', hull: ship.weapons.hull, side: struck.side });
-          for (const change of struck.changed) reportCombat(encounter.combatReports, ship.id, time, { kind: 'casualty', ...change });
-          if (struck.loss) shipLost(encounter, ship, struck.loss, time);
+          reportCombat(encounter.combatReports, ship.id, burstTime, { kind: 'damage', hull: ship.weapons.hull, side: struck.side });
+          for (const change of struck.changed) reportCombat(encounter.combatReports, ship.id, burstTime, { kind: 'casualty', ...change });
+          if (struck.loss) shipLost(encounter, ship, struck.loss, burstTime, pose, eventPoses);
         }
         // A neutral or an ally struck: the owner's log says so (the sector fines it).
         if (ship.id !== torpedo.ownerId && !hostile) {
-          reportCombat(encounter.combatReports, torpedo.ownerId, time, {
+          reportCombat(encounter.combatReports, torpedo.ownerId, burstTime, {
             kind: 'collateral', weapon: torpedo.launchNumber, ship: `${ship.identity.name} ${ship.identity.pennant}`,
           });
         }
       }
       // Every burst is a HIT: on a ship, a decoy, a rock or by collision.
-      reportCombat(encounter.combatReports, torpedo.ownerId, time, { kind: 'hit', weapon: torpedo.launchNumber });
+      reportCombat(encounter.combatReports, torpedo.ownerId, burstTime, { kind: 'hit', weapon: torpedo.launchNumber });
       continue;
     }
     // Only the fuse bursts. A round that missed or outlived its fuel or its life disarms and is lost.
@@ -1011,8 +1124,8 @@ function resolveWeapons(encounter: Encounter, shipsById: ReadonlyMap<number, Spa
     // until its life runs out.
     const past = torpedo.seekerOn && toAim > 2 * spec.fuse.proximity_km
       && Math.hypot(aim.pos.x - torpedo.pos.x, aim.pos.y - torpedo.pos.y) > toAim && toAim < 200;
-    const opening = past && torpedo.homing !== null;
-    if (past && torpedo.homing === null) torpedo.passed = true;
+    const opening = past && hasSeekerTarget(torpedo);
+    if (past && !hasSeekerTarget(torpedo)) torpedo.passed = true;
     // Its Δv spent and the coast run out, or its life over. The life runs from the last fix on the
     // target (the aim time): a round that held a target (its seeker's or its ship's datalink
     // track) lives lostLifetime_s after losing it; one that never held a target (sent down a
@@ -1096,13 +1209,14 @@ function reportRadarWarnings(encounter: Encounter, time: number): void {
   const roundsByOwner = new Map<number, Torpedo[]>();
   for (const torpedo of encounter.torpedoes) {
     appendFor(roundsByOwner, torpedo.ownerId, torpedo);
-    if (torpedo.homing !== null && torpedo.mode === eGuidanceMode.Active) appendFor(seekersByTarget, torpedo.homing, torpedo);
+    const illuminated = activeSeekerIllumination(torpedo);
+    if (illuminated !== null) appendFor(seekersByTarget, illuminated, torpedo);
   }
   const distress = [];
   for (const ship of encounter.ships) {
     if (ship.weapons.destroyed) continue;
     const radar = ship.sensors.radar;
-    const mode = fireControlMode(ship, roundsByOwner.get(ship.id) ?? []);
+    const mode = fireControlMode(ship, roundsByOwner.get(ship.id) ?? [], time);
     if (radar.illuminated !== null && (mode === eFireControlMode.Track || mode === eFireControlMode.Illuminate)) {
       appendFor(lockersByTarget, radar.illuminated, ship);
       if (mode === eFireControlMode.Illuminate) appendFor(illuminatorsByTarget, radar.illuminated, ship.id);
@@ -1154,6 +1268,7 @@ function runCrew(_encounter: Encounter): void {}
 export function stepEncounter(encounter: Encounter, dt: number): void {
   const nextTime = encounter.timeTicks + dt * TICKS_PER_SECOND;
   const time = nextTime * SIM_DT;
+  stepCrew(encounter, time);
   stepCountdowns(encounter, time);
   // Repairs and faults first: this tick's orders and flight see the units as they now are.
   for (const ship of encounter.ships) {
@@ -1171,6 +1286,8 @@ export function stepEncounter(encounter: Encounter, dt: number): void {
     }
   }
   issueOrders(encounter, dt);
+  const shipStarts = new Map(encounter.ships.map(ship => [ship.id,
+    { ...ship.helm.s, pos: { ...ship.helm.s.pos }, vel: { ...ship.helm.s.vel } }]));
   fly(encounter, dt);
   stepSpace(encounter, time, dt);
   balanceEnergy(encounter);
@@ -1179,7 +1296,9 @@ export function stepEncounter(encounter: Encounter, dt: number): void {
   const shipsById = new Map<number, SpaceShip>();
   for (const ship of encounter.ships) shipsById.set(ship.id, ship);
   sense(encounter, nextTime, time, dt);
-  resolveWeapons(encounter, shipsById, time, dt);
+  resolveWeapons(encounter, shipsById, time, dt, shipStarts);
+  // A coarse step may also contain a newly created evacuation's deadline.
+  stepCrew(encounter, time);
   runCrew(encounter);
   encounter.tick++;
   encounter.timeTicks = nextTime;

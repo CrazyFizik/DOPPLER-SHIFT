@@ -1,15 +1,16 @@
 {
   "installations": {
-    "esm": {"section": "bow", "station": "SENS", "slot": 1, "model": "esm"},
+    "esm": {"section": "bow", "station": "SENS", "slot": 1, "model": "esm90"},
     "irst": {"section": "bow", "station": "SENS", "slot": 2, "model": "irst"},
-    "pcl": {"section": "bow", "station": "SENS", "slot": 3, "model": "pcl"},
+    "pcl": {"section": "bow", "station": "SENS", "slot": 3, "model": "pcl77"},
     "radar": {"section": "bow", "station": "SENS", "slot": 4},
     "fireControl": {"section": "bow", "station": "WEAP", "slot": 5},
     "ew": {"section": "bow", "station": "SENS", "slot": 6},
     "computer": {"section": "bow", "station": "HELM", "slot": 7, "model": "triplexGuidance"},
     "cms": {"section": "bow", "station": "CMD", "slot": 8, "model": "cms"},
     "bay": {"section": "mid", "station": "WEAP", "slot": 1, "model": "tubeLauncher"},
-    "habitat": {"section": "bow", "station": "CMD", "slot": 9, "model": "crewModule"},
+    "habitat": {"section": "bow", "station": "CMD", "slot": 9, "model": "lss6"},
+    "ppli": {"section": "bow", "station": "CMD", "slot": 10, "model": "ppliTerminal"},
     "pds": {"section": "mid", "station": "WEAP", "slot": 2},
     "rcs": {"section": "mid", "station": "HELM", "slot": 3, "model": "hotHydrogen"},
     "tank": {"section": "mid", "station": "HELM", "slot": 4, "model": "cryogenicAlLi"},
@@ -21,15 +22,15 @@
   "frameOverrides": {},
   "layouts": {
     "corvette": {},
-    "boat": {},
+    "boat": {"esm": {"model": "esm80"}, "habitat": {"model": "lss3"}},
     "patrol": {},
     "frigate": {"pcl": {"section": "mid", "slot": 6}},
     "destroyer": {},
     "cruiser": {"habitat": {"section": "mid", "slot": 6}},
     "battlecruiser": {"ew": {"section": "mid", "slot": 6}},
-    "auxiliary": {"bay": {"model": "cargoBay"}},
-    "auxiliaryNswr": {"bay": {"model": "cargoBay"}, "rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}},
+    "auxiliary": {"esm": {"model": "esm80"}, "bay": {"model": "cargoBay"}, "habitat": {"model": "lss3"}},
+    "auxiliaryNswr": {"esm": {"model": "esm80"}, "bay": {"model": "cargoBay"}, "rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss12"}},
     "corvetteNswr": {"rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}},
-    "frigateFusion": {"pcl": {"section": "mid", "slot": 6}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}}
+    "frigateFusion": {"esm": {"model": "esm110"}, "pcl": {"section": "mid", "slot": 6}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss12"}}
   }
 }

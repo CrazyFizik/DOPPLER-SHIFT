@@ -8,7 +8,8 @@ import type { SpaceShip } from './spaceShip';
 import type { SubSystem, UnitCondition } from './subsystem';
 import { allUnits, powerAvailable, unitById, unitsInSection } from './units';
 import type { Vec2 } from '../vec';
-import { eHitSide, eSection, eShipLoss, eUnitStatus } from './enums';
+import { SIM_DT } from '../clock';
+import { eCrewStatus, eHitSide, eSection, eShipLoss, eUnitStatus } from './enums';
 
 export const DAMAGE_TUNING = {
   /**
@@ -42,6 +43,8 @@ export const DAMAGE_TUNING = {
   airRepairs: 3,
   /** The log warns once when the air reserve falls to this share. */
   airLow: 0.25,
+  /** Guaranteed evacuation of the whole complement after STERN, SPLIT or DERELICT loss, seconds. */
+  evacuation_s: { min: 300, max: 900 },
   /**
    * A lost STERN, or the stern piece a MID loss splits off, goes up after a countdown drawn evenly
    * between these, game seconds (damage-system.md §3): the crew abandons ship in time.
@@ -128,11 +131,11 @@ export const SECTION_OF_SIDE: Readonly<Record<eHitSide, eSection>> = {
  * positive to port (angles run counter-clockwise). |θ| ≤ α is the bow, |θ| ≥ 180° − α the stern,
  * and between them the beam on θ's side. A burst on the ship's own position counts as ahead.
  */
-export function hitSide(ship: SpaceShip, from: Vec2): eHitSide {
-  const dx = from.x - ship.helm.s.pos.x;
-  const dy = from.y - ship.helm.s.pos.y;
-  const c = Math.cos(ship.helm.s.heading);
-  const s = Math.sin(ship.helm.s.heading);
+export function hitSide(ship: SpaceShip, from: Vec2, pose = ship.helm.s): eHitSide {
+  const dx = from.x - pose.pos.x;
+  const dy = from.y - pose.pos.y;
+  const c = Math.cos(pose.heading);
+  const s = Math.sin(pose.heading);
   const theta = Math.atan2(c * dy - s * dx, c * dx + s * dy);
   const alpha = DAMAGE_TUNING.quadrant_deg * Math.PI / 180;
   if (Math.abs(theta) <= alpha) return eHitSide.Bow;
@@ -333,13 +336,14 @@ export function operationalUnits(ship: SpaceShip): SubSystem[] {
  * frame to run out, or a destroyed drive, loses the ship (lossOf). Returns the quadrant, the struck
  * section and every unit whose status the hit changed, in unit order.
  */
-export function applyShipDamage(ship: SpaceShip, points: number, random: () => number, from?: Vec2, time = 0): HitResult | null {
+export function applyShipDamage(ship: SpaceShip, points: number, random: () => number, from?: Vec2,
+  time = ship.helm.timeTicks * SIM_DT, pose = ship.helm.s): HitResult | null {
   const t = DAMAGE_TUNING;
   const structure = ship.units.hull.structure;
   if (ship.weapons.destroyed || points <= 0) return null;
   const before = new Map(allUnits(ship.units).map((unit) => [unit, unit.status]));
   if (Object.keys(structure.sections).length === 0) resetSections(ship);
-  const side = from ? hitSide(ship, from) : drawSide(ship, random);
+  const side = from ? hitSide(ship, from, pose) : drawSide(ship, random);
   const section = SECTION_OF_SIDE[side];
   const frame = structure.sections[section];
   // A section missing from this hull's layout (none today) takes the points on the whole hull.
@@ -364,7 +368,7 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
   }
   const loss = lossOf(ship, frame === undefined ? null : section);
   if (loss === eShipLoss.Reactor) casualty = ship.units.flight.mainEngine;
-  if (loss) loseShip(ship, loss);
+  if (loss) loseShip(ship, loss, time);
   ship.lastHit = { unit: casualty.spec.systemType, section, status: casualty.status };
   applyUnitConsequences(ship);
   const changed = [...before].filter(([unit, status]) => unit.status !== status)
@@ -392,10 +396,17 @@ function lossOf(ship: SpaceShip, struck: eSection | null): eShipLoss | null {
  * answers (transponder and distress beacon fall silent), and a drive loss goes up at once. The
  * encounter plays the rest: the blast, the fragments, the countdowns.
  */
-export function loseShip(ship: SpaceShip, loss: eShipLoss): void {
+export function loseShip(ship: SpaceShip, loss: eShipLoss, time = ship.helm.timeTicks * SIM_DT): void {
+  if (ship.loss !== null) return;
   const structure = ship.units.hull.structure;
   structure.condition = { status: eUnitStatus.Destroyed, health: structure.health };
   ship.loss = loss;
+  ship.lossAt = time;
+  if (ship.crew.status === eCrewStatus.Aboard) {
+    const fatal = loss === eShipLoss.Reactor || loss === eShipLoss.Bow;
+    ship.crew.status = fatal ? eCrewStatus.Dead : eCrewStatus.Evacuating;
+    ship.crew.resolvedAt = fatal ? time : null;
+  }
   if (loss === eShipLoss.Reactor) ship.reactorLost = true;
   ship.transponder.on = false;
   ship.sosBeacon = false;
@@ -424,7 +435,7 @@ export function airReserve(ship: SpaceShip): number {
  * full the air reserve drains at (1 − c) of a full reserve per airReserve; a whole habitat refills
  * it at the full rate. When the air runs out the crew abandons ship: a DERELICT.
  */
-export function stepShipEffects(ship: SpaceShip, _time: number, dt: number): ShipEffect[] {
+export function stepShipEffects(ship: SpaceShip, time: number, dt: number): ShipEffect[] {
   if (ship.weapons.destroyed) return [];
   const effects: ShipEffect[] = [];
   const leak = leakRate(ship) * dt;
@@ -435,7 +446,8 @@ export function stepShipEffects(ship: SpaceShip, _time: number, dt: number): Shi
   ship.air = Math.min(1, Math.max(0, ship.air + (c < 1 ? -(1 - c) : 1) * dt / reserve));
   if (before > DAMAGE_TUNING.airLow && ship.air <= DAMAGE_TUNING.airLow) effects.push({ kind: 'airLow' });
   if (ship.air <= 0) {
-    loseShip(ship, eShipLoss.Derelict);
+    const untilEmpty = c < 1 ? Math.max(0, before) * reserve / (1 - c) : 0;
+    loseShip(ship, eShipLoss.Derelict, Math.max(0, time - dt + Math.min(dt, untilEmpty)));
     applyUnitConsequences(ship);
     effects.push({ kind: 'loss', loss: eShipLoss.Derelict });
   }

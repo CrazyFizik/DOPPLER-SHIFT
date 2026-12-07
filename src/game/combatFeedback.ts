@@ -73,6 +73,9 @@ function describe(report: CombatReport): ReportLine {
     }
     case 'air': return reportLine(eReport.AirLow);
     case 'loss': return reportLine(LOSS[report.loss]);
+    case 'crew-evacuation-started': return reportLine(eReport.CrewEvacuationStarted, { count: report.count });
+    case 'crew-evacuated': return reportLine(eReport.CrewEvacuated, { count: report.count });
+    case 'crew-dead': return reportLine(eReport.CrewDead, { count: report.count });
     case 'defence': return reportLine(eReport.PdKill);
     case 'lock-warning': return reportLine(eReport.Spike, { brg: bearingCall(report.bearing) });
     case 'launch-warning': return reportLine(eReport.Vampire, { brg: bearingCall(report.bearing) });

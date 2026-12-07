@@ -32,7 +32,8 @@
   "computer": {
     "triplexGuidance": {
       "name": "Triplex guidance computer",
-      "description": "The guidance computer turns helm orders into a route, calculates braking points and commands the actuators."
+      "description": "The guidance computer turns helm orders into a route, calculates braking points and commands the actuators.",
+      "mass_t": 5
     }
   },
   "powerPlant": {
@@ -55,10 +56,31 @@
       "description": "The bay holds freight and service stores. Hulls fitted with launch tubes also house their loaders here."
     }
   },
+  "ppli": {
+    "ppliTerminal": {
+      "name": "PPLI terminal",
+      "description": "Fleet communications terminal with standard equipment controls. Message exchange is not implemented yet.",
+      "mass_t": 1
+    }
+  },
   "habitat": {
-    "crewModule": {
-      "name": "berth crew module",
-      "description": "The crew module provides berths and life support. Its capacity follows the crew complement of the hull."
+    "lss3": {
+      "name": "LSS-3",
+      "description": "Three-person habitat and life-support module.",
+      "mass_t": 9,
+      "crew": 3
+    },
+    "lss6": {
+      "name": "LSS-6",
+      "description": "Six-person habitat and life-support module.",
+      "mass_t": 20,
+      "crew": 6
+    },
+    "lss12": {
+      "name": "LSS-12",
+      "description": "Twelve-person habitat and life-support module.",
+      "mass_t": 200,
+      "crew": 12
     }
   }
 }

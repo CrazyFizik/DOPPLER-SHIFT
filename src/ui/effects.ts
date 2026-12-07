@@ -4,6 +4,7 @@ import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import { worldToScreen, type Camera } from '../render/camera';
 import type { Vec2 } from '../sim/vec';
 import type { Torpedo } from '../sim/weapons/torpedo';
+import type { TorpedoDetonation } from '../sim/weapons/fuse';
 import { HIT_EFFECTS } from './hitEffects';
 
 const FLASH_KINDS: Partial<Record<CombatFeedbackEntry['kind'], string>> = {
@@ -23,6 +24,7 @@ export function createBridgeEffects(app: HTMLElement) {
   app.append(flash);
   let lastId = -1;
   let known = new Map<number, Torpedo>();
+  let detonationsSeen = new Set<number>();
   const blastsSeen = new Set<number>();
   const bursts: Burst[] = [];
 
@@ -48,14 +50,22 @@ export function createBridgeEffects(app: HTMLElement) {
       if (kind) trigger(kind);
     },
     /**
-     * Rounds that left the encounter since the last frame become bursts where they were last seen,
-     * except those that disarmed without one.
+     * Physical bursts use their simulation event positions, including rounds born between frames.
+     * Other vanished rounds retain the interception effect at their last seen position.
      */
-    torpedoes(rounds: readonly Torpedo[], ownId: number, now: number, disarmed: readonly number[] = []): void {
+    torpedoes(rounds: readonly Torpedo[], ownId: number, now: number, disarmed: readonly number[] = [],
+      detonations: readonly TorpedoDetonation[] = []): void {
       const next = new Map<number, Torpedo>();
       for (const round of rounds) next.set(round.id, round);
+      const detonated = new Set(detonations.map(event => event.id));
+      for (const event of detonations) {
+        if (detonationsSeen.has(event.id)) continue;
+        const ours = event.ownerId === ownId;
+        if (ours || event.homing === ownId) bursts.push({ pos: { ...event.pos }, born: now, hostile: !ours });
+      }
+      detonationsSeen = detonated;
       for (const [id, round] of known) {
-        if (next.has(id) || disarmed.includes(id)) continue;
+        if (next.has(id) || disarmed.includes(id) || detonated.has(id)) continue;
         const ours = round.ownerId === ownId;
         if (ours || round.homing === ownId) bursts.push({ pos: { ...round.pos }, born: now, hostile: !ours });
       }

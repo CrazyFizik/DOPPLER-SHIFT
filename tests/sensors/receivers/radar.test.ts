@@ -1,0 +1,151 @@
+import { expect, test } from 'vitest';
+import { SIM_DT } from '../../../src/sim/clock';
+import { createRng } from '../../../src/sim/rng';
+import { emptyEnvironment } from '../../../src/sim/ship/encounter';
+import { applyOrder } from '../../../src/sim/ship/spaceShip';
+import { createRadar, stepRadar, lockInterval } from '../../../src/sim/sensors/radar';
+import { detectionProbability, SNR_REF, thresholdFor } from '../../../src/sim/sensors/signature';
+import { searchRange, searchSnrPerM2 } from '../../../src/sim/sensors/radarEquation';
+import { RADARS } from '../../../src/sim/sensors/radarBlueprints';
+import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { REFERENCE_RADAR } from '../../fixtures/radar';
+import { at, illumination, REFERENCE_RCS, searching, duel } from '../../fixtures/sensors';
+
+
+
+
+const SCAN = SENSOR_TUNING.radar.scan_s;
+const T = thresholdFor(SENSOR_TUNING.radar.pfa);
+/** Where the reference set sees the reference target half the time on a full frame. */
+const R_REF = searchRange(REFERENCE_RADAR, SCAN, REFERENCE_RCS, SNR_REF);
+
+test('Pd curve: 50 % at R_ref and about 83.8 % at 0.7 R_ref for the reference target (§10.1)', () => {
+  const pd = (range: number) => detectionProbability(searchSnrPerM2(REFERENCE_RADAR, range, SCAN) * REFERENCE_RCS, T);
+  expect(pd(R_REF)).toBeCloseTo(0.5, 12);
+  expect(pd(0.7 * R_REF)).toBeCloseTo(0.838, 3);
+});
+
+test('the search radar equation: 600 kW, 6 m², 150 K, 6 dB, a minute over the whole sky sees 1,000 m² at about 10,800 km', () => {
+  const wholeSky = { ...RADARS.mr25, elevation_deg: 90 };
+  // R⁴ = P·A·T·σ / (4π · 4π · k·T_sys·L · SNR), worked by hand.
+  const byHand = (6e5 * 6 * 60 * 1_000 / (16 * Math.PI ** 2 * 1.380649e-23 * 150 * 10 ** 0.6 * SNR_REF)) ** 0.25 / 1_000;
+  expect(searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(byHand, 6);
+  expect(byHand).toBeGreaterThan(10_700);
+  expect(byHand).toBeLessThan(10_900);
+  // A frame k times longer sees k^(1/4) farther; the coated corvette in profile is 256 m².
+  expect(searchRange(wholeSky, 960, 1_000, SNR_REF) / searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(2, 10);
+  expect(REFERENCE_RCS).toBeCloseTo(256, 6);
+});
+
+test('one receiver frame puts co-channel interference on the emitter bearing and a channel change removes it', () => {
+  const emitter = at(2, 0, 20_000, { ...searching(), rcs: 0 });
+  // Fixed draws exercise the real detector and strobe generator without a statistical sample.
+  const frame = (channel: number) => stepRadar({ ...createRadar(0, REFERENCE_RADAR), on: true, channel },
+    at(1, 0, 0), [emitter], emptyEnvironment(), 1, SCAN, () => 0.25);
+  const sameChannel = frame(0);
+  expect(sameChannel.length).toBeGreaterThan(0);
+  expect(sameChannel.every(plot => plot.objectId === null)).toBe(true);
+  for (const plot of sameChannel) expect(Math.abs(plot.bearing - Math.PI / 2)).toBeLessThan(REFERENCE_RADAR.beamWidth_deg * Math.PI / 180);
+  expect(frame(1)).toEqual([]);
+});
+
+test('an unavailable search receiver produces neither echoes nor interference plots', () => {
+  const radar = { ...createRadar(), on: true };
+  const emitter = at(2, 0, 20_000, searching());
+  const plots = stepRadar(radar, at(1, 0, 0), [emitter], emptyEnvironment(), 0, SCAN, () => 0.25);
+  expect(plots).toEqual([]);
+  expect(radar.sweep).toBeNull();
+});
+
+test('one receiver frame loses an echo behind a noise jammer and paints its strobe', () => {
+  const target = at(2, 25_000, 0);
+  const jammer = at(3, 40_000, 0, { rcs: 0, jammer: 1 });
+  const frame = (jamming: boolean) => stepRadar({ ...createRadar(0, REFERENCE_RADAR), on: true },
+    at(1, 0, 0), jamming ? [target, jammer] : [target], emptyEnvironment(), 1, SCAN, () => 0.25);
+  expect(frame(false).some(plot => plot.objectId === target.id)).toBe(true);
+  const jammed = frame(true);
+  expect(jammed.some(plot => plot.objectId === target.id)).toBe(false);
+  expect(jammed.some(plot => plot.objectId === null)).toBe(true);
+  for (const plot of jammed) expect(Math.abs(plot.bearing)).toBeLessThan(REFERENCE_RADAR.beamWidth_deg * Math.PI / 180);
+});
+
+test('one receiver dwell resolves a DRFM reply at its false delay bearing and Doppler', () => {
+  const target = at(2, 4_000, 0);
+  const ghost = { key: 1_000_001, range_km: 1_000, bearing: 0.04, radial_kms: 0.5 };
+  const dwell = (repeating: boolean) => stepRadar({ ...createRadar(0, REFERENCE_RADAR), on: true },
+    at(1, 0, 0), [{ ...target, drfm: repeating ? [ghost] : null }], emptyEnvironment(), 1, SIM_DT, () => 0.25);
+  expect(dwell(false).some(plot => plot.objectId === ghost.key)).toBe(false);
+  const plots = dwell(true);
+  expect(plots.some(plot => plot.objectId === target.id)).toBe(true);
+  const falseEcho = plots.find(plot => plot.objectId === ghost.key)!;
+  expect(falseEcho).toBeDefined();
+  // Box-Muller cos(2π·0.25) is zero: retain the production measurement path with zero measurement noise.
+  expect(falseEcho.range).toBeCloseTo(5_000, 8);
+  expect(falseEcho.bearing).toBeCloseTo(0.04, 10);
+  expect(falseEcho.radial).toBeCloseTo(0.5, 10);
+});
+
+test('fire control in standby produces no plots; a held contact is the only source of plots with search off', () => {
+  const radar = { ...createRadar(0, REFERENCE_RADAR), fireControlOn: true };
+  const own = at(1, 0, 0);
+  const contacts = [at(2, 4000, 500), at(3, 3000, 0, { radar: { power: 1, channel: 0, ...illumination() } })];
+  const environment = emptyEnvironment();
+  const random = createRng(5);
+  const observe = (lockKey: number | null) => {
+    const plots = [];
+    for (let k = 0; k < SCAN / SIM_DT; k++) plots.push(...stepRadar(radar, own, contacts, environment, 1, SIM_DT, random, lockKey));
+    return plots;
+  };
+  expect(observe(null)).toHaveLength(0);
+  const lock = observe(2);
+  expect(lock.length).toBeGreaterThan(20);
+  expect(lock.every(plot => plot.objectId === 2)).toBe(true);
+  expect(radar.phase).toBe(0);
+  radar.fireControlOn = false;
+  expect(observe(2)).toHaveLength(0);
+  radar.on = true;
+  expect(observe(null).some(plot => plot.objectId === 3)).toBe(true);
+});
+
+test('the navigation MTI switch filters the search plot even when fire control measures the same contact on the same tick', () => {
+  const own = at(1, 0, 0);
+  const target = at(2, 5_000, 0);
+  const environment = emptyEnvironment();
+  environment.fields.push({ center: target.pos, radius_km: 1_000, vel: target.vel, clutterPerFrame: 0 });
+  const sample = (search: boolean, fc: boolean, mti: boolean) => {
+    const { player } = duel();
+    applyOrder(player, { kind: 'radar', on: search });
+    applyOrder(player, { kind: 'fireControl', on: fc });
+    applyOrder(player, { kind: 'mti', on: mti });
+    const radar = player.sensors.radar;
+    radar.lockPhase = lockInterval(radar);
+    return stepRadar(radar, own, [target], environment, 1, SIM_DT, createRng(5), target.id)
+      .filter(plot => plot.objectId === target.id);
+  };
+  expect(sample(true, false, false)).toHaveLength(1);
+  expect(sample(true, false, true)).toHaveLength(0);
+  const fcOnly = sample(false, true, false);
+  expect(fcOnly).toHaveLength(1);
+  expect(sample(false, true, true)).toEqual(fcOnly);
+  const both = sample(true, true, false);
+  expect(both).toHaveLength(2);
+  expect(sample(true, true, true)).toEqual([both[1]]);
+});
+
+test('a LOCK searches our estimate of the target, not the target: outside that area nothing answers', () => {
+  const own = at(1, 0, 0);
+  const target = at(2, 4_000, 0);
+  const environment = emptyEnvironment();
+  const lockPlots = (aim: { pos: { x: number; y: number }; uncertainty: number }) => {
+    const radar = { ...createRadar(0, REFERENCE_RADAR), fireControlOn: true };
+    const random = createRng(9);
+    const plots = [];
+    for (let k = 0; k < 120 / SIM_DT; k++) plots.push(...stepRadar(radar, own, [target], environment, 1, SIM_DT, random, target.id, aim));
+    return plots.filter((plot) => plot.objectId === target.id).length;
+  };
+  // A good estimate: the dwell finds it. A wide one that still covers it: found, at a cost in SNR.
+  expect(lockPlots({ pos: { x: 4_000, y: 30 }, uncertainty: 10 })).toBeGreaterThan(10);
+  expect(lockPlots({ pos: { x: 4_000, y: 600 }, uncertainty: 500 })).toBeGreaterThan(10);
+  // A virtual target that has drifted away from the real one: the beam looks at empty space.
+  expect(lockPlots({ pos: { x: 4_000, y: 1_500 }, uncertainty: 100 })).toBe(0);
+});

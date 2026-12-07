@@ -479,16 +479,39 @@ function posterior(ll: readonly number[]): number[] {
   return p.map((x) => x / total);
 }
 
-/** The value with the most probability, and its probability. */
-function best<T>(p: readonly number[], keyOf: (h: Hypothesis) => T | undefined): { value: T; p: number } | undefined {
-  const list = allHypotheses();
-  const sums = new Map<T, number>();
+interface PosteriorGroup<T> { value: T; indices: number[] }
+
+/** Catalogue groups retain first-key order and hypothesis order within each sum. */
+function groupHypotheses<T>(list: readonly Hypothesis[], keyOf: (h: Hypothesis) => T | undefined): PosteriorGroup<T>[] {
+  const groups = new Map<T, number[]>();
   for (let i = 0; i < list.length; i++) {
     const key = keyOf(list[i]);
-    if (key !== undefined) sums.set(key, (sums.get(key) ?? 0) + p[i]);
+    if (key === undefined) continue;
+    let indices = groups.get(key);
+    if (!indices) { indices = []; groups.set(key, indices); }
+    indices.push(i);
   }
+  return [...groups].map(([value, indices]) => ({ value, indices }));
+}
+
+let ladderGroups: { category: PosteriorGroup<eCategory>[]; rank: PosteriorGroup<eRank>[];
+  side: PosteriorGroup<eSide>[]; classes: Map<eCategory, PosteriorGroup<string>[]> } | undefined;
+function groupedHypotheses(): NonNullable<typeof ladderGroups> {
+  if (ladderGroups) return ladderGroups;
+  const list = allHypotheses();
+  const category = groupHypotheses(list, h => h.category ?? undefined);
+  return (ladderGroups = { category, rank: groupHypotheses(list, h => h.rank), side: groupHypotheses(list, h => h.side),
+    classes: new Map(category.map(({ value }) => [value, groupHypotheses(list, h => h.category === value ? h.label : undefined)])) });
+}
+
+/** Same additions and strict winner comparison as the original Map aggregation, without rebuilding it. */
+function best<T>(p: readonly number[], groups: readonly PosteriorGroup<T>[]): { value: T; p: number } | undefined {
   let out: { value: T; p: number } | undefined;
-  for (const [value, sum] of sums) if (!out || sum > out.p) out = { value, p: sum };
+  for (const { value, indices } of groups) {
+    let sum = 0;
+    for (const index of indices) sum += p[index];
+    if (!out || sum > out.p) out = { value, p: sum };
+  }
   return out;
 }
 
@@ -605,20 +628,21 @@ export function classifyTrack(track: Track, context: ClassifierContext): void {
   const show = c.show;
   const firm = c.firm;
 
-  const category = best(p, (h) => h.category ?? undefined);
+  const groups = groupedHypotheses();
+  const category = best(p, groups.category);
   const shown = category && category.p >= show ? category : undefined;
   track.category = shown?.value;
   track.categorySure = !!shown && shown.p >= firm;
   // eRank and navy belong to a vessel. The class rung follows the category; a class whose designs
   // span two ranks (a light and a heavy corvette) shows before its rank does.
   const vessel = shown?.value === eCategory.Vessel;
-  const rank = vessel ? best(p, (h) => h.rank) : undefined;
+  const rank = vessel ? best(p, groups.rank) : undefined;
   track.rankGuess = rank && rank.p >= show ? rank.value : undefined;
   track.rankSure = !!track.rankGuess && rank!.p >= firm;
-  const cls = shown ? best(p, (h) => (h.category === shown.value ? h.label : undefined)) : undefined;
+  const cls = shown ? best(p, groups.classes.get(shown.value)!) : undefined;
   track.classGuess = cls && cls.p >= show ? cls.value : undefined;
   track.classSure = !!track.classGuess && cls!.p >= firm;
-  const side = vessel ? best(p, (h) => h.side) : undefined;
+  const side = vessel ? best(p, groups.side) : undefined;
   track.idSide = side && side.p >= show ? side.value : undefined;
   track.sideSure = !!track.idSide && side!.p >= firm;
   // The hull: its fingerprint, together with the radar's evidence of the hull (TRK and its echo).

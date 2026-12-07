@@ -1,4 +1,5 @@
 import { hasRadialEstimate, type ContactSelection } from '../game/contactSelection';
+import { contactIdentity } from '../game/contactIdentity';
 import { CONTACT_COLORS } from '../render/tracks';
 import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
@@ -32,6 +33,7 @@ export interface WpnReadout {
   value: string;
   /** A remembered value, no longer confirmed: shown dimmed. */
   stale?: boolean;
+  title?: string;
   /** A fixed row of letter lamps instead of text (the sources). */
   lamps?: { letter: string; on: boolean }[];
 }
@@ -95,9 +97,8 @@ export function wpnContactDetails(view: ShipView, selected: ContactSelection): {
   const relation = trackRelation(view.identity.side, track);
   const sure = (value: string, firm?: boolean) => (firm ? value : `${value}?`);
   const replyClass = (claim: NonNullable<typeof reply>) => `${FLEET_CLASSES[claim.fleetClass].prefix}${claim.rank ? ` ${claim.rank}` : ''}`;
-  const name = track.iff ? `${track.iff.pennant} ${track.iff.name}`
-    : track.hull ? sure(`${track.hull.pennant} ${track.hull.name}`, track.hullSure)
-    : reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'NO REPLY' : '—';
+  const named = contactIdentity(track);
+  const name = named?.full ?? (track.iff === null ? 'NO REPLY' : '—');
   const ladder = track.classGuess ? `${sure(classCode(track.classGuess), track.classSure)}${track.rankGuess ? ` ${sure(track.rankGuess, track.rankSure)}` : ''}`
     : track.rankGuess ? `${sure(track.category ?? 'VESSEL', track.categorySure)} ${sure(track.rankGuess, track.rankSure)}`
     : track.category ? sure(track.category, track.categorySure) : '—';
@@ -106,7 +107,7 @@ export function wpnContactDetails(view: ShipView, selected: ContactSelection): {
   // An unread name or class is a dash: the word UNKNOWN belongs to the ID row alone, and the NAME row
   // wears the contact's colour, so an unnamed hostile would read 'UNKNOWN' in red.
   const fields: WpnReadout[] = [
-    { label: 'NAME', stale: !track.iff && !track.hull && !!reply, value: name.toUpperCase() },
+    { label: 'NAME', stale: named?.stale ?? false, value: name.toUpperCase(), title: named?.description },
     { label: 'CLS', stale: !track.iff && !track.classGuess && !!reply, value: track.iff ? replyClass(track.iff) : track.classGuess || !reply ? ladder : replyClass(reply) },
     { label: 'ID', value: IDENTITIES[track.identity ?? eStandardIdentity.Pending] },
     { label: 'BRG', value: bearing(offset ? angleOf(offset) : track.bearing) },
@@ -181,6 +182,7 @@ export function createWpnContactCard(badge: HTMLElement) {
         const field: WpnReadout = fields[i] ?? { label: '', value: '' };
         row.classList.toggle('wpn-contact-stale', !!field.stale);
         if (label.textContent !== field.label) label.textContent = field.label;
+        if (value.title !== (field.title ?? '')) value.title = field.title ?? '';
         if (field.lamps) {
           if (value.childElementCount !== field.lamps.length) {
             value.replaceChildren(...field.lamps.map(() => document.createElement('span')));

@@ -22,15 +22,19 @@ export interface Torpedo {
   /** The owner's assigned contact number, stable even after that track is lost. */
   trackNumber: number;
   type: TorpedoType;
-  /** Midcourse mode or terminal receiver currently tried; `homing` tells whether it acquired. */
+  /** Midcourse mode or terminal receiver currently tried; physical and virtual acquisitions are separate below. */
   mode: eGuidanceMode | null;
-  /** Distance to the nearest hostile ship last tick, km: the fuse bursts on the way out of a near miss. */
-  closest: number | null;
+  /** Live ships still approached after arming at the last step's end, for a boundary near miss. */
+  closest: readonly { shipId: number; distance: number }[] | null;
   pos: Vec2;
   vel: Vec2;
   deltaVLeft: number;
   /** The id of the object the seeker homes on, once open. */
   homing: number | null;
+  /** Receiver-local DRFM echo key, never a physical signature/fuse/RWR target. */
+  virtualHoming?: number | null;
+  /** Physical repeater behind that echo: RF illumination only, never a guidance/fuse target. */
+  virtualSourceId?: number | null;
   /** The terminal phase is open. */
   seekerOn: boolean;
   burning: boolean;
@@ -52,12 +56,23 @@ export interface AimPoint {
   vel: Vec2;
 }
 
+/** Physical and deceptive terminal acquisitions both guide; only homing names a real object. */
+export function hasSeekerTarget(torpedo: Torpedo): boolean {
+  return torpedo.homing !== null || torpedo.virtualHoming != null;
+}
+
+/** The real receiver lit by an active seeker's selected echo, including a deceptive repeater. */
+export function activeSeekerIllumination(torpedo: Torpedo): number | null {
+  if (torpedo.mode !== eGuidanceMode.Active) return null;
+  return torpedo.homing ?? (torpedo.virtualHoming != null ? torpedo.virtualSourceId ?? null : null);
+}
+
 /** Preserve configured priority: opening the seeker is not an autonomous handoff. */
 export function requiresIllumination(torpedo: Torpedo, spec: TorpedoBlueprint = TORPEDOES[torpedo.type]): boolean {
   if (!torpedo.seekerOn) return spec.midcourse?.mode === eGuidanceMode.SemiActive;
   const modes = seekerModes(spec);
   const semi = modes.indexOf(eGuidanceMode.SemiActive);
-  if ((torpedo.homing === null && torpedo.mode !== eGuidanceMode.Command) || torpedo.mode === null) {
+  if ((!hasSeekerTarget(torpedo) && torpedo.mode !== eGuidanceMode.Command) || torpedo.mode === null) {
     return semi >= 0 || spec.midcourse?.mode === eGuidanceMode.SemiActive;
   }
   return semi >= 0 && semi <= modes.indexOf(torpedo.mode);

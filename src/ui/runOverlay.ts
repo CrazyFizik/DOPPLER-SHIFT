@@ -1,5 +1,6 @@
 import type { SectorRun } from '../game/sector';
 import { eMissionStatus } from '../game/enums';
+import { eCrewStatus } from '../sim/ship/enums';
 
 function clock(seconds: number): string {
   const whole = Math.floor(seconds);
@@ -18,6 +19,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
     <h2 id="run-over-title">BUREVESTNIK LOST</h2>
     <dl class="run-stats">
       <div><dt>SURVIVED</dt><dd data-stat="time"></dd></div>
+      <div><dt>CREW</dt><dd data-stat="crew"></dd></div>
       <div><dt>SCORE</dt><dd data-stat="score"></dd></div>
       <div><dt>KILLS</dt><dd data-stat="kills"></dd></div>
       <div><dt>TASKS DONE</dt><dd data-stat="tasks"></dd></div>
@@ -35,6 +37,9 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
     shown = true;
     const set = (stat: string, text: string) => { panel.querySelector(`[data-stat="${stat}"]`)!.textContent = text; };
     set('time', clock(run.survived_s));
+    const { crew, blueprint } = run.duel.player;
+    set('crew', crew.status === eCrewStatus.Evacuated ? `${blueprint.payload.crew} EVACUATED`
+      : crew.status === eCrewStatus.Dead ? 'ALL HANDS LOST' : 'STATUS UNKNOWN');
     set('score', String(run.score));
     set('kills', String(run.kills));
     set('tasks', String(run.missions.filter(mission => mission.status === eMissionStatus.Done).length));

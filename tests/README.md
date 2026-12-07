@@ -55,13 +55,37 @@ unresolved groups, coherent false returns and mistaken hypotheses can be valid
 outcomes. NaN, double-counted reports, hidden-truth association and artificial
 certainty are not. Test quality and information age as well as contact counts.
 
-| Entity or boundary | Representative tests |
-|---|---|
-| Receiver physics and availability | [sensors](sensors.test.ts), [sensor channels](sensor-channels.test.ts), [infrared absence](infrared-absence.test.ts), [passive Doppler](passive-doppler.test.ts) |
-| Bearing filtering, resolution and handoff | [bearing rate](bearing-rate.test.ts), [fragments and groups](bearing-fragments.test.ts), [uncertainty](bearing-uncertainty.test.ts) |
-| Association, fusion and identity | [ESM association](esm-association.test.ts), [track identity](track-identity.test.ts), [initiators](track-initiators.test.ts), [track modes](track-modes.test.ts), [classifier](classifier.test.ts), [truth boundary](truth-firewall.test.ts) |
-| Guidance, warning and captain decisions | [RWR](rwr.test.ts), [weapons](weapons.test.ts), [weapon choice](weapon-choice.test.ts), [captain](hunter-captain.test.ts) |
-| Long receiver and encounter behaviour | [sensors](nightly/sensors-long.test.ts), [radar pace](nightly/radar-pace.test.ts), [weapons](nightly/weapons-replay.test.ts), [captain](nightly/hunter-replay.test.ts), [opening](nightly/sector-opening.test.ts) |
+Sensor-related tests are grouped by the entity or boundary they exercise.
+Fast versus nightly is a separate execution-cost axis: the same domain paths
+can appear below `nightly/`. Unrelated flight tests retain their existing paths.
+
+| Directory | Responsibility | Representative tests |
+|---|---|---|
+| `sensors/receivers/` | Physical signatures, receiver equations, resolution, availability and measured observables | [radar](sensors/receivers/radar.test.ts), [passive receivers](sensors/receivers/passive.test.ts), [independent receiver channels](sensors/receivers/sensor-channels.test.ts), [bistatic Doppler](sensors/receivers/passive-doppler.test.ts), [thermal signature](sensors/receivers/thermal-signature.test.ts), [equipment spectrum](sensors/receivers/equipment-spectrum.test.ts) |
+| `sensors/tracking/` | Association, fusion, filtering, confirmation, ageing and contact-number continuity | [bearing rate](sensors/tracking/bearing-rate.test.ts), [groups and fragments](sensors/tracking/bearing-fragments.test.ts), [uncertainty](sensors/tracking/bearing-uncertainty.test.ts), [ESM association](sensors/tracking/esm-association.test.ts), [track identity](sensors/tracking/track-identity.test.ts), [SEARCH miss evidence](sensors/tracking/search-miss-evidence.test.ts), [PCL tracking](sensors/tracking/passive-doppler.test.ts), [truth boundary](sensors/tracking/truth-firewall.test.ts) |
+| `sensors/identity/` | Classification hypotheses, emitter models, IFF and observed attribution | [classifier](sensors/identity/classifier.test.ts), [infrared absence](sensors/identity/infrared-absence.test.ts), [emitter estimates](sensors/identity/emitter-spectrum.test.ts), [attribution](sensors/identity/attribution.test.ts) |
+| `combat/guidance/` | Observed fire-control estimates, guidance receivers, seeker handover, support and RWR | [fire control](combat/guidance/fire-control.test.ts), [command guidance](combat/guidance/command-guidance.test.ts), [seeker priority](combat/guidance/seeker-priority.test.ts), [seeker guidance](combat/guidance/seeker-guidance.test.ts), [RWR](combat/guidance/rwr.test.ts) |
+| `combat/captain/` | Decisions made from the contact picture, probabilistic action selection and weapon choice | [captain](combat/captain/hunter-captain.test.ts), [weapon choice](combat/captain/weapon-choice.test.ts) |
+| `scenarios/` | Cross-layer sensor/tactical checks and the resulting bridge presentation | [captain engagement](scenarios/captain-engagement.test.ts), [receiver recovery](scenarios/receiver-recovery.test.ts), [sensor availability](scenarios/sensor-availability.test.ts), [displayed estimate](scenarios/radar-display-estimate.test.ts), [contact presentation](scenarios/contact-presentation.test.ts) |
+| `nightly/sensors/receivers/` | Statistical receiver experiments with their original sample counts | [radar statistics](nightly/sensors/receivers/radar-statistics.test.ts) |
+| `nightly/scenarios/` | Complete sensor lifecycles and tactical encounters | [sensor lifecycle](nightly/scenarios/sensors-lifecycle.test.ts), [radar pace](nightly/scenarios/radar-pace.test.ts), [weapons](nightly/scenarios/weapons-replay.test.ts), [captain](nightly/scenarios/hunter-replay.test.ts), [opening](nightly/scenarios/sector-opening.test.ts) |
+
+Weapon loading, fuses, lifetime and point-defence mechanics remain in
+[weapons](weapons.test.ts). The independent patrol-flight replay remains in
+[nightly hunter replay](nightly/hunter-replay.test.ts). Shared setup belongs in
+[fixtures](fixtures/); the controlled observed-track fixture for LOCK, RWR and
+command guidance is [fire control](fixtures/fireControl.ts).
+
+The test level is part of the evidence, even when two files cover the same source:
+
+| Production area | Receiver or formula level | Controlled tracker/decision level | Encounter or presentation level |
+|---|---|---|---|
+| `radar.ts`, `radarEquation.ts`, `signature.ts` | Reference detection probability, MTI, interference, jammer/DRFM plots; nightly false-alarm statistics | SEARCH miss evidence, initiation and acquisition | Radar pace, displayed estimate, receiver recovery |
+| `passive.ts`, thermal/equipment signatures | IR spot resolution and integration reset, ESM range/baffles, bistatic Doppler projection | IR/ESM close pass and handoff; PCL association and velocity uncertainty | Known-illuminator lifecycle, wreck signature and tracking |
+| `tracker.ts`, bearing/ESM evidence | Real receiver samples feed selected fusion cases | Synthetic plots isolate association, grouping, covariance, confirmation, expiry and numbering | Sensor lifecycle and deterministic encounter replay |
+| `classifier.ts`, `emission.ts`, IFF/registry | Component-spectrum generation and received pulse parameters | Controlled feature hypotheses, negative IR opportunities and stale/replaced IFF evidence | Observed launch attribution and progressive encounter identification |
+| `torpedo.ts`, `seeker.ts`, encounter warning updates | Seeker pickup scaling and guidance-law checks | Controlled observed LOCK fixture, command updates and priority selection | Launch/support warnings, autonomous fallback, decoys and complete weapon replay |
+| `hunter.ts`, `weaponChoice.ts` | Seeker-chance formulas | Seeded decision samples and contact-view fixtures | Sensor-to-shot engagement and quiet sector opening |
 
 This is targeted coverage, not a complete matrix of IR, ESM, PCL, SEARCH and FC.
 Some cases use controlled observations to isolate a tracker contract; others
@@ -70,6 +94,16 @@ The captain's first-choice samples do not establish the distribution of
 long-running LOCK retention. A successful shot or a quiet opening does not
 calibrate a fleet-wide hit or false-attack probability.
 
+Direct electronic-warfare contracts are covered by
+[radar EW](sensors/receivers/radar-ew.test.ts) and
+[seeker EW](combat/guidance/seeker-ew.test.ts): receiver-local noise, FC and
+active/semi-active false echoes, physical illumination, disappearance of a
+virtual return, ARM RF attraction and an IR negative control. These controlled
+encounters isolate mechanics; they do not establish countermeasure win rates.
+[Identity presentation](scenarios/contact-identity-presentation.test.ts) checks
+one observed identity across the plot, list and cards, including stale replies,
+uncertain names and conflicting faction/pennant hypotheses.
+
 Future measurements should compare information gained with exposure paid:
 passive watch, brief/continuous search, support/release/retargeting, burn/coast
 and timed EW/decoy manoeuvres. Record the opponent's detection and firing
@@ -77,18 +111,11 @@ opportunities too. Use fixed observation tapes for algorithm comparisons and
 paired full encounters for tactical outcomes. Do not silently substitute zero
 for a contact or identification that never occurred before a run ended.
 
-### Proposed grouping, not yet applied
-
-Group sensor tests by signatures/receivers, tracking/fusion/lifecycle and
-identification, with separate guidance/RWR integration and captain-policy
-groups. Fast versus nightly remains an execution-cost axis, not an entity.
-Statistical tests can stay fast when their runtime permits it.
-
-Start with a mechanical move that preserves test names, seeds, time steps,
-durations, assertions and tolerances. Reuse the existing [fixtures](fixtures/)
-and restore every temporary tuning/catalogue override. Add missing behaviours
-afterward; do not use the move to hide failures or freeze provisional balance
-numbers as permanent contracts.
+Statistical tests can stay fast when their runtime permits it. Preserve names,
+seeds, time steps, durations, assertions and tolerances when regrouping tests.
+Reuse the existing [fixtures](fixtures/) and restore every temporary
+tuning/catalogue override. Add missing behaviours separately; do not use a move
+to hide failures or freeze provisional balance numbers as permanent contracts.
 
 ## Continuous integration
 

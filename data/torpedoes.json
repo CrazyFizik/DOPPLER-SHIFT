@@ -50,7 +50,8 @@
     "name": "Anti-radiation torpedo, passive seeker",
     "seeker": {
       "antiRadiation": {
-        "fov_deg": 15
+        "fov_deg": 15,
+        "sensitivity_dBm": -110
       },
       "infrared": {
         "fov_deg": 60,

@@ -20,13 +20,22 @@
   "powerPlant": {"bimodalBrayton": [{"band_GHz": 0.075, "eirp_W": 8, "thrustEirp_W": 0}], "auxiliaryFissionBrayton": [{"band_GHz": 0.075, "eirp_W": 8, "thrustEirp_W": 0}]},
   "computer": {"triplexGuidance": [{"band_GHz": 0.125, "eirp_W": 1.8, "thrustEirp_W": 0}]},
   "cms": {"cms": [{"band_GHz": 0.25, "eirp_W": 8.9, "thrustEirp_W": 0}]},
-  "esm": {"esm": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}]},
+  "esm": {
+    "esm80": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}],
+    "esm90": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}],
+    "esm110": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}]
+  },
   "irst": {"irst": [{"band_GHz": 0.03, "eirp_W": 0.026, "thrustEirp_W": 0}]},
-  "pcl": {"pcl": [{"band_GHz": 0.15, "eirp_W": 0.64, "thrustEirp_W": 0}]},
+  "pcl": {"pcl77": [{"band_GHz": 0.15, "eirp_W": 0.64, "thrustEirp_W": 0}]},
+  "ppli": {"ppliTerminal": []},
   "rcs": {"hotHydrogen": [{"band_GHz": 0.055, "eirp_W": 0.043, "thrustEirp_W": 0}], "hotWater": [{"band_GHz": 0.055, "eirp_W": 0.043, "thrustEirp_W": 0}]},
   "tank": {"cryogenicAlLi": [], "brineCells": [], "fusionCryogenic": []},
   "structure": {"graphiteTruss": []},
-  "habitat": {"crewModule": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}]},
+  "habitat": {
+    "lss3": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}],
+    "lss6": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}],
+    "lss12": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}]
+  },
   "bay": {"tubeLauncher": [{"band_GHz": 0.08, "eirp_W": 0.18, "thrustEirp_W": 0}], "cargoBay": []},
   "radar": {
     "mr20": [{"band_GHz": 1.225, "eirp_W": 43, "thrustEirp_W": 0}],

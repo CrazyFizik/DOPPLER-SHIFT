@@ -27,7 +27,7 @@ After the main tasks in a round close, the next orders arrive after 15 minutes o
 - **New Khiva.** Hold less than 500 km from the base at under 0.3 km/s. COMM shows **RESTOCKING** while propellant, torpedoes, decoy kits and point-defence ammunition replenish over time.
 - **Tenders.** Beyond 1,000 km from New Khiva, use **SUPPLY** to request stores or **REPAIR** to request hull and equipment repairs. The rendezvous is fixed 1,000 km towards New Khiva from your position at the time of the request. Wait for the tender, then get inside its 500 km circle at under 0.3 km/s.
 - **SOS.** One press on COMM launches *Bogatyr*. The beacon keeps the transponder answering and broadcasts your position on the open channel, including to the Royal Fleet. The tug follows your drift and fills your tank on contact. If repairs are needed, the tug completes them after 30 game minutes alongside. The tug itself can be tracked and attacked.
-- **Loss.** The loss screen shows survival time, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
+- **Loss.** A survivable hull loss starts crew evacuation; ENG and COMM show its progress. The run ends when the crew evacuates or dies. The loss screen shows the crew outcome, time until hull loss, score, kills and tasks completed. **NEW RUN [N]** opens a fresh sector.
 
 ## Bridge controls
 
@@ -88,8 +88,11 @@ The active catalogue has six projects: Burevestnik corvette, Swift patrol boat, 
 
 ## Release and credits
 
-The current post-jam update repairs receiver shutdown, contact fusion and
-SEARCH/FC confidence handling, and separates tracking from torpedo illumination.
+The current post-jam update fits separate ESM receiver models and a PCL-77
+receiver, gives ARM its own sensitivity threshold, and applies JAM and DRFM
+to radar guidance channels. Contact names agree across the bridge. Receiver
+shutdown, contact fusion and SEARCH/FC confidence handling are repaired,
+and tracking is separate from torpedo illumination.
 Captains weigh support, retargeting and going dark rather than holding LOCK
 unconditionally. Neither current torpedo fits command guidance.
 

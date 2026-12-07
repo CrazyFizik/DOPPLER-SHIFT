@@ -18,6 +18,8 @@
 // `SENSOR_TUNING.radar.calibration` multiplies the three echo equations: 1 is the physical value.
 
 import { SENSOR_TUNING } from './tuning';
+import { angleOf, length, sub, wrapAngle, type Vec2 } from '../vec';
+import type { Signature } from './signature';
 
 /** Boltzmann's constant, J/K. */
 export const BOLTZMANN = 1.380649e-23;
@@ -131,14 +133,36 @@ export function eirp_W(power_kW: number, gain_dBi: number): number {
   return power_kW * KM * dbToRatio(gain_dBi);
 }
 
-/** The ESM receiver's threshold, W: a signal this strong gives ESM SNR 1. */
+/** Fixed reference threshold, W, for transmitter power normalization; never an observer's fit. */
 function esmThreshold_W(): number {
-  return dbToRatio(SENSOR_TUNING.esm.sensitivity_dBm) * 1e-3;
+  return dbToRatio(SENSOR_TUNING.esm.referenceSensitivity_dBm) * 1e-3;
+}
+
+/** Convert reference-normalized received power to this receiver's signal/threshold margin. */
+export function esmReceiverGain(sensitivity_dBm: number): number {
+  return dbToRatio(SENSOR_TUNING.esm.referenceSensitivity_dBm - sensitivity_dBm);
+}
+
+/** A physical intercept receiver, independent of the shared transmitter-power encoding. */
+export interface RfReceiver {
+  sensitivity_dBm: number;
+  maxRange_km: number;
+  gain_dBi: number;
+}
+
+/** Decode reference-normalized RF power into this receiver's signal/threshold margin. */
+export function rfReceiverMargin(range_km: number, power: number, receiver: RfReceiver): number {
+  if (!(range_km > 0) || range_km > receiver.maxRange_km) return 0;
+  const ratio = SENSOR_TUNING.esm.rangeRef_km / range_km;
+  // The encoding's reference gain/threshold cancel; the installed receiver sets reception.
+  return power * ratio * ratio * esmReceiverGain(receiver.sensitivity_dBm)
+    * dbToRatio(receiver.gain_dBi - SENSOR_TUNING.esm.receiverGain_dBi);
 }
 
 /**
  * The ESM power of an emitter (signature.esmSnr): the power it puts into the ESM receiver at
- * esm.rangeRef_km over the receiver's threshold, so it is heard out to rangeRef·√power.
+ * esm.rangeRef_km over the fixed reference threshold. Receiver fitting changes reception via
+ * esmReceiverGain, never this transmitter quantity or the catalogue power priors.
  * `eirp_W` is its peak power times its antenna's gain toward the listener. A continuous noise
  * emitter of `noiseBandwidth_MHz` is integrated over the ESM sample (esm.update_s): the
  * radiometer gain √(B·τ) lowers its threshold.
@@ -152,7 +176,7 @@ export function esmPowerOfEirp(eirp_W: number, band_GHz: number, noiseBandwidth_
   return eirp_W / (FOUR_PI * r ** 2) * receiverAperture * integration / esmThreshold_W();
 }
 
-/** Where ESM hears an emitter of this ESM power, km, within the receiver's instrumented limit. */
+/** Reference healthy ESM reach, km, within the instrumented limit; no unknown observer fitting. */
 export function esmReach_km(power: number): number {
   return Math.min(SENSOR_TUNING.esm.maxRange_km, SENSOR_TUNING.esm.rangeRef_km * Math.sqrt(Math.max(0, power)));
 }
@@ -193,6 +217,23 @@ export function jammerEsmPower(jammer: NoiseJammer, band_GHz: number, effectiven
 export function jamToNoise(receiver: Receiver, range_km: number, density: number): number {
   const r = range_km * KM;
   return density * receiver.aperture_m2 / (FOUR_PI * r ** 2) / noiseEnergy(receiver);
+}
+
+/**
+ * Noise collected in this receiver's look direction. The existing jammer is reactive/tunable:
+ * Signature.jammer is the density delivered in the addressed receiving channel. Its emission
+ * band is an ESM reference fingerprint, not a fixed-band cutoff or a spectral power-sharing model.
+ */
+export function jammingTowards(receiver: Receiver, from: Vec2, jammers: readonly Signature[], bearing: number, halfBeam: number): number {
+  let noise = 0;
+  for (const jammer of jammers) {
+    if (jammer.jammer <= 0) continue;
+    const offset = sub(jammer.pos, from);
+    const off = Math.abs(wrapAngle(angleOf(offset) - bearing));
+    const lobe = off <= halfBeam ? 1 : SENSOR_TUNING.jamming.sidelobe;
+    noise += jamToNoise(receiver, Math.max(1e-6, length(offset)), jammer.jammer) * lobe;
+  }
+  return noise;
 }
 
 /** What a passive receiver knows of an illuminator: its search energy per steradian per frame, J/sr. */

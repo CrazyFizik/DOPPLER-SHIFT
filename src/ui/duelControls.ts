@@ -2,6 +2,7 @@ import type { CombatFeedbackEntry } from '../game/combatFeedback';
 
 import { nearBase, netReport, radioTimers, type Letter, type Mission, type SectorRun } from '../game/sector';
 import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind, eRadioCall } from '../game/enums';
+import { eCrewStatus } from '../sim/ship/enums';
 
 /** What COMM asks of Fleet Command: a tender, a call on the fleet net, or an SOS on the open channel. */
 export interface CommRequests {
@@ -35,6 +36,7 @@ const phases: Record<eDuelStatus, { label: string; detail: string }> = {
 const priority = {
   launch: 0, hit: 3, damage: 3, casualty: 3, intercepted: 2, defence: 2, miss: 2, expired: 2, collateral: 3,
   'lock-warning': 1, 'launch-warning': 1, blast: 2, 'seeker-warning': 1, power: 3, contact: 0, air: 3, loss: 4,
+  'crew-evacuation-started': 4, 'crew-evacuated': 5, 'crew-dead': 5,
 } satisfies Record<CombatFeedbackEntry['kind'], number>;
 
 /** Hold a report in real time, even if several minutes of ship time pass between glances. */
@@ -142,6 +144,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   let lastLogId = -1;
   let displayedId = -1;
   let phase: eDuelStatus | undefined;
+  let crewPhase: eCrewStatus | undefined;
   let alertUntil = 0;
   let unread = true;
 
@@ -228,12 +231,12 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       // The key keeps its name: a service under way is listed with its countdown on the radio.
       relabel(button, name);
       button.setAttribute('aria-pressed', String(!!service));
-      button.disabled = run.over || !!service || home;
+      button.disabled = run.over || run.duel.player.weapons.destroyed || !!service || home;
     }
     // The tug repairing alongside holds the key too; once it heads home, a new SOS calls another.
     const repairing = run.tug?.phase === 'alongside' ? run.tug : null;
     sosButton.setAttribute('aria-pressed', String(!!run.sos || !!repairing));
-    sosButton.disabled = run.over || !!run.sos || !!repairing;
+    sosButton.disabled = run.over || run.duel.player.weapons.destroyed || !!run.sos || !!repairing;
     // A call with nothing to report (CONTACT or LOST without a selected track) is greyed out.
     const track = requests?.selectedTrack() ?? null;
     for (const button of reportButtons) button.disabled = !requests || netReport(run, button.dataset.call as eRadioCall, track) === null;
@@ -354,10 +357,13 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       tab.setAttribute('aria-label', 'Communications');
       tab.removeAttribute('title');
     }
-    if (status !== phase) {
+    const crewStatus = run?.duel.player.crew.status;
+    if (status !== phase || crewStatus !== crewPhase) {
       phase = status;
-      phaseLabel.textContent = phases[status].label;
-      phaseDetail.textContent = phases[status].detail;
+      crewPhase = crewStatus;
+      const evacuating = crewStatus === eCrewStatus.Evacuating;
+      phaseLabel.textContent = evacuating ? 'CREW EVACUATING' : phases[status].label;
+      phaseDetail.textContent = evacuating ? 'Burevestnik is lost. Crew evacuation is in progress.' : phases[status].detail;
       bar.dataset.phase = status;
       if (status !== eDuelStatus.Active && status !== eDuelStatus.Resolving) {
         finalReport.hidden = false;

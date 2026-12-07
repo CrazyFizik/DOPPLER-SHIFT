@@ -21,6 +21,10 @@ export type CombatDetail =
   | { kind: 'air' }
   /** We are lost, and how (damage-system.md §3). */
   | { kind: 'loss'; loss: eShipLoss }
+  /** The full complement has begun a guaranteed evacuation; its deadline is in simulation seconds. */
+  | { kind: 'crew-evacuation-started'; count: number; evacuationAt: number }
+  /** Crew outcomes are separate from the physical loss report and any later reactor flash. */
+  | { kind: 'crew-evacuated' | 'crew-dead'; count: number }
   | { kind: 'defence' }
   /** The receiver's warning starts: a LOCK, an illuminator or a seeker, on this world bearing, radians. */
   | { kind: 'lock-warning' | 'launch-warning' | 'seeker-warning'; bearing: number }

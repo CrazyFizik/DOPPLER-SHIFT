@@ -14,7 +14,7 @@ import { drawTruth } from './render/truth';
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension, forecastTargetVelocity } from './game/plotForecast';
-import { advanceSectorFrame, blastCountdown, createSectorRun, openMissions, radioCall, requestService, SECTOR_TUNING, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
+import { advanceSectorFrame, blastCountdown, evacuationCountdown, createSectorRun, openMissions, radioCall, requestService, SECTOR_TUNING, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
 import { createRunOverlay } from './ui/runOverlay';
 import { createBridgeEffects } from './ui/effects';
 import { createEventLog } from './ui/eventLog';
@@ -140,7 +140,8 @@ const SELECT_RADIUS_PX = 14;
 let bridgeView = shipView(player, null, encounterTime(encounter), encounter.environment, encounter.torpedoes);
 
 function selectContact(contact: ContactSelection): void {
-  if (contact?.kind !== selectedContact?.kind || contact?.number !== selectedContact?.number) {
+  contact = visibleSelection(bridgeView, contact);
+  if (contact?.kind !== selectedContact?.kind || contact?.number !== selectedContact?.number || contact?.reference !== selectedContact?.reference) {
     cancelPlotGesture();
   }
   selectedContact = contact;
@@ -280,6 +281,7 @@ const support = createSupportStations(document.getElementById('station-engineeri
   },
   leak: () => leakRate(player) * 3_600,
   blastIn: () => blastCountdown(run),
+  crew: () => ({ status: player.crew.status, count: player.blueprint.payload.crew, evacuationIn: evacuationCountdown(run) }),
 });
 bindButtons(document.getElementById('station-engineering')!, commands);
 const engineeringTab = document.getElementById('tab-engineering')!;
@@ -457,7 +459,7 @@ function frame(now: number): void {
   // Our own beacon keys the same Morse call on the open channel as any other.
   playHitSounds.distress([...view.rwr.distress.map((beacon) => beacon.id), ...(player.sosBeacon ? [player.id] : [])]);
   effects.feedback(feedback);
-  effects.torpedoes(encounter.torpedoes, player.id, now, encounter.disarmed);
+  effects.torpedoes(encounter.torpedoes, player.id, now, encounter.disarmed, encounter.detonations);
   effects.blasts(encounter.blasts, player.id, player.units.avionics.irst.effectiveness() > 0, now);
   hud.update(view, clock.warp, cam, instruments);
   if (stations.active === 'station-engineering') support.updateEngineering(player.units, view, instruments);

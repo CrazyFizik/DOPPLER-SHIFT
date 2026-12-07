@@ -21,7 +21,8 @@ import { launchRequiresIllumination, seekerModes, TORPEDOES, TORPEDO_TYPES, type
 import { activeReach_km, semiActiveReach_km } from '../weapons/seeker';
 import { eGuidanceMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
-import { eTrackSource, eEmitterKind, eSensorUnitKey, eTrackStatus } from '../sensors/enums';
+import { eTrackSource, eSensorUnitKey, eTrackStatus } from '../sensors/enums';
+import { isDeliberateEmitter } from '../sensors/emitterActivity';
 
 const DEG = Math.PI / 180;
 
@@ -36,7 +37,9 @@ export function erf(x: number): number {
 
 /** The contact transmits now: a radar, a LOCK or a jammer heard on ESM (an IFF burst is too short to home on). */
 export function transmitting(track: TrackView): boolean {
-  return (track.emitter === eEmitterKind.Radar || track.emitter === eEmitterKind.FireControl || track.emitter === eEmitterKind.Jammer) && track.sources.includes(eTrackSource.Esm);
+  if (track.activeEmitters !== undefined) return track.activeEmitters.some(isDeliberateEmitter);
+  // Compatibility for hand-built views; shipView always supplies per-kind current activity.
+  return track.emitter !== undefined && isDeliberateEmitter(track.emitter) && track.sources.includes(eTrackSource.Esm);
 }
 
 /** The chance a torpedo of this type, fired by `ship`, finds this contact, 0–1. */
@@ -106,7 +109,7 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
       // A semi-active round (FAST) leaves only under our LOCK: fire control must hold the track.
       const spec = TORPEDOES[type];
       if (spec.midcourse && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
-      if (launchRequiresIllumination(spec) && !fireControlTrack(ship, track.number)) continue;
+      if (launchRequiresIllumination(spec) && !fireControlTrack(ship, track.number, time)) continue;
       const chance = seekerChance(type, track, ship);
       if (chance <= 0) continue;
       options.push({ track: track.number, type, value: chance * damage, shortfall: (1 - chance) * damage });

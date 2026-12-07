@@ -12,8 +12,8 @@
 //              active         its own small radar (monostatic radar equation): the target's RWR
 //                             warns of it; chaff can win.
 //              antiRadiation  a passive receiver homing on a radar or jammer: blind to a target
-//                             that stops transmitting. It takes the transmitter nearest its line
-//                             to the target, not the loudest.
+//                             that stops transmitting. It takes the strongest received deliberate
+//                             RF signal above its own sensitivity within its search basket.
 //              infrared       the hottest plume or flare, picked up as far as its brightness allows.
 //              command        the ship's observed track estimate, received over datalink; no
 //                             hidden target id, FC requirement or separate RF link-budget model.
@@ -65,8 +65,11 @@ export interface ActiveSeeker extends FieldOfView, SeekerReceiver {
   emission: Emission;
 }
 
-/** A passive receiver of any transmitter on the air. */
-export type AntiRadiationSeeker = FieldOfView;
+/** A passive receiver of deliberate RF emissions, with its own intercept threshold. */
+export interface AntiRadiationSeeker extends FieldOfView {
+  /** Effective intercept threshold at the reference 0 dBi receive gain, dBm. */
+  sensitivity_dBm: number;
+}
 
 /** A plume or flare's heat. */
 export interface InfraredSeeker extends FieldOfView {
@@ -125,7 +128,7 @@ const receiver = { aperture_m2: 0, noiseTemperature_K: 0, losses_dB: 0 };
 const COMPONENT_SHAPES: Record<eGuidanceMode, object> = {
   [eGuidanceMode.SemiActive]: { fov_deg: 0, ...receiver },
   [eGuidanceMode.Active]: { fov_deg: 0, peakPower_kW: 0, ...receiver, dwell_s: 0, channel: 0, emission: { band_GHz: 0, prf_kHz: 0, pulse_us: 0, draw_MW: 0 } },
-  [eGuidanceMode.AntiRadiation]: { fov_deg: 0 },
+  [eGuidanceMode.AntiRadiation]: { fov_deg: 0, sensitivity_dBm: 0 },
   [eGuidanceMode.Infrared]: { fov_deg: 0, range_km: 0 },
   [eGuidanceMode.Command]: {},
 };
@@ -141,6 +144,9 @@ for (const [type, spec] of Object.entries(TORPEDOES)) {
     checkShape('torpedoes.json', { [`${type}.seeker.${mode}`]: (spec.seeker as Record<string, unknown>)[mode] as Record<string, unknown> }, COMPONENT_SHAPES[mode as eGuidanceMode]);
   }
   if (spec.seeker.active) checkEmission('torpedoes.json', `${type}.seeker.active.emission`, spec.seeker.active.emission);
+  if (spec.seeker.antiRadiation && !Number.isFinite(spec.seeker.antiRadiation.sensitivity_dBm)) {
+    dataError('torpedoes.json', `${type}.seeker.antiRadiation.sensitivity_dBm`, 'must be finite');
+  }
   if (spec.midcourse) {
     checkShape('torpedoes.json', { [`${type}.midcourse`]: { ...spec.midcourse } }, { mode: '', handover_km: 0 });
     checkOneOf('torpedoes.json', `${type}.midcourse.mode`, spec.midcourse.mode, [eGuidanceMode.SemiActive, eGuidanceMode.Command]);

@@ -5,7 +5,7 @@ import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../src/sim/ship/spaceShip';
 import { frameShares } from '../src/sim/ship/equipment';
 import { combatFeedback } from '../src/game/combatFeedback';
-import { advanceSectorFrame, blastCountdown, createSectorRun, SECTOR_TUNING } from '../src/game/sector';
+import { advanceSectorFrame, blastCountdown, createSectorRun } from '../src/game/sector';
 import { eReport } from '../src/game/enums';
 import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
 import { eObjectKind } from '../src/sim/sensors/enums';
@@ -212,7 +212,7 @@ test('when the air runs out the crew abandons ship: a derelict, after one AIR LO
   expect(encounter.blasts).toEqual([]);
 });
 
-test('our ship lost: a drive breach ends the run at once; a lost stern when its reactor goes up; a lost bow a little later', () => {
+test('our ship lost: stern evacuation ends the run before its reactor blast; bow loss ends it immediately', () => {
   const stern = createSectorRun();
   advanceSectorFrame(stern, 1);
   const player = stern.duel.player;
@@ -221,22 +221,21 @@ test('our ship lost: a drive breach ends the run at once; a lost stern when its 
   expect(result?.loss).toBe(eShipLoss.Stern);
   shipLost(stern.duel.encounter, player, eShipLoss.Stern, lostAt);
   advanceSectorFrame(stern, 60);
-  // Abandoned, not yet over: ENG counts down to the blast.
+  // Abandoning, not yet over: evacuation and the reactor have independent clocks.
   expect(stern.over).toBe(false);
   expect(blastCountdown(stern)).toBeGreaterThan(0);
-  stern.duel.encounter.countdowns[0].at = now(stern.duel.encounter) + 1;
-  advanceSectorFrame(stern, 2);
+  const evacuationAt = player.crew.evacuationAt!;
+  stern.duel.encounter.timeTicks = (Math.ceil(evacuationAt) - 1) * 60;
+  advanceSectorFrame(stern, 1);
   expect(stern.over).toBe(true);
-  expect(blastCountdown(stern)).toBeNull();
-  expect(stern.survived_s).toBeCloseTo(lostAt + 1, 6);
+  expect(blastCountdown(stern)).toBeGreaterThan(0);
+  expect(stern.survived_s).toBeCloseTo(player.lossAt!, 6);
 
   const bow = createSectorRun();
   advanceSectorFrame(bow, 1);
   const own = bow.duel.player;
   burst(own, frame(own, 'bow'), { x: own.helm.s.pos.x + 10 * Math.cos(own.helm.s.heading), y: own.helm.s.pos.y + 10 * Math.sin(own.helm.s.heading) });
   expect(own.loss).toBe(eShipLoss.Bow);
-  advanceSectorFrame(bow, SECTOR_TUNING.lossPause_s - 1);
-  expect(bow.over).toBe(false);
-  advanceSectorFrame(bow, 2);
+  advanceSectorFrame(bow, 1);
   expect(bow.over).toBe(true);
 });

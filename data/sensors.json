@@ -6,11 +6,28 @@
     "share": 0.3,
     "description": "Fuses onboard sensor observations into the ship's numbered contacts and passes their estimates to the bridge."
   },
-  "esm": {
+  "esm80": {
     "role": "esm",
     "systemType": "ESM receiver",
-    "model": "Wideband intercept receiver",
+    "model": "ESM-80",
     "share": 0.25,
+    "sensitivity_dBm": -80,
+    "description": "Listens for radio emitters and reports bearings and receiver warnings."
+  },
+  "esm90": {
+    "role": "esm",
+    "systemType": "ESM receiver",
+    "model": "ESM-90",
+    "share": 0.25,
+    "sensitivity_dBm": -90,
+    "description": "Listens for radio emitters and reports bearings and receiver warnings."
+  },
+  "esm110": {
+    "role": "esm",
+    "systemType": "ESM receiver",
+    "model": "ESM-110",
+    "share": 0.25,
+    "sensitivity_dBm": -100,
     "description": "Listens for radio emitters and reports bearings and receiver warnings."
   },
   "irst": {
@@ -20,11 +37,18 @@
     "share": 0.25,
     "description": "Tracks bearings to heat sources such as drive plumes."
   },
-  "pcl": {
+  "pcl77": {
     "role": "pcl",
     "systemType": "PCL receiver",
-    "model": "Passive coherent locator",
+    "model": "PCL-77",
     "share": 0.2,
+    "directReceiver": {
+      "sensitivity_dBm": -77,
+      "maxRange_km": 60000,
+      "bearingSigma_deg": 2,
+      "bearingFloor_deg": 0.2,
+      "gain_dBi": 0
+    },
     "description": "Measures echoes from external transmitters and feeds the results to the contact tracker."
   }
 }

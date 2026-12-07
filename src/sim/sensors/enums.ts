@@ -105,7 +105,7 @@ export enum eBearingSensor {
 export enum eBearingTracking {
   /** The default: gated centroid per look, group merging, phosphor-like glow for confirmation and loss. */
   Centroid = 'centroid',
-  /** Kept for comparison: global nearest neighbour, M of N confirmation, Wald's missed-look test. */
+  /** Kept for comparison: greedy nearest-neighbour association, M of N confirmation and sequential missed-look evidence. */
   NearestNeighbour = 'nearestNeighbour',
 }
 

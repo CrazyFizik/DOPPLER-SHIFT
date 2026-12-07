@@ -23,7 +23,7 @@ import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
 import { trackRelation } from '../ship/registry';
 import { shipView, type ShipView, type TrackView } from '../ship/view';
 import { launchRequiresIllumination, TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../weapons/torpedoBlueprints';
-import { requiresIllumination } from '../weapons/torpedo';
+import { hasSeekerTarget, requiresIllumination } from '../weapons/torpedo';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { StateMachine, type Choice, type State } from './stateMachine/machine';
 import { fireOptions, loaderPlan, readyTubes, seekerChance, type FireOption } from './weaponChoice';
@@ -545,7 +545,7 @@ export class AiCaptain implements Controller {
       const track = reachable.find(t => t.number === round.trackNumber);
       if (!track) continue;
       const autonomous = round.seekerOn && round.mode !== eGuidanceMode.SemiActive
-        && (round.homing !== null || round.mode === eGuidanceMode.Command);
+        && (hasSeekerTarget(round) || round.mode === eGuidanceMode.Command);
       const value = tuning.support * seekerChance(round.type, track, d.ship) * (autonomous ? tuning.autonomousSupport : 1);
       weights.set(track.number, (weights.get(track.number) ?? 0) + value);
     }

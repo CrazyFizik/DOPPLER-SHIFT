@@ -1,4 +1,4 @@
-import { ewEffectiveness, fireControlEffectiveness, fireControlMode, radarEffectiveness, sensorEffectiveness } from './spaceShip';
+import { ewEffectiveness, fireControlEffectiveness, fireControlMode, fireControlTrack, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
 import { esmPowerOf, esmReach_km, searchRange } from '../sensors/radarEquation';
 import { SNR_REF } from '../sensors/signature';
@@ -9,12 +9,14 @@ import { powerState } from './units';
 // plotter and (later) sound read only this, never another ship's state: the bridge knows its own
 // ship, its charts and what its sensors report.
 import type { Vec2 } from '../vec';
+import { TICKS_PER_SECOND } from '../clock';
 
 import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
 
 import type { Signature } from '../sensors/signature';
 import type { EmitterEstimate } from '../sensors/emission';
+import { activeEmitters } from '../sensors/emitterActivity';
 import { motionKnown, radialEstimate, recentSources, shownPosition, trackDatum, trackMode, trackVelocity, trackUncertainty } from '../sensors/tracker';
 import { flightWorldView, type RouteBudget } from './flightState';
 import type { IffReply, ShipIdentity } from './registry';
@@ -30,6 +32,10 @@ import { type eGuidanceLaw, eGuidanceMode } from '../weapons/enums';
 /** One of the ship's own tracks, as its tracker holds it. */
 export interface TrackView {
   number: number;
+  /** Tracker-local lifetime reference; unlike the displayed number it is never recycled. */
+  reference?: number;
+  /** FC reach at this view's time, from the track estimate rather than its smoothed symbol. */
+  fireControlEligible?: boolean;
   status: eTrackStatus;
   sources: readonly eTrackSource[];
   /** Estimated position now (predicted while coasting); null for a bearing-only track. */
@@ -67,6 +73,8 @@ export interface TrackView {
   /** Course and speed are known (TRK, velocity error under a third of the speed): vector, CRS, SPD, CPA. */
   mature: boolean;
   emitter?: eEmitterKind;
+  /** Emitter kinds heard recently; remembered fingerprints remain in `emitters`. */
+  activeEmitters?: readonly eEmitterKind[];
   broadcastRole?: Signature['broadcastRole'];
   /** The contact's IFF reply; null when it stays silent; undefined before interrogation. */
   iff?: IffReply | null;
@@ -124,7 +132,8 @@ export interface ShipView extends WorldView {
     maxRange_km: number;
     /**
      * Where this frame sees a hull like ours in profile half the time (the radar equation, Pd 0.5),
-     * km, no farther than RANGE; and where every ESM hears it (§3.6). Absent in a hand-built view.
+     * km, no farther than RANGE; and healthy reference ESM-90 sidelobe reach (§3.6), not a
+     * prediction of an unknown observer's fitted receiver or baffles. Absent in a hand-built view.
      */
     sees_km?: number; heard_km?: number;
     /** The fire-control radar works (a separate unit from the search radar). */
@@ -144,6 +153,8 @@ export interface ShipView extends WorldView {
   /** Charted debris fields. */
   fields: readonly { center: Vec2; radius: number }[];
   tracks: readonly TrackView[];
+  /** Fused lifetime references redirected to the surviving contact, across simulation ticks. */
+  trackAliases?: ReadonlyMap<number, number>;
   /** Raw radar plots in the afterglow: position and age, s. */
   plots: readonly { pos: Vec2; age: number }[];
   weapons: {
@@ -176,7 +187,7 @@ export interface ShipView extends WorldView {
 }
 
 /** The view at encounter time `time`, s (coasting tracks are predicted to it). */
-export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0, environment?: Environment,
+export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = ship.helm.timeTicks / TICKS_PER_SECOND, environment?: Environment,
   torpedoes: readonly Torpedo[] = []): ShipView {
   let own: WorldView;
   if (budget === undefined) own = flightWorldView(ship.helm);
@@ -184,11 +195,14 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
   const tracks = ship.sensors.tracker.tracks.map((track): TrackView => {
     const radial = radialEstimate(track, time, ship.helm.s.pos, ship.helm.s.vel);
     return {
-    number: track.number, status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
+    number: track.number, reference: track.reference,
+    fireControlEligible: fireControlTrack(ship, track.number, time) !== undefined,
+    status: track.status, sources: recentSources(track, time), pos: shownPosition(track, time),
     vel: { ...trackVelocity(track) }, radial: radial?.value ?? 0,
     radialAvailable: radial !== undefined, radialEstimated: radial?.estimated ?? false,
     errAlong: track.errAlong, errCross: track.errCross, glow: track.pos === null ? track.glow : undefined,
     bearing: track.bearing, origin: { ...track.origin }, age: time - track.lastUpdate, sinceRange: time - track.lastRange, mode: trackMode(track, time, ship.helm.s.pos), emitter: track.emitter,
+    activeEmitters: activeEmitters(track, time),
     iff: track.iff, lastIff: track.lastIff, broadcastRole: track.broadcastRole, declaredSide: track.declaredSide, idSide: track.idSide, assessment: track.assessment,
     category: track.category, categorySure: track.categorySure, rankGuess: track.rankGuess, rankSure: track.rankSure, classGuess: track.classGuess,
     classSure: track.classSure, sideSure: track.sideSure, hull: track.hull, hullSure: track.hullSure, identity: track.identity, clues: track.clues,
@@ -207,7 +221,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     view.mature = false;
   }
   const radar = ship.sensors.radar;
-  const fcMode = fireControlMode(ship, torpedoes);
+  const fcMode = fireControlMode(ship, torpedoes, time);
   const radarAvailable = radarEffectiveness(ship) > 0;
   const fireControlAvailable = fireControlEffectiveness(ship) > 0;
   const drfm = ship.ew.drfm;
@@ -229,7 +243,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = 0,
     ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,
       drfmReadyIn: Math.max(0, drfm.ready - time), chaff: ship.ew.chaff },
     fields: (environment?.fields ?? []).map((field) => ({ center: { ...field.center }, radius: field.radius_km })),
-    tracks,
+    tracks, trackAliases: ship.sensors.tracker.referenceAliases,
     plots: ship.sensors.radar.afterglow.map((plot) => ({ pos: { ...plot.pos }, age: time - plot.time })),
     weapons: {
       tubesReady: ship.weapons.destroyed || ship.units.weapons.bay.effectiveness() === 0 ? 0 : loadedReady,

@@ -7,11 +7,16 @@ import { eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
  * Track numbers, own launch numbers and charted bases (sectorMap.ts, by id) are separate
  * namespaces on the bridge.
  */
-export type ContactSelection = { kind: 'track' | 'ownTorpedo' | 'base'; number: number } | null;
+export type ContactSelection = { kind: 'track' | 'ownTorpedo' | 'base'; number: number; reference?: number } | null;
 
 /** A first range plot remains an anonymous dot. Even a first passive bearing is drawn as a ray. */
 export function inspectableTrack(track: TrackView): boolean {
   return track.status !== eTrackStatus.Tentative || track.pos === null;
+}
+
+/** LOST records stay in the table, but have no symbol or bearing to hit-test on either plot. */
+export function plottableTrack(track: Pick<TrackView, 'status'>): boolean {
+  return track.status !== eTrackStatus.Lost;
 }
 
 /** PCL measures a bistatic projection, not receiver radial speed; respect the view's availability. */
@@ -24,10 +29,14 @@ export function visibleSelection(view: ShipView, selected: ContactSelection): Co
   if (!selected) return null;
   // A charted base is always there.
   if (selected.kind === 'base') return selected;
-  const visible = selected.kind === 'track'
-    ? view.tracks.some(track => track.number === selected.number && inspectableTrack(track))
-    : view.torpedoes.some(torpedo => torpedo.launchNumber === selected.number);
-  return visible ? selected : null;
+  if (selected.kind === 'ownTorpedo') return view.torpedoes.some(torpedo => torpedo.launchNumber === selected.number) ? selected : null;
+  const reference = selected.reference === undefined ? undefined
+    : view.trackAliases?.get(selected.reference) ?? selected.reference;
+  const track = view.tracks.find(candidate => reference === undefined
+    ? candidate.number === selected.number : candidate.reference === reference);
+  if (!track || !inspectableTrack(track)) return null;
+  return track.reference === undefined ? { kind: 'track', number: track.number }
+    : { kind: 'track', number: track.number, reference: track.reference };
 }
 
 /** Both displays hit-test the same symbols, with their own pixel scale. */
@@ -42,7 +51,7 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
     }
   }
   for (const track of view.tracks) {
-    if (track.pos && inspectableTrack(track)) consider(track.pos, 'track', track.number);
+    if (track.pos && plottableTrack(track) && inspectableTrack(track)) consider(track.pos, 'track', track.number);
   }
   // Arrowheads are drawn over tracks, so they win a tie at the same screen position.
   for (const torpedo of view.torpedoes) consider(torpedo.pos, 'ownTorpedo', torpedo.launchNumber);
@@ -62,7 +71,7 @@ export function pickContact(view: ShipView, point: Vec2, radiusKm: number): Cont
   for (const track of view.tracks) {
     // A bearing-only track draws a line to the edge of the plot; a PSV contact (held by a bearing)
     // a line from our ship to its symbol: both select their contact.
-    if (track.pos && track.mode !== eTrackMode.Passive) continue;
+    if (!plottableTrack(track) || !inspectableTrack(track) || (track.pos && track.mode !== eTrackMode.Passive)) continue;
     const distance = track.pos
       ? offLine(Math.atan2(track.pos.y - own.y, track.pos.x - own.x), Math.hypot(track.pos.x - own.x, track.pos.y - own.y))
       : offLine(track.bearing);
@@ -103,7 +112,7 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
   const own = view.own.pos;
   let best: { track: TrackView; score: number } | null = null;
   for (const track of view.tracks) {
-    if (track.status === eTrackStatus.Lost || !inspectableTrack(track)) continue;
+    if (!plottableTrack(track) || !inspectableTrack(track)) continue;
     const angle = track.pos ? Math.atan2(track.pos.y - own.y, track.pos.x - own.x) : track.bearing;
     const off = Math.abs(Math.atan2(Math.sin(angle - bearing), Math.cos(angle - bearing)));
     if (off > 3 * Math.PI / 180) continue;
@@ -115,9 +124,12 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
 
 /** Fire control follows the selected ranged track independently of the navigation radar. */
 export function selectedRadarTrack(view: ShipView, selected: ContactSelection): number | null {
+  selected = visibleSelection(view, selected);
   if (!view.radar.fireControlAvailable || !view.radar.fireControlOn || selected?.kind !== 'track') return null;
   const track = view.tracks.find(t => t.number === selected.number);
   if (!track?.pos || (track.status !== eTrackStatus.Confirmed && track.status !== eTrackStatus.Coasting)) return null;
+  // Production views share the simulation's time-aware estimate; legacy fixtures have only a point.
+  if (track.fireControlEligible !== undefined) return track.fireControlEligible ? track.number : null;
   // The fire-control radar locks nothing beyond its own range.
   const own = view.own.pos;
   return Math.hypot(track.pos.x - own.x, track.pos.y - own.y) <= view.radar.fireControlRange_km ? track.number : null;
@@ -130,6 +142,7 @@ export function selectedRadarTrack(view: ShipView, selected: ContactSelection): 
  * launch, resolveWeapons).
  */
 export function weaponControls(view: ShipView, selected: ContactSelection) {
+  selected = visibleSelection(view, selected);
   const track = selected?.kind === 'track' ? view.tracks.find(t => t.number === selected.number) : undefined;
   let reason = '';
   if (view.weapons.destroyed) reason = 'Ship offline';

@@ -387,7 +387,7 @@ test('a burst strikes the section of its quadrant: ahead the bow, astern the ste
 test('the shadow-shield sections carry crew and sensors forward, tank and bay amidships, plant and drive aft', () => {
   const units = ship().units;
   const at = (section: eSection) => unitsInSection(units, section).map((unit) => unit.spec.installationId).sort();
-  expect(at(eSection.Bow)).toEqual(['cms', 'computer', 'esm', 'ew', 'fireControl', 'habitat', 'irst', 'pcl', 'radar']);
+  expect(at(eSection.Bow)).toEqual(['cms', 'computer', 'esm', 'ew', 'fireControl', 'habitat', 'irst', 'pcl', 'ppli', 'radar']);
   expect(at(eSection.Midships)).toEqual(['bay', 'pds', 'rcs', 'structure', 'tank']);
   expect(at(eSection.Stern)).toEqual(['mainEngine', 'powerPlant']);
 });

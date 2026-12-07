@@ -1,4 +1,5 @@
 import { hasRadialEstimate, type ContactSelection } from '../game/contactSelection';
+import { contactIdentity } from '../game/contactIdentity';
 import { CONTACT_COLORS } from '../render/tracks';
 import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
 import { FACTIONS, FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
@@ -23,6 +24,7 @@ interface Readout {
   wide?: boolean;
   /** A remembered value, no longer confirmed: shown dimmed. */
   stale?: boolean;
+  title?: string;
   /** A fixed row of letter lamps instead of text (the sources). */
   lamps?: { letter: string; on: boolean }[];
 }
@@ -107,10 +109,8 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
   const relation = trackRelation(view.identity.side, track);
   const sure = (value: string, firm?: boolean) => (firm ? value : `${value}?`);
   const replyClass = (claim: NonNullable<typeof reply>) => `${FLEET_CLASSES[claim.fleetClass].name}${claim.rank ? ` ${claim.rank}` : ''}`;
-  // The hull, by what holds it: a current IFF reply, the hull its fingerprint names, the last reply.
-  const name = track.iff ? `${track.iff.pennant} ${track.iff.name}`
-    : track.hull ? sure(`${track.hull.pennant} ${track.hull.name}`, track.hullSure)
-    : reply ? `${reply.pennant} ${reply.name}` : track.iff === null ? 'No reply' : 'Unknown';
+  const named = contactIdentity(track);
+  const name = named?.full ?? (track.iff === null ? 'No reply' : 'Unknown');
   // The classifier's ladder (§7.6): category, then rank, then class; "?" until each is firm.
   const ladder = track.classGuess ? `${sure(track.classGuess, track.classSure)}${track.rankGuess ? ` ${sure(track.rankGuess, track.rankSure)}` : ''}`
     : track.rankGuess ? `${sure(track.category ?? 'VESSEL', track.categorySure)} ${sure(track.rankGuess, track.rankSure)}`
@@ -120,7 +120,7 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
   // track number is the card's badge; its error and the full source names are on WPN.
   const fields: Readout[] = [
     // A previous IFF reply (the contact no longer answers) is shown dimmed.
-    { label: 'NAME', wide: true, stale: !track.iff && !track.hull && !!reply, value: name },
+    { label: 'NAME', wide: true, stale: named?.stale ?? false, value: name, title: named?.description },
     // Class and rank (I–IV): what the ship is and what it is worth. A current reply gives both;
     // else the classifier's ladder; else what the last reply claimed.
     { label: 'CLS', wide: true, stale: !track.iff && !track.classGuess && !!reply,
@@ -190,6 +190,7 @@ export function createNavContactCard(badge: HTMLElement) {
         row.classList.toggle('contact-iff', field.label === 'NAME');
         row.classList.toggle('contact-stale', !!field.stale);
         if (label.textContent !== field.label) label.textContent = field.label;
+        if (value.title !== (field.title ?? '')) value.title = field.title ?? '';
         if (field.lamps) {
           if (value.childElementCount !== field.lamps.length) {
             value.replaceChildren(...field.lamps.map(() => document.createElement('span')));

@@ -31,7 +31,7 @@ test('NAV shows name, class, position, motion, last contact and source lamps, on
     { letter: 'R', on: true }, { letter: 'P', on: false }, { letter: 'E', on: false }, { letter: 'I', on: true },
   ]);
   // A previous reply is marked as such; a coasting contact shows how long ago it was last heard.
-  expect(values({ ...track, iff: null, lastIff: iff })).toMatchObject({ NAME: 'F72 East <Reach> & Co.', CLS: 'Frigate' });
+  expect(values({ ...track, iff: null, lastIff: iff })).toMatchObject({ NAME: 'F72* East <Reach> & Co.', CLS: 'Frigate' });
   expect(details({ ...track, iff: null, lastIff: iff }).fields[0].stale).toBe(true);
   expect(details({ ...track, iff }).fields[0].stale).toBe(false);
   // LCD names what holds the contact; PSV counts from the last range, DR from the last contact.
@@ -47,7 +47,7 @@ test('without a reply the card shows the classifier ladder: "?" until firm, the 
   expect(values(ladder)).toMatchObject({ NAME: 'Unknown', CLS: 'Corvette? III', ID: 'SUSPECT' });
   expect(values({ ...track, category: eCategory.Vessel, categorySure: false, identity: eStandardIdentity.Unknown })).toMatchObject({ CLS: 'VESSEL?', ID: 'UNKNOWN' });
   const named = { ...ladder, classSure: true, hull: iff, hullSure: false, identity: eStandardIdentity.Hostile };
-  expect(values(named)).toMatchObject({ NAME: 'F72 East <Reach> & Co.?', CLS: 'Corvette III', ID: 'HOSTILE' });
+  expect(values(named)).toMatchObject({ NAME: 'F72? East <Reach> & Co.', CLS: 'Corvette III', ID: 'HOSTILE' });
   expect(details(named).fields[0].stale).toBe(false);
   // The classifier's evidence lines are WPN material: NAV ends with the source lamps.
   expect(details(ladder).fields.at(-1)!.label).toBe('SRC');

@@ -7,11 +7,12 @@
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, wrapAngle, type Vec2 } from '../vec';
 import type { RadarPlot } from './radar';
 import { crossSection, DEG, detectionProbability, esmSnr, gaussian, inBaffles, irCorrelation, radialVelocity, thresholdFor, type Signature } from './signature';
-import { bistaticSnrPerM2 } from './radarEquation';
+import { bistaticSnrPerM2, rfReceiverMargin } from './radarEquation';
 import { measureParams } from './emission';
 import { bearingCandidates, hasRecentSource, onBearing, trackPosition, trackUncertainty, trackVelocity, trackVelocityVariance, type BearingCandidate, type Track } from './tracker';
 import type { BearingPlot, VelocityProjection } from './observation';
 import { SENSOR_TUNING } from './tuning';
+import { SENSOR_UNITS, type PclDirectReceiver } from './sensorSuite';
 import { eSpectralClass, eBroadcastRole, eBearingSensor, eRangeSensor, eTrackSource } from './enums';
 
 export { type BearingPlot } from './observation';
@@ -39,7 +40,8 @@ function illuminatorTrack(candidates: readonly BearingCandidate[], bearing: numb
  * no ranges at all (§4.1).
  */
 export function stepPassiveRadar(own: Signature, others: readonly Signature[], effectiveness: number, dt: number,
-  random: () => number, tracks: readonly Track[], time: number): RadarPlot[] {
+  random: () => number, tracks: readonly Track[], time: number,
+  directReceiver: PclDirectReceiver = SENSOR_UNITS.pcl77.directReceiver!): RadarPlot[] {
   if (effectiveness <= 0) return [];
   const t = SENSOR_TUNING.radar;
   const threshold = thresholdFor(t.pfa);
@@ -51,12 +53,11 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
     const charted = illuminator.broadcastRole === eBroadcastRole.Nav;
     let held: Track | undefined;
     if (!charted) {
-      // The direct pulse, as our receiver hears it: a bearing with the ESM's error.
+      // PCL's own direct-pulse channel supplies the reference bearing independently of ESM.
       const direct = sub(illuminator.pos, own.pos);
-      const snr = esmSnr(length(direct), illuminator.radar.power) * effectiveness;
+      const snr = rfReceiverMargin(length(direct), illuminator.radar.power, directReceiver) * effectiveness;
       if (snr < 1) continue;
-      const esm = SENSOR_TUNING.esm;
-      const err = Math.hypot(esm.bearingFloor_deg, esm.bearingSigma_deg / Math.sqrt(snr)) * DEG;
+      const err = Math.hypot(directReceiver.bearingFloor_deg, directReceiver.bearingSigma_deg / Math.sqrt(snr)) * DEG;
       lit ??= bearingCandidates(tracks, own.pos, time, (track) => track.pos !== null && hasRecentSource(track, eTrackSource.Radar, time));
       held = illuminatorTrack(lit, wrapAngle(angleOf(direct) + err * gaussian(random)), err);
       if (!held) continue;
@@ -174,7 +175,8 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
  * ESM: an intercept of every transmission heard above SNR 1, outside our baffles (§4): its bearing,
  * a rough radial speed from the carrier Doppler, and its parameters as measured (§5.2.1). A
  * transmitting ship gives one intercept per emitter: its radar, its LOCK on us, its jammer, an
- * IFF burst.
+ * IFF burst. `effectiveness` includes the receiver's fitted threshold gain; 1 is the isolated
+ * healthy reference receiver. The same scale accompanies the reports into amplitude association.
  */
 export function stepEsm(own: Signature, others: readonly Signature[], effectiveness: number,
   random: () => number): BearingPlot[] {

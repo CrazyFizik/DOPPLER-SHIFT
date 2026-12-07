@@ -1,0 +1,42 @@
+import { add, length, scale, sub, type Vec2 } from '../vec';
+
+/** One physical burst, shared by damage resolution and the bridge's permitted visual effects. */
+export interface TorpedoDetonation {
+  id: number;
+  ownerId: number;
+  homing: number | null;
+  pos: Vec2;
+  time: number;
+}
+
+/** Linear position on the actual endpoints of one fixed simulation step. */
+export function positionAt(before: Vec2, after: Vec2, fraction: number): Vec2 {
+  return add(before, scale(sub(after, before), fraction));
+}
+
+/**
+ * Relative motion through a sphere. Times are fractions of the step; Infinity means no crossing.
+ * `from` clips the active interval, so a pass before arming cannot trip the fuse retrospectively.
+ */
+export function spherePass(start: Vec2, end: Vec2, radius: number, from = 0) {
+  const motion = sub(end, start);
+  const rate = motion.x * motion.x + motion.y * motion.y;
+  const dot = start.x * motion.x + start.y * motion.y;
+  const closest = rate > 0 ? Math.max(from, Math.min(1, -dot / rate)) : from;
+  const distance = length(add(start, scale(motion, closest)));
+  const atStart = length(add(start, scale(motion, from)));
+  let entry = atStart <= radius ? from : Infinity;
+  let exit = atStart >= radius ? from : Infinity;
+  if (rate > 0) {
+    const c = start.x * start.x + start.y * start.y - radius * radius;
+    const discriminant = dot * dot - rate * c;
+    if (discriminant >= 0) {
+      const root = Math.sqrt(discriminant);
+      const enter = (-dot - root) / rate;
+      const leave = (-dot + root) / rate;
+      if (entry === Infinity && enter >= from && enter <= 1) entry = enter;
+      if (exit === Infinity && leave >= from && leave <= 1) exit = leave;
+    }
+  }
+  return { entry, exit, closest, distance, opening: rate > 0 && dot + rate * from >= 0 };
+}

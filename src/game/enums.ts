@@ -148,6 +148,12 @@ export enum eReport {
   LossBow = 'lossBow',
   /** The air ran out: the crew abandons the ship, which drifts as a derelict. */
   LossDerelict = 'lossDerelict',
+  /** The surviving crew are abandoning our lost ship. */
+  CrewEvacuationStarted = 'crewEvacuationStarted',
+  /** All surviving crew have reached the escape craft. */
+  CrewEvacuated = 'crewEvacuated',
+  /** No crew survived the immediate loss of the bow or drive. */
+  CrewDead = 'crewDead',
   /** Our point defence killed an inbound round. */
   PdKill = 'pdKill',
   // Own rounds.

@@ -15,6 +15,7 @@ import { createNavContactCard } from './navContactCard';
 import type { Base } from '../game/sectorMap';
 import { createWpnContactCard } from './wpnContactCard';
 import { hasRadialEstimate, inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
+import { contactIdentity } from '../game/contactIdentity';
 import { warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
 import { drawSpectrum, spectrumPeaks, type SpectrumPeak } from '../render/spectrum';
@@ -93,6 +94,7 @@ interface ContactRow {
   color: string;
   range: number;
   identification: string;
+  identityConflict?: boolean;
   /** What holds the contact (TrackView.mode): a virtual one (DR, DATUM) is drawn dimmed. */
   mode?: string;
 }
@@ -118,14 +120,13 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
     const brg = String(Math.round(toBearingDeg(bearing)) % 360).padStart(3, '0') + '°';
     const rng = track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? kmNumber.format(range) : '—';
     const radial = hasRadialEstimate(track) ? `${track.radialEstimated ? '~' : ''}${track.radial >= 0 ? '+' : '−'}${Math.abs(track.radial).toFixed(2)}` : '—';
-    const lastPennant = track.lastIff && `${track.lastIff.pennant}*`;
-    const identity = track.iff?.pennant ?? lastPennant ?? track.broadcastRole ?? (track.iff === undefined ? '—' : 'UNK');
+    const named = contactIdentity(track);
+    const identity = named?.compact ?? track.broadcastRole ?? (track.iff === undefined ? '—' : 'UNK');
     const relation = trackRelation(w.identity.side, track);
-    const evidence = track.iff ? 'Current IFF' : track.lastIff ? 'Last IFF, no current reply'
-      : track.declaredSide ? 'Launch declaration' : 'No IFF identification';
+    const evidence = named?.description ?? `${track.declaredSide ? 'Launch declaration' : 'No IFF identification'} · ${identity}`;
     const id = relationMarks[relation] + identity;
     return { selection: { kind: 'track', number: track.number }, range, color: CONTACT_COLORS[relation], mode: track.mode,
-      identification: `${evidence} · ${identity} · ${relation}`, cells: station === 'navigation'
+      identification: `${evidence} · ${relation}`, identityConflict: named?.conflict ?? false, cells: station === 'navigation'
         ? [number, id, track.mode === eTrackMode.Datum ? 'DATUM' : Number.isFinite(range) ? `${rng} km` : '—'] : [number, brg, rng, radial, id] };
   });
   for (const torpedo of w.torpedoes) {
@@ -587,6 +588,7 @@ export function createHud(
       row.cells.forEach((value, i) => setText(node.children[i] as HTMLElement, value));
       const identityCell = node.children[onNav ? 1 : 4] as HTMLElement;
       if (identityCell.title !== row.identification) identityCell.title = row.identification;
+      identityCell.classList.toggle('contact-identity-conflict', !!row.identityConflict);
       if (contactList.children[index] !== node) contactList.insertBefore(node, contactList.children[index] ?? null);
     }
     for (const [id, node] of elements) {

@@ -45,7 +45,7 @@ import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprint
 import { encounterTime, stepEncounter } from '../sim/ship/encounter';
 import { createOpenDuel, type HunterDuel } from './hunterDuel';
 import { sectorEnvironment } from './sandboxScene';
-import { eCombatSlot, eNavy, eNameStyle, eRank, eSide, eRelation, eFleetClass, eShipLoss } from '../sim/ship/enums';
+import { eCombatSlot, eNavy, eNameStyle, eRank, eSide, eRelation, eFleetClass, eCrewStatus } from '../sim/ship/enums';
 import { eGroupRole, eGroupTemplate } from '../sim/ai/enums';
 import { GROUP_TEMPLATES, rollGroup } from '../sim/ai/groupTemplates';
 import { eDuelStatus, eServiceKind, eMissionKind, eMissionStatus, eRadioCall, eReport } from './enums';
@@ -181,11 +181,6 @@ export const SECTOR_TUNING = {
   /** Ships farther than this from Kestrel and in no open task leave the sector; wrecks after `wreck_s`. */
   cull_km: 90_000,
   wreck_s: 3_600,
-  /**
-   * Our ship lost without a blast (bow gone, air out): the run ends this long after. A lost stern
-   * or a broken hull ends it when the reactor goes up; a drive breach at once.
-   */
-  lossPause_s: 300,
   /** No more ships than this in the encounter (wrecks count): sensor cost grows with n². */
   shipsMax: 15,
   /** Bound combat pressure independently; normal spawns leave one slot for the SOS tug. */
@@ -723,7 +718,7 @@ const callSign = (ship: SpaceShip): string => ship.identity.name.toUpperCase();
  * with a position that is not one of ours.
  */
 export function netReport(run: SectorRun, call: eRadioCall, trackNumber?: number | null): Report | null {
-  if (run.over) return null;
+  if (run.over || run.duel.player.weapons.destroyed) return null;
   const player = run.duel.player;
   const base = { from: player.id, time: time(run) };
   const pos = { ...playerPos(run) };
@@ -1073,9 +1068,12 @@ function cull(run: SectorRun): void {
   const now = time(run);
   const here = playerPos(run);
   const gone = new Set<number>();
+  const pendingBlasts = new Set(run.duel.encounter.countdowns.map(entry => entry.shipId));
   const tasked = new Set(run.missions.filter((m) => m.status === eMissionStatus.Open).flatMap((m) => [...(m.targetIds ?? []), ...(m.targetId ? [m.targetId] : [])]));
   for (const ship of run.duel.encounter.ships) {
     if (ship === run.duel.player || ship.id === run.tugShipId) continue;
+    // Keep pending crew outcomes and physical aftermath alive even beyond the distance boundary.
+    if (ship.crew.status === eCrewStatus.Evacuating || pendingBlasts.has(ship.id)) continue;
     const wreck = run.wreckedAt.get(ship.id);
     if (wreck !== undefined && now - wreck > SECTOR_TUNING.wreck_s) gone.add(ship.id);
     if (!tasked.has(ship.id) && distance(ship.helm.s.pos, here) > SECTOR_TUNING.cull_km) gone.add(ship.id);
@@ -1138,7 +1136,7 @@ const SERVICE_NAMES: Record<eServiceKind, string> = { [eServiceKind.Supply]: 'SU
  * already on its way or waiting.
  */
 export function requestService(run: SectorRun, kind: eServiceKind): boolean {
-  if (run.over || run.services[kind]) return false;
+  if (run.over || run.duel.player.weapons.destroyed || run.services[kind]) return false;
   const t = SECTOR_TUNING;
   if (nearBase(run)) {
     bulletin(run, reportLine(eReport.ComeAlongside));
@@ -1189,7 +1187,7 @@ export function nearBase(run: SectorRun): boolean {
  * every ship, the Royal Fleet too, until the tug Fleet Command sends reaches her and refuels her.
  */
 export function sendSos(run: SectorRun): void {
-  if (run.over || run.sos) return;
+  if (run.over || run.duel.player.weapons.destroyed || run.sos) return;
   const t = SECTOR_TUNING;
   if (run.tug || run.tugShipId !== null) {
     bulletin(run, reportLine(eReport.TugBusy));
@@ -1470,7 +1468,7 @@ export function stepSectorRun(run: SectorRun): void {
   stepEncounter(encounter, 1 / run.simulationRate);
   if (run.over) return;
   if (run.duel.player.weapons.destroyed) {
-    run.lostAt ??= time(run);
+    run.lostAt ??= run.duel.player.lossAt ?? time(run);
     run.survived_s = run.lostAt;
     if (!lossOver(run)) return;
     run.over = true;
@@ -1483,17 +1481,19 @@ export function stepSectorRun(run: SectorRun): void {
 }
 
 /**
- * Whether our lost ship's end has come (damage-system.md §3): a drive breach at once; a lost stern
- * or a broken hull when its reactor goes up; otherwise lossPause_s after the loss. Until then the
- * sector plays on around the hulk; the director is silent.
+ * A lost ship's run ends with its crew outcome: immediate death, or completed evacuation.
+ * Reactor aftermath continues independently. Until evacuation the director is silent.
  */
 function lossOver(run: SectorRun): boolean {
   const player = run.duel.player;
-  if (player.loss === null || player.loss === eShipLoss.Reactor) return true;
-  if (player.loss === eShipLoss.Stern || player.loss === eShipLoss.Split) {
-    return !run.duel.encounter.countdowns.some((countdown) => countdown.shipId === player.id);
-  }
-  return time(run) - (run.lostAt ?? time(run)) >= SECTOR_TUNING.lossPause_s;
+  return player.loss === null || player.crew.status === eCrewStatus.Dead || player.crew.status === eCrewStatus.Evacuated;
+}
+
+/** Game seconds until the surviving crew finish evacuating, or null outside evacuation. */
+export function evacuationCountdown(run: SectorRun): number | null {
+  const crew = run.duel.player.crew;
+  return crew.status === eCrewStatus.Evacuating && crew.evacuationAt !== null
+    ? Math.max(0, crew.evacuationAt - time(run)) : null;
 }
 
 /** Game seconds until our lost ship's reactor goes up, or null when no countdown runs. */

@@ -206,6 +206,14 @@ export enum eShipLoss {
   Derelict = 'derelict',
 }
 
+/** The whole fitted complement's outcome, independent of the lost hull and its later reactor blast. */
+export enum eCrewStatus {
+  Aboard = 'aboard',
+  Evacuating = 'evacuating',
+  Evacuated = 'evacuated',
+  Dead = 'dead',
+}
+
 /**
  * Every unit's state, one enum for all (damage-system.md §5): ONLINE (green), DAMAGED (yellow),
  * REPAIRING and OFFLINE (grey), DESTROYED (red).

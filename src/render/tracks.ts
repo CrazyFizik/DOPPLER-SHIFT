@@ -8,7 +8,8 @@ import { trackRelation } from '../sim/ship/registry';
 import { add, fromAngle, type Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import { appendVisibleLeg } from './trackExtension';
-import type { ContactSelection } from '../game/contactSelection';
+import { plottableTrack, type ContactSelection } from '../game/contactSelection';
+import { contactIdentity } from '../game/contactIdentity';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { eTrackMode, eTrackSource, eTrackStatus, eAssessment, eEmitterKind } from '../sim/sensors/enums';
 import { eRelation } from '../sim/ship/enums';
@@ -99,6 +100,13 @@ function drawEllipse(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackVie
   ctx.stroke();
 }
 
+function trackLabel(track: TrackView): string {
+  let text = `T${String(track.number).padStart(2, '0')}`;
+  if (track.activeEmitters?.includes(eEmitterKind.Jammer)) text += ' JAM';
+  const identity = contactIdentity(track);
+  return text + (identity ? ` ${identity.compact}` : '');
+}
+
 /**
  * A bearing-only track: a steady sector of ±2σ with its centre line, drawn from our ship as it is
  * now. A bearing is taken from where the ship was at the plot, but a contact that has no range is
@@ -138,7 +146,7 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
     const near = Math.min(cam.widthPx, cam.heightPx) * cam.kmPerPx / 5;
     const at = worldToScreen(cam, add(origin, fromAngle(track.bearing, Math.max(near, along))));
     ctx.font = 'bold 11px monospace';
-    const label = `T${String(track.number).padStart(2, '0')} · BEARING ONLY`;
+    const label = `${trackLabel(track)} · BEARING ONLY`;
     if (at.x >= 0 && at.x <= cam.widthPx && at.y >= 0 && at.y <= cam.heightPx) {
       ctx.fillText(label, Math.max(3, Math.min(at.x + 6, cam.widthPx - ctx.measureText(label).width - 3)),
         Math.max(14, Math.min(at.y - 6, cam.heightPx - 3)));
@@ -148,7 +156,7 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
 }
 
 function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, vectors: boolean, selected = false): void {
-  if (track.status === eTrackStatus.Lost) return;
+  if (!plottableTrack(track)) return;
   ctx.save();
   const relation = trackRelation(view.identity.side, track);
   ctx.strokeStyle = CONTACT_COLORS[relation];
@@ -170,12 +178,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   // A short label: the number and the identity only (mode, sources and age are on the contact
   // card); KIA says so. Labels are placed after every symbol, so none covers another.
   const label = (tag?: string) => {
-    let text = `T${String(track.number).padStart(2, '0')}`;
-    if (track.emitter === eEmitterKind.Jammer) text += ' JAM';
-    // A current IFF reply; else the hull its fingerprint names ("?" until firm); else the last reply (*).
-    if (track.iff) text += ` ${track.iff.prefix} ${track.iff.pennant}`;
-    else if (track.hull) text += ` ${track.hull.pennant}${track.hullSure ? '' : '?'}`;
-    else if (track.lastIff) text += ` ${track.lastIff.pennant}*`;
+    let text = trackLabel(track);
     if (tag) text += ` ${tag}`;
     const distance = Math.hypot(track.pos!.x - view.own.pos.x, track.pos!.y - view.own.pos.y);
     queueLabel(text, p, String(ctx.fillStyle), ctx.globalAlpha,
@@ -285,8 +288,8 @@ function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView,
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  // The datum time is on the contact card; the plot keeps the number only.
-  queueLabel(`T${String(track.number).padStart(2, '0')}`, p, String(ctx.fillStyle), ctx.globalAlpha, (selected ? 4 : 0) - 1);
+  // The datum time is on the contact card; observed identity keeps the same evidence markers.
+  queueLabel(trackLabel(track), p, String(ctx.fillStyle), ctx.globalAlpha, (selected ? 4 : 0) - 1);
 }
 
 interface QueuedLabel { text: string; at: Vec2; color: string; alpha: number; priority: number }

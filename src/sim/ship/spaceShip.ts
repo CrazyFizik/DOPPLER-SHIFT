@@ -7,17 +7,19 @@ import { KESTREL_BLUEPRINT, massBudget, type ShipBlueprint } from '../blueprints
 import { allUnits, powerAvailable, unitById, unitsFromBlueprint, type ShipUnits } from './units';
 import { orderRepair } from './damage';
 import type { Vec2 } from '../vec';
+import { TICKS_PER_SECOND } from '../clock';
 import { addRoutePoint, createDefaultFlight, orderCoast, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity } from './registry';
 import { createRadar, setRadarLock, setRadarRange, type RadarState } from '../sensors/radar';
+import { esmReceiverGain } from '../sensors/radarEquation';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { DrfmGhost } from '../sensors/signature';
-import { createTracker, type Track, type Tracker } from '../sensors/tracker';
+import { createTracker, trackPosition, type Track, type Tracker } from '../sensors/tracker';
 import { createIrstMemory, type IrstMemory } from '../sensors/passive';
 import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { requiresIllumination, type Torpedo } from '../weapons/torpedo';
-import { ePowerState, type eShipLoss, type eSide, type eSection, eUnitStatus } from './enums';
+import { eCrewStatus, ePowerState, type eShipLoss, type eSide, type eSection, eUnitStatus } from './enums';
 import { eFireControlMode, eTrackSource, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
 
 /** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
@@ -144,6 +146,10 @@ export interface SpaceShip {
   reactorLost: boolean;
   /** How the ship was lost, or null while it is in action (damage-system.md §3). */
   loss: eShipLoss | null;
+  /** Simulation time of the first hull loss, retained before encounter effects are dispatched. */
+  lossAt: number | null;
+  /** The full blueprint complement stays together; hull loss and crew resolution are separate. */
+  crew: { status: eCrewStatus; evacuationAt: number | null; resolvedAt: number | null };
   /** The crew's air reserve, 0–1: it drains while life support is out; at zero the ship is abandoned (damage.ts). */
   air: number;
   /** The power state last reported to the bridge's log (encounter.ts): ON, SCRAM or DOWN. */
@@ -219,7 +225,8 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
   };
   const ship: SpaceShip = { id, blueprint, identity, transponder: { on: true }, sensors: { radar: createRadar(0, units.avionics.radar.spec.set, controller instanceof PlayerHelm), irst: createIrstMemory(), tracker: createTracker() }, ew,
     weapons, rwr: { radarSignal: false, lock: false, launch: false, seeker: false, lockBearings: [], launchBearings: [], seekerBearings: [], distress: [] },
-    sosBeacon: false, reactorLost: false, loss: null, air: 1, power: ePowerState.On,
+    sosBeacon: false, reactorLost: false, loss: null, lossAt: null, air: 1, power: ePowerState.On,
+    crew: { status: eCrewStatus.Aboard, evacuationAt: null, resolvedAt: null },
     units, helm, controller, lastHit: null, repairStack: [], autoRepair: !(controller instanceof PlayerHelm) };
   stockTorpedoes(ship, blueprint.loadout);
   return ship;
@@ -263,7 +270,7 @@ export function shipMass(ship: SpaceShip): number {
   return mass;
 }
 
-export function applyOrder(ship: SpaceShip, order: Order): void {
+export function applyOrder(ship: SpaceShip, order: Order, time = ship.helm.timeTicks / TICKS_PER_SECOND): void {
   const helm = ship.helm;
   if (ship.weapons.destroyed) return;
   const nav = ship.units.flight.computer.effectiveness();
@@ -295,7 +302,7 @@ export function applyOrder(ship: SpaceShip, order: Order): void {
     ship.ew.pendingDrops++;
   } else if (order.kind === 'lock') {
     const radar = ship.sensors.radar;
-    const valid = radar.fireControlOn && fireControlTrack(ship, order.track);
+    const valid = radar.fireControlOn && fireControlTrack(ship, order.track, time);
     setRadarLock(radar, valid ? order.track : null);
   } else if (order.kind === 'tubeLoad') {
     // A tube's loader changes type: a torpedo of another type in that tube goes back to the
@@ -370,6 +377,12 @@ export function sensorEffectiveness(ship: SpaceShip, key: eSensorUnitKey): numbe
   return ship.weapons.destroyed ? 0 : ship.units.avionics[key].effectiveness();
 }
 
+/** ESM condition/power times its fitted threshold gain; shared by reception and amplitude evidence. */
+export function esmReceiveScale(ship: SpaceShip): number {
+  return ship.weapons.destroyed ? 0 : ship.units.avionics.esm.effectiveness()
+    * esmReceiverGain(ship.units.avionics.esm.spec.set.sensitivity_dBm!);
+}
+
 /**
  * The fire-control radar works as well as its own unit and the CMS that hands it the track (0 if
  * fitted with none).
@@ -380,28 +393,29 @@ export function fireControlEffectiveness(ship: SpaceShip): number {
   return Math.min(ship.units.avionics.cms.effectiveness(), unit.effectiveness());
 }
 
-/** A ranged track the fire-control radar can hold: working, and the contact within its range. */
-export function fireControlTrack(ship: SpaceShip, number: number | null) {
+/** A ranged track the FC can hold at `time`: use its biased prediction, never display smoothing. */
+export function fireControlTrack(ship: SpaceShip, number: number | null, time = ship.helm.timeTicks / TICKS_PER_SECOND) {
   const track = rangedTrack(ship, number);
   if (!track || fireControlEffectiveness(ship) <= 0) return undefined;
   const own = ship.helm.s.pos;
-  return Math.hypot(track.pos!.x - own.x, track.pos!.y - own.y) <= ship.units.avionics.fireControl.spec.range_km ? track : undefined;
+  const position = trackPosition(track, time)!;
+  return Math.hypot(position.x - own.x, position.y - own.y) <= ship.units.avionics.fireControl.spec.range_km ? track : undefined;
 }
 
 /**
  * A track our LOCK lights: fire control on, the LOCK on it and within reach. A semi-active round
  * (FAST) is launched only at such a track and rides the LOCK's echo from the tube (sensor-model §6).
  */
-export function lockedTrack(ship: SpaceShip, number: number) {
+export function lockedTrack(ship: SpaceShip, number: number, time = ship.helm.timeTicks / TICKS_PER_SECOND) {
   const radar = ship.sensors.radar;
-  return radar.fireControlOn && radar.lock === number ? fireControlTrack(ship, number) : undefined;
+  return radar.fireControlOn && radar.lock === number ? fireControlTrack(ship, number, time) : undefined;
 }
 
 /** Commanded RF mode. Whether its beam actually reaches a target is separate physical evidence. */
-export function fireControlMode(ship: SpaceShip, rounds: readonly Torpedo[] = ship.weapons.rounds): eFireControlMode {
+export function fireControlMode(ship: SpaceShip, rounds: readonly Torpedo[] = ship.weapons.rounds, time = ship.helm.timeTicks / TICKS_PER_SECOND): eFireControlMode {
   const radar = ship.sensors.radar;
   if (!radar.fireControlOn || fireControlEffectiveness(ship) <= 0) return eFireControlMode.Off;
-  if (!fireControlTrack(ship, radar.lock)) return eFireControlMode.Standby;
+  if (!fireControlTrack(ship, radar.lock, time)) return eFireControlMode.Standby;
   return rounds.some(round => round.ownerId === ship.id && round.trackNumber === radar.lock && requiresIllumination(round))
     ? eFireControlMode.Illuminate : eFireControlMode.Track;
 }

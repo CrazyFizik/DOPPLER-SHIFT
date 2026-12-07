@@ -10,6 +10,12 @@
 import sensors from '../../../data/sensors.json';
 import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
 import { eSensorUnitKey } from './enums';
+import type { RfReceiver } from './radarEquation';
+
+export interface PclDirectReceiver extends RfReceiver {
+  bearingSigma_deg: number;
+  bearingFloor_deg: number;
+}
 
 export interface SensorUnitSpec {
   id: string;
@@ -21,9 +27,13 @@ export interface SensorUnitSpec {
   model: string;
   /** Share of the blueprint's remaining sensors mass. */
   share: number;
+  /** Effective intercept threshold for ESM, dBm; other sensor roles do not use it. */
+  sensitivity_dBm?: number;
+  /** PCL's own direct-pulse receiver; absent for other roles. */
+  directReceiver?: PclDirectReceiver;
 }
 
-checkShape('sensors.json', sensors, sensors.cms);
+checkShape('sensors.json', sensors, sensors.cms, ['sensitivity_dBm', 'directReceiver']);
 const roles = Object.values(eSensorUnitKey);
 export const SENSOR_UNITS: Readonly<Record<string, SensorUnitSpec>> = freezeData(Object.fromEntries(
   Object.entries(withIds(sensors)).map(([id, model]) => {
@@ -31,6 +41,22 @@ export const SENSOR_UNITS: Readonly<Record<string, SensorUnitSpec>> = freezeData
     if (!model.model.trim() || !model.description.trim() || !model.systemType.trim() || !(model.share > 0 && model.share <= 1)) {
       dataError('sensors.json', id, 'expected model and system names and a mass share in (0, 1]');
     }
+    const sensitivity = 'sensitivity_dBm' in model ? model.sensitivity_dBm : undefined;
+    if (role === eSensorUnitKey.Esm ? !Number.isFinite(sensitivity) : sensitivity !== undefined) {
+      dataError('sensors.json', `${id}.sensitivity_dBm`, 'expected a finite ESM threshold, absent for other sensor roles');
+    }
+    // The JSON union loses optional member types; validate the asserted shape below.
+    const direct = ('directReceiver' in model ? model.directReceiver : undefined) as PclDirectReceiver | undefined;
+    if (role === eSensorUnitKey.Pcl) {
+      const path = `${id}.directReceiver`;
+      checkShape('sensors.json', { [path]: direct }, {
+        sensitivity_dBm: 0, maxRange_km: 1, gain_dBi: 0, bearingSigma_deg: 1, bearingFloor_deg: 0,
+      });
+      if (!direct || !Object.values(direct).every(Number.isFinite) || direct.maxRange_km <= 0
+        || direct.bearingSigma_deg < 0 || direct.bearingFloor_deg < 0) {
+        dataError('sensors.json', path, 'expected finite receiver parameters, positive range and nonnegative angular errors');
+      }
+    } else if (direct !== undefined) dataError('sensors.json', `${id}.directReceiver`, 'only a PCL unit has a direct receiver');
     return [id, { ...model, role }];
   }),
 ));

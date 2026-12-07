@@ -59,6 +59,7 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eSection](sim/ship/enums.ts) | Shadow-shield hull zones in `HULL_SECTIONS` order: `Bow` → `bow`, `Midships` → `mid`, `Stern` → `stern`. |
 | [eHitSide](sim/ship/enums.ts) | The quadrant a burst came from, logged as `HIT BOW / PORT / STARBOARD / STERN`: `bow`, `port`, `starboard`, `stern`. Both beams strike `mid`. |
 | [eShipLoss](sim/ship/enums.ts) | How a ship was lost (`damage-system.md` §3): `reactor` (prompt explosion), `stern` (abandoned, reactor countdown), `split` (bow piece drifts, stern piece countdown), `bow` (crew killed, dark hulk), `derelict` (air ran out). |
+| [eCrewStatus](sim/ship/enums.ts) | Crew outcome independent of hull aftermath: `aboard`, `evacuating` (5–15 game minutes after a survivable loss), `evacuated`, `dead` (immediate bow/reactor loss). A terminal own-crew outcome ends the sector run. |
 | [eUnitStatus](sim/ship/enums.ts) | Equipment condition: `online`, `damaged` (after a critical failure), `repairing` (the damage control party's job), `offline` (switched off or not fitted), `destroyed`. Power availability is a separate state. |
 | [ePowerState](sim/ship/enums.ts) | Ship power summary: `on`, `scram` (drive reactor shut down), `down` (power plant unavailable). SCRAM takes display priority. |
 | [ePropulsionCycle](sim/ship/enums.ts) | Fitted drive technology: `nuclear-solid`, `nuclear-open`, `nuclear-closed`, `nuclear-salt-water`, `fusion`. It describes hardware; observed IR evidence remains noisy and separate. |
@@ -95,14 +96,14 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eGuidanceLaw](sim/weapons/enums.ts) | `proportional` navigation or `pursuit` steering. Distinct from the seeker that supplies its measurements. |
 | [ePastEstimate](sim/weapons/enums.ts) | Without a seeker fix after passing the estimate: `seek` turns back toward the estimate, `coast` continues ahead. |
 | [eDisarmReason](sim/weapons/enums.ts) | `fuel`, `lost`, `unfound`: why a torpedo ended without a burst. |
-| [eStreamPurpose](sim/enums.ts) | Independent seeded RNG consumers: `radar`, `passive`, `esm`, `ir`, `tracker`, `ai`, `ew`, `weapons`, `damage`, `faults`, `fuse`, `events`. Preserve the explicit allocation order. |
+| [eStreamPurpose](sim/enums.ts) | Independent seeded RNG consumers: `radar`, `passive`, `esm`, `ir`, `tracker`, `ai`, `ew`, `weapons`, `damage`, `faults`, `fuse`, `events`, `crew`. Crew evacuation uses the appended stream; preserve the existing allocation order. |
 | [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol` (holds a post: its route's circle), `convoy`. |
 | [eFireControlDecision](sim/ai/enums.ts) | Captain's weighted choices: `idle` (no FC task), `track` (a selected contact), `dark` (FC, SEARCH and jammer off). Separate from the physical FC mode and from seeker priority. |
 | [eGroupTemplate](sim/ai/enums.ts) | A group's make-up, keyed in [data/groupTemplates.json](../data/groupTemplates.json): `csg` (capital ship group), `squadron` (two to four ships of one class). |
 | [eDuelStatus](game/enums.ts) | Historical duel result lifecycle: `active`, `resolving`, `victory`, `defeat`, `mutual-loss`, `disarmed`. A duel result does not terminate the surviving sector. |
 | [eMissionKind](game/enums.ts) | Task objective: `navigate`, `hunt`, `convoy`, `strike`, `destroy`, `identify`; Fleet Command's net orders `patrol`, `attack`, `recon`, `rtb`. |
 | [eBaseKind](game/enums.ts) | A charted base, keyed in [data/sector.json](../data/sector.json): `fleetBase`, `navalBase`, `outpost` (a picket, no trade), `port` (neutral trade). |
-| [eMissionStatus](game/enums.ts) | Task progress: `open`, `done`, `failed`. Separate from the run ending when the player is destroyed. |
+| [eMissionStatus](game/enums.ts) | Task progress: `open`, `done`, `failed`. Separate from the run ending when the lost player ship's crew die or finish evacuation. |
 | [eServiceKind](game/enums.ts) | Fleet support request: `supply` or `repair`. |
 | [eRadioCall](game/enums.ts) | The player's call up the fleet net (COMM REPORTS), as AI captains report: `contact`, `lost`, `complete`, `damage`, `winchester`, `ready`. |
 | [eReportLevel](game/enums.ts) | Bridge report urgency: `warning` (a threat now), `caution` (needs attention), `advisory` (routine). Also the log lines' `data-level` CSS attribute. |

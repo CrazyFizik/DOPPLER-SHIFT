@@ -81,12 +81,12 @@
         "tankRadius_m": 6
       },
       "structure": {
-        "mass_t": 35
+        "mass_t": 32
       },
       "payload": {
         "crew": 3,
         "habitat_t": 9,
-        "command_t": 2,
+        "command_t": 5,
         "sensors_t": 8,
         "weapons_t": 0,
         "cargo_t": 326,
@@ -181,12 +181,12 @@
         "tankRadius_m": 10
       },
       "structure": {
-        "mass_t": 430
+        "mass_t": 455
       },
       "payload": {
         "crew": 12,
         "habitat_t": 200,
-        "command_t": 30,
+        "command_t": 5,
         "sensors_t": 70,
         "weapons_t": 350,
         "cargo_t": 0
@@ -206,7 +206,7 @@
       "name": "Swift-class patrol boat",
       "role": "Formation patrol boat with an open-core drive and a local return reserve",
       "fleetClass": "boat",
-      "layout": "patrol",
+      "layout": "boat",
       "thruster": {
         "engine": "gasCore70035",
         "tanks_t": 25,
@@ -232,12 +232,12 @@
         "tankRadius_m": 6
       },
       "structure": {
-        "mass_t": 20
+        "mass_t": 17
       },
       "payload": {
         "crew": 3,
         "habitat_t": 9,
-        "command_t": 2,
+        "command_t": 5,
         "sensors_t": 8,
         "weapons_t": 10,
         "cargo_t": 0
@@ -286,12 +286,12 @@
         "note": "The 7917 m3 centred tank envelope accommodates 5000 t own fluids plus 820 t service fluids at a conservative water-density basis, with about 26 percent volume unfilled. Cargo placement and a towing joint are not resolved by the centred mass model."
       },
       "structure": {
-        "mass_t": 600
+        "mass_t": 465
       },
       "payload": {
         "crew": 12,
-        "habitat_t": 60,
-        "command_t": 10,
+        "habitat_t": 200,
+        "command_t": 5,
         "sensors_t": 8,
         "weapons_t": 0,
         "cargo_t": 1000,

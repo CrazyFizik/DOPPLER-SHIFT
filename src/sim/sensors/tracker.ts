@@ -2,7 +2,7 @@
 // velocity Kalman filter for tracks with range, and sources R (radar), P (passive radar), E (ESM)
 // and I (infrared). Every ranged plot is treated alike, whatever made it (a ship, a rock, a DRFM
 // false target, noise or clutter): it joins the track whose range and Doppler gates it falls in
-// (global nearest neighbour), or starts a new tentative one. A track's score, the log-likelihood
+// (greedy nearest-pair assignment), or starts a new tentative one. A track's score, the log-likelihood
 // ratio of "a target" against "false alarms" (§7.1), decides when it is confirmed; thermal noise
 // and the charted debris fields give the false-alarm density. Every time is in game seconds.
 import { add, fromAngle, length, scale, sub, wrapAngle, type Vec2 } from '../vec';
@@ -14,6 +14,7 @@ import { inArc, type RadarPlot } from './radar';
 import { detectionProbability, normalCdf, thresholdFor, type Signature } from './signature';
 import { foldParams, isBurst, paramDistance, type EmitterEstimate, type MeasuredParams } from './emission';
 import { SENSOR_TUNING } from './tuning';
+import { emitterKindsSince } from './emitterActivity';
 import { esmAmplitudeRatio, esmNewSourceDensity, rangeShift, type AmplitudeShift } from './esmEvidence';
 import type { eRank, eSide, eStandardIdentity } from '../ship/enums';
 import { eBearingFilter, eBearingSensor, eBearingTracking, eRangeSensor, eTrackSource, type eCategory, eSpectralClass, eEmitterKind, eTrackStatus, type eAssessment, eTrackMode, eSpectralGroup } from './enums';
@@ -21,6 +22,8 @@ import { eBearingFilter, eBearingSensor, eBearingTracking, eRangeSensor, eTrackS
 export interface Track {
   /** Track number shown to the player. */
   number: number;
+  /** Lifetime reference assigned by the owning Tracker; independent of recyclable display numbers. */
+  reference?: number;
   /** First observation time; fusion keeps the older contact's identity, not the smallest recycled number. */
   createdAt: number;
   /**
@@ -59,11 +62,13 @@ export interface Track {
   /** Bearing-only Kalman filter (§5.3, `eBearingFilter.Kalman`) at `lastBearing`; unset as `bearingFilter` is. */
   bearingKalman?: BearingKalman;
   /** Recent passive geometry while range coasts; its angular gate must not inherit the lost range's error. */
-  bearingFix?: { bearing: number; err: number; rate: number; rateError: number; time: number };
+  bearingFix?: { bearing: number; err: number; rate: number; rateError: number; time: number; origin?: Vec2 };
   /** Where the observer was for the last bearing. */
   origin: Vec2;
   /** ESM: what it hears, the main emitter (a burst only when nothing else is heard). */
   emitter?: eEmitterKind;
+  /** Last attributed ESM report of each kind, including reports without resolved parameters. */
+  emitterSeen?: Partial<Record<eEmitterKind, number>>;
   /** ESM estimates: one per deliberate emitter kind; incidental equipment tones are separated by measured carrier. */
   emitters?: EmitterEstimate[];
   /**
@@ -242,6 +247,8 @@ export interface BearingFilter { modes: [BearingMode, BearingMode]; prob: [numbe
 export class Tracker {
   private trackList: Track[] = [];
   private firstFree = 1;
+  private nextReference = 1;
+  private readonly redirects = new Map<number, Track>();
   /** Numbers not to give a new track: those our rounds in flight still follow (encounter.ts). */
   reserved: ReadonlySet<number> = new Set();
   nextFalseKey = -1;
@@ -265,12 +272,24 @@ export class Tracker {
     return this.trackList;
   }
 
+  /** Fused identities still resolve after any number of simulation ticks before a display frame. */
+  get referenceAliases(): ReadonlyMap<number, number> {
+    return new Map([...this.redirects].map(([reference, track]) => [reference, track.reference!]));
+  }
+
+  /** Flatten chains before removing the absorbed track; its display number may be reused. */
+  redirectReferences(from: Track, to: Track): void {
+    for (const [reference, track] of this.redirects) if (track === from) this.redirects.set(reference, to);
+    if (from.reference !== undefined) this.redirects.set(from.reference, to);
+  }
+
   set tracks(tracks: readonly Track[]) {
     this.trackList = [];
     this.initiators = [];
     this.firstFree = 1;
     this.byKey.clear();
     this.byNumber.clear();
+    this.redirects.clear();
     for (const track of tracks) this.addTrack(track);
   }
 
@@ -282,6 +301,7 @@ export class Tracker {
   }
 
   addTrack(track: Track): void {
+    track.reference = this.nextReference++;
     this.trackList.push(track);
     this.byNumber.set(track.number, track);
     if (track.status !== eTrackStatus.Lost) {
@@ -319,6 +339,7 @@ export class Tracker {
       } else {
         this.byNumber.delete(track.number);
         this.firstFree = Math.min(this.firstFree, track.number);
+        for (const [reference, target] of this.redirects) if (target === track) this.redirects.delete(reference);
       }
     }
     this.trackList.length = length;
@@ -810,6 +831,7 @@ function applyBearing(track: Track, plot: BearingPlot, time: number, filter = tr
   // An intercept several tracks may own steers each of them, but says what it is only of the one
   // it surely came from (`attributedTo`).
   if (attributes && plot.kind === eBearingSensor.Esm && plot.emitter !== 'plume') {
+    (track.emitterSeen ??= {})[plot.emitter] = time;
     // The main emitter: what it hunts or hides with; a burst only while nothing else is heard.
     if (track.emitter === undefined || emitterPriority(plot.emitter) >= emitterPriority(track.emitter)) track.emitter = plot.emitter;
     if (plot.params) foldEmitter(track, plot.emitter, plot, time);
@@ -899,10 +921,10 @@ function smoothBearing(track: Track, plot: BearingPlot, time: number): void {
 }
 
 /**
- * The alpha-beta-gamma filter's memory for an intercept of error σ (rad): the steady Kalman
- * filter of a bearing driven by white jerk j has its bandwidth at (j/σ)^⅓ (a third-order
- * Butterworth filter, the optimal one), so τ = `alphaBetaGamma.memory`·(σ/j)^⅓, with j the steepest
- * pass's jerk (`passBounds`). A precise intercept is followed closely, a noisy one smoothed long.
+ * The alpha-beta-gamma filter's memory for an intercept of error σ (rad):
+ * τ = `alphaBetaGamma.memory`·(σ/j)^⅓, with j the kinematic angular-jerk bound from
+ * `passBounds` (rad/s³), not a white-noise spectral density. This dimensional tuning rule
+ * follows precise intercepts closely and smooths noisy ones longer; it is not an optimality proof.
  */
 function smoothingTime(err: number, rate = 0, accel = 0): number {
   return SENSOR_TUNING.tracker.alphaBetaGamma.memory * Math.cbrt(err / passBounds(rate, accel).jerk);
@@ -940,8 +962,9 @@ function passBounds(observedRate = 0, observedAccel = 0): { rate: number; accel:
 }
 
 /**
- * The bearing filter predicted `dt` ahead: constant bearing acceleration, its change over one
- * interval a white jerk (Wiener-process acceleration, Bar-Shalom, Li and Kirubarajan §6.3.3).
+ * The bearing filter predicted `dt` ahead: constant bearing acceleration with a discrete
+ * acceleration kick of variance (jerkBound * dt)^2, Q = q * g * g^T. This rank-one model is
+ * not the integrated covariance of continuous white jerk.
  */
 function predictKalman(kalman: BearingKalman, dt: number): BearingKalman {
   const f = [1, dt, dt * dt / 2, 0, 1, dt, 0, 0, 1];
@@ -1461,7 +1484,7 @@ function associateBearings(tracker: Tracker, plots: readonly BearingPlot[], time
     cache.delete(track);
     updated.add(track);
   };
-  // Global nearest neighbour within each stage, as for ranged plots (`associate`): every pair in
+  // Greedy nearest-pair assignment within each stage, as for ranged plots (`associate`): every pair in
   // the gates, cheapest first, the CMS's held tracks before coasting ones and those before
   // tentative ones (track maintenance before initiation, Blackman and Popoli §6).
   for (const stage of [held, coasting, tentative]) {
@@ -1579,13 +1602,18 @@ function associateCentroids(tracker: Tracker, plots: readonly BearingPlot[], tim
       if (paired.has(cluster)) continue;
       const strongest = strongestOf(cluster);
       const track = newTrack(tracker, strongest.objectId, time, strongest.origin);
+      // Later channels on this same look may initiate this contact too. Give them the measured
+      // gate now; applyLook still initializes the filter just once from all gathered channels.
+      track.bearing = strongest.bearing;
+      track.errCross = strongest.err;
+      live.push(track);
       born.add(track);
       gathered.set(track, cluster);
     }
     const attributed = sensor === eBearingSensor.Esm ? attributedTo(gathered, born, time, cache, receiver) : undefined;
     // An intercept in several gates came from one source: it is shared out by how likely it is
-    // each track's, N(Δθ; S) from the track's prediction, over all the tracks that took it (the
-    // JPDA weights of one intercept, with no joint hypotheses). A track born on this look has no
+    // each track's, N(Δθ; S) from the track's prediction, over all the tracks that took it.
+    // These are local shared-likelihood weights, not joint-event JPDA. A track born on this look has no
     // prediction yet and owns what it took.
     const likelihood = new Map<Track, number[]>();
     const total = new Map<BearingPlot, number>();
@@ -1696,7 +1724,7 @@ function applyLook(tracker: Tracker, track: Track, parts: readonly Centroid[], t
     const before = track.bearingFix;
     const dt = before ? time - before.time : 0;
     track.bearingFix = {
-      bearing: joint.bearing, err: joint.err, time,
+      bearing: joint.bearing, err: joint.err, time, origin: { ...joint.origin },
       rate: before && dt > 0 ? wrapAngle(joint.bearing - before.bearing) / dt : 0,
       rateError: before && dt > 0 ? Math.hypot(joint.err, before.err) / dt : passBounds().rate,
     };
@@ -1738,17 +1766,22 @@ function mergeBearingGroups(tracker: Tracker, gathered: ReadonlyMap<Track, reado
   const share = SENSOR_TUNING.tracker.centroid.share;
   const groups = [...gathered].filter(([track]) => track.pos === null && track.status !== eTrackStatus.Lost
     && tracker.byNumber.get(track.number) === track).sort(([a], [b]) => identityPriority(tracker, a, b));
+  if (groups.length < 2) return;
+  const plotSets: (Set<BearingPlot> | undefined)[] = [];
   const gone = new Set<Track>();
   for (let i = 0; i < groups.length; i++) {
     for (let j = i + 1; j < groups.length; j++) {
       const [a, plotsA] = groups[i], [b, plotsB] = groups[j];
       if (gone.has(a) || gone.has(b) || !canFuse(tracker, a, b)) continue;
-      const common = plotsA.filter((plot) => plotsB.includes(plot)).length;
-      if (common < share * Math.max(plotsA.length, plotsB.length)) continue;
       // One look's shared gates may be chance: two tracks of one source, fed the same intercepts,
       // converge onto one bearing; two sources keep their gap. They are one only when their
       // bearings agree within one standard error of the difference.
       if (wrapAngle(a.bearing - b.bearing) ** 2 > a.errCross ** 2 + b.errCross ** 2) continue;
+      // Count A's entries in order, including repeats; only membership in B is deduplicated.
+      const plotsOfB = plotSets[j] ??= new Set(plotsB);
+      let common = 0;
+      for (const plot of plotsA) if (plotsOfB.has(plot)) common++;
+      if (common < share * Math.max(plotsA.length, plotsB.length)) continue;
       // The older track carries on, its number on its own bearing: a number never moves to another.
       const [keep, drop] = identityPriority(tracker, a, b) <= 0 ? [a, b] : [b, a];
       for (const t of drop.bearingPlots) if (!keep.bearingPlots.includes(t)) keep.bearingPlots.push(t);
@@ -1822,9 +1855,9 @@ function missedBearingLooks(tracker: Tracker, time: number, receiver: PassiveLoo
 /**
  * Track-to-track fusion (§5.3): a confirmed bearing-only track whose gate holds a confirmed
  * ranged track, with emitters that agree, is the same contact heard or seen. The ranged track takes
- * over its sources, what it heard and its number, which the player already knows; several ships on
- * one bearing are paired one to one, nearest first. (A tentative bearing, a stray intercept, is no
- * track yet: it neither fuses nor stands in the way.)
+ * over its sources, what it heard and its number, which the player already knows. Fusion requires
+ * a unique compatible partner in both directions; ambiguous pairs remain separate. A tentative
+ * bearing neither fuses nor participates in this uniqueness check.
  */
 function fuseBearingTracks(tracker: Tracker, time: number, receiver: number): void {
   const gate = SENSOR_TUNING.esm.bearingGate;
@@ -1843,6 +1876,7 @@ function fuseBearingTracks(tracker: Tracker, time: number, receiver: number): vo
       if (!canFuse(tracker, track, other)) continue;
       const predicted = cachedBearing(track, other.origin, time, cache);
       const d2 = wrapAngle(heard.bearing - predicted.bearing) ** 2 / Math.max(1e-12, heard.sigma ** 2 + predicted.sigma ** 2);
+      if (!freshBearingAgrees(track, other.origin, heard, time)) continue;
       if (d2 > gate || !emittersAgree(track, other, time, receiver)) continue;
       compatible.push(track);
       candidatesPerRange.set(track, (candidatesPerRange.get(track) ?? 0) + 1);
@@ -1854,6 +1888,22 @@ function fuseBearingTracks(tracker: Tracker, time: number, receiver: number): vo
   for (const { track, other } of pairs) {
     if (candidatesPerRange.get(track) === 1) fuse(tracker, track, other);
   }
+}
+
+/** A broad coasting position must not erase directions that passive sensors still resolve. */
+function freshBearingAgrees(track: Track, origin: Vec2, heard: { bearing: number; sigma: number }, time: number): boolean {
+  const fix = track.bearingFix;
+  const age = fix ? Math.max(0, time - fix.time) : Infinity;
+  if (!fix || age > 2 * SENSOR_TUNING.ir.update_s) return true;
+  const from = fix.origin ?? track.origin;
+  const moved = Math.hypot(origin.x - from.x, origin.y - from.y);
+  // Bearings observed from different places may differ by parallax. Bound that angle with the
+  // near edge of the uncertain range, rather than pretending both receivers occupied one point.
+  const estimate = trackPosition(track, time)!;
+  const nearRange = Math.hypot(estimate.x - from.x, estimate.y - from.y) - 3 * trackUncertainty(track, time);
+  const parallax = moved === 0 ? 0 : nearRange <= moved ? Math.PI : Math.asin(moved / nearRange);
+  const gap = Math.max(0, Math.abs(wrapAngle(heard.bearing - fix.bearing - fix.rate * age)) - parallax);
+  return gap ** 2 <= SENSOR_TUNING.esm.bearingGate * (heard.sigma ** 2 + fix.err ** 2 + (fix.rateError * age) ** 2);
 }
 
 function canFuse(tracker: Tracker, a: Track, b: Track): boolean {
@@ -1902,6 +1952,9 @@ function emittersAgree(track: Track, other: Track, time: number, receiver: numbe
 /** The ranged track takes over the bearing-only one. */
 function fuse(tracker: Tracker, track: Track, other: Track): void {
   const inheritNumber = identityPriority(tracker, other, track) < 0;
+  for (const [kind, seen] of Object.entries(other.emitterSeen ?? {}) as [eEmitterKind, number][]) {
+    (track.emitterSeen ??= {})[kind] = Math.max(seen, track.emitterSeen?.[kind] ?? -Infinity);
+  }
   for (const source of other.sources) if (!track.sources.includes(source)) track.sources.push(source);
   for (const [source, seen] of Object.entries(other.sourceSeen) as [eTrackSource, number][]) {
     track.sourceSeen[source] = Math.max(seen, track.sourceSeen[source] ?? -Infinity);
@@ -1943,6 +1996,7 @@ function fuse(tracker: Tracker, track: Track, other: Track): void {
   const otherHeld = other.status === eTrackStatus.Confirmed || other.status === eTrackStatus.Coasting;
   const number = otherHeld && inheritNumber ? other.number : undefined;
   track.createdAt = Math.min(track.createdAt, other.createdAt);
+  tracker.redirectReferences(other, track);
   tracker.retainTracks((candidate) => candidate !== other);
   if (number !== undefined && track.status !== eTrackStatus.Tentative) tracker.renumber(track, number);
 }
@@ -2118,7 +2172,8 @@ function compareBearingPlots(a: BearingPlot, b: BearingPlot): number {
 }
 
 /**
- * Global nearest neighbour (§7.1): one plot per track within each receiver report.
+ * Greedy nearest-pair assignment (§7.1): one plot per track within each receiver report.
+ * Pairs are consumed in cost order; this is not a globally optimal assignment.
  * Unassigned plots start tracks only after the complete report has been matched.
  */
 function associate(tracker: Tracker, plots: readonly RadarPlot[], time: number, origin: Vec2, context: Context): void {
@@ -2353,7 +2408,7 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
     const age = time - track.lastUpdate;
     if (track.status === eTrackStatus.Lost && time - (track.lostAt ?? time) > t.lostShown_s) return false;
     if (track.status === eTrackStatus.Tentative) {
-      // N looks of the sensor that feeds it: ESM hears every second, IRST looks every 10 s.
+      // N scheduled looks of the sensor that feeds it; cadence comes from receiver tuning.
       const fedByIr = track.sourceSeen[eTrackSource.Infrared] !== undefined;
       expirePlots(track.bearingPlots, time, fedByIr ? bearingWindow : t.confirmFrames * SENSOR_TUNING.esm.update_s);
       if (centroid && track.pos === null) {
@@ -2390,6 +2445,15 @@ export function updateTracker(tracker: Tracker, rangePlots: readonly RadarPlot[]
     // An emitter not heard for long is no longer counted on (it may have been switched off for good).
     if (track.emitters && track.emitters.some((emitter) => time - emitter.heard > SENSOR_TUNING.esm.emitterMemory_s)) {
       track.emitters = track.emitters.filter((emitter) => time - emitter.heard <= SENSOR_TUNING.esm.emitterMemory_s);
+    }
+    const remembered = emitterKindsSince(track, time - SENSOR_TUNING.esm.emitterMemory_s);
+    if (track.emitter !== undefined && !remembered.includes(track.emitter)) {
+      track.emitter = remembered.sort((a, b) => emitterPriority(b) - emitterPriority(a))[0];
+    }
+    if (track.emitterSeen) {
+      for (const [kind, seen] of Object.entries(track.emitterSeen) as [eEmitterKind, number][]) {
+        if (time - seen > SENSOR_TUNING.esm.emitterMemory_s) delete track.emitterSeen[kind];
+      }
     }
     return true;
   });
