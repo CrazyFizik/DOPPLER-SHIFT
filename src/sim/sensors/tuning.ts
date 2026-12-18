@@ -1,11 +1,36 @@
 import { eSide } from '../ship/enums';
-import { eBearingFilter, eBearingSensor, eBearingTracking, eTrackSource } from './enums';
+import { eSpectralClass, eTrackSource } from './enums';
+import { TransmitterPower } from './TransmitterPower';
 
-// Sensor tuning: the starting values of docs/sensors/sensor-model.md §9 and §11, in one plain
-// object. Every time is in game seconds: the default warp is ×60, so one real second is a game
-// minute, and every time below is chosen so the plot changes smoothly at ×60, not only at ×1.
+// Shared sensor parameters. Durations are in simulation seconds at every display rate.
+// Equipment-specific capacity and sensitivity belong to the installed catalogue model.
 
+/** The wide-field IRST's square pixel, degrees (see ir.resolution_deg). */
+const IR_PIXEL_deg = 6;
+/** The star-field calibration of the IRST's reach was made for a 1° pixel (see ir.rangeRef_km). */
+const IR_CALIBRATION_PIXEL_deg = 1;
+/** A chaff cloud's dispersal time, s (see chaff). */
+const CHAFF_DISPERSAL_s = 3_600;
+
+/** IFF interrogator and transponder peak power, kW: space ranges need megawatt pulses. */
+const IFF_PEAK_kW = 10_000;
+/** IFF transmitter efficiency, as every other transmitter's (data: radars, fire control, EW). */
+const IFF_EFFICIENCY = 0.2;
+/** IFF hotel loads while a burst is on, kW: the interrogator's decoder and the transponder's receiver. */
+const INTERROGATOR_HOTEL_kW = 30;
+const TRANSPONDER_HOTEL_kW = 10;
+
+/** An IFF mode: its pulse pattern, and the draw it derives from the peak power, duty, efficiency and hotel load. */
+function iffMode(band_GHz: number, prf_kHz: number, pulse_us: number, hotel_kW: number)
+{
+  return { band_GHz, prf_kHz, pulse_us,
+    draw_MW: TransmitterPower.Draw_MW(TransmitterPower.Average_kW(IFF_PEAK_kW, prf_kHz, pulse_us), IFF_EFFICIENCY, hotel_kW) };
+}
+
+// Shared upper bound for the local picture. Individual sets can have shorter ranges.
+const CONTACT_RANGE_KM = 90_000;
 export const SENSOR_TUNING = {
+  contactRange_km: CONTACT_RANGE_KM,
   radar: {
     /**
      * Calibration of the radar equation (radarEquation.ts): every radar, fire-control and passive
@@ -16,17 +41,17 @@ export const SENSOR_TUNING = {
      * Frame time of the electronically scanned array: every direction gets one dwell per frame;
      * there is no rotating antenna, only the time to search the whole sky. The search radar
      * equation ties it to range: SNR ∝ P·T_frame·σ / (Ω·R⁴), so a frame k times longer sees
-     * k^(1/4) farther (§11). Beacons and seekers frame at this rate.
+     * k^(1/4) farther. Beacons and seekers frame at this rate.
      */
     scan_s: 60,
-    /** Default false-alarm probability per resolution cell (threshold, §3.2). */
+    /** Default false-alarm probability per resolution cell (threshold). */
     pfa: 1e-4,
     /** Resolution cells processed per frame. */
     cells: 2000,
     /** Instrumented range: false plots fall anywhere inside it. The NAV plot shows no farther. */
     maxRange_km: 60_000,
     /**
-     * The radar's own display keeps its raw plots as echo trails this long (§8, ARPA trails): ten
+     * The radar's own display keeps its raw plots as echo trails this long (ARPA trails): ten
      * frames. It needs no CMS: with the tracker down the echoes still show.
      */
     afterglow_s: 600,
@@ -35,17 +60,13 @@ export const SENSOR_TUNING = {
      * ten minutes, long enough for a damaged ship that still lives to burn or transmit again.
      */
     mia_s: 600,
-    /** Speed of light, km/s: a pulse's round trip to range R takes 2R/c. */
-    lightSpeed_kms: 299_792.458,
     /** Margin of a display beyond its radar's range. */
     displayMargin: 0.1,
-    /** Channels A–D (§3.5). (Each set's resolution and accuracy are in its blueprint, radarBlueprints.ts.) */
+    /** Channels A–D. (Each set's resolution and accuracy are in its blueprint, radarBlueprints.ts.) */
     channels: 4,
     /** A radar on our channel inside this range throws 4–16 false plots per frame along its bearing. */
-    interferenceRange_km: 90_000,
+    interferenceRange_km: CONTACT_RANGE_KM,
     interferencePlots: [4, 16] as const,
-    /** MTI notch: plots within this radial speed of the clutter are rejected (§3.4). */
-    notch_kms: 0.15,
   },
   passive: {
     /**
@@ -65,29 +86,27 @@ export const SENSOR_TUNING = {
     rangeResolution_km: 300,
     /** No passive delay (path difference) is measured better than this, km, however strong the echo. */
     accuracy_km: 100,
-    /** The wide-beam receiver's beam, degrees: its bearing error at SNR 1 (§3.3). */
-    beamWidth_deg: 6,
+    /**
+     * The wide-beam receiving array's width, m: a tall fan, 0.5 × 12 m. Its beam on an echo,
+     * 0.886 λ/D at the illuminator's carrier, sets the bearing error at SNR 1: about 3° in X band,
+     * 5° in C band and 23° in L band.
+     */
+    arrayWidth_m: 0.5,
     /** No passive bearing is better than this, degrees. */
     bearingAccuracy_deg: 0.5,
     /** Doppler of a bistatic echo, km/s at SNR 1: the illuminator's motion blurs it. */
     velocityResolution_kms: 0.15,
-    /** Refinement quality of a passive plot (radar blueprints, §7.2.1): a tenth of the corvette's. */
+    /** Refinement quality of a passive plot (radar blueprints): a tenth of the corvette's. */
     refinement: 0.0016,
     /**
      * The receiver integrates an illuminator's pulse train this long before it can place an echo:
      * at most one plot per target per illuminator per this time, however fast the illuminator scans.
      */
     integration_s: 60,
-    /**
-     * A track fed only by passive plots is shown smoothed: its symbol glides toward the filter's
-     * estimate with this time constant instead of jumping at each sparse, coarse plot (§4.1).
-     * Smooth, but it lags; weapons and LOCK use the filter's estimate.
-     */
-    displaySmoothing_s: 40,
   },
   esm: {
     /**
-     * The unit of ESM power (signature.esmSnr): an emitter of ESM power 1 is heard out to this
+     * The unit of ESM power (LinkMargin.Esm): an emitter of ESM power 1 is heard out to this
      * range, R_esm ∝ √power. radarEquation.esmPowerOfEirp normalizes received power by the
      * effective receiver threshold at this distance; rangeRef is a normalization unit, not a cap.
      */
@@ -103,6 +122,24 @@ export const SENSOR_TUNING = {
     // This model also uses signal/threshold for measurement precision, and caps range below.
     referenceSensitivity_dBm: -90,
     /**
+     * The detection margin inside that budget, dB: the receiver reports a line once its power clears
+     * the noise in its channel by this much. Noise (a Rayleigh envelope, exponential in power)
+     * crosses it with Pfa = exp(−10^(margin/10)) per channel and bearing cell on each look.
+     */
+    detectionMargin_dB: 14,
+    /**
+     * One channel's bandwidth, MHz: the 1 MHz of the threshold budget above. A noise jammer wider
+     * than it puts only this share of its noise into the channel (LinkMargin.EsmJamToNoise).
+     */
+    channelBandwidth_MHz: 1,
+    /**
+     * Isolation between the ship's own noise jammer and its ESM antennas, dB: the share of the
+     * jammer's radiated power that reaches its own receiver. Shipboard installations reach some
+     * 60–90 dB without blanking; even then a working jammer deafens its own ESM across its band
+     * (LinkMargin.EsmSelfJamToNoise). A fitting knob.
+     */
+    selfIsolation_dB: 80,
+    /**
      * The receiver's instrumented limit, km: nothing farther is reported, however loud.
      * This bounds the sector picture independently of the physical sensitivity calculation.
      */
@@ -111,9 +148,6 @@ export const SENSOR_TUNING = {
     receiverGain_dBi: 0,
     /** A search radar's sidelobes toward a listener, dB below its main lobe: what ESM hears it by. */
     sidelobe_dB: -30,
-    /** Bearing error at SNR 1, σ = 2°/√SNR (§4), never better than `bearingFloor_deg`. */
-    bearingSigma_deg: 2,
-    bearingFloor_deg: 0.2,
     /**
      * The carrier Doppler gives the emitter's radial speed only roughly: its exact frequency is not
      * known, only its type's nominal one. One-sigma error, km/s.
@@ -121,12 +155,7 @@ export const SENSOR_TUNING = {
     radialSigma_kms: 0.5,
     update_s: 1,
     /**
-     * A bearing correcting a ranged track's position (PSV) pulls no faster than this time constant
-     * (§11). Bearing-only tracks use the bearing-rate filter instead (`tracker.bearingAccelDensity`).
-     */
-    smoothing_s: 180,
-    /**
-     * Parameter measurement (contact-picture study §5.2.1): one intercept measures carrier, PRF
+     * Parameter measurement: one intercept measures carrier, PRF
      * and pulse width with a relative error √(paramFloor² + paramSigma²/SNR): thermal noise, and
      * the receiver's own scatter on every intercept however strong (the jitter of its time and
      * frequency measurement over one dwell). The CMS averages its intercepts; `maxWeight` (Σ 1/σ²)
@@ -143,18 +172,23 @@ export const SENSOR_TUNING = {
     /** A set's channels 1–4 step its carrier by this much, GHz. */
     channelSpacing_GHz: 0.2,
     /**
-     * Gates for joining an intercept to a track (§5.3): the bearing, χ² with one degree of freedom,
+     * Gates for joining an intercept to a track: the bearing, χ² with one degree of freedom,
      * and the parameters against the track's emitter of that kind, χ² with two, both 99.9 %. ESM
      * samples every second: at 99 % one intercept in a hundred would fall outside its own track's
      * gate and start a stray bearing every 100 s.
      */
     bearingGate: 10.8,
     paramGate: 13.8,
+    /**
+     * A deliberate emitter's carrier against the track's average of it, χ² with one degree of
+     * freedom at 99.9 %: outside it the emitter changed channel, and the average restarts.
+     */
+    carrierGate: 10.8,
     /** An emitter the CMS has not heard for this long is forgotten from the track's list, s. */
     emitterMemory_s: 1_800,
   },
   /**
-   * IFF is an emission too (owner, 4 December): an interrogation and its reply are bursts heard by
+   * Both an IFF interrogation and its reply are bursts heard by
    * every ESM in range. Each navy's interrogator uses its own mode (pulse pattern); transponders
    * reply on a common one. A burst stays on the air for `burst_s`, long enough for a 1 s ESM sample.
    */
@@ -164,75 +198,80 @@ export const SENSOR_TUNING = {
      * omnidirectional. Space ranges need megawatt pulses; at a duty of about 10⁻⁴ they average a
      * few kW. The interrogator is heard to about 33,000 km, a reply to about 16,000 km.
      */
-    interrogatorPower_kW: 10_000,
+    interrogatorPower_kW: IFF_PEAK_kW,
     interrogatorGain_dBi: 6,
-    transponderPower_kW: 10_000,
+    transponderPower_kW: IFF_PEAK_kW,
     transponderGain_dBi: 0,
     burst_s: 2,
     interrogator: {
-      [eSide.Blue]: { band_GHz: 1.03, prf_kHz: 0.5, pulse_us: 0.8, draw_MW: 0.05 },
-      [eSide.Red]: { band_GHz: 1.03, prf_kHz: 0.45, pulse_us: 1.0, draw_MW: 0.05 },
-      [eSide.Neutral]: { band_GHz: 1.03, prf_kHz: 0.4, pulse_us: 0.6, draw_MW: 0.05 },
+      [eSide.Blue]: iffMode(1.03, 0.5, 0.8, INTERROGATOR_HOTEL_kW),
+      [eSide.Red]: iffMode(1.03, 0.45, 1.0, INTERROGATOR_HOTEL_kW),
+      [eSide.Neutral]: iffMode(1.03, 0.4, 0.6, INTERROGATOR_HOTEL_kW),
     },
-    transponder: { band_GHz: 1.09, prf_kHz: 0.3, pulse_us: 0.45, draw_MW: 0.02 },
+    transponder: iffMode(1.09, 0.3, 0.45, TRANSPONDER_HOTEL_kW),
   },
   /**
-   * The evidence classifier (contact-picture study §5.6, classifier.ts). A rung of the ladder
-   * (category → rank → class and navy → hull) shows once its posterior passes `show`, marked "?"
-   * until `firm`. `prior`: what a confirmed track is before any evidence, by category (a vessel's
-   * share split evenly over the three navies, then over each navy's designs). Every feature is a
-   * mixture with an outlier share ε, so one feature never rules a hypothesis out alone.
+   * The CMS sums project probabilities for each answer. Show a tentative claim at
+   * 'show' and confirm it at 'firm'. Each project takes one equal share of the vessel prior.
    */
   classifier: {
+    /**
+     * Course is known, and an ACQ contact becomes TRK, once the velocity's one-sigma error is under
+     * this share of the estimated speed.
+     */
+    course: 0.5,
     show: 0.7,
     firm: 0.9,
-    /** Firm class/navy estimates refresh at this cadence; changed IFF and hostile acts bypass it, s. */
+    /** Time constant for distinguishing a decoy by its evolving profile or spectrum, in good observation seconds. */
+    decoy_s: 60,
+    /** Review unchanged passive channels at most this often in game seconds. New features and fixes are immediate. */
     refresh_s: 10,
     prior: { vessel: 0.45, ordnance: 0.1, chaff: 0.07, flare: 0.03, rock: 0.1, debris: 0.1, noise: 0.15 },
     /** One design's cross-section spread on a log scale besides its aspect: its load and fittings. */
     rcsSpread: 0.25,
     /** A decoy near the end of its life keeps this share of its strength (chaff's cross-section, a flare's heat); a coasting motor's casing this share of its heat. */
     faded: 0.1,
-    /** A rock's cross-section, m², spread evenly on a log scale (the sandbox's fields). */
-    rock: { rcsMin: 50, rcsMax: 1_000 },
-    /** The outlier's spread of cross-sections (m²) and IR radiant intensities, log scale. */
+    /** The bounds of the noise hypothesis in square metres. */
     flatRcs: { lo: 0.05, hi: 1e4 },
-    /** Includes the current strongest nuclear plume (~5.2 reference jets) and measurement scatter. */
-    flatIr: { lo: 1e-6, hi: 10 },
     /** The smoothed radiant intensity's error, log scale. */
     irSigma: 0.5,
     /** A design shows at most its drive's acceleration with empty tanks, times this (the estimate's error). */
     accelMargin: 1.25,
-    epsilon: { rcs: 0.02, accel: 0.02, ir: 0.02, esm: 0.01, iff: 0.01, secureIff: 1e-4 },
+    epsilon: { ir: 0.02, esm: 0.01 },
     /**
-     * HOSTILE by evidence needs the best enemy design to explain the features this much better
-     * than any friendly or neutral design, ln (ln 50: about one feature only the enemy shows).
+     * Leakage spectrum matching (SpectrumMatch): a unit's level deviates from its model's by this
+     * one-sigma tolerance, dB; measurement adds 4.34/√SNR.
+     */
+    spectrum: { unit_dB: 1 },
+    /**
+     * An exclusive operator requires this likelihood advantage over every alternative,
+     * including public designs, decoys and natural objects (natural log).
      */
     enemyOnly: Math.log(50),
     /** A launch warning marks the fire control heard within this angle of its bearing as the attacker, rad. */
     hostileActBearing_rad: 0.05,
-    /** How likely one of our own ships stays silent to our interrogation (its secure IFF damaged). */
-    friendSilent: 0.05,
     /** How likely a hull of a known design is missing from the library. */
     hullUnlisted: 0.2,
   },
   ir: {
+    /** Shipboard IRST processing stops here for every telescope band, including bright sources. */
+    maxRange_km: CONTACT_RANGE_KM,
     /** Fixed calibration: the historical 3.5 MN, 35 km/s drive's F·Ve/2. Never follows a blueprint edit. */
     referenceJetPower_MW: 61_250,
     /**
      * A full reference plume (I = 1) gives SNR 1 at this range; SNR falls as I·(rangeRef/R)².
-     * Where it comes from (sensor-model §5.1): the wide-field IRST's noise is the stars in its 1°
-     * cell, about 60 Jy against the Milky Way (confusion noise from the IRAS 12 µm source counts),
+     * Calibrated on the noise of the stars in a 1° pixel, about 60 Jy against the Milky Way (confusion noise from the IRAS 12 µm source counts),
      * which pulls a full plume out at SNR 5 in a 1 s stare at 43,000 km. The noise averages down
-     * as √t: the `integration_s` average gains √10, as the 10 s IR look of 30.11–05.12 did (an
-     * agent chose that look on 30.11; on 05.12 the owner named the 43,000 km in 1 s as the reference,
-     * 76,000 km also acceptable, assuming a 10 s frame). UNVERIFIED: sensor-model §5.1,
-     * so SNR 5 at 43,000·10^¼ ≈ 76,500 km and SNR 1 at 76,500·√5 ≈ 171,000 km.
+     * as √t. The default integration gains √10, giving an unverified estimate of
+     * SNR 5 at 43,000·10^¼ ≈ 76,500 km and SNR 1 at 76,500·√5 ≈ 171,000 km for that pixel.
+     * Confusion noise is the root of the star count, so it grows with the pixel's width: the
+     * warner's 6° pixel holds 36 times the stars, 6 times the noise, and reaches √6 less far,
+     * SNR 1 at about 69,800 km (SNR 5 at 31,200 km).
      */
-    rangeRef_km: 171_000,
+    rangeRef_km: 171_000 / Math.sqrt(IR_PIXEL_deg / IR_CALIBRATION_PIXEL_deg),
     /**
      * A spot is reported when its averaged signal clears 5σ of the star-field noise, the threshold
-     * of the calibration above: Pd = Φ(SNR − 5), Pd 50 % for a full plume at 76,500 km. Nothing
+     * of the calibration above: Pd = Φ(SNR − 5), Pd 50 % for a full plume at 31,200 km. Nothing
      * fainter ever makes a plot: at SNR 0 a cell crosses it once in 3.5 million looks (Φ(−5)), and
      * a star is in the catalogue, not a contact.
      */
@@ -244,27 +283,55 @@ export const SENSOR_TUNING = {
      * still comes every second; the frame noise and the centroid's error wander over seconds.
      */
     integration_s: 5,
-    /** Bearing error at SNR 1, σ = 1°/SNR (the 1° cell, centroided: 0.2° at the threshold), never better than `bearingFloor_deg`. */
-    bearingSigma_deg: 1,
-    bearingFloor_deg: 0.05,
     /**
-     * The detector's resolution cell (the 1° cell of §5.1): heat sources closer in bearing than this
-     * are one spot on the array. Their intensity adds, the plot sits at the intensity-weighted centre
-     * and carries the brightest source's identity, as merged radar echoes do (§5.3).
+     * A wide-field warner, as infrared missile warners are: staring heads whose pixels are this
+     * wide in bearing. Heat sources in one cell are one spot on the array: their intensity adds,
+     * the plot sits at the intensity-weighted centre and carries the brightest source's identity,
+     * as merged radar echoes do.
      */
-    resolution_deg: 1,
-    /** A reactor flash saturates the IRST: its bearing is good to the detector's resolution. */
-    flashSigma_deg: 0.2,
+    resolution_deg: IR_PIXEL_deg,
+    /**
+     * The optics blur a point plume over this many pixels so that its centroid can be measured:
+     * the centroid's error is the spot's width over the SNR (passive.irBearingSigma_rad). SNR
+     * falls as 1/R², so the bearing coarsens as R² out to the detection threshold.
+     */
+    blurPixels: 2,
+    /** Sub-pixel calibration: no centroid is better than this fraction of a pixel. */
+    subpixelFloor: 0.1,
     update_s: 1,
-    /** IR integrates even longer than ESM: received intensity, IR evidence windows and PSV bearing corrections settle over minutes. */
+    /** Lifetime of infrared evidence and smoothing time of the measured intensity. */
     smoothing_s: 300,
     /**
-     * Radiator heat (contact-picture study §5.2.1): every MW the ship's equipment draws ends up in
-     * its radiators, as bright as this fraction of the fixed reference plume. The hotel load (life
+     * Radiator heat: every MW the ship's equipment draws ends up in
+     * its radiators, as bright as this fraction of the fixed reference plume. A transmitter's
+     * draw is derived from its output, efficiency and hotel load (TransmitterPower.Draw_MW).
+     * The power plant's own conversion loss is folded into this coefficient: the plants have no
+     * efficiency of their own yet. The hotel load (life
      * support, computers, the reactor's idle) is `hotelShare` of the power plant's rating.
      */
     radiator_perMW: 2e-4,
     hotelShare: 0.3,
+    /**
+     * The band the signatures above are calibrated in, µm: a receiver with another band sees each
+     * source by its colour temperature (InfraredBand.Response). The fitted IRST works in it.
+     */
+    referenceBand_um: { Low_um: 3, High_um: 5 },
+    /**
+     * Each spectral class's colour temperature, K, for the share of its power a band collects. A
+     * ship's signature carries its dominant class only, so its plume and radiators share one.
+     * Hydrogen and chemical exhausts run near 3,000 K; a magnesium flare near 2,000 K; a hot fusion
+     * plasma sits on its Rayleigh–Jeans tail in the infrared, so any very high temperature reads the same.
+     */
+    colorTemperature_K: {
+      [eSpectralClass.Ntr]: 2_800, [eSpectralClass.Fusion]: 20_000, [eSpectralClass.Chemical]: 3_000,
+      [eSpectralClass.Flare]: 2_000, [eSpectralClass.Radiator]: 500, [eSpectralClass.Body]: 165,
+    } as Record<eSpectralClass, number>,
+    /**
+     * A natural body radiates as a grey body, P = 4πR² ε σ T⁴, at the Body colour temperature: the
+     * equilibrium of a dark rock in a main belt, 278 K / √(2.8 AU) ≈ 165 K. The emissivity is a rock's.
+     * Nearer its star a field runs warmer, and the short bands see it far brighter.
+     */
+    bodyEmissivity: 0.9,
     /**
      * The calibrated spectral class (a nuclear/fusion drive, a chemical motor, a flare, a cool
      * radiator) is read right with probability 1 − exp(−SNR/spectralSnr). 63 keeps the ranges it
@@ -274,12 +341,11 @@ export const SENSOR_TUNING = {
   },
   jamming: {
     /**
-     * Jamming is physical (radarEquation.jamToNoise, §6): a jammer's noise density P·G/B collected
+     * Jamming is physical (radarEquation.jamToNoise): a jammer's noise density P·G/B collected
      * over the victim's aperture. A ship screening itself is seen only inside the burn-through range
      * R_bt ≈ R_det² / R_j, R_j where its J/N is 1: the corvette jammer (2 kW, 20 dBi over 100 MHz)
      * against the corvette set gives R_j ≈ 340,000 km, so Burevestnik (11,900 km unjammed on a 60 s
-     * frame) burns through at about 420 km, 3.5 % of the detection range (owner, 5 December: a
-     * little shorter than the first model's 5 %).
+     * frame) burns through at about 420 km, 3.5 % of the detection range.
      */
     /** Outside the victim's main lobe the jamming is this much weaker (its receiving sidelobes). */
     sidelobe: 0.01,
@@ -287,40 +353,22 @@ export const SENSOR_TUNING = {
     cellsPerBeam: 11,
   },
   drfm: {
-    /** How a DRFM's false targets spread in range, radial speed and bearing. (How many, and for
+    /** How a DRFM's false targets spread in range and radial speed. (How many, and for
      * how long, is the EW suite's: ewBlueprints.ts.) */
     rangeSpread_km: 800,
     radialSpread_kms: 0.6,
-    bearingSpread_deg: 3,
   },
-  /** A chaff reflector's radar return and drift; the kits carried are the EW suite's. */
   /**
-   * A chaff load's radar cross-section, m², drawn evenly between these for each kit (how well its
-   * dipoles bloom). A seeker weighs it against the ship's aspect cross-section: Kestrel's coated
-   * hull is 256 m² beam-on and 85 m² tail-on, so a ship tail-on to the round hides behind most
-   * kits, one beam-on outshines most of them.
-   * Tuning (docs/_doppler_shift/design/countermeasures.md §3): rcsMax is the main strength lever,
-   * 100–200 m² (tail-on, each +25 m² seduces about 15–20 % more rounds; under 85 m² a kit never
-   * beats a tail-on Kestrel, over 256 m² it beats a beam-on one). rcsMin sets the luck, 0–50 m²
-   * (higher: more predictable).
+   * The dispenser is sized to the hull's broadside RCS. A fresh kit can outshine the same hull
+   * end-on (one third of broadside). A turn after release changes only the ship's aspect.
+   * RadarSim's bloom-and-dispersal envelope models dipoles spreading over more resolution cells.
+   * Remove the cloud when its return fades to a tenth of the original peak.
    */
-  chaff: { rcsMin: 12.5, rcsMax: 150, life_s: 3_600 },
-  /**
-   * Lifetimes (02.12), sized to a fight: a FAST flies 570 s from 3,000 km and about 1,200 s from
-   * a captain's 7,000 km standoff, an ARM 1,150–1,500 s, of which its infrared homing is the last
-   * 600–1,000 s; a captain fires two rounds, then waits 600 s. A flare (900 s) covers an ARM's
-   * infrared phase or a salvo pair; chaff (3,600 s, a game hour, 4× the flare) clutters the whole
-   * fight and lingers, fading, into the next round's (missions reopen 1,800 s after a task closes). Both fade linearly from
-   * release (a flare's heat, chaff's RCS and its cloud's fuse density) and vanish at life_s.
-   */
+  chaff: { minRcsShare: 0.5, maxRcsShare: 0.75, bloom_s: 1, dispersal_s: CHAFF_DISPERSAL_s, life_s: Math.round(CHAFF_DISPERSAL_s * Math.LN10) },
+  /** The companion flare fades linearly from release. Its heat can attract ARM's IR receiver. */
   flare: { ir: 0.6, life_s: 900 },
-  /**
-   * A decoy kit is one mixed load, chaff and a flare, ejected together at this speed relative to
-   * the ship in a random direction, km/s: about 6 km a minute, so a kit dropped two minutes before
-   * impact and a ship that burns away leave the round's burst on the kit outside the fragment field.
-   * Tuning, 0.05–0.2: faster separates kit and ship sooner (a late drop pays, the window narrows);
-   * slower keeps a burst on the kit near the ship.
-   */
+  /** Chaff and flare drift together in a random direction. A late diversion can still leave the
+   * hull inside the fragment field at this speed (6 km of separation per minute of coasting). */
   decoyEject_kms: 0.1,
   /**
    * Chaff as a cloud of dipoles: its radius grows at `bloom_kms` up to `maxRadius_km` around the
@@ -331,10 +379,6 @@ export const SENSOR_TUNING = {
    * thin old ones rarely), scaled down as the kit fades. A whole crossing of a fresh cloud 7 km
    * off the core of a 10 km cloud bursts about 63 % of the time, 10 km off a 20 km cloud 45 %.
    * Growth 0.03 km/s: 10 km about 5.5 minutes after the drop, the 20 km cap at 11.
-   * TODO(tune): at 0.05 km/s (now 0.03) the radius was only 6–12 km 2–4 minutes after the drop; an A/B
-   * against point chaff (02.12, 12 shots per row) moved the outcome within the noise. To make it
-   * matter try bloom_kms 0.1–0.2, then re-tune chaff.rcsMax down (the edge-distance miss makes a
-   * kit stronger) and fuseDensity (10–40) for how often a round flies through. countermeasures.md.
    */
   chaffCloud: { on: true, bloom_kms: 0.03, maxRadius_km: 20, fuseDensity: 22 },
   /**
@@ -344,163 +388,77 @@ export const SENSOR_TUNING = {
   beacon: { peakPower_kW: 10_000, gain_dBi: 13 },
   /** A jammer buoy's noise transmitter, omnidirectional (radarEquation.NoiseJammer). */
   buoyJammer: { power_kW: 120, gain_dBi: 0, bandwidth_MHz: 100 },
-  /** What navigation beacons and jammer buoys transmit (§5.2.1): the charted pattern of each. */
+  /** What navigation beacons and jammer buoys transmit: the charted pattern of each. */
   beaconEmission: { band_GHz: 9.0, prf_kHz: 0.2, pulse_us: 5, draw_MW: 0 },
   buoyEmission: { band_GHz: 9.5, prf_kHz: 0, pulse_us: 0, draw_MW: 0 },
   /**
-   * Radar cross-section (§2). A hull in profile returns its silhouette, length × diameter ×
+   * Radar cross-section. A hull in profile returns its silhouette, length × diameter ×
    * `shapeFactor`, m², times its skin's reflectivity: warships wear radar-absorbent `coating`,
    * merchants and auxiliaries built to commercial standards are bare (`bare`). By aspect: nose 1×,
    * beam 3×.
    */
   rcs: { nose: 1, beam: 3, shapeFactor: 1, coating: 0.5, bare: 1 },
-  /** Stern cone closed to ESM and infrared by our own plume while the drive burns (§4). */
+  /** Stern cone closed to ESM and infrared by our own plume while the drive burns. */
   baffle_deg: 30,
   tracker: {
-    /**
-     * The shown symbol glides to each radar correction with this time constant, s: a quarter of a
-     * 60 s frame, so it moves smoothly instead of jumping at every frame.
-     */
-    radarSmoothing_s: 15,
-    /** A source still counts as feeding a track this long after its last plot: two radar frames, the
-     * ESM and IR integration times. Older sources drop out of the track's source letters. */
+    /** How long a source counts as recent for the contact, display and source-specific association. */
     sourceRecent_s: { [eTrackSource.Radar]: 120, [eTrackSource.Passive]: 120, [eTrackSource.Esm]: 180, [eTrackSource.Infrared]: 300 },
-    /** A bearing-only track is CONFIRMED by this many bearings within `confirmFrames` IR updates (§7.1). */
-    confirmPlots: 3,
-    confirmFrames: 5,
     /**
-     * Ranged track score (§7.1), a log-likelihood ratio (Blackman and Popoli §6.2). A new track
-     * starts at ln(newTargets_km2 / λ) plus the signal term of its echo; a plot in its gates adds
-     * ln(Pd / (λ · 2π√|S|)) − d²/2 plus the signal term; a look expected to see it (Pd ≥ `missPdMin`)
-     * that does not adds ln(1 − Pd). λ is the false-plot density the radar throws there (thermal
-     * noise by range, debris-field clutter, interference and jamming strobes), and newTargets_km2 the
-     * density of new real contacts per reference scan. Wald's test: confirmed at
-     * ln((1 − missRisk) / falseRisk), dropped below ln(missRisk / (1 − falseRisk)). `max` caps the
-     * score, so that misses can still tell: a held track run below the drop threshold is a memory.
+     * Contact existence evidence. InitialEvidence uses the prior density of new sources.
+     * Contact derives confirmation and drop bounds from the two risks. The score cap limits
+     * how much support a long series of detections can accumulate.
      */
     score: { newTargets_km2: 1e-9, falseRisk: 1e-6, missRisk: 0.1, max: 30 },
-    missPdMin: 0.5,
     /**
-     * Manoeuvre detection: the normalised position innovation, smoothed with `weight` per plot,
-     * flags a manoeuvre above `on` and clears it below `off` (its mean is 2 while the target does
-     * what the filter predicts). While flagged, the process noise is `processScale` times larger.
+     * The new contact core's existence test. `hypothesisPd`: the Pd a sighting expects of its source
+     * at least, the design point the sets' ranges are specified at (Pd 50 %, R50). It lets a noise
+     * plot, whose truth Pd is the false-alarm chance, fail its own test.
      */
-    manoeuvre: { weight: 0.3, on: 6, off: 3, processScale: 25 },
-    /** SNR smoothing per plot for the expected detection probability. */
+    existence: { hypothesisPd: 0.5 },
+    /**
+     * The CMS's publication time constant, s: every published error (ERR, the ellipse, the bearing
+     * width) follows the filter through a first-order lag in logarithmic units. 60 s is one real
+     * second at ×60, the pace below which a changing number reads as jitter.
+     */
+    publishTau_s: 60,
+    /**
+     * Singer's manoeuvre correlation time, s (Singer 1970): how long a burn the looks have shown keeps
+     * feeding the new core's process noise as it decays. A gameplay knob: longer keeps a contact's
+     * error wide after it stops burning; 300 s is five real seconds at ×60.
+     */
+    manoeuvreTau_s: 300,
+    /**
+     * The new core's resolution backlash: a merged pair splits only once a channel that sees both sets
+     * them this many of their own resolution thresholds apart, so a pair near its threshold does not
+     * flicker between one contact and two. A gameplay knob.
+     */
+    splitFactor: 1.5,
+    /** Per-plot smoothing of echo statistics, also used to bound the classifier's effective sample count. */
     snrSmoothing: 0.3,
-    /** Gates: position, chi-squared with 2 degrees of freedom (99.9 %); Doppler, in sigma. */
+    /** Squared position gate, chi-squared with two degrees of freedom at 99.9 percent. */
     gatePosition: 13.8,
-    gateRadial: 3,
-    /**
-     * ACQ → TRK (§7.1): this many ranged updates in the gates in a row (ARPA's 20–30 scans),
-     * spanning at least `trackMin_s`. This many missed looks in a row restart the count.
-     */
-    trackUpdates: 20,
-    trackMin_s: 180,
-    steadyMissReset: 2,
-
-    /** Course is known when the velocity's sigma is under a third of the speed, or under this, km/s. */
+    /** Absolute velocity uncertainty floor for course recognition alongside classifier.course. */
     courseKnownFloor_kms: 0.05,
-    /** COASTING after three frames without a plot. */
+    /** Maximum range age for negative infrared evidence. */
     coast_s: 180,
-    /**
-     * A coasting track keeps its prediction while its uncertainty grows: the last measured error,
-     * plus the velocity error times the age, plus a·t²/2 for a manoeuvre it could have made. a is a
-     * third of the Kestrel dry full-thrust acceleration (one sigma of the possible). LOST when
-     * the ship forgets it `lost_s` after its last contact (§7.1).
-     */
-    manoeuvreSigma_kms2: 0.0023,
-    /**
-     * The most a ship out of our sight can change its velocity unnoticed, km/s: the fastest an AI
-     * captain cruises (ai/cruise.ts, evade); a longer burn is a plume our infrared would see.
-     * It bounds a dead-reckoned contact's error to grow linearly, not as t².
-     */
-    unseenSpeedChange_kms: 1,
-    /** Before a second ranged plot the cross-range velocity is unknown: its one-sigma, km/s. */
+    /** Initial velocity uncertainty per axis before measured motion can constrain it. */
     initialVelocitySigma_kms: 2,
     /**
-     * Refinement (§7.2.1): a new contact's first estimate carries a systematic offset (glint,
-     * calibration, multipath), in position only: `bias_rel` of its range, at least `bias_km`. Each
-     * ranged plot shrinks the offset toward the sensor's accuracy (never below it) by
-     * exp(−w·refinement·√(Δt/biasLook_s)), with the plot's refinement quality, Δt the time since
-     * the last plot (capped at `biasGapCap_s`) and w = SNR / (SNR + biasSnrHalf). Looks close
-     * together are correlated and add less.
+     * ErrorProcess.Refine uses the gap since the last effective correction, bounded by
+     * biasGapCap_s and scaled by biasLook_s. At biasSnrHalf the strength weight is one half.
+     * The initial offset and accuracy come from the observation.
      */
-    bias_rel: 0.06,
-    bias_km: 20,
     biasLook_s: 60,
     biasGapCap_s: 600,
     biasSnrHalf: 10,
+    /** Maximum age of a ranged contact before LOST. */
     lost_s: 3_600,
-    /** A bearing-only track (ESM, IR) is lost after this long without a bearing. */
+    /** Extra time to retain a history beyond the ranged contact age limit, independent of damage reports. */
+    retention_s: 600,
+    /** Maximum age of a bearing-only contact before LOST. Directional uncertainty can end it earlier. */
     bearingLost_s: 600,
-    /**
-     * Bearing-only filter (§5.3), two models. STEADY: the bearing's random-walk density, rad²/s.
-     * TURNING: a new track's bearing-rate one-sigma, rad/s (0.3°/s, a 5 km/s crossing at 1,000 km),
-     * and the density of its white bearing acceleration, rad²/s³, which lets it follow the line of
-     * sight turning under the observer's or the target's burn. A new track starts TURNING with
-     * `bearingTurningPrior`; the models trade weight with time constant `bearingModeSwitch_s`.
-     * An unheard bearing whose predicted error has grown past `bearingMemoryWiden` times its last
-     * estimate's is a memory in association.
-     */
-    bearingWalkDensity: 1e-9,
-    bearingRateSigma0_rads: 0.005,
-    bearingAccelDensity: 3e-9,
-    bearingTurningPrior: 0.5,
-    bearingModeSwitch_s: 300,
-    bearingMemoryWiden: 2,
-    /**
-     * Bearing-only smoothing (§5.3, `eBearingFilter`). ALPHA_BETA_GAMMA, the default: bearing, rate
-     * and acceleration, each derivative estimated once the looks resolve it against the steepest
-     * pass (`kalman`), then an exponential moving average whose memory follows the intercept's
-     * error, τ = `alphaBetaGamma.memory`·(σ/jerk)^⅓ game seconds (1: the optimal filter's
-     * bandwidth; larger is steadier and lags a turning bearing more). Its gate is the prediction's
-     * error over the intercept's, `centroid.gate`. Observed turn rate/acceleration and sustained
-     * excess innovation shorten the memory on a close pass; missed looks grow its gate.
-     * KALMAN, an option, uses `kalman`. The kept IMM
-     * uses `bearingWalkDensity`, `bearingRateSigma0_rads`, `bearingAccelDensity`,
-     * `bearingTurningPrior` and `bearingModeSwitch_s`.
-     */
-    bearingFilter: eBearingFilter.AlphaBetaGamma as eBearingFilter,
-    /** Huber-bounded corrections keep a single noisy intercept from jerking the bearing. */
-    alphaBetaGamma: { memory: 1, correctionSigma: 1.5 },
-    /**
-     * KALMAN: the steepest line-of-sight motion it follows, a straight pass at `passSpeed_kms`
-     * with closest range `passRange_km`: bearing rate up to v/d, acceleration up to (3√3/8)(v/d)²,
-     * jerk up to 2(v/d)³. The rate and acceleration are a new track's prior, the jerk the process
-     * noise. Its gate is the predicted bearing's error over the intercept's, the bearing part held
-     * to `gateSigma_deg`.
-     */
-    kalman: { passSpeed_kms: 3, passRange_km: 1000, gateSigma_deg: 1 },
-    /**
-     * Bearing-only tracking (sensor-model §5.3). CENTROID, the default: per look each track takes
-     * the SNR-weighted centroid of every intercept in its gate (`gate`, d², χ² 99.9 % at one
-     * degree of freedom); when `share` of one track's intercepts on a look also fed another, their
-     * gates overlap and they are one group; a track's glow, like a phosphor's, rises by `attack` of what is left at each look
-     * that detects it and fades with `decay_s` of its slowest sensor: CONFIRMED above `confirm`
-     * (three looks in a row), LOST (a tentative one dropped) below `lost`. A tentative track also
-     * expires when no observation remains in its confirmation window. A source that falls
-     * silent is forgotten in about decay_s·ln(1/lost): 46 s of ESM or IRST, both looking every second. The kept
-     * NEAREST_NEIGHBOUR method uses `confirmPlots`, `confirmFrames`, `score` and `bearingLost_s`.
-     */
-    bearingTracking: eBearingTracking.Centroid as eBearingTracking,
-    centroid: {
-      gate: 10.8,
-      share: 1,
-      attack: 0.4,
-      confirm: 0.75,
-      lost: 0.1,
-      decay_s: { [eBearingSensor.Esm]: 20, [eBearingSensor.Ir]: 20 } as Record<eBearingSensor, number>,
-    },
-    /** A TENTATIVE track that gets no second plot is dropped after this long: three frames. */
+    /** Maximum wait for another observation of a tentative contact with insufficient evidence. */
     tentative_s: 180,
-    /** A LOST track stays in contact memory this long; neither its symbol nor its bearing is drawn. */
-    lostShown_s: 900,
-    /**
-     * Contacts no sensor holds (DR, DATUM, LOST) the CMS keeps at most: past that the oldest are
-     * forgotten, LOST first. Above the sector's ship limit (22) plus a few wrecks' fragments.
-     */
-    memoryLimit: 32,
     /** Nominal unobserved speed scale, km/s; measured motion and its uncertainty expand it, with no global speed cap. */
     unobservedSpeedSigma_kms: 5,
   },

@@ -142,5 +142,14 @@
     "mass_t": 600,
     "thrust_kN": 3850,
     "exhaustVelocity_kms": 300
+  },
+  "zPinch7500": {
+    "name": "Cruiser fusion drive",
+    "description": "A speculative scale-up of the frigate installation with a common cooling loop. The drive mass includes shielding, radiators and pulse-power storage.",
+    "cycle": "fusion",
+    "plumeResponse": 1,
+    "mass_t": 1200,
+    "thrust_kN": 7500,
+    "exhaustVelocity_kms": 300
   }
 }

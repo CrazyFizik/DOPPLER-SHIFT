@@ -8,10 +8,10 @@ import { createSpaceShip, pdsAmmo, stockPds } from '../src/sim/ship/spaceShip';
 import { shipView } from '../src/sim/ship/view';
 import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
-import { TRADER_BLUEPRINT } from '../src/sim/blueprints';
+import { SHIPS, TRADER_BLUEPRINT } from '../src/sim/blueprints';
 import { fragmentDamage, TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { combatFeedback } from '../src/game/combatFeedback';
-import { eSide, eUnitStatus } from '../src/sim/ship/enums';
+import { eTubeSize, eSide } from '../src/sim/ship/enums';
 import { eObjectKind } from '../src/sim/sensors/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
@@ -31,13 +31,13 @@ test('a near miss bursts at its closest approach: the fragment field strikes eve
   raider.helm.s.vel = { x: 0, y: 0 };
   bystander.helm.s.pos = { x: at.x, y: at.y - 25 };
   encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'fast', mode: null, closest: null,
-    pos: { x: at.x - 300, y: at.y - 15 }, vel: { x: 3, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'sarh', size: eTubeSize.Standard, mode: null, closest: null,
+    pos: { x: at.x - 300, y: at.y - 15 }, vel: { x: 3, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
     aim: { pos: { x: at.x + 10_000, y: at.y - 15 }, vel: { x: 0, y: 0 }, time: 0 }, launched: encounter.tick * SIM_DT,
   });
   step(200);
   expect(encounter.torpedoes).toHaveLength(0);
-  const expected = (d: number) => hullAfter(raider, fragmentDamage(TORPEDOES.fast, d));
+  const expected = (d: number) => hullAfter(raider, fragmentDamage(TORPEDOES.sarh, d));
   expect(raider.weapons.hull).toBeCloseTo(expected(15), 0);
   expect(bystander.weapons.hull).toBeCloseTo(expected(10), 0);
   // The neutral bystander is named in our log as a non-hostile ship struck.
@@ -48,28 +48,58 @@ test('a near miss bursts at its closest approach: the fragment field strikes eve
 test('each tube has its own loader: a change of type unloads that tube into the magazine and reloads it', () => {
   const { player, encounter, step, order } = duel();
   const w = player.weapons;
-  expect(w.tubes.map((tube) => tube.loaded)).toEqual(['fast', 'fast', 'fast', 'fast']);
-  // The magazine is the blueprint loadout, four FAST of it in the tubes.
-  const fast = FOUR_TUBES.loadout.fast! - 4;
+  expect(w.tubes.map((tube) => tube.loaded)).toEqual(['sarh', 'sarh', 'sarh', 'sarh']);
+  // The magazine is the blueprint loadout, four SARH of it in the tubes.
+  const sarh = FOUR_TUBES.loadout.sarh! - 4;
   const arm = FOUR_TUBES.loadout.arm!;
-  const aboard = fast + arm + 4;
-  expect(w.stores).toEqual({ fast, arm });
+  const aboard = sarh + arm + 4;
+  expect(w.stores).toEqual({ sarh, arm, cmd: 0 });
   expect(w.magazine).toBe(aboard);
-  // Each tube has its own loader: tube 2 goes to ARM, the others keep FAST ready.
+  // Each tube has its own loader: tube 2 goes to ARM, the others keep SARH ready.
   order({ kind: 'tubeLoad', tube: 1, type: 'arm' });
   step(SIM_DT);
-  expect(w.stores).toEqual({ fast: fast + 1, arm: arm - 1 });
-  expect(w.tubes.map((tube) => tube.loaded)).toEqual(['fast', 'arm', 'fast', 'fast']);
+  expect(w.stores).toEqual({ sarh: sarh + 1, arm: arm - 1, cmd: 0 });
+  expect(w.tubes.map((tube) => tube.loaded)).toEqual(['sarh', 'arm', 'sarh', 'sarh']);
   const view = () => shipView(player, null, encounter.tick * SIM_DT).weapons;
   expect(view().tubesReady).toBe(3);
-  expect(view().tubeLoaders).toEqual(['fast', 'arm', 'fast', 'fast']);
+  expect(view().tubeLoaders).toEqual(['sarh', 'arm', 'sarh', 'sarh']);
   step(WEAPON_TUNING.tubes.reload_s);
   expect(view().tubesReady).toBe(4);
   expect(w.magazine).toBe(aboard);
   // A loader set to the type already in the tube changes nothing.
-  order({ kind: 'tubeLoad', tube: 0, type: 'fast' });
+  order({ kind: 'tubeLoad', tube: 0, type: 'sarh' });
   step(SIM_DT);
   expect(view().tubesReady).toBe(4);
+});
+
+test('uneven stock fills every available position before any spare is stowed', () => {
+  const sample = { ...FOUR_TUBES, loadout: { sarh: 1, arm: 1, cmd: 3 } };
+  const { player } = duel(4000, FOUR_TUBES, sample);
+  expect(player.weapons.tubes.map(tube => tube.loaded)).toEqual(['sarh', 'arm', 'cmd', 'cmd']);
+  expect(player.weapons.stores).toEqual({ sarh: 0, arm: 0, cmd: 1 });
+  expect(player.weapons.magazine).toBe(5);
+});
+
+test('the frigate retains its fitted models after launch and accounts for both loaded positions', () => {
+  const { player, raider, encounter, step, order } = duel(4_000, FOUR_TUBES, SHIPS.sentinel);
+  expect(shipView(player).weapons.tubeLoads).toEqual(['sarh', 'arm']);
+  order({ kind: 'radar', on: true });
+  step(4 * SENSOR_TUNING.radar.scan_s);
+  const track = raiderTrack(player, raider);
+  order({ kind: 'fireControl', on: true });
+  order({ kind: 'lock', track });
+  order({ kind: 'launch', track, tube: 0 });
+  order({ kind: 'launch', track, tube: 1 });
+  step(SIM_DT);
+  expect(encounter.torpedoes.map(round => [round.type, round.size])).toEqual([
+    ['sarh', eTubeSize.Medium], ['arm', eTubeSize.Medium],
+  ]);
+  // The launch tick creates the records. Travel begins on the following tick.
+  expect(encounter.torpedoes.map(round => round.deltaVLeft)).toEqual([9.5, 8.5]);
+  expect(shipView(player).weapons.magazine).toBe(46);
+  step(1);
+  expect(encounter.torpedoes[0].deltaVLeft).toBeCloseTo(9.5 - 0.020 / 1.5, 9);
+  expect(encounter.torpedoes[1].deltaVLeft).toBeCloseTo(8.5 - 0.016 / 1.5, 9);
 });
 
 test('SALVO fires every ready tube one after another; a tube key fires that tube alone', () => {
@@ -107,8 +137,8 @@ test('each PDS mount engages one torpedo, nearest first; an empty mount reloads 
   // Three stationary torpedoes inside the engagement range, outside their fragment fields' reach.
   for (const d of [40, 50, 70]) {
     encounter.torpedoes.push({
-      id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: d, trackNumber: 1, type: 'fast', mode: null, closest: null,
-      pos: { x: at.x + d, y: at.y }, vel: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
+      id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: d, trackNumber: 1, type: 'sarh', size: eTubeSize.Standard, mode: null, closest: null,
+      pos: { x: at.x + d, y: at.y }, vel: { x: 0, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
       aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: 0 }, launched: encounter.tick * SIM_DT,
     });
   }
@@ -131,11 +161,11 @@ test('each PDS mount engages one torpedo, nearest first; an empty mount reloads 
 
 test('an offline PDS unit holds its fire and its ammunition', () => {
   const { player, raider, encounter } = duel();
-  raider.units.weapons.pds.condition = { status: eUnitStatus.Offline, health: 0 };
+  raider.units.weapons.pds.SetSwitchedOff(true);
   const at = raider.helm.s.pos;
   encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'fast', mode: null, closest: null,
-    pos: { x: at.x + 50, y: at.y }, vel: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
+    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'sarh', size: eTubeSize.Standard, mode: null, closest: null,
+    pos: { x: at.x + 50, y: at.y }, vel: { x: 0, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
     aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: 0 }, launched: encounter.tick * SIM_DT,
   });
   const ammo = pdsAmmo(raider);
@@ -171,14 +201,7 @@ test('a torpedo that burns its last Δv keeps flying until the coast runs out, t
   // pure pursuit spends its last 0.1 km/s damping the drift.
   const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 0.1);
   Object.assign(round, { type: 'arm', seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
-  const laws = WEAPON_TUNING.guidance.laws as Record<string, string>;
-  laws.infrared = 'pursuit';
-  try {
-    // ARM's motor, 0.008 km/s², spends 0.1 km/s in 12.5 s.
-    step(20);
-  } finally {
-    laws.infrared = 'proportional';
-  }
+  step(20);
   expect(round.deltaVLeft).toBe(0);
   const dryAt = round.dryAt!;
   step(WEAPON_TUNING.guidance.fuelOut_s - 1 - (encounter.tick * SIM_DT - dryAt));
@@ -195,7 +218,7 @@ test('the life runs from the last fix: a round that never held a target disarms 
   const { player, encounter, step } = duel();
   const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 1_000);
   // Its only fix is the launch, life_s - 5 s ago; WEAPON_TUNING.guidance.lostLifetime_s is long past.
-  round.launched -= TORPEDOES.fast.life_s - 5;
+  round.launched -= TORPEDOES.sarh.life_s - 5;
   round.aim.time = round.launched;
   step(4);
   expect(encounter.torpedoes).toContain(round);
@@ -217,7 +240,7 @@ test('the fuse is safe until the round clears its launcher by its fragment radiu
   expect(round.armed).toBe(false);
   expect(raider.weapons.hull).toBe(WEAPON_TUNING.hull.points);
   // Carried clear of us, it arms and stays armed.
-  round.pos = { x: at.x, y: at.y + TORPEDOES.fast.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin + 1_000 };
+  round.pos = { x: at.x, y: at.y + TORPEDOES.sarh.warhead.fragmentRadius_km * WEAPON_TUNING.fuse.armMargin + 1_000 };
   step(1);
   expect(round.armed).toBe(true);
 });

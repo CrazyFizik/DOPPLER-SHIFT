@@ -2,23 +2,24 @@
 // tuning), so the table is always what the game runs with. Read-only: change the numbers in the
 // files named in each heading. Opened from SETTINGS.
 import { HUNTER_TUNING } from '../sim/ai/hunter';
-import { massBudget, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
+import { blueprintSummary, massBudget, REFERENCE_PROJECTS, SHIPS, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
 import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
-import { FLEET_CLASSES } from '../sim/ship/registry';
+import { SHIP_TYPES, rankOf } from '../sim/ship/registry';
 import { EW_SUITES } from '../sim/sensors/ewBlueprints';
+import { SENSOR_UNITS } from '../sim/sensors/sensorSuite';
 import { RADARS } from '../sim/sensors/radarBlueprints';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { PDS_SETS } from '../sim/weapons/pdsBlueprints';
-import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
+import { TORPEDOES, TORPEDO_SIZES } from '../sim/weapons/torpedoBlueprints';
 import { WEAPON_TUNING } from '../sim/weapons/tuning';
-import { eFleetClass } from '../sim/ship/enums';
+import { eShipType } from '../sim/ship/enums';
 
 type Row = Record<string, unknown>;
 
 function format(value: unknown): string {
   if (typeof value === 'number') return Number.isInteger(value) ? value.toLocaleString('en-US') : String(+value.toPrecision(4));
   if (Array.isArray(value)) return value.map(format).join(', ');
-  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k} ${format(v)}`).join(' · ');
+  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => `${k} ${format(v)}`).join(' / ');
   return String(value);
 }
 
@@ -51,16 +52,48 @@ function table(title: string, source: string, rows: Readonly<Record<string, obje
 
 function shipRows(designs: readonly ShipBlueprint[]): Record<string, Row> {
   return Object.fromEntries(designs.map(bp => [bp.id, {
-    type: FLEET_CLASSES[bp.fleetClass].prefix, 'full-load t': massBudget(bp).wet, 'cargo t': bp.payload.cargo_t,
-    tubes: bp.tubes, loadout: bp.loadout,
+    project: bp.name, type: SHIP_TYPES[bp.shipType].prefix, 'full-load t': massBudget(bp).wet, 'cargo t': bp.payload.cargo_t,
+    tubes: bp.tubes, size: bp.tubeSize ? TORPEDO_SIZES[bp.tubeSize].code : '—', loadout: bp.loadout,
     radar: bp.radar.id, ew: bp.ew.id, pds: bp.pds.id,
   }]));
 }
 
+/** Compare designs sharing a ship type, including any uncommissioned alternatives. */
+class ProjectComparison
+{
+  public static Table(): string
+  {
+    const designs = [...Object.values(SHIPS), ...Object.values(REFERENCE_PROJECTS)];
+    const counts = new Map<eShipType, number>();
+    for (const bp of designs)
+    {
+      counts.set(bp.shipType, (counts.get(bp.shipType) ?? 0) + 1);
+    }
+    const rows: Record<string, Row> = {};
+    for (const bp of designs)
+    {
+      if (counts.get(bp.shipType) === 1) continue;
+      const mass = massBudget(bp);
+      const ratings = blueprintSummary(bp);
+      const engine = bp.thruster.engine;
+      rows[bp.name] = {
+        Status: Object.hasOwn(REFERENCE_PROJECTS, bp.id) ? 'Reference only' : 'In service',
+        Type: SHIP_TYPES[bp.shipType].prefix, Rank: rankOf(mass.wet),
+        'Dry mass (t)': mass.dry, 'Propellant (t)': mass.propellant, 'Full mass (t)': mass.wet,
+        Drive: engine.id, 'Drive mass (t)': engine.mass_t, 'Thrust (kN)': engine.thrust_kN,
+        'Exhaust speed (km/s)': engine.exhaustVelocity_kms,
+        'Full-load acceleration (m/s²)': ratings.accelFull_ms2, 'Ideal Δv (km/s)': ratings.deltaV_kms,
+        'Full burn (s)': ratings.fullBurnTime_s,
+      };
+    }
+    return Object.keys(rows).length ? table('Design comparison', 'data/ships.json', rows) : '';
+  }
+}
+
 export function parameterTables(): string {
   const t = SENSOR_TUNING;
-  const shipTypes = Object.fromEntries(Object.values(eFleetClass).map(type => {
-    const { prefix, name, group } = FLEET_CLASSES[type];
+  const shipTypes = Object.fromEntries(Object.values(eShipType).map(type => {
+    const { prefix, name, group } = SHIP_TYPES[type];
     return [prefix, { type: name, 'pennant group': group,
       'Imperial projects': FLEET_PROJECTS.imperial[type].length, 'Royal projects': FLEET_PROJECTS.royal[type].length }];
   }));
@@ -68,17 +101,30 @@ export function parameterTables(): string {
     table('Imperial Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.imperial).flat())),
     table('Royal Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.royal).flat())),
     table('Civilian traffic', 'data/ships.json', shipRows([TRADER_BLUEPRINT])),
+    ProjectComparison.Table(),
     table('Ship types and pennant groups', 'fleet register', shipTypes),
     table('Radar sets', 'data/radars.json', RADARS),
     table('Passive radar', 'src/sim/sensors/tuning.ts', { passive: t.passive }),
-    table('Tracker', 'src/sim/sensors/tuning.ts', {
+    table('Contact equipment', 'data/sensors.json', SENSOR_UNITS),
+    table('Contact memory', 'src/sim/sensors/tuning.ts', {
       tracker: {
-        bias_rel: t.tracker.bias_rel, bias_km: t.tracker.bias_km,
-        biasLook_s: t.tracker.biasLook_s, biasSnrHalf: t.tracker.biasSnrHalf, confirmPlots: t.tracker.confirmPlots,
-        confirmFrames: t.tracker.confirmFrames, coast_s: t.tracker.coast_s, lost_s: t.tracker.lost_s, bearingLost_s: t.tracker.bearingLost_s,
+        tentative_s: t.tracker.tentative_s, lost_s: t.tracker.lost_s, bearingLost_s: t.tracker.bearingLost_s,
+        biasLook_s: t.tracker.biasLook_s, biasGapCap_s: t.tracker.biasGapCap_s, biasSnrHalf: t.tracker.biasSnrHalf,
+        'ID show (%)': t.classifier.show * 100,
+        'ID firm (%)': t.classifier.firm * 100,
       },
     }),
     table('EW suites', 'data/ew.json', EW_SUITES),
+    table('Torpedo sizes', 'data/torpedoSizes.json + data/ships.json', Object.fromEntries(
+      Object.entries(TORPEDO_SIZES).map(([key, size]) => {
+        const cost = Number(key);
+        const fitted = Object.values(SHIPS).some(ship => ship.tubeSize === cost);
+        return [size.code, {
+          'Layout units': cost, 'Linear scale': size.linearScale, 'Full mass (kg)': size.fullMass_kg,
+          'Fleet status': fitted ? 'In service' : 'Reserve',
+        }];
+      }),
+    )),
     table('Torpedoes', 'data/torpedoes.json', TORPEDOES),
     table('Point defence', 'data/pds.json', PDS_SETS),
     table('Tubes and guidance', 'src/sim/weapons/tuning.ts', { tubes: WEAPON_TUNING.tubes, guidance: WEAPON_TUNING.guidance }),
@@ -94,7 +140,7 @@ export function createParameterDialog(): HTMLDialogElement {
   dialog.setAttribute('aria-labelledby', 'parameter-title');
   dialog.innerHTML = `<header><h2 id="parameter-title">Key parameters</h2>
     <button type="button" aria-keyshortcuts="Escape">Close <kbd>Esc</kbd></button></header>
-    <p class="parameter-note">What the game runs with now. Times in game seconds (at ×60 a game minute is a real second), distances in km.</p>
+    <p class="parameter-note">Reference designs stay outside the scenario. Times in game seconds (at ×60 a game minute is a real second), distances in km.</p>
     <div class="parameter-body"></div>`;
   dialog.querySelector('button')!.addEventListener('click', () => dialog.close());
   dialog.addEventListener('keydown', (event) => event.stopPropagation());

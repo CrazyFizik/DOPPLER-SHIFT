@@ -1,4 +1,4 @@
-// The radar equation in physical units (sensor-model §3.2). Every set is described by what it is
+// The radar equation in physical units. Every set is described by what it is
 // built from: average transmitter power, antenna aperture, system noise temperature, losses, and
 // the solid angle its search frame covers. Targets are measured in square metres.
 //
@@ -18,6 +18,7 @@
 // `SENSOR_TUNING.radar.calibration` multiplies the three echo equations: 1 is the physical value.
 
 import { SENSOR_TUNING } from './tuning';
+import { TransmitterPower } from './TransmitterPower';
 import { angleOf, length, sub, wrapAngle, type Vec2 } from '../vec';
 import type { Signature } from './signature';
 
@@ -44,6 +45,11 @@ export interface SearchSet extends Receiver {
   averagePower_kW: number;
   /** Half-height of the searched band above and below the ecliptic, degrees. */
   elevation_deg: number;
+  /**
+   * The receiver filter's noise over a matched one, ≥ 1 (an incoherent set's wide filter,
+   * Waveform.WideFilterLoss): the echo's SNR is divided by it. Absent: matched.
+   */
+  filterLoss?: number;
 }
 
 /** A fire-control set: its own transmitter, antenna and dwell on one target. */
@@ -55,7 +61,8 @@ export interface TrackSet extends Receiver {
   band_GHz: number;
 }
 
-const dbToRatio = (db: number): number => 10 ** (db / 10);
+/** A power ratio from decibels. */
+export const dbToRatio = (db: number): number => 10 ** (db / 10);
 
 /** Receiver noise energy per look, J: k·T_sys·L. */
 function noiseEnergy(set: Receiver): number {
@@ -71,12 +78,30 @@ export function searchSolidAngle(set: Pick<SearchSet, 'elevation_deg'>): number 
 export function searchSnrPerM2(set: SearchSet, range_km: number, frame_s: number, effectiveness = 1): number {
   const r = range_km * KM;
   return SENSOR_TUNING.radar.calibration * effectiveness * set.averagePower_kW * KM * set.aperture_m2 * frame_s
-    / (FOUR_PI * searchSolidAngle(set) * r ** 4 * noiseEnergy(set));
+    / (FOUR_PI * searchSolidAngle(set) * r ** 4 * noiseEnergy(set) * (set.filterLoss ?? 1));
 }
 
 /** Range at which a target of `sigma_m2` gives `snr` for one search frame, km (the inverse of searchSnrPerM2). */
 export function searchRange(set: SearchSet, frame_s: number, sigma_m2: number, snr: number, effectiveness = 1): number {
   return (searchSnrPerM2(set, 1, frame_s, effectiveness) * sigma_m2 / snr) ** 0.25;
+}
+
+/**
+ * Half-power beamwidth of a uniformly illuminated aperture of width D across the beam,
+ * θ = 0.886 λ/D, degrees.
+ */
+export function beamWidth_deg(width_m: number, band_GHz: number): number {
+  const lambda = LIGHT_SPEED / (band_GHz * 1e9);
+  return 0.886 * lambda / width_m * 180 / Math.PI;
+}
+
+/**
+ * Monopulse (or amplitude-comparison) bearing error, rad: the beam over 1.6·√(2 SNR), the
+ * slope of a sum-and-difference pattern (Barton, Radar System Analysis and Modeling), never
+ * better than the set's calibration floor.
+ */
+export function bearingSigma_rad(beam_rad: number, floor_rad: number, snr: number): number {
+  return Math.hypot(floor_rad, beam_rad / (1.6 * Math.sqrt(2 * snr)));
 }
 
 /** A tracking antenna's gain, G = 4π·A_e/λ². */
@@ -114,13 +139,12 @@ export interface Transmitter {
 
 /** Duty cycle PRF·τ of a pulse pattern; 1 for a continuous (CW or noise) transmitter. */
 export function dutyCycle(emission: { prf_kHz: number; pulse_us: number }): number {
-  const duty = emission.prf_kHz * 1e3 * emission.pulse_us * 1e-6;
-  return duty > 0 ? Math.min(1, duty) : 1;
+  return TransmitterPower.DutyCycle(emission.prf_kHz, emission.pulse_us);
 }
 
 /** Average power, kW: the peak over the duty cycle. Data quote the peak; the radar equation needs the average. */
 export function averagePower_kW(peakPower_kW: number, emission: { prf_kHz: number; pulse_us: number }): number {
-  return peakPower_kW * dutyCycle(emission);
+  return TransmitterPower.Average_kW(peakPower_kW, emission.prf_kHz, emission.pulse_us);
 }
 
 /** Peak power of the pulses, W. */
@@ -160,7 +184,7 @@ export function rfReceiverMargin(range_km: number, power: number, receiver: RfRe
 }
 
 /**
- * The ESM power of an emitter (signature.esmSnr): the power it puts into the ESM receiver at
+ * The ESM power of an emitter (LinkMargin.Esm): the power it puts into the ESM receiver at
  * esm.rangeRef_km over the fixed reference threshold. Receiver fitting changes reception via
  * esmReceiverGain, never this transmitter quantity or the catalogue power priors.
  * `eirp_W` is its peak power times its antenna's gain toward the listener. A continuous noise
@@ -212,7 +236,7 @@ export function jammerEsmPower(jammer: NoiseJammer, band_GHz: number, effectiven
 /**
  * Jam-to-noise ratio in a radar receiver's main lobe, from a jammer of this noise density at
  * `range_km`: the noise it collects over its aperture, J₀ = density · A_e / (4πR²), over its own
- * noise density k·T_sys·L. It adds to the receiver noise of every echo (§6).
+ * noise density k·T_sys·L. It adds to the receiver noise of every echo.
  */
 export function jamToNoise(receiver: Receiver, range_km: number, density: number): number {
   const r = range_km * KM;
@@ -244,6 +268,8 @@ export interface Illumination {
   solidAngle_sr: number;
   /** Search frame, s. */
   frame_s: number;
+  /** Carrier, GHz: a passive receiver's beam on this echo follows it. */
+  band_GHz: number;
 }
 
 /** Bistatic SNR of one square metre, lit at `illuminatorToTarget` km and heard at `targetToReceiver` km. */

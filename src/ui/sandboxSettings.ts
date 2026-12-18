@@ -16,11 +16,11 @@ function integrationLabel(method: eIntegrationMethod): string {
   if (method === DEFAULT_INTEGRATION_METHOD) {
     return label;
   }
-  return label + ' · Experimental';
+  return label + ' / Experimental';
 }
 
 function simulationStepLabel(rate: SimulationRate): string {
-  return rate === 1 ? '1 s · Default' : `1/${rate} s · Fine`;
+  return rate === 1 ? '1 s / Default' : `1/${rate} s / Fine`;
 }
 
 function setting(id: string, caption: string, key: string): string {
@@ -143,9 +143,9 @@ export class SandboxSettings {
   }
 
   update(model: eFlightModelId, pilot: ePilotKind, method: eIntegrationMethod): void {
-    this.modelName.textContent = model.toUpperCase() + ' · ' + familyOf(model).name;
+    this.modelName.textContent = model.toUpperCase() + ' / ' + familyOf(model).name;
     this.massLaw.textContent = massLawOf(model).toUpperCase();
-    this.pilotName.textContent = `TIER ${AUTOPILOT_TIER[pilot]} · ${pilotLabel(model, pilot)}`;
+    this.pilotName.textContent = `TIER ${AUTOPILOT_TIER[pilot]} / ${pilotLabel(model, pilot)}`;
     this.integrationName.textContent = integrationLabel(method);
   }
 
@@ -154,7 +154,7 @@ export class SandboxSettings {
     const mass = massLawOf(current);
     for (const family of DYNAMICS_FAMILIES) {
       const codes = family.constant.toUpperCase() + '/' + family.variable.toUpperCase();
-      choices.push({ value: family[mass], label: codes + ' · ' + family.name, shortcut: family.shortcut });
+      choices.push({ value: family[mass], label: codes + ' / ' + family.name, shortcut: family.shortcut });
     }
     openPicker(this.dialog.open ? this.modelButton : this.launcher, 'Flight dynamics', choices, current, select);
   }
@@ -162,15 +162,15 @@ export class SandboxSettings {
   openMass(current: eFlightModelId, select: (model: eFlightModelId) => void): void {
     const family = familyOf(current);
     const choices: Choice<eFlightModelId>[] = [
-      { value: family.constant, label: family.constant.toUpperCase() + ' · CONSTANT', shortcut: '1' },
-      { value: family.variable, label: family.variable.toUpperCase() + ' · VARIABLE', shortcut: '2' },
+      { value: family.constant, label: family.constant.toUpperCase() + ' / CONSTANT', shortcut: '1' },
+      { value: family.variable, label: family.variable.toUpperCase() + ' / VARIABLE', shortcut: '2' },
     ];
     openPicker(this.dialog.open ? this.massButton : this.launcher, 'Mass law', choices, current, select);
   }
 
   openPilots(model: eFlightModelId, current: ePilotKind, select: (pilot: ePilotKind) => void): void {
     const choices = PILOT_KINDS.map((value, index) => ({
-      value, label: `TIER ${AUTOPILOT_TIER[value]} · ${pilotLabel(model, value)}`, shortcut: String(index + 1),
+      value, label: `TIER ${AUTOPILOT_TIER[value]} / ${pilotLabel(model, value)}`, shortcut: String(index + 1),
     }));
     openPicker(this.dialog.open ? this.pilotButton : this.launcher, 'Autopilot', choices, current, select);
   }

@@ -1,0 +1,12 @@
+{
+  "highAcceleration": {
+    "note": "Design prototype. Standard-size motor for the SARH family.",
+    "exhaust_kms": 4.1258,
+    "accel_kms2": 0.020
+  },
+  "economy": {
+    "note": "Design prototype. Standard-size motor shared by ARM and CMD.",
+    "exhaust_kms": 4.4805,
+    "accel_kms2": 0.016
+  }
+}

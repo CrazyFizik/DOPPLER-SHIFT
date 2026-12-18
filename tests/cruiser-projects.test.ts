@@ -1,0 +1,30 @@
+import { expect, test } from 'vitest';
+import { massBudget } from '../src/sim/blueprints';
+import { fleetProject } from '../src/sim/fleetBlueprints';
+import { ShipRating } from '../src/sim/ai/ShipRating';
+import { eNavy, eService, eShipRank, eShipType } from '../src/sim/ship/enums';
+import { rankOf } from '../src/sim/ship/registry';
+import { electricalBudget } from '../src/sim/ship/electricalBudget';
+import { allUnits, unitsFromBlueprint } from '../src/sim/ship/units';
+import { Passage } from '../src/game/ceres/Passage';
+
+test('Herald commissions as an independent Royal survey cruiser with a long-wave observatory', () => {
+  const bp = fleetProject(eNavy.Royal, eShipType.LightCruiser, 1);
+  expect(bp.id).toBe('herald');
+  expect(bp.service).toBe(eService.Independent);
+  const mass = massBudget(bp);
+  expect(mass).toMatchObject({ dry: 5000, propellant: 5000, wet: 10000 });
+  expect(rankOf(mass.wet)).toBe(eShipRank.I);
+  const installed = unitsFromBlueprint(bp);
+  expect(installed.crew.habitat.spec.crew).toBe(18);
+  expect(installed.avionics.irst.spec.modelId).toBe('irstLw');
+  expect(allUnits(installed).reduce((sum, unit) => sum + unit.installedMass(), 0)).toBeCloseTo(mass.dry, 8);
+  const { tankLength_m, tankRadius_m, dryLength_m } = bp.massGeometry;
+  expect(tankLength_m).toBeLessThan(dryLength_m);
+  const envelope = Math.PI * tankRadius_m ** 2 * tankLength_m;
+  expect(mass.propellant / (0.0708 * envelope)).toBeLessThan(0.9);
+  expect(bp.thruster.engine.thrust_kN / mass.wet).toBeCloseTo(0.75);
+  expect(Passage.Budget(bp, 1)).toBeCloseTo(300 * Math.LN2);
+  expect(electricalBudget(bp).maximum_MW).toBeLessThanOrEqual(bp.powerPlant.electric_MW * 0.75);
+  expect(ShipRating.Design(bp)).toBeGreaterThan(ShipRating.Design(fleetProject(eNavy.Royal, eShipType.Frigate, 1)));
+});

@@ -1,4 +1,6 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
+import { CeresPanel } from './CeresPanel';
+import { eDuty } from '../game/ceres/enums';
 
 import { nearBase, netReport, radioTimers, type Letter, type Mission, type SectorRun } from '../game/sector';
 import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind, eRadioCall } from '../game/enums';
@@ -11,13 +13,15 @@ export interface CommRequests {
   /** The track selected on the bridge, for CONTACT and LOST. */
   selectedTrack(): number | null;
   sos(): void;
+  chart?(): void;
+  plot?(): void;
 }
 
 /** COMM REPORTS: the calls AI captains make to their commander, each with its key's tip. */
 const REPORT_KEYS: readonly (readonly [eRadioCall, string, string])[] = [
   [eRadioCall.Contact, 'CONTACT', 'Report the position of the selected contact to Fleet Command.'],
   [eRadioCall.Lost, 'LOST', 'Report the selected contact lost at its last position.'],
-  [eRadioCall.Complete, 'COMPLETE', 'Report the ordered recon or attack done: nothing found there.'],
+  [eRadioCall.Complete, 'COMPLETE', 'Submit evidence of the completed watch to Fleet Command.'],
   [eRadioCall.Damage, 'DAMAGE', 'Report hull damage.'],
   [eRadioCall.Winchester, 'WINCHESTER', 'Report no torpedoes left aboard.'],
   [eRadioCall.Ready, 'READY', 'Report ready for tasking: ask Fleet Command for an order.'],
@@ -87,7 +91,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
             <div><dt>SURVIVED</dt><dd id="run-time">00:00:00</dd></div>
             <div><dt>KILLS</dt><dd id="run-kills">0</dd></div>
             <div><dt>TASKS</dt><dd id="run-tasks">0 / 0</dd></div>
-            <div><dt>NEW KHIVA</dt><dd id="run-dock">AWAY</dd></div>
+            <div><dt id="run-port">BERTH</dt><dd id="run-dock">AWAY</dd></div>
             <div><dt>SEED</dt><dd id="run-seed">0</dd></div>
           </dl>
           <p id="hunter-detail" hidden></p>
@@ -96,8 +100,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
           <h2 class="section" id="fleet-title">FLEET COMMAND</h2>
           <h3 class="comm-sub" id="request-title">REQUESTS</h3>
           <div class="comm-requests" aria-labelledby="request-title">
-            <button type="button" id="comm-supply" title="Ask for a supply tender: torpedoes, decoys, PDS rounds and propellant. It meets you on the way to the anchorage; the farther out, the longer the wait.">SUPPLY</button>
-            <button type="button" id="comm-repair" title="Ask for a repair tender: hull and every system restored. It takes longer than a supply run.">REPAIR</button>
+            <button type="button" id="comm-supply" title="Meet a supply tender at the fixed SUPPLY RV on NAV. Hold within 500 km below 0.3 km/s. Costs 2 CR and one supply lot.">SUPPLY</button>
+            <button type="button" id="comm-repair" title="Meet a repair tender at the fixed REPAIR RV on NAV. Hold within 500 km below 0.3 km/s. Costs 2 CR and one supply lot.">REPAIR</button>
           </div>
           <h3 class="comm-sub" id="report-title">REPORTS</h3>
           <div class="comm-requests comm-reports" aria-labelledby="report-title">
@@ -108,7 +112,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         </section>
         <section class="instrument comm-distress" aria-labelledby="distress-title">
           <h2 class="section" id="distress-title">DISTRESS</h2>
-          <button type="button" id="comm-sos" title="Distress beacon: your transponder answers and your position goes out on the open channel, the Royal Fleet hears it too. Fleet Command answers and sends a tug, which fills your tanks. The way home with no propellant or no power.">SOS</button>
+          <button type="button" id="comm-sos" title="Broadcast your position on the public distress channel. A rescue tug will match your drift to refuel and repair you.">SOS</button>
         </section>
       </div>
       <div class="console-main">
@@ -132,6 +136,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         </section>
       </div>
     </div>`;
+  const ceres = new CeresPanel(communication, () => requests?.chart?.(), () => requests?.plot?.());
   const bar = communication.querySelector<HTMLElement>('#hunter-mission')!;
   const phaseLabel = bar.querySelector<HTMLElement>('#hunter-phase')!;
   const phaseDetail = communication.querySelector<HTMLElement>('#hunter-detail')!;
@@ -161,8 +166,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const seed = communication.querySelector<HTMLElement>('#run-seed')!;
   let inboxKey = '';
   let readKey = '';
-  /** The message on the reader: the briefing until another is chosen. */
-  let selected = 'brief';
+  // On Ceres the standing order opens immediately. The briefing remains in the inbox.
+  let selected = '';
   const seen = new Set<string>(['brief']);
   let lastBulletin: SectorRun['bulletins'][number] | undefined | null = null;
 
@@ -170,14 +175,25 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
 
   /** The opening message: how to play, then the first order. */
   function briefing(run: SectorRun): Message {
+    if (run.ceres) return {
+      id: 'brief', lamp: 'BRIEF', title: 'Imperial Fleet / Ceres station', reward: '',
+      body: [
+        'F11 Burevestnik, you have independent command. The Crown wants the water trade. Keep our passage open. Request permission to change objective or withdraw.',
+        'Plot the order on NAV and confirm GO TO. ASTRO shows the whole sector and lets you plan a route. At ×60 on NAV and WPN an hour takes a minute.',
+        'Report a contact or finish the watch, then send COMPLETE. NEARBY asks for a local posting. RETASK leaves the destination to command.',
+        'Check cargo on the port registry. Only verified Royal freight may be diverted. Approach within 9,000 km and get a local identification. A new voyage needs a fresh check.',
+        'For service, hold within 1,000 km of an Imperial or free berth at up to 0.32 km/s relative speed for half an hour. Each refit costs one supply lot and two fleet credits.',
+      ],
+      meta: ['Fleet calls are private. The transponder announces your identity in public.'],
+    };
     const first = run.missions[0];
     return {
       id: 'brief', lamp: 'BRIEF', title: 'Orders from Fleet Command', reward: '',
       body: [
         `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
         'NAV is the plot and helm. RMB, or COURSE [C] then a click, sets a destination; SHIFT+RMB, or PLOT [T] then a click per point, lays waypoints; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
-        'WPN is the radar scope and the tubes. Select a hostile contact, let fire control LOCK it, then fire SALVO [SPACE]. TRACK continuously follows the contact before launch; ILLUM supports a round afterward. FAST prefers semi-active guidance, so keep illumination to maintain that channel, even after seeker opening. You may release LOCK or change targets: unsupported FAST follows its last estimate until its active seeker can acquire. Another shot at the same target does not interrupt support. ARM follows radar or jammer emissions, then heat, without LOCK. A true datalink uses ship track updates, not illumination; neither fitted round uses it. Yellow RWR bearings mean tracking; red means illumination or an active seeker.',
-        'COMM holds your orders and runs at ×1 while you read; the stations run at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
+        'WPN shows the scope and two loaders. Your stock includes SARH, CMD and ARM. SARH needs LOCK at launch. ILLUM supports it afterward. CMD needs a confirmed position and a working CMS. ARM can use a bearing. Yellow RWR bearings mean tracking. Red means illumination or an active seeker.',
+        'COMM and ENG open at ×1. NAV and WPN open at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
         first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
       ],
       meta: ['Open NAV to begin.'],
@@ -185,7 +201,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   }
 
   function taskMessage(run: SectorRun, mission: Mission, time: number): Message {
-    const lamp = mission.status === eMissionStatus.Open ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === eMissionStatus.Done ? 'DONE' : 'FAILED';
+    const lamp = mission.status === eMissionStatus.Open ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === eMissionStatus.Done ? 'DONE' : mission.status === eMissionStatus.Relieved ? 'RELIEVED' : 'FAILED';
     const meta: string[] = [`Received ${shipTime(mission.posted_s)}`];
     const ids = mission.targetIds ?? (mission.targetId !== undefined ? [mission.targetId] : []);
     if (ids.length > 0 && mission.kind !== eMissionKind.Identify) {
@@ -195,8 +211,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     }
     if (mission.marker) meta.push(`On NAV: ${mission.marker}`);
     if (mission.deadline_s !== undefined && mission.status === eMissionStatus.Open) meta.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
-    if (mission.closed_s !== undefined) meta.push(`${mission.status === eMissionStatus.Done ? 'Completed' : 'Failed'} ${shipTime(mission.closed_s)}`);
-    return { id: `m${mission.id}`, lamp, title: mission.title, reward: `+${mission.reward}`, body: [mission.detail], meta };
+    if (mission.closed_s !== undefined) meta.push(`${mission.status === eMissionStatus.Done ? 'Completed' : mission.status === eMissionStatus.Relieved ? 'Relieved' : 'Failed'} ${shipTime(mission.closed_s)}`);
+    return { id: `m${mission.id}`, lamp, title: mission.title, reward: mission.reward ? `+${mission.reward}` : '', body: [mission.detail], meta };
   }
 
   /** A letter from Fleet Command (a conduct warning): NEW until opened. */
@@ -209,7 +225,9 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     const open = run.missions.filter((m) => m.status === eMissionStatus.Open).reverse();
     const closed = run.missions.filter((m) => m.status !== eMissionStatus.Open).sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
     const letters = [...run.letters].reverse().map(letterMessage);
-    return [briefing(run), ...letters, ...open.map((m) => taskMessage(run, m, time)), ...closed.map((m) => taskMessage(run, m, time))];
+    const tasks = open.map((m) => taskMessage(run, m, time));
+    const prior = closed.map((m) => taskMessage(run, m, time));
+    return run.ceres ? [...tasks, ...letters, briefing(run), ...prior] : [briefing(run), ...letters, ...tasks, ...prior];
   }
 
   const supplyButton = communication.querySelector<HTMLButtonElement>('#comm-supply')!;
@@ -225,21 +243,27 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const relabel = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
   function updateRequests(run: SectorRun): void {
+    const linked = !run.ceres || run.ceres.Connected;
+    const home = nearBase(run);
     for (const [kind, button, name] of [[eServiceKind.Supply, supplyButton, 'SUPPLY'], [eServiceKind.Repair, repairButton, 'REPAIR']] as const) {
       const service = run.services[kind];
-      const home = !service && nearBase(run);
       // The key keeps its name: a service under way is listed with its countdown on the radio.
       relabel(button, name);
       button.setAttribute('aria-pressed', String(!!service));
-      button.disabled = run.over || run.duel.player.weapons.destroyed || !!service || home;
+      button.disabled = run.over || run.duel.player.weapons.destroyed || !!service || home || !linked;
     }
-    // The tug repairing alongside holds the key too; once it heads home, a new SOS calls another.
-    const repairing = run.tug?.phase === 'alongside' ? run.tug : null;
-    sosButton.setAttribute('aria-pressed', String(!!run.sos || !!repairing));
-    sosButton.disabled = run.over || run.duel.player.weapons.destroyed || !!run.sos || !!repairing;
+    // The lamp follows the public beacon. A silent tug can still be busy repairing or returning.
+    sosButton.setAttribute('aria-pressed', String(run.duel.player.beacon.On));
+    sosButton.disabled = run.over || run.duel.player.weapons.destroyed || !!run.sos || !!run.tug;
     // A call with nothing to report (CONTACT or LOST without a selected track) is greyed out.
     const track = requests?.selectedTrack() ?? null;
-    for (const button of reportButtons) button.disabled = !requests || netReport(run, button.dataset.call as eRadioCall, track) === null;
+    for (const button of reportButtons) {
+      const complete = button.dataset.call === eRadioCall.Complete;
+      const ready = run.ceres?.Current.CanComplete && run.ceres.Current.Duty !== eDuty.Depart;
+      button.classList.toggle('can-report', !!(complete && ready && linked));
+      button.disabled = !requests || !linked || (complete && !!run.ceres && !ready)
+        || netReport(run, button.dataset.call as eRadioCall, track) === null;
+    }
   }
 
   // Services under way head the radio's traffic in blue, each with its countdown in the time
@@ -263,15 +287,30 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   }
 
   function updateRun(run: SectorRun, time: number): void {
+    const currentBulletin = run.bulletins.at(-1);
+    if (tab.getAttribute('aria-selected') !== 'true') {
+      // Keep the lamp live. Rebuild the mailbox and request state on entry to COMM.
+      if (lastBulletin !== currentBulletin && !unread) {
+        unread = true;
+        tab.setAttribute('data-unread', '');
+        tab.setAttribute('aria-label', 'Communications, new bulletin');
+        tab.title = 'New bulletin';
+      }
+      return;
+    }
+    if (run.ceres) ceres.Update(run, time);
     updateRequests(run);
     updateTimers(run, time);
     score.textContent = String(run.score);
     survived.textContent = shipTime(run.survived_s);
     kills.textContent = String(run.kills);
-    const done = run.missions.filter((m) => m.status === eMissionStatus.Done).length;
+    const done = run.ceres?.Completed ?? run.missions.filter((m) => m.status === eMissionStatus.Done).length;
     tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === eMissionStatus.Open).length} open`;
-    dock.textContent = run.docked ? 'RESTOCKING' : 'AWAY';
+    dock.textContent = run.docked ? (run.ceres ? 'ALONGSIDE' : 'RESTOCKING') : 'AWAY';
     seed.textContent = String(run.seed);
+    if (!selected && !run.ceres) selected = 'brief';
+    const current = run.ceres ? 'm' + run.ceres.Current.Id : '';
+    if (current) seen.add(current);
     const all = messages(run, time);
     const unseen = all.filter((m) => m.lamp === 'NEW').length;
     unreadCount.textContent = unseen > 0 ? `${unseen} NEW` : '';
@@ -283,7 +322,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         item.dataset.lamp = message.lamp.toLowerCase();
         const button = document.createElement('button');
         button.type = 'button';
-        button.setAttribute('aria-pressed', String(message.id === selected));
+        button.setAttribute('aria-pressed', String(message.id === (selected || current)));
         const lamp = document.createElement('span');
         lamp.className = 'comm-lamp';
         lamp.textContent = message.lamp;
@@ -295,7 +334,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         reward.textContent = message.reward;
         button.append(lamp, title, reward);
         button.addEventListener('click', () => {
-          selected = message.id;
+          selected = message.id === current ? '' : message.id;
           seen.add(message.id);
           inboxKey = '';
           readKey = '';
@@ -305,6 +344,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       }));
     }
     const shown = all.find((m) => m.id === selected) ?? all[0];
+    // The standing order card already occupies the reader's position.
+    reader.parentElement!.hidden = !!current && shown.id === current;
     const read = `${shown.id}:${shown.lamp}:${shown.meta.join('|')}`;
     if (read !== readKey) {
       readKey = read;
@@ -322,12 +363,11 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       });
       const meta = document.createElement('p');
       meta.className = 'task-note';
-      meta.textContent = shown.meta.join(' · ');
+      meta.textContent = shown.meta.join(' / ');
       reader.replaceChildren(head, ...body, meta);
     }
-    if (run.bulletins.at(-1) !== lastBulletin) {
-      const fresh = lastBulletin !== null;
-      lastBulletin = run.bulletins.at(-1);
+    if (currentBulletin !== lastBulletin) {
+      lastBulletin = currentBulletin;
       bulletins.replaceChildren(...[...run.bulletins].reverse().slice(0, 12).map(entry => {
         const item = document.createElement('li');
         if (entry.kind) item.dataset.kind = entry.kind;
@@ -340,12 +380,6 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         item.append(stamp, text);
         return item;
       }));
-      if (fresh && tab.getAttribute('aria-selected') !== 'true') {
-        unread = true;
-        tab.setAttribute('data-unread', '');
-        tab.setAttribute('aria-label', 'Communications, new bulletin');
-        tab.title = 'New bulletin';
-      }
     }
   }
 
@@ -367,7 +401,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       bar.dataset.phase = status;
       if (status !== eDuelStatus.Active && status !== eDuelStatus.Resolving) {
         finalReport.hidden = false;
-        finalReport.textContent = `${phases[status].label} · ${phases[status].detail}`;
+        finalReport.textContent = `${phases[status].label} / ${phases[status].detail}`;
       }
     }
     const last = entries.at(-1);

@@ -1,5 +1,5 @@
 // Numerical integration choices shared by all physical models.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Numerical step used by every physical model. Values are stable SETTINGS and Flight Lab identifiers. */
 export enum eIntegrationMethod {

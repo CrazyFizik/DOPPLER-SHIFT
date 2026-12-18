@@ -1,3 +1,4 @@
+import { ContactQueries } from '../sim/sensors/picture/ContactQueries';
 // Developer view (TRUTH [Y], dev builds or `?dev` only): the simulation's ground truth over the
 // NAV plot, to compare with what the ship's sensors make of it. Every ship (a wreck marked as
 // such), torpedo and space object at its true place with its id, and a line from each of our
@@ -5,9 +6,9 @@
 // sensor data: the player's game never shows it.
 import type { Encounter } from '../sim/ship/encounter';
 import type { SpaceShip } from '../sim/ship/spaceShip';
-import { shownPosition, trackPosition } from '../sim/sensors/tracker';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
+import { strokeVisibleSegmentPx } from './trackExtension';
 import { eTrackStatus } from '../sim/sensors/enums';
 
 /** White with a cyan cast: apart from every contact, task and bearing colour. */
@@ -65,17 +66,14 @@ export function drawTruth(ctx: CanvasRenderingContext2D, cam: Camera, encounter:
   // Each track to the object it follows: a dotted tie, labelled with the track number.
   ctx.globalAlpha = 0.55;
   ctx.setLineDash([2, 3]);
-  for (const track of observer.sensors.tracker.tracks) {
+  for (const track of observer.sensors.contacts.Records) {
     if (track.status === eTrackStatus.Lost || track.pos === null) continue;
     const object = truth.get(track.key);
-    const at = shownPosition(track, time) ?? trackPosition(track, time);
+    const at = ContactQueries.Position(track, time);
     if (!object || !at) continue;
     const from = worldToScreen(cam, at);
     const to = worldToScreen(cam, object.pos);
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.lineTo(to.x, to.y);
-    ctx.stroke();
+    strokeVisibleSegmentPx(ctx, cam, from, to);
   }
   ctx.setLineDash([]);
   ctx.globalAlpha = 0.9;
@@ -87,7 +85,7 @@ export function drawTruth(ctx: CanvasRenderingContext2D, cam: Camera, encounter:
   }
   // Which tracks claim each object: several numbers on one object are duplicates.
   const claims = new Map<number, number[]>();
-  for (const track of observer.sensors.tracker.tracks) {
+  for (const track of observer.sensors.contacts.Records) {
     if (track.status === eTrackStatus.Lost || track.status === eTrackStatus.Tentative || track.pos === null || !truth.has(track.key)) continue;
     claims.set(track.key, [...(claims.get(track.key) ?? []), track.number]);
   }

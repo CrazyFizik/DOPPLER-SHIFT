@@ -1,18 +1,17 @@
 // Registered ship and fleet classifications, equipment states and naming categories.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
-/** Stable ship-project class keys; exact type designations are in FLEET_CLASSES. */
-export enum eFleetClass {
+/** Stable ship-project class keys; exact type designations are in SHIP_TYPES. */
+export enum eShipType {
   PatrolCraft = 'patrolCraft',
-  /** Historical patrol-boat catalogue key. */
-  Boat = 'boat',
+  PatrolBoat = 'patrolBoat',
   TorpedoBoat = 'torpedoBoat',
   FastAttackCraft = 'fastAttackCraft',
   PatrolShip = 'patrolShip',
   Corvette = 'corvette',
   Frigate = 'frigate',
   Destroyer = 'destroyer',
-  Cruiser = 'cruiser',
+  HeavyCruiser = 'heavyCruiser',
   LightCruiser = 'lightCruiser',
   Battleship = 'battleship',
   Battlecruiser = 'battlecruiser',
@@ -40,13 +39,13 @@ export enum eShipTypeCode {
   FF = 'FF',
   /** Destroyer. Formation escort in family D, typically around 3,000–9,000 t. */
   DD = 'DD',
-  /** Cruiser. */
-  CC = 'CC',
-  /** Light cruiser. Shares C pennants with CC and can fill the same fleet assignment. */
+  /** Heavy cruiser. CC is not an exact type: it is the generic symbol for any cruiser, CL or CA. */
+  CA = 'CA',
+  /** Light cruiser. Shares C pennants with CA and fills the same cruiser slot. */
   CL = 'CL',
   /** Battleship. */
   BB = 'BB',
-  /** Battlecruiser. */
+  /** Battlecruiser. A capital ship lighter than a battleship, serving in the battle line. */
   BC = 'BC',
   /** Aircraft-carrying cruiser. In this setting its capital-ship pennant is R. */
   CV = 'CV',
@@ -64,7 +63,7 @@ export enum ePennantFamily {
   F = 'F',
   /** Destroyers. */
   D = 'D',
-  /** Cruisers and light cruisers. */
+  /** Light and heavy cruisers. */
   C = 'C',
   /** Battleships, battlecruisers and aircraft-carrying cruisers. */
   R = 'R',
@@ -75,7 +74,7 @@ export enum ePennantFamily {
 }
 
 /** The fleet's four mass ranks, also transmitted as Roman numerals in IFF. */
-export enum eRank {
+export enum eShipRank {
   /** Full-load design mass at least 5,000 t. */
   I = 'I',
   /** Full-load design mass from 1,500 t to below 5,000 t. */
@@ -86,11 +85,11 @@ export enum eRank {
   IV = 'IV',
 }
 
-/** How the type is usually supplied on deployment. Each ship receives its actual assignment in the sector. */
+/** Deployment eligibility of a registered type. Joining a group preserves the ship's type. */
 export enum eService {
-  /** Usually deploys with its own supplies. */
+  /** May operate alone or in a group. */
   Independent = 'independent',
-  /** Usually receives support from its formation. */
+  /** Needs another ship in the group at deployment, including a ship under escort. */
   Formation = 'formation',
 }
 
@@ -100,6 +99,13 @@ export enum eHullType {
   Starship = 'starship',
   /** Cruiser-scale name pools, selected by registered mass. */
   Starcruiser = 'starcruiser',
+}
+
+/** Licensing of a design. Public yards can sell the same fitted project to any operator. */
+export enum eShipyard {
+  Public = 'public',
+  Imperial = 'imperial',
+  Royal = 'royal',
 }
 
 /** Commissioning navy used to select a project roster, separate from observed contact affiliation. */
@@ -114,6 +120,7 @@ export enum eCombatSlot {
   Corvette = 'corvette',
   Frigate = 'frigate',
   Destroyer = 'destroyer',
+  /** Any cruiser (CC): a light or heavy cruiser. */
   Cruiser = 'cruiser',
   /** Battleships, battlecruisers and carriers share the capital assignment. */
   Capital = 'capital',
@@ -145,8 +152,8 @@ export enum eRelation {
  * Standard identity (APP-6 / STANAG 1241), its own axis beside the class. PENDING: not yet
  * evaluated. UNKNOWN: evaluated, nothing to say. ASSUMED FRIEND: the evidence points to our navy,
  * no IFF. FRIEND: a secure IFF reply. NEUTRAL: a trader by firm evidence. SUSPECT: the evidence
- * points to the enemy navy, or an unknown round. HOSTILE: the enemy navy by firm evidence, or
- * hostile behaviour (its LOCK on us). Serialized values are the display texts.
+ * points to the enemy navy, or an unknown round. The standard HOSTILE is displayed as ENEMY
+ * for a confirmed opponent. Active illumination is a separate RWR observation.
  */
 export enum eStandardIdentity {
   Pending = 'PENDING',
@@ -168,7 +175,7 @@ export enum eStation {
 }
 
 /**
- * Coarse structural zones of the shadow-shield layout, not rooms (damage-system.md §2): crew,
+ * Coarse structural zones of the shadow-shield layout, not rooms: crew,
  * computers and sensors in the bow; propellant, bay and point defence amidships; plant and drive
  * aft. Values are stable hull-layout identifiers.
  */
@@ -179,7 +186,7 @@ export enum eSection {
 }
 
 /**
- * The quadrant a burst came from, relative to the ship's heading (damage-system.md §2): ahead
+ * The quadrant a burst came from, relative to the ship's heading: ahead
  * strikes the bow, astern the stern, either beam the middle. Values are the combat log's words.
  */
 export enum eHitSide {
@@ -190,7 +197,7 @@ export enum eHitSide {
 }
 
 /**
- * How a ship was lost (damage-system.md §3): the first section whose frame runs out decides it,
+ * How a ship was lost: the first section whose frame runs out decides it,
  * unless the drive reactor went up first or the air ran out. Values are stable identifiers.
  */
 export enum eShipLoss {
@@ -214,28 +221,34 @@ export enum eCrewStatus {
   Dead = 'dead',
 }
 
-/**
- * Every unit's state, one enum for all (damage-system.md §5): ONLINE (green), DAMAGED (yellow),
- * REPAIRING and OFFLINE (grey), DESTROYED (red).
- */
-export enum eUnitStatus {
-  /** Operates at full rating, whatever hit points it has lost. */
-  Online = 'online',
-  /** A critical failure: works at max(health, 0) and waits for the damage control party. */
-  Damaged = 'damaged',
-  /** The damage control party is working on it: switched off until restored to full. */
-  Repairing = 'repairing',
-  /** Switched off from the ENG board, or not fitted. */
-  Offline = 'offline',
-  /** At −100 % health: only a repair tender or the SOS tug restores it. */
-  Destroyed = 'destroyed',
+/** Stable layout units per position. The size catalogue supplies the label, scale and mass. */
+export enum eTubeSize
+{
+    None = 0,
+    Standard = 1,
+    Medium = 2,
+    Heavy = 4,
 }
 
-/**
- * The ship's power: ON; SCRAM, the drive reactor shut down (switched off, under repair, or failed
- * at zero health), so the power plant on it has no heat and there is no thrust either; DOWN, the
- * power plant itself failed, under repair, switched off or destroyed. A destroyed drive reactor is not a SCRAM: it goes up with the ship.
- */
+/** Local faults are independent of supply. An operator's switch never clears work. */
+export enum eUnitStatus
+{
+    Normal = 'normal',
+    Damaged = 'damaged',
+    Failure = 'failure',
+    Offline = 'offline',
+    Destroyed = 'destroyed',
+}
+
+/** Scenario setting for the duration of each repair increment. */
+export enum eRepairDifficulty
+{
+    Easy = 'easy',
+    Normal = 'normal',
+    Hard = 'hard',
+}
+
+/** Shared electrical interlock. A repairable reactor outage is distinct from destruction. */
 export enum ePowerState {
   /** Drive reactor and electrical plant are available. */
   On = 'on',

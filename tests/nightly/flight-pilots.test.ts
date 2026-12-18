@@ -290,7 +290,7 @@ test.each([eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModel
   }
 });
 
-test.each([eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModelId.M6] as const)('D1 regressions on %s: a pass point and a formation slot arrive on the first plan', (model) => {
+test.each([eFlightModelId.M3, eFlightModelId.M4, eFlightModelId.M5, eFlightModelId.M6] as const)('%s reaches a pass point and a formation slot on the first plan', (model) => {
   // Seed-17 sweep cases 28 and 8. The first once lost the race at full thrust when the final
   // approach switched its push direction faster than the nose; the second lost a burn tick to a
   // two-cycle in the count of turning ticks.

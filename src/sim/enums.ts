@@ -1,10 +1,12 @@
 // Simulation-wide deterministic random-stream identifiers.
-// Dependency-free definitions. Stable values and usage guide: ../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Every consumer of randomness gets its own stream, so a new one never shifts anyone else's noise. */
 export enum eStreamPurpose {
-  /** Search and fire-control measurement noise. */
+  /** Search radar measurement noise. */
   Radar = 'radar',
+  /** The fire-control radar's LOCK dwells (STT). */
+  FireControl = 'fireControl',
   /** Passive-radar returns. */
   Passive = 'passive',
   /** Radio-bearing and emission measurements. */
@@ -29,4 +31,12 @@ export enum eStreamPurpose {
   Events = 'events',
   /** Time to evacuate the complete crew after a survivable hull loss. Append only. */
   Crew = 'crew',
+  /** Ghost looks of the contact picture: folded and reflected echoes, false-alarm births and re-hits. Append only. */
+  Ghost = 'ghost',
+  /** The radar display's raw returns: per-look noise around the estimates and false returns from the laws. Append only. */
+  Display = 'display',
+  /** Contact existence thresholds, independent of the receiver and estimation streams. */
+  Existence = 'existence',
+  /** One observer's seed for recognition, independent of contact creation order. */
+  Identification = 'identification',
 }

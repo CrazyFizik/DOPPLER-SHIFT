@@ -3,8 +3,7 @@
 // combat log and the task board.
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import type { Bulletin } from '../game/sector';
-
-const LINES = 24;
+import { BridgeLog } from './BridgeLog';
 
 function stamp(seconds: number): string {
   const whole = Math.floor(seconds);
@@ -27,11 +26,7 @@ export function createEventLog(parent: HTMLElement) {
     if (reports.at(-1) === lastReport && bulletins.at(-1) === lastBulletin) return;
     lastReport = reports.at(-1);
     lastBulletin = bulletins.at(-1);
-    const lines = [
-      ...reports.slice(-LINES).map(entry => ({ time: entry.time, text: entry.text, level: entry.level, kind: entry.kind as string })),
-      // An SOS intercept keeps its own kind, so the log shows it in the distress colour.
-      ...bulletins.slice(-LINES).map(entry => ({ time: entry.time, text: entry.text, level: entry.level, kind: entry.kind ?? 'bulletin' })),
-    ].sort((a, b) => b.time - a.time).slice(0, LINES);
+    const lines = BridgeLog.Rows(reports, bulletins);
     list.replaceChildren(...lines.map(line => {
       const item = document.createElement('li');
       item.dataset.kind = line.kind;
@@ -41,6 +36,10 @@ export function createEventLog(parent: HTMLElement) {
       time.textContent = stamp(line.time);
       const text = document.createElement('span');
       text.textContent = line.text;
+      if (line.detail) {
+        text.title = line.detail;
+        item.setAttribute('aria-label', `${time.textContent} ${line.detail}`);
+      }
       item.append(time, text);
       return item;
     }));

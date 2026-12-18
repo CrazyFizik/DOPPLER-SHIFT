@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { duel, lockAndRefine, placedRound } from '../../fixtures/weapons';
 import { encounterTime, stepEncounter } from '../../../src/sim/ship/encounter';
 import { createSpaceShip, PlayerHelm, stockPds } from '../../../src/sim/ship/spaceShip';
-import { eHitSide, eSection, eSide, eUnitStatus } from '../../../src/sim/ship/enums';
+import { eHitSide, eSection, eSide } from '../../../src/sim/ship/enums';
 import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { eStreamPurpose } from '../../../src/sim/enums';
 
@@ -78,11 +78,11 @@ test('a crossing before launcher clearance cannot retrospectively trip the armed
 test('a genuine near miss bursts at closest approach outside the proximity sphere', () => {
   const { encounter, player, raider, round } = crossing();
   round.pos.y = 10;
-  const hull = raider.units.hull.structure.hitPoints;
+  const hull = raider.units.hull.structure.integrity;
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).not.toContain(round);
   expect(round.pos).toEqual({ x: 0, y: 10 });
-  expect(hull - raider.units.hull.structure.hitPoints).toBeCloseTo(62.5, 10);
+  expect(hull - raider.units.hull.structure.integrity).toBeCloseTo(25, 10);
   expect(encounter.combatReports.get(player.id)!.find(event => event.kind === 'hit')!.time).toBe(0.5);
 });
 
@@ -109,23 +109,23 @@ test('a second moving ship takes fragments at the same time even if it ends outs
   const { encounter, player } = crossing();
   player.helm.s.pos = { x: -5, y: 100 };
   player.helm.s.vel = { x: 0, y: -200 };
-  const hull = player.units.hull.structure.hitPoints;
+  const hull = player.units.hull.structure.integrity;
   stepEncounter(encounter, 1);
   expect(player.helm.s.pos.y).toBeCloseTo(-100, 10);
-  // At t = 0.375 s it is 25 km from the burst: 250 * (5 / 25)^2 = 10 points.
-  expect(hull - player.units.hull.structure.hitPoints).toBeCloseTo(10, 10);
+  // At t = 0.375 s it is 25 km from the burst: 100 * (5 / 25)^2 = 4 points.
+  expect(hull - player.units.hull.structure.integrity).toBeCloseTo(4, 10);
 });
 
 test('clearance arms the fuse in time for a later proximity entry in the same step', () => {
   const { encounter, player, raider, round } = crossing();
   player.helm.s.pos = { x: 0, y: 0 };
-  raider.helm.s.pos = { x: 40, y: 0 };
+  raider.helm.s.pos = { x: 70, y: 0 };
   round.pos = { x: 0, y: 0 };
   round.vel = { x: 100, y: 0 };
   round.armed = false;
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).not.toContain(round);
-  expect(round.pos.x).toBeCloseTo(35, 10);
+  expect(round.pos.x).toBeCloseTo(65, 10);
   expect(player.weapons.hull).toBe(100);
 });
 
@@ -200,7 +200,7 @@ test('near-miss memory belongs to the approached ship, never to another opening 
   raider.helm.s.pos = { x: 20, y: 10 };
   round.vel.x = 20;
   const other = createSpaceShip(3, { side: eSide.Red, hullNumber: 73 }, new PlayerHelm());
-  other.helm.s.pos = { x: -20, y: 20 };
+  other.helm.s.pos = { x: -20, y: 35 };
   stockPds(other, 0);
   encounter.ships.push(other);
   stepEncounter(encounter, 1);
@@ -235,7 +235,7 @@ test('a newly launched round cannot fly or arm in the interval before its launch
   // The real launch is followed by a controlled straight intercept in the next interval.
   const start = { ...round.pos };
   trial.player.helm.s.vel = { x: 0, y: 0 };
-  trial.raider.helm.s.pos = { x: start.x + 40, y: start.y };
+  trial.raider.helm.s.pos = { x: start.x + 70, y: start.y };
   trial.raider.helm.s.vel = { x: 0, y: 0 };
   stockPds(trial.raider, 0);
   round.vel = { x: 100, y: 0 };
@@ -243,7 +243,7 @@ test('a newly launched round cannot fly or arm in the interval before its launch
   stepEncounter(trial.encounter, 1);
   const hit = trial.encounter.combatReports.get(trial.player.id)!.find(event => event.kind === 'hit')!;
   expect(hit.time).toBeGreaterThanOrEqual(launch.time);
-  expect(hit.time - launch.time).toBeCloseTo(0.35, 10);
+  expect(hit.time - launch.time).toBeCloseTo(0.65, 10);
   expect(hit.time).toBeLessThan(encounterTime(trial.encounter));
 });
 
@@ -252,7 +252,7 @@ test('a reactor flash uses the moving observer position at the same burst time',
   player.helm.s.pos = { x: -5, y: 100 };
   player.helm.s.vel = { x: 0, y: -200 };
   // An already failed drive turns the next real impact into the existing reactor loss path.
-  raider.units.flight.mainEngine.condition = { status: eUnitStatus.Destroyed, health: -1 };
+  raider.units.flight.mainEngine.Destroy();
   stepEncounter(encounter, 1);
   expect(encounter.blasts).toHaveLength(1);
   expect(encounter.blasts[0]).toMatchObject({ pos: { x: 0, y: 0 }, time: 0.375 });

@@ -20,7 +20,7 @@ function sosAnswered(run: Parameters<typeof sendSos>[0]): void {
 function expectCommissioned(ship: SpaceShip, design: ShipBlueprint): void {
   expect(ship.blueprint).toBe(design);
   expect(ship.helm.blueprint).toBe(design);
-  expect(ship.identity.fleetClass).toBe(design.fleetClass);
+  expect(ship.identity.shipType).toBe(design.shipType);
   expect(ship.units.flight.mainEngine.spec.thrust_kN).toBe(design.thruster.engine.thrust_kN);
   expect(ship.units.flight.tank.spec.capacity_t).toBe(design.propellant.capacity_t);
   expect(shipMass(ship)).toBeCloseTo(massBudget(design).dry + ship.helm.s.propellant, 8);
@@ -50,10 +50,10 @@ test('commissioning sister ships gives every combat design independently owned i
       for (const unit of allUnits(first.units)) {
         const id = unit.spec.installationId;
         expect(unitsInSection(first.units, layout[id].section), design.id + '.' + id).toContain(unit);
-        unit.condition.health = 0.25;
+        unit.Destroy();
         unit.powered = false;
         const other = unitById(sister.units, id);
-        expect(other?.health, design.id + '.' + id).toBe(1);
+        expect(other?.destroyed, design.id + '.' + id).toBe(false);
         expect(other?.powered, design.id + '.' + id).toBe(true);
       }
       const sectionMass = HULL_SECTIONS.flatMap(section => unitsInSection(first.units, section))

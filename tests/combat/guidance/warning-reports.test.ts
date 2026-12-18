@@ -21,7 +21,7 @@ test('the receiver distinguishes search emissions, a ship lock and a torpedo loc
   step(1);
   expect(raider.rwr.lock).toBe(true);
   expect(warning()).toBe('RADAR LOCK');
-  expect(warningText({ rwr: { ...raider.rwr, seeker: true } })).toBe('TORPEDO LOCK · RADAR LOCK');
+  expect(warningText({ rwr: { ...raider.rwr, seeker: true } })).toBe('TORPEDO LOCK / RADAR LOCK');
   expect(combatFeedback(encounter, raider.id).filter(r => r.kind === 'lock-warning')).toHaveLength(1);
   order({ kind: 'lock', track: null });
   step(1);

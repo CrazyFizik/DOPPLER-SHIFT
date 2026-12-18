@@ -1,3 +1,5 @@
+import { bridgeFixture } from './fixtures/sensors';
+import { contact, KESTREL_IFF } from './fixtures/hunter';
 // The commander (fleetCommand.ts) works at the macro level: it forms groups, gives each one
 // general order and recalls whole groups; captains report up and act on the situation.
 import { expect, test } from 'vitest';
@@ -9,10 +11,9 @@ import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import type { Track } from '../src/sim/sensors/tracker';
-import { eNavy, eShipTypeCode, eSide, eUnitStatus, eFleetClass } from '../src/sim/ship/enums';
+import type { ContactRecord } from '../src/sim/sensors/picture/ContactRecord';
+import { eNavy, eSide, eShipType } from '../src/sim/ship/enums';
 import { eGroupRole } from '../src/sim/ai/enums';
-import { eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 
 function captainShip(id: number, pos = { x: 0, y: 0 }) {
   const flight = createDefaultFlight();
@@ -20,12 +21,7 @@ function captainShip(id: number, pos = { x: 0, y: 0 }) {
   return createSpaceShip(id, { side: eSide.Red, hullNumber: id }, flight, new AiCaptain([pos], 0, id));
 }
 
-const enemy = (pos: { x: number; y: number }): Track => ({
-  createdAt: 0,
-  number: 9, key: 1, status: eTrackStatus.Confirmed, sources: [eTrackSource.Radar], sourceSeen: {}, cov: { pp: 0.5, pv: 0, vv: 0 }, pos, vel: { x: 0, y: 0 },
-  radial: 0, errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 }, rangePlots: [], bearingPlots: [], lastRange: 0,
-  lastBearing: 0, lastUpdate: 0, updates: 3, iff: { name: 'Kestrel', fleetClass: eFleetClass.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue },
-});
+const enemy = (pos: { x: number; y: number }): ContactRecord => contact(9, { key: 1, pos, iff: { ...KESTREL_IFF } });
 
 type Ship = ReturnType<typeof captainShip>;
 const decide = (ships: Ship[]) => { for (const ship of ships) ship.controller.orders(ship, SIM_DT); };
@@ -39,7 +35,7 @@ test('a CONTACT from one captain sends a free hunter group to ATTACK; its escort
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
   command.form([scout], eGroupRole.Patrol, patrol(scout.helm.s.pos));
   const hunters = command.form([leader, wing], eGroupRole.Hunter, patrol(leader.helm.s.pos), [{ x: 0, y: 0 }, { x: 60, y: 0 }]);
-  scout.sensors.tracker.tracks = [enemy({ x: 3_000, y: 0 })];
+  bridgeFixture(scout).tracks = [enemy({ x: 3_000, y: 0 })];
   decide([scout, leader, wing]);
   const reports = command.step([scout, leader, wing], 0);
   expect(reports.map(report => report.kind)).toContain('contact');
@@ -54,11 +50,11 @@ test('a lost contact is reported LOST and a free hunter group goes to look where
   const hunter = captainShip(3, { x: 20_000, y: 0 });
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
   command.form([scout], eGroupRole.Patrol, patrol(scout.helm.s.pos));
-  scout.sensors.tracker.tracks = [enemy({ x: 3_000, y: 0 })];
+  bridgeFixture(scout).tracks = [enemy({ x: 3_000, y: 0 })];
   decide([scout, hunter]);
   command.step([scout, hunter], 0);
   command.form([hunter], eGroupRole.Hunter, patrol(hunter.helm.s.pos));
-  scout.sensors.tracker.tracks = [];
+  bridgeFixture(scout).tracks = [];
   for (let i = 0; i < 300; i++) decide([scout, hunter]);
   const reports = command.step([scout, hunter], 5);
   expect(reports.some(report => report.kind === 'lost')).toBe(true);
@@ -70,7 +66,7 @@ test('WINCHESTER recalls the whole group; a lost leader is replaced by the next 
   const wing = captainShip(3, { x: 5_060, y: 0 });
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
   const group = command.form([leader, wing], eGroupRole.Hunter, { kind: 'attack', point: { x: 0, y: 0 } }, [{ x: 0, y: 0 }, { x: 60, y: 0 }]);
-  leader.units.hull.structure.condition = { status: eUnitStatus.Destroyed, health: 0 };
+  leader.units.hull.structure.Destroy();
   command.step([leader, wing], 0);
   expect(group.leader).toBe(wing.id);
   expect(order(wing)).toBe('attack');
@@ -89,7 +85,7 @@ test('DAMAGE recalls a group by roulette: with half the hull lost, about half th
     const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(seed));
     const group = command.form([ship], eGroupRole.Hunter, patrol(ship.helm.s.pos));
     decide([ship]);
-    ship.units.hull.structure.condition = { status: eUnitStatus.Damaged, health: 0.5 };
+    ship.units.hull.structure.SetIntegrityFraction(0.5);
     for (let i = 0; i < 300; i++) decide([ship]);
     command.step([ship], 5);
     if (group.recalled) recalled++;
@@ -102,7 +98,7 @@ const radarOn = (ship: Ship, dt = HUNTER_TUNING.decide_s) => ship.controller.ord
 
 test('a formation-service type never forms a group alone; an independent type may', () => {
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
-  const swift = (id: number) => createSpaceShip(id, { side: eSide.Red, hullNumber: id, blueprint: fleetProject(eNavy.Royal, eFleetClass.Boat, 1) }, new AiCaptain([{ x: 0, y: 0 }], 0, id));
+  const swift = (id: number) => createSpaceShip(id, { side: eSide.Red, hullNumber: id, blueprint: fleetProject(eNavy.Royal, eShipType.PatrolBoat, 1) }, new AiCaptain([{ x: 0, y: 0 }], 0, id));
   expect(() => command.form([swift(2)], eGroupRole.Patrol, patrol({ x: 0, y: 0 }))).toThrow(RangeError);
   expect(command.form([swift(3), swift(4)], eGroupRole.Patrol, patrol({ x: 0, y: 0 })).members).toEqual([3, 4]);
   expect(command.form([captainShip(5)], eGroupRole.Hunter, patrol({ x: 0, y: 0 })).members).toEqual([5]);
@@ -117,7 +113,7 @@ test('radar discipline: a group leader always searches; the escort lights up onc
   // Nothing about: the leader searches all the same, the wing stays dark.
   expect(radarOn(leader)).toBe(true);
   expect(radarOn(wing)).toBe(false);
-  for (const ship of [leader, wing]) ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
+  for (const ship of [leader, wing]) bridgeFixture(ship).tracks = [enemy({ x: 20_000, y: 0 })];
   const captain = leader.controller as AiCaptain;
   // The leader goes out at the crew's pace (mean `reaction_s`); until then the wing stays dark.
   let decisions = 0;
@@ -136,7 +132,7 @@ test('a ship on its own lights its radar only while an enemy or an unknown is ab
   command.form([ship], eGroupRole.Hunter, patrol(ship.helm.s.pos));
   command.step([ship], 0);
   expect(radarOn(ship)).toBe(false);
-  ship.sensors.tracker.tracks = [enemy({ x: 20_000, y: 0 })];
+  bridgeFixture(ship).tracks = [enemy({ x: 20_000, y: 0 })];
   expect(radarOn(ship)).toBe(true);
 });
 
@@ -166,7 +162,7 @@ test.each([
   let out = 0;
   for (let seed = 1; seed <= runs; seed++) {
     const ship = postCaptain(seed, undefined, reaction_s);
-    ship.sensors.tracker.tracks = [enemy({ x: 1_000 + outside, y: 0 })];
+    bridgeFixture(ship).tracks = [enemy({ x: 1_000 + outside, y: 0 })];
     for (let i = 0; i < decisions(watched) && !(ship.controller as AiCaptain).engaged; i++) radarOn(ship);
     if ((ship.controller as AiCaptain).engaged) out++;
   }
@@ -179,13 +175,13 @@ test('a target far beyond a torpedo shot almost never draws the captain from its
   let locked = 0;
   for (let seed = 1; seed <= 100; seed++) {
     const free = postCaptain(seed);
-    free.sensors.tracker.tracks = [enemy({ x: 37_000, y: 0 })];
+    bridgeFixture(free).tracks = [enemy({ x: 37_000, y: 0 })];
     for (let i = 0; i < decisions(3_600) && !(free.controller as AiCaptain).engaged; i++) radarOn(free);
     if ((free.controller as AiCaptain).engaged) out++;
     // Under a LOCK the post's pull is gone: the crew's pace alone (10 min: 1 − e⁻² of the time).
     const fired = postCaptain(seed);
     fired.rwr.lock = true;
-    fired.sensors.tracker.tracks = [enemy({ x: 37_000, y: 0 })];
+    bridgeFixture(fired).tracks = [enemy({ x: 37_000, y: 0 })];
     for (let i = 0; i < decisions(600) && !(fired.controller as AiCaptain).engaged; i++) radarOn(fired);
     if ((fired.controller as AiCaptain).engaged) locked++;
   }
@@ -197,7 +193,7 @@ test('away from its post a captain breaks off at (1 − w(own))/dwell_s; at its 
   const brokeOff = (at: { x: number; y: number }, seed: number) => {
     const ship = postCaptain(seed, at);
     // A target close by: the captain goes out to it.
-    ship.sensors.tracker.tracks = [enemy({ x: at.x + 500, y: 0 })];
+    bridgeFixture(ship).tracks = [enemy({ x: at.x + 500, y: 0 })];
     const captain = ship.controller as AiCaptain;
     for (let i = 0; i < decisions(7_200) && !captain.engaged; i++) radarOn(ship);
     expect(captain.engaged).toBe(true);

@@ -42,7 +42,7 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
       : crew.status === eCrewStatus.Dead ? 'ALL HANDS LOST' : 'STATUS UNKNOWN');
     set('score', String(run.score));
     set('kills', String(run.kills));
-    set('tasks', String(run.missions.filter(mission => mission.status === eMissionStatus.Done).length));
+    set('tasks', String(run.ceres?.Completed ?? run.missions.filter(mission => mission.status === eMissionStatus.Done).length));
     set('seed', String(run.seed));
     panel.hidden = false;
     panel.querySelector<HTMLButtonElement>('#run-new')!.focus();

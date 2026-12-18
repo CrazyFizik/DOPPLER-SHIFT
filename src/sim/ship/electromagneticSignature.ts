@@ -8,6 +8,8 @@ import type { Transmission } from '../sensors/signature';
 import { HULL_LAYOUTS, type InstallationId } from './equipment';
 import type { SpaceShip } from './spaceShip';
 import { allUnits } from './units';
+import { CommsTerminal } from '../comms/CommsTerminal';
+import { ChannelPlan } from '../sensors/ChannelPlan';
 
 /** One unintentional tone a fitted model leaks, as effective radiated power in watts (radarEquation.esmPowerOfEirp). */
 export interface EquipmentLine {
@@ -28,6 +30,7 @@ for (const [slot, models] of Object.entries(catalogue)) {
         || line.eirp_W < 0 || line.thrustEirp_W < 0 || (slot !== 'mainEngine' && line.thrustEirp_W !== 0)) {
         dataError('emSignatures.json', `${slot}.${model}`, 'expected a positive frequency and non-negative leakage powers');
       }
+      if (!ChannelPlan.OnCentre(line.band_GHz)) dataError('emSignatures.json', `${slot}.${model}.${index}`, 'expected a line on an ESM channel centre (ChannelPlan)');
     }
   }
 }
@@ -35,6 +38,28 @@ for (const [slot, models] of Object.entries(catalogue)) {
 /** Every fitted model has an explicit profile, including empty profiles for passive structures. */
 export function equipmentLines(slot: InstallationId, model: string): readonly EquipmentLine[] {
   return catalogue[slot]?.[model] ?? dataError('emSignatures.json', `${slot}.${model}`, 'missing equipment spectrum');
+}
+
+const fittedLines = new WeakMap<ShipBlueprint, readonly EquipmentLine[]>();
+/** Every catalogue line a design's fitted models leak, its comms terminal's net leak aside. */
+export function designLines(bp: ShipBlueprint): readonly EquipmentLine[] {
+  const cached = fittedLines.get(bp);
+  if (cached) return cached;
+  const fitted = HULL_LAYOUTS[bp.layout];
+  const selected: Partial<Record<InstallationId, string>> = {
+    mainEngine: bp.thruster.engine.id, radar: bp.radar.id, fireControl: bp.radar.fireControl.id,
+    ew: bp.ew.id, pds: bp.pds.id,
+  };
+  const result = Object.values(fitted).flatMap((installation) =>
+    equipmentLines(installation.installationId, selected[installation.installationId] ?? installation.model!));
+  Object.freeze(result);
+  fittedLines.set(bp, result);
+  return result;
+}
+
+/** The model of a design's comms terminal. */
+export function commsModelOf(bp: ShipBlueprint): string | undefined {
+  return Object.values(HULL_LAYOUTS[bp.layout]).find((installation) => installation.installationId === 'comms')?.model;
 }
 
 const nominal = new WeakMap<ShipBlueprint, readonly Readonly<Emission>[]>();
@@ -53,19 +78,7 @@ function nominalEmission(line: EquipmentLine): Readonly<Emission> {
 export function equipmentEmissions(bp: ShipBlueprint): readonly Readonly<Emission>[] {
   const cached = nominal.get(bp);
   if (cached) return cached;
-  const fitted = HULL_LAYOUTS[bp.layout];
-  const selected: Partial<Record<InstallationId, string>> = {
-    mainEngine: bp.thruster.engine.id, radar: bp.radar.id, fireControl: bp.radar.fireControl.id,
-    ew: bp.ew.id, pds: bp.pds.id,
-  };
-  const result: Readonly<Emission>[] = [];
-  for (const installation of Object.values(fitted)) {
-    const model = selected[installation.installationId] ?? installation.model!;
-    for (const line of equipmentLines(installation.installationId, model)) {
-      result.push(nominalEmission(line));
-    }
-  }
-  Object.freeze(result);
+  const result: readonly Readonly<Emission>[] = Object.freeze(designLines(bp).map(nominalEmission));
   nominal.set(bp, result);
   return result;
 }
@@ -75,8 +88,8 @@ const installed = new WeakMap<SpaceShip, readonly InstalledLine[]>();
 
 /**
  * Weak module leakage, inspired by the component spectrum in Objects in Space. Values are our
- * own: watts to kilowatts of stray radiation, heard tens to hundreds of km (a fusion drive's at full
- * thrust about 1,000 km), far below deliberate radar interception ranges.
+ * own game parameters. Distinctive tones carry about 1,000–1,500 km on a healthy
+ * reference receiver. The rest mostly overlap or require shorter distances.
  * Switching a unit off or losing its power removes its lines. Passive receivers are not radars;
  * these tiny local-oscillator leaks supply no illumination to passive coherent location.
  */
@@ -84,7 +97,9 @@ export function equipmentTransmissions(ship: SpaceShip): Transmission[] {
   if (ship.weapons.destroyed) return [];
   let lines = installed.get(ship);
   if (!lines) {
-    lines = allUnits(ship.units).flatMap((unit) => equipmentLines(unit.spec.installationId, unit.spec.modelId)
+    // The comms terminal's leak lies on the net it is tuned to, so it comes from the unit, not the catalogue.
+    lines = allUnits(ship.units).flatMap((unit) => [...equipmentLines(unit.spec.installationId, unit.spec.modelId),
+      ...(unit instanceof CommsTerminal ? unit.LeakLines() : [])]
       .map((line, index) => ({ unit, line, params: emittedParams({ band_GHz: line.band_GHz,
         prf_kHz: 0, pulse_us: 0, draw_MW: 0 }, fingerprintOf(
         `${ship.identity.side}:${ship.identity.pennant}:${ship.identity.name}`, `${unit.spec.installationId}:${index}`)) })));

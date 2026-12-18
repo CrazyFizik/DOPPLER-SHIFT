@@ -1,9 +1,9 @@
-// The opening's promise (sector-generation 9, stage 1): a player who sits quiet at New Khiva is
+import { ContactQueries } from '../../../src/sim/sensors/picture/ContactQueries';
+// A player who sits quiet at New Khiva is
 // not found by the first patrol within the first game hour, and hears that patrol first.
 import { expect, test } from 'vitest';
 import { advanceSectorFrame, createSectorRun } from '../../../src/game/sector';
 import { eTrackStatus } from '../../../src/sim/sensors/enums';
-import { inTrackGate } from '../../../src/sim/sensors/tracker';
 import { eSide } from '../../../src/sim/ship/enums';
 import type { SpaceShip } from '../../../src/sim/ship/spaceShip';
 
@@ -13,9 +13,9 @@ const HOUR_S = 3_600;
 // PCL echo can retain the player's key: the referee also requires the actual hull to fit the
 // contact's existing position/bearing gate, with the same uncertainty the simulation uses for IFF.
 function confirmedContact(observer: SpaceShip, target: SpaceShip, time: number): boolean {
-  return observer.sensors.tracker.tracks.some(track => track.key === target.id
+  return observer.sensors.contacts.Records.some(track => track.key === target.id
     && track.status === eTrackStatus.Confirmed
-    && inTrackGate(track, observer.helm.s.pos, target.helm.s.pos, time));
+    && ContactQueries.InGate(track, observer.helm.s.pos, target.helm.s.pos, time));
 }
 
 test.each([1, 7, 19])('seed %s: a quiet start stays unconfirmed for an hour and hears the patrol first', seed => {

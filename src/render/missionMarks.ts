@@ -4,6 +4,7 @@
 import type { Mission } from '../game/sector';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
+import { strokeVisibleCirclePx, strokeVisibleSegmentPx } from './trackExtension';
 import { eMissionStatus } from '../game/enums';
 
 /** Task colour: sea green, apart from every contact colour (allies are blue), our torpedoes and the sensor bearings. */
@@ -40,10 +41,7 @@ export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: 
     ctx.strokeStyle = mark.color;
     ctx.fillStyle = mark.color;
     ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.lineTo(to.x, to.y);
-    ctx.stroke();
+    strokeVisibleSegmentPx(ctx, cam, from, to);
     if (inside(to)) continue;
     const edge = edgePoint(inside(from) ? from : { x: cam.widthPx / 2, y: cam.heightPx / 2 }, to, box);
     const bearing = ((90 - Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
@@ -83,9 +81,10 @@ export function drawMissionMarks(ctx: CanvasRenderingContext2D, cam: Camera, mis
       const points = mission.route.map((point) => worldToScreen(cam, point));
       ctx.globalAlpha = 0.55;
       ctx.setLineDash([10, 8]);
-      ctx.beginPath();
-      points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.stroke();
+      let distance = 0;
+      for (let i = 1; i < points.length; i++) {
+        distance = strokeVisibleSegmentPx(ctx, cam, points[i - 1], points[i], distance);
+      }
       ctx.setLineDash([]);
       const [a, b] = points.slice(-2);
       const heading = Math.atan2(b.y - a.y, b.x - a.x);
@@ -103,9 +102,7 @@ export function drawMissionMarks(ctx: CanvasRenderingContext2D, cam: Camera, mis
       const r = Math.max(6, mission.radius_km / cam.kmPerPx);
       ctx.globalAlpha = 0.5;
       ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.stroke();
+      strokeVisibleCirclePx(ctx, cam, c, r);
       ctx.setLineDash([]);
       ctx.globalAlpha = 0.85;
       if (mission.marker) ctx.fillText(mission.marker, c.x - ctx.measureText(mission.marker).width / 2, c.y - r - 6);

@@ -10,7 +10,7 @@ import { shipView } from '../src/sim/ship/view';
 import { AUTOPILOT_TIER } from '../src/sim/flight/installed';
 import { vec } from '../src/sim/vec';
 import { eStreamPurpose } from '../src/sim/enums';
-import { eSide, eFleetClass } from '../src/sim/ship/enums';
+import { eSide, eShipType } from '../src/sim/ship/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
 test('the Burevestnik units add up to its mass budget: 400 t dry, 1,220 t wet', () => {
@@ -55,10 +55,10 @@ test('a 15-minute forecast leaves the units, the ship and every random stream un
   const referenceRadar = streamFor(reference, 1, eStreamPurpose.Radar);
   referenceRadar();
   const body = structuredClone(ship.helm.s);
-  const conditions = allUnits(ship.units).map((unit) => ({ ...unit.condition }));
+  const conditions = allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.fullRepair_s]);
   predictFlightTrack(ship.helm, Math.round(15 * 60 / SIM_DT));
   expect(ship.helm.s).toEqual(body);
-  expect(allUnits(ship.units).map((unit) => unit.condition)).toEqual(conditions);
+  expect(allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.fullRepair_s])).toEqual(conditions);
   expect(radar()).toBe(referenceRadar());
 });
 
@@ -75,9 +75,9 @@ test('random streams are per ship and purpose: a new consumer shifts no one else
 
 test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its transponder answers IFF', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  expect(identityLabel(ship.identity)).toBe('Burevestnik · FS · F11 · III');
-  expect(interrogate(ship)).toEqual({ name: 'Burevestnik', fleetClass: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
-  ship.transponder.on = false;
+  expect(identityLabel(ship.identity)).toBe('Burevestnik FS F11 III');
+  expect(interrogate(ship)).toEqual({ name: 'Burevestnik', shipClass: 'Burevestnik', shipType: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
+  ship.transponder.Switch(false);
   expect(interrogate(ship)).toBeNull();
   const view = shipView(ship);
   expect(view.identity.pennant).toBe('F11');
@@ -87,10 +87,10 @@ test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its t
 
 test('the reply uses the registered name and hull class even when the rank and pennant group match Kestrel', () => {
   const frigate = createSpaceShip(2, {
-    name: 'Patrol & Survey', side: eSide.Blue, hullNumber: 18, blueprint: { ...KESTREL_BLUEPRINT, fleetClass: eFleetClass.Frigate },
+    name: 'Patrol & Survey', side: eSide.Blue, hullNumber: 18, blueprint: { ...KESTREL_BLUEPRINT, name: 'Surveyor', shipType: eShipType.Frigate },
   }, new PlayerHelm());
   expect(frigate.identity.rank).toBe('III');
-  expect(interrogate(frigate)).toEqual({ name: 'Patrol & Survey', fleetClass: 'frigate', side: 'blue', pennant: 'F18', prefix: 'FF', rank: 'III' });
+  expect(interrogate(frigate)).toEqual({ name: 'Patrol & Survey', shipClass: 'Surveyor', shipType: 'frigate', side: 'blue', pennant: 'F18', prefix: 'FF', rank: 'III' });
 });
 
 test('registered mass yields ranks IV, III, II and I at the band edges', () => {
@@ -101,7 +101,7 @@ test('registered mass yields ranks IV, III, II and I at the band edges', () => {
   expect(rankOf(1500)).toBe('II');
   expect(rankOf(4999)).toBe('II');
   expect(rankOf(5000)).toBe('I');
-  expect(pennantOf(eFleetClass.Battlecruiser, 72)).toBe('R72');
+  expect(pennantOf(eShipType.Battlecruiser, 72)).toBe('R72');
 });
 
 test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () => {
@@ -111,16 +111,18 @@ test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () 
   expect(AUTOPILOT_TIER).toEqual({ reactive: 'I', bangBang: 'II', zem: 'III' });
 });
 
-test('a ship sails with the types aboard in its tubes in turn: Burevestnik has FAST in tube 1 and ARM in tube 2', () => {
+test('a ship sails with the types aboard in its tubes in turn: Burevestnik has SARH in tube 1 and ARM in tube 2', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  expect(ship.weapons.tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['fast', 'fast'], ['arm', 'arm']]);
-  expect(ship.weapons.stores).toEqual({ fast: (ship.blueprint.loadout.fast ?? 0) - 1, arm: (ship.blueprint.loadout.arm ?? 0) - 1 });
+  expect(ship.weapons.tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['sarh', 'sarh'], ['arm', 'arm']]);
+  expect(ship.weapons.stores).toEqual({ sarh: 15, cmd: 8, arm: 7 });
 });
 
 test('IFF: an open transponder answers anyone; dark, a navy answers only its own side', () => {
   const ship = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
-  expect(interrogate(ship, eSide.Blue)?.name).toBe(ship.identity.name);
-  ship.transponder.on = false;
-  expect(interrogate(ship, eSide.Blue)).toBeNull();
-  expect(interrogate(ship, eSide.Red)?.name).toBe(ship.identity.name);
+  const blue = createSpaceShip(2, { side: eSide.Blue, hullNumber: 73 }, createDefaultFlight(), new PlayerHelm());
+  const red = createSpaceShip(3, { side: eSide.Red, hullNumber: 74 }, createDefaultFlight(), new PlayerHelm());
+  expect(interrogate(ship, blue)?.name).toBe(ship.identity.name);
+  ship.transponder.Switch(false);
+  expect(interrogate(ship, blue)).toBeNull();
+  expect(interrogate(ship, red)?.name).toBe(ship.identity.name);
 });

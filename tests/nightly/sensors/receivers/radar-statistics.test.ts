@@ -25,7 +25,7 @@ function frames(count: number, others: Signature[], environment: Environment = e
   return plots;
 }
 
-test('thermal false alarms: N_cells · Pfa per frame on average, within 10 % over 5000 frames (§10.2)', () => {
+test('thermal false alarms: N_cells · Pfa per frame on average, within 10 % over 5000 frames', () => {
   const radar = { ...createRadar(0, REFERENCE_RADAR), on: true };
   const random = createRng(5);
   let count = 0;
@@ -34,7 +34,7 @@ test('thermal false alarms: N_cells · Pfa per frame on average, within 10 % ove
   expect(Math.abs(count - expected)).toBeLessThan(0.1 * expected);
 });
 
-test('a radar on our channel throws plots along its bearing; another channel removes them (§10.5)', () => {
+test('a radar on our channel throws plots along its bearing; another channel removes them', () => {
   const beacon = at(9, 0, 20_000, { kind: eObjectKind.Beacon, rcs: 0, aspectDependent: false, radar: { power: 1, channel: 0, ...illumination() } });
   const along = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.abs(p.bearing - Math.PI / 2) < 0.02).length;
   expect(along(frames(100, [beacon]))).toBeGreaterThan(300);
@@ -55,12 +55,19 @@ test('clutter fills a debris field; MTI notches it out, and the asteroid moving 
     fields: [{ center: { x: 5_000, y: 0 }, radius_km: 1_000, vel: { x: 0.3, y: 0 }, clutterPerFrame: 30 }],
     objects: [], nextId: 1000,
   };
-  const rock = at(1001, 5_000, 300, { kind: eObjectKind.Asteroid, aspectDependent: false, vel: { x: 0.3, y: 0 } });
-  const inField = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.hypot(p.pos.x - 5_000, p.pos.y) < 1_100);
+  // A co-moving body stays in the local background even away from the centre.
+  const field = environment.fields[0];
+  const rock = at(1001, field.center.x, field.center.y, { kind: eObjectKind.Asteroid, aspectDependent: false, vel: { ...field.vel } });
+  const inField = (plots: ReturnType<typeof frames>) => plots.filter((p) => Math.hypot(p.pos.x - field.center.x, p.pos.y - field.center.y) < 1_100);
   const plain = inField(frames(50, [rock], environment));
   expect(plain.length).toBeGreaterThan(1000);
   expect(plain.some((p) => p.objectId === 1001)).toBe(true);
   const notched = inField(frames(50, [rock], environment, { mti: true }));
+  // With the same seed the remaining plots must match the empty scene, including incidental noise.
+  const background = inField(frames(50, [], emptyEnvironment(), { mti: true }));
   expect(notched.length).toBeLessThan(20);
+  expect(notched).toEqual(background);
+  const offset = inField(frames(50, [{ ...rock, pos: { x: 5_000, y: 300 } }], environment, { mti: true }));
+  expect(offset).toEqual(background);
   expect(notched.some((p) => p.objectId === 1001)).toBe(false);
 });

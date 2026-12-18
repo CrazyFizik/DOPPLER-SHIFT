@@ -17,7 +17,7 @@ function numericalFrame(view: InertialView, goal: Goal, dt: number): GoalFrame {
   return { ...frame, r: sub(frame.r, scale(sub(frame.u, frame.w), dt / 2)) };
 }
 
-// ZEM/ZEV guidance (docs/flight/navigation-algorithms.md §2). Turn-aware planner for the axial hulls.
+// ZEM/ZEV guidance. Turn-aware planner for the axial hulls.
 // This controller is matched to semi-implicit Euler. Other selectable numerical methods remain
 // experimental with this pilot. The endpoint frame below converts SIE moments to the algebra's
 // trapezoidal form, and each burning tick prepares the next tick's force bearing.

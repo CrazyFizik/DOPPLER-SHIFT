@@ -4,25 +4,25 @@ import { AiCaptain, HUNTER_TUNING } from '../../src/sim/ai/hunter';
 import { SIM_DT } from '../../src/sim/clock';
 import { createEncounter, stepEncounter } from '../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm, type Order } from '../../src/sim/ship/spaceShip';
-import type { Track } from '../../src/sim/sensors/tracker';
+import type { ContactRecord } from '../../src/sim/sensors/picture/ContactRecord';
 import { REFERENCE_BLUEPRINT } from './radar';
-import { eShipTypeCode, eSide, eFleetClass } from '../../src/sim/ship/enums';
-import { eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
+import { eShipTypeCode, eSide, eShipType } from '../../src/sim/ship/enums';
+import { eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
 
 /** `reaction_s: 0`: the crew has its fire solution at once, for trials of what it fires. */
 export function fixture(options: { reaction_s?: number; seed?: number } = {}) {
   const patrol = [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 0, y: 750 }];
   const captain = new AiCaptain(patrol, 0, options.seed ?? 1, options);
   // Loader and salvo rules are tested on a four-tube corvette, whatever the current design carries.
-  const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { fast: 10, arm: 6 } } }, captain);
-  // FAST in every tube to start, the magazine adjusted (a ship sails with the types in turn).
+  const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { sarh: 10, arm: 6 } } }, captain);
+  // SARH in every tube to start, the magazine adjusted (a ship sails with the types in turn).
   for (const tube of ship.weapons.tubes) {
     if (tube.loaded === 'arm') {
       ship.weapons.stores.arm++;
-      ship.weapons.stores.fast--;
+      ship.weapons.stores.sarh--;
     }
-    tube.load = 'fast';
-    tube.loaded = 'fast';
+    tube.load = 'sarh';
+    tube.loaded = 'sarh';
   }
   return { patrol, ship, captain };
 }
@@ -58,13 +58,22 @@ export function decisions(captain: AiCaptain, ship: Parameters<AiCaptain['orders
   return orders;
 }
 
-export function contact(number: number, changes: Partial<Track>): Track {
+/** A controlled observation already published to the ship's consumers. */
+export function contact(number: number, changes: Partial<ContactRecord>): ContactRecord {
+  const bearingOnly = changes.pos === null;
+  const uncertainty = changes.uncertainty ?? (bearingOnly ? 0 : 1);
+  const errCross = changes.errCross ?? 1;
+  const sources = changes.sources ?? [eTrackSource.Radar];
+  const publishedAt = changes.lastUpdate ?? 0;
   return {
-    createdAt: 0,
-    number, key: 100 + number, status: eTrackStatus.Confirmed, sources: [eTrackSource.Radar], sourceSeen: {}, cov: { pp: 0.5, pv: 0, vv: 0 }, pos: { x: 3_000, y: 0 },
-    vel: { x: 0, y: 0 }, radial: 0, errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 },
-    rangePlots: [], bearingPlots: [], lastRange: 0, lastBearing: 0, lastUpdate: 0, updates: 3, ...changes,
+    createdAt: 0, publishedAt, reference: number,
+    mode: bearingOnly ? eTrackMode.Bearing : eTrackMode.Tracking, motionKnown: !bearingOnly,
+    uncertainty, gateError: bearingOnly ? errCross : uncertainty, velocityVariance: 0,
+    number, key: 100 + number, nContacts: 1, status: eTrackStatus.Confirmed, sources,
+    sourceSeen: Object.fromEntries(sources.map(source => [source, publishedAt])), pos: { x: 3_000, y: 0 },
+    vel: { x: 0, y: 0 }, radial: 0, errAlong: bearingOnly ? 0 : 1, errCross, bearing: 0, origin: { x: 0, y: 0 },
+    lastRange: 0, lastBearing: 0, lastUpdate: 0, updates: 3, ...changes,
   };
 }
 
-export const KESTREL_IFF = { name: 'Kestrel', fleetClass: eFleetClass.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue } as const;
+export const KESTREL_IFF = { name: 'Kestrel', shipType: eShipType.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue } as const;

@@ -17,6 +17,8 @@ export interface VelocityProjection {
 
 /** A bearing measurement before association; objectId is a truth tag, never matching evidence. */
 export interface BearingPlot {
+  /** A ghost line's stable name: a reflected intercept of a real emitter; objectId is then null. */
+  ghost?: string;
   broadcastRole?: Signature['broadcastRole'];
   kind: eBearingSensor;
   /** The object behind the plot: the truth side channel for tests and the dev view. The CMS never reads it. */
@@ -35,7 +37,7 @@ export interface BearingPlot {
   emitter: eEmitterKind | 'plume';
   /** The intercept's or the heat source's SNR (a hand-built plot may leave it out). */
   snr?: number;
-  /** ESM: the emitter's parameters as this intercept measured them (§5.2.1). */
+  /** ESM: the emitter's parameters as this intercept measured them. */
   params?: MeasuredParams;
   /**
    * IR: the received intensity, relative to a full Kestrel plume at the IRST's reference range

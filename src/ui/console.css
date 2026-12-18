@@ -7,7 +7,6 @@
   --ui-scale: 1;
   --col-inner: 300px;
   --col-outer: 290px;
-  --col-eng: 440px;
   --box-head: #0b1811;
   --box-edge: #2c4d39;
   --glow: 0 0 5px rgb(184 255 106 / 30%);
@@ -15,11 +14,7 @@
 }
 
 /* ---- the station frame ---- */
-#station-weapon, #station-engineering, #station-communication { padding: 0; overflow: hidden; container-type: normal; }
-/* ENG: the readouts take one wide column (no value wraps under its label); the schematic gets the rest. */
-#station-engineering .console { grid-template-columns: minmax(0, 1fr) calc(var(--col-eng) * var(--ui-scale)); }
-#station-engineering .rail-right { display: none; }
-#station-engineering .rail-left { overflow-y: auto; }
+#station-weapon, #station-communication { padding: 0; overflow: hidden; container-type: normal; }
 #station-navigation, .weapon-layout, .console {
   display: grid;
   grid-template-columns: minmax(0, 1fr) calc(var(--col-inner) * var(--ui-scale)) calc(var(--col-outer) * var(--ui-scale));
@@ -105,9 +100,7 @@
 [data-box="helm"] > .section { display: flex; justify-content: space-between; gap: 8px; }
 #hud-phase { letter-spacing: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--phosphor); }
 /* ORDER keys: three route keys over two drive keys. */
-.deck-keys.order-keys { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.order-keys > button { grid-column: span 2; }
-.order-keys > button:nth-child(n + 4) { grid-column: span 3; }
+.deck-keys.order-keys { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 [data-box="order"] > div { margin: 0; }
 #hud-target { font-size: 13px; }
 .contacts { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -204,62 +197,8 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
   margin: 0;
 }
 
-/* ---- ENGINEERING and COMMUNICATIONS ---- */
+/* ---- COMMUNICATIONS ---- */
 .rail .instrument { flex: none; }
-/* The schematic's type and spacing follow --ui-scale like the columns, never below a readable floor. */
-.schematic { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 4px; height: 100%; max-width: calc(1100px * var(--eng-s)); margin: 0; --eng-s: max(.85, var(--ui-scale)); }
-/* Each deck's height follows its unit count, so every unit row gets the same room. */
-.decks { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
-.deck { flex-basis: 0; min-height: min-content; }
-.schematic-title { display: flex; justify-content: space-between; color: var(--phosphor); font-size: calc(13px * var(--eng-s)); letter-spacing: .2em; }
-/* Each section is a window: its header is the section's frame (name, mass, hit points), its body the fittings. */
-.deck { display: flex; flex-direction: column; font-size: calc(12px * var(--eng-s)); border: 1px solid var(--box-edge); background: var(--panel); }
-.deck-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; margin: 0; padding: 3px calc(8px * var(--eng-s)); border-bottom: 1px solid var(--box-edge); background: var(--box-head); font: inherit; font-size: calc(13px * var(--eng-s)); --unit-color: var(--phosphor); }
-.deck-head[data-status="damaged"] { --unit-color: var(--warn); }
-.deck-head[data-status="destroyed"] { --unit-color: var(--alarm); }
-.deck-name { color: var(--label); letter-spacing: .15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.deck .unit-table { flex: 1; }
-/* The fittings: one table per section with the same fixed columns, so they line up down the ship.
-   Rows are picked for REPAIR by click or the arrow keys; the pick is marked, ordered rows show their place. */
-.unit-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: calc(14px * var(--eng-s)); }
-.unit-table col.c-order { width: 3ch; }
-.unit-table col.c-system { width: 30%; }
-.unit-table col.c-mass { width: 8ch; }
-.unit-table col.c-hp { width: 12ch; }
-.unit-table col.c-state { width: 11ch; }
-.unit-table col.c-time { width: 8ch; }
-.unit-table col.c-power { width: 6ch; }
-.unit-table th { padding: 3px 6px; color: var(--dim); font-weight: 400; font-size: calc(11px * var(--eng-s)); letter-spacing: .12em; text-align: left; border-bottom: 1px solid var(--box-edge); }
-.unit-table td { padding: calc(3px * var(--eng-s)) 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid #13261a; }
-.unit-table th:nth-child(n+4), .unit-table td:nth-child(n+4) { text-align: right; }
-.unit-table th:last-child, .unit-table td:last-child { text-align: center; }
-.unit { cursor: pointer; --unit-color: var(--phosphor); }
-.unit:nth-child(even) { background: #0c1811; }
-.unit:hover { background: #12241a; }
-.unit[data-selected] { background: #1b3523; box-shadow: inset 3px 0 0 var(--phosphor); }
-.unit[data-status="damaged"] { --unit-color: var(--warn); }
-.unit[data-status="offline"], .unit[data-status="repairing"] { --unit-color: #8f9a92; }
-.unit[data-status="destroyed"] { --unit-color: var(--alarm); }
-.unit-name { color: var(--unit-color); letter-spacing: .04em; }
-.unit-model, .unit-mass { color: var(--label); }
-.unit-order { color: var(--warn); font-weight: 700; }
-.unit-hp > span:first-child { color: var(--unit-color); }
-.unit-hp .unit-bar { display: block; margin-top: 2px; }
-.unit-state, .unit-time { color: var(--unit-color); }
-.unit-bar { height: calc(4px * var(--eng-s)); background: #0f1d15; }
-.unit-bar > i { display: block; height: 100%; background: repeating-linear-gradient(90deg, var(--unit-color) 0 6px, transparent 6px 8px); }
-.unit-power { padding: 0 4px; font-size: calc(12px * var(--eng-s)); line-height: 1.3; min-height: 0; }
-.unit-power[aria-pressed="false"] { color: var(--alarm); border-color: var(--alarm); }
-.unit[data-status="destroyed"] .unit-name { color: var(--dim); text-decoration: line-through; }
-.deck-head .unit-bar { grid-column: 1 / -1; height: calc(5px * var(--eng-s)); }
-.deck-head .unit-state { color: var(--unit-color); text-align: right; white-space: nowrap; }
-.repair-stack { margin: 2px 0 6px; padding-left: 2.2em; color: var(--label); }
-.repair-stack:empty { display: none; }
-.repair-stack li { display: flex; justify-content: space-between; }
-.repair-stack .repair-time { color: var(--warn); }
-[data-box="damage-control"] .deck-keys { grid-template-columns: 1fr; }
-[data-box="damage-control"] .deck-keys button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.deck-engine { text-align: center; color: var(--dim); font-size: calc(11px * var(--eng-s)); letter-spacing: .3em; }
 
 #station-communication .console-main { display: flex; flex-direction: column; gap: 8px; }
 #station-communication #hunter-combat-log, #station-communication .rail-right .instrument { flex: 1 1 0; min-height: 10em; }
@@ -407,7 +346,11 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 
 /* ---- ESM SPECTRUM (WPN): the selected contact's emitters, plot over a short line list ---- */
 #app .spectrum-box { flex: none; overflow: hidden; }
-#hud-spectrum-id { letter-spacing: normal; font-weight: 700; }
+#app .spectrum-box > header:first-child { align-items: center; gap: 4px; padding-block: 2px; letter-spacing: normal; white-space: nowrap; }
+#hud-spectrum-id { font-weight: 700; }
+#hud-spectrum-age { color: var(--label); font-variant-numeric: tabular-nums; }
+#hud-spectrum-age:empty { display: none; }
+#app #hud-spectrum-history { min-height: 0; padding: 1px 4px; font-size: 12px; line-height: 16px; }
 .spectrum-plot { display: block; width: 100%; height: 104px; flex: none; background: var(--bg); border: 1px solid var(--rule); }
 .spectrum-lines { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; height: calc(4 * 16px); overflow: hidden; }
 .spectrum-lines li { height: 16px; display: grid; grid-template-columns: 3.5ch 10.5ch 4.5ch 5.5ch minmax(0, 1fr); gap: 4px; line-height: 16px; font-variant-numeric: tabular-nums; color: #ff4fd8; }
@@ -489,8 +432,8 @@ button kbd { margin-left: 4px; color: var(--label); font-size: 11px; }
 /* ---- tube keys: console keys (legend left, state right) with the four key colours ---- */
 /* NAV: a grid of tube keys, four to a row (a ship with eight tubes gets two rows). */
 #app [data-role="state"] { font-weight: 700; letter-spacing: .12em; }
-#app .row[data-role="state"][data-lock="on"] { color: var(--phosphor); text-shadow: var(--glow); }
-#app .row[data-role="state"][data-lock="off"] { color: var(--alarm); }
+#app .row[data-role="state"][data-ready="on"] { color: var(--phosphor); text-shadow: var(--glow); }
+#app .row[data-role="state"][data-ready="off"] { color: var(--dim); }
 #app .tube-keys { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 2px 0 6px; }
 /* Fewer tubes fill the same row: two keys take two columns each, one key the whole row. */
 #app .tube-keys:has(> button:nth-child(2):last-child) > button { grid-column: span 2; }

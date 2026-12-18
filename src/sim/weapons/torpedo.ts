@@ -1,18 +1,12 @@
-// Torpedoes: a point mass with a vector drive and its own Δv budget, guided in two phases.
-//   Midcourse — the fitted channel: semi-active illumination or datalink track updates.
-//               Without support the round keeps its last estimate.
-//   Terminal  — the seeker opens near the aim point in the first of its type's modes that finds
-//               a target in its basket (torpedoBlueprints.ts).
-// The midcourse and the radar seekers steer by proportional navigation, a = N·Vc·λ̇ across the
-// line of sight; the infrared seeker, which measures a bearing only, by pure pursuit: it turns
-// the torpedo's own velocity onto the line of sight (WEAPON_TUNING.guidance.laws). Both burn
-// along the line to build closing speed up to a cruise speed, keeping the rest for the terminal
-// phase. Only the fuse bursts; a round that misses, has spent its Δv for a while, or has outlived
-// its last fix on the target disarms and is lost (encounter.ts).
-import { add, length, scale, sub, type Vec2 } from '../vec';
-import { seekerModes, TORPEDOES, type TorpedoBlueprint, type TorpedoType } from './torpedoBlueprints';
+// The fitted receiver supplies an estimate. The motor has a separate, finite game budget.
+// A receiver may be on from launch while the motor still observes its cruise limit.
+import { add, dot, length, scale, sub, type Vec2 } from '../vec';
+import { Steering } from './Steering';
+import { seekerModes, type TorpedoBlueprint, type TorpedoType } from './torpedoBlueprints';
+import { TorpedoCatalogue } from './TorpedoCatalogue';
 import { WEAPON_TUNING } from './tuning';
-import { eGuidanceMode, eGuidanceLaw } from './enums';
+import { eGuidanceMode, type eGuidanceLaw } from './enums';
+import type { eTubeSize } from '../ship/enums';
 
 export interface Torpedo {
   id: number;
@@ -22,12 +16,16 @@ export interface Torpedo {
   /** The owner's assigned contact number, stable even after that track is lost. */
   trackNumber: number;
   type: TorpedoType;
+  /** Captured at launch. The model survives the departure of its owner. */
+  readonly size: eTubeSize;
   /** Midcourse mode or terminal receiver currently tried; physical and virtual acquisitions are separate below. */
   mode: eGuidanceMode | null;
   /** Live ships still approached after arming at the last step's end, for a boundary near miss. */
   closest: readonly { shipId: number; distance: number }[] | null;
   pos: Vec2;
   vel: Vec2;
+  /** Inertial frame at tube release. Later manoeuvres of the launcher cannot change it. */
+  readonly launchVelocity: Vec2;
   deltaVLeft: number;
   /** The id of the object the seeker homes on, once open. */
   homing: number | null;
@@ -35,11 +33,11 @@ export interface Torpedo {
   virtualHoming?: number | null;
   /** Physical repeater behind that echo: RF illumination only, never a guidance/fuse target. */
   virtualSourceId?: number | null;
-  /** The terminal phase is open. */
+  /** Receiver selection is active. ARM and CMD start in this state. */
   seekerOn: boolean;
   burning: boolean;
-  /** The last aim estimate: position and velocity at `aimTime`. */
-  aim: { pos: Vec2; vel: Vec2; time: number };
+  /** Last observation and the time it reached the round. */
+  aim: AimPoint & { time: number };
   launched: number;
   /** Whether the torpedo ever held a target, by its seeker or its ship's datalink track. */
   held?: boolean;
@@ -54,6 +52,8 @@ export interface Torpedo {
 export interface AimPoint {
   pos: Vec2;
   vel: Vec2;
+  /** Estimated from consecutive observations, available for the next steering step only. */
+  acceleration?: Vec2;
 }
 
 /** Physical and deceptive terminal acquisitions both guide; only homing names a real object. */
@@ -68,7 +68,7 @@ export function activeSeekerIllumination(torpedo: Torpedo): number | null {
 }
 
 /** Preserve configured priority: opening the seeker is not an autonomous handoff. */
-export function requiresIllumination(torpedo: Torpedo, spec: TorpedoBlueprint = TORPEDOES[torpedo.type]): boolean {
+export function requiresIllumination(torpedo: Torpedo, spec: TorpedoBlueprint = TorpedoCatalogue.ForRound(torpedo)): boolean {
   if (!torpedo.seekerOn) return spec.midcourse?.mode === eGuidanceMode.SemiActive;
   const modes = seekerModes(spec);
   const semi = modes.indexOf(eGuidanceMode.SemiActive);
@@ -78,14 +78,14 @@ export function requiresIllumination(torpedo: Torpedo, spec: TorpedoBlueprint = 
   return semi >= 0 && semi <= modes.indexOf(torpedo.mode);
 }
 
-/** The steering law in use: the seeker mode's once the terminal phase is open. */
+/** Steering is fitted independently of the channels that update the aim. */
 export function guidanceLaw(torpedo: Torpedo): eGuidanceLaw {
-  return torpedo.seekerOn && torpedo.mode !== null ? WEAPON_TUNING.guidance.laws[torpedo.mode] : eGuidanceLaw.Proportional;
+  return TorpedoCatalogue.ForRound(torpedo).law;
 }
 
 /** Steering and boost: this tick's acceleration toward an aim point. */
-export function guidance(torpedo: Torpedo, aim: AimPoint, terminal: boolean): Vec2 {
-  const motor = TORPEDOES[torpedo.type].motor;
+export function guidance(torpedo: Torpedo, aim: AimPoint, dt: number): Vec2 {
+  const { motor, law, turnFloorFraction } = TorpedoCatalogue.ForRound(torpedo);
   const n = WEAPON_TUNING.guidance;
   if (torpedo.deltaVLeft <= 0) return { x: 0, y: 0 };
   const r = sub(aim.pos, torpedo.pos);
@@ -93,21 +93,22 @@ export function guidance(torpedo: Torpedo, aim: AimPoint, terminal: boolean): Ve
   const range = length(r);
   if (range === 0) return { x: 0, y: 0 };
   const los = scale(r, 1 / range);
-  const closing = -(r.x * v.x + r.y * v.y) / range;
-  const losRate = (r.x * v.y - r.y * v.x) / (range * range);
+  const closing = -dot(los, v);
   const across = { x: -los.y, y: los.x };
-  // Pure pursuit damps the torpedo's own velocity across the line of sight; it knows the bearing
-  // and its own motion, not the target's, so a crossing target leaves it in a tail chase.
-  let lateral = guidanceLaw(torpedo) === eGuidanceLaw.Pursuit
-    ? -(torpedo.vel.x * across.x + torpedo.vel.y * across.y) / n.pursuitTime_s
-    : n.navigationConstant * Math.max(closing, 0.5) * losRate;
-  lateral = Math.max(-motor.accel_kms2, Math.min(motor.accel_kms2, lateral));
+  const drift = dot(sub(torpedo.vel, torpedo.launchVelocity), across);
+  // Anticipate a crossing during boost. Only the lateral command uses the speed floor.
+  const turnSpeed = Math.max(closing, n.minimumClosing_kms, motor.cruise_kms * turnFloorFraction);
+  const turn = Steering.Lateral(law, drift, turnSpeed,
+    dot(v, across) / range, aim.acceleration ? dot(aim.acceleration, across) : 0);
+  const lateral = Math.max(-motor.accel_kms2, Math.min(motor.accel_kms2, turn));
   let along = 0;
-  // Midcourse keeps a share of Δv for the terminal phase; the terminal phase keeps a smaller
-  // share for its last corrections instead of spending everything on closing speed.
-  const reserve = motor.deltaV_kms * (terminal ? n.terminalReserve : n.midcourseReserve);
-  if ((terminal || closing < motor.cruise_kms) && torpedo.deltaVLeft > reserve) {
-    along = Math.sqrt(Math.max(0, motor.accel_kms2 ** 2 - lateral * lateral));
+  // The reserve belongs to corrections. Limit the combined spend on the last boost tick
+  // so that a coarse step cannot debit the reserve just to build speed.
+  const near = range < n.finalBurnRange_km;
+  const reserve = motor.deltaV_kms * (near ? n.terminalReserve : n.midcourseReserve);
+  if ((near || closing < motor.cruise_kms) && torpedo.deltaVLeft > reserve) {
+    const budget = Math.min(motor.accel_kms2, (torpedo.deltaVLeft - reserve) / dt);
+    along = Math.sqrt(Math.max(0, budget * budget - lateral * lateral));
   }
   return add(scale(across, lateral), scale(los, along));
 }

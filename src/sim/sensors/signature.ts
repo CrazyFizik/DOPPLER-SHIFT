@@ -1,4 +1,4 @@
-// What one object gives away on a tick (docs/sensors/sensor-model.md §2), frozen in the encounter's
+// What one object gives away on a tick, frozen in the encounter's
 // snapshot after flight. Sensors read only this: radar cross-section, infrared, and the emitters
 // it carries (radar on a channel, noise jammer, DRFM false targets).
 import { angleOf, sub, wrapAngle, type Vec2 } from '../vec';
@@ -6,15 +6,18 @@ import type { EmitterParams } from './emission';
 import type { Illumination } from './radarEquation';
 import { SENSOR_TUNING } from './tuning';
 import type { eEmitterKind, eBroadcastRole, eObjectKind, eSpectralClass } from './enums';
+import type { CooperativeReport } from './picture/IContactPicture';
 
 /**
- * One transmission on the air this tick (contact-picture study §5.2): what ESM hears. Its power
+ * One transmission on the air this tick: what ESM hears. Its power
  * sets how far it is heard; its parameters are the transmitting unit's own (model and fingerprint).
  */
 export interface Transmission {
   kind: eEmitterKind;
   power: number;
   params: EmitterParams;
+  /** A noise emitter's band, MHz: its noise raises every ESM channel inside it (LinkMargin.EsmJamToNoise). */
+  bandwidth_MHz?: number;
   /** An addressed emission (a LOCK): only this receiver's ESM hears it. */
   receiverId?: number;
   /** A beam held on one receiver (an active seeker homing): that receiver hears this power, everyone else `power`. */
@@ -31,6 +34,9 @@ export interface DrfmGhost {
 }
 
 export interface Signature {
+  /** Private catalogue sample for an actual observation. A wreck retains only its design. */
+  readonly blueprintId?: string;
+  readonly wreck?: boolean;
   /** Public game label carried by an active radio transmission. Silent objects reveal no label. */
   broadcastRole?: eBroadcastRole;
   id: number;
@@ -40,6 +46,8 @@ export interface Signature {
   heading: number;
   /** Radar cross-section, m² (a ship's: in profile). */
   rcs: number;
+  /** Apparent extent of a cloud of radar reflectors, km. Other echoes are points. */
+  cloudRadius_km?: number;
   /** Ships only: the cross-section depends on aspect (nose 1×, beam 3×). */
   aspectDependent: boolean;
   /** Infrared relative to a full main-drive plume: the plume, or a flare, plus the radiators. */
@@ -48,6 +56,8 @@ export interface Signature {
   irClass?: eSpectralClass | null;
   /** Everything it transmits this tick (ESM). */
   transmissions?: Transmission[];
+  /** Its transponder's reply on the air: decoded by every ESM that hears the burst. */
+  reply?: CooperativeReport;
   /** Main-drive throttle, 0–1: our own plume closes the stern cone (baffles). */
   throttle: number;
   /**
@@ -61,6 +71,8 @@ export interface Signature {
   jammer: number;
   /** Active DRFM false targets, or null. */
   drfm: DrfmGhost[] | null;
+  /** One repeater episode clock for all receivers. An untimed input describes a single sampled frame. */
+  markerMotion?: { readonly age_s: number; readonly duration_s: number };
   /** A torpedo's launching ship: it knows its own torpedoes over the datalink, not as contacts. */
   ownerId?: number;
 }
@@ -75,7 +87,7 @@ export function thresholdFor(pfa: number): number {
 /** The SNR that gives Pd = 0.5 at the default threshold (a radar's quoted detection range). */
 export const SNR_REF = thresholdFor(SENSOR_TUNING.radar.pfa) / Math.LN2 - 1;
 
-/** Pd = exp(−T / (1 + SNR)), Swerling I with a square-law detector (§3.2). */
+/** Pd = exp(−T / (1 + SNR)), Swerling I with a square-law detector. */
 export function detectionProbability(snr: number, threshold: number): number {
   return Math.exp(-threshold / (1 + snr));
 }
@@ -87,16 +99,6 @@ export function crossSection(target: Signature, observer: Vec2): number {
   const off = Math.abs(Math.sin(wrapAngle(lineOfSight - target.heading)));
   const { nose, beam } = SENSOR_TUNING.rcs;
   return target.rcs * (nose + (beam - nose) * off) / beam;
-}
-
-/**
- * ESM SNR: 1 at the range where an emitter of this power is just heard, R_esm = R_esm_ref·√P (§3.6);
- * 0 beyond the receiver's instrumented limit (esm.maxRange_km).
- */
-export function esmSnr(range: number, power: number): number {
-  if (range > SENSOR_TUNING.esm.maxRange_km) return 0;
-  const ratio = SENSOR_TUNING.esm.rangeRef_km / range;
-  return power * ratio * ratio;
 }
 
 /** The error function (Abramowitz and Stegun 7.1.26, |error| < 1.5e-7). */
@@ -118,7 +120,36 @@ export function lnNormalCdf(x: number): number {
   return -0.5 * x * x - Math.log(-x * Math.sqrt(2 * Math.PI)) + Math.log(1 - 1 / (x * x));
 }
 
-/** One IR look's correlation with the last: ρ = exp(−look/integration) of the IRST's moving average (§5.1). */
+/**
+ * The IRST's false-alarm probability per resolution cell and look for a detection threshold in σ
+ * of the star-field noise: Pfa = Φ(−T). With `irDetectionSnr` it converts the tunable threshold
+ * (`ir.detectionSnr`) to and from a false-alarm rate, as the radar's `pfa` sets its threshold.
+ */
+export function irFalseAlarm(detectionSnr: number): number {
+  return Math.exp(lnNormalCdf(-detectionSnr));
+}
+
+/** The detection threshold, in σ, that gives `pfa` per cell and look: Φ⁻¹(1 − pfa), by bisection. */
+export function irDetectionSnr(pfa: number): number {
+  let low = 0;
+  let high = 40;
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (irFalseAlarm(mid) > pfa) low = mid;
+    else high = mid;
+  }
+  return (low + high) / 2;
+}
+
+/**
+ * Range of a healthy reference IRST at the median threshold, clipped to its processing field.
+ */
+export function irstReach_km(intensity: number): number {
+  const ir = SENSOR_TUNING.ir;
+  return Math.min(ir.maxRange_km, ir.rangeRef_km * Math.sqrt(Math.max(0, intensity) / ir.detectionSnr));
+}
+
+/** One IR look's correlation with the last: ρ = exp(−look/integration) of the IRST's moving average. */
 export function irCorrelation(): number {
   return Math.exp(-SENSOR_TUNING.ir.update_s / SENSOR_TUNING.ir.integration_s);
 }
@@ -142,7 +173,7 @@ export function poisson(lambda: number, random: () => number): number {
   return count;
 }
 
-/** Is a bearing in our own stern cone while the drive burns (§4)? */
+/** Is a bearing in our own stern cone while the drive burns? */
 export function inBaffles(own: Signature, bearing: number): boolean {
   if (own.throttle <= 0) return false;
   const astern = wrapAngle(bearing - (own.heading + Math.PI));

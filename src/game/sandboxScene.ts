@@ -1,15 +1,29 @@
-// The sandbox scene: two debris fields with their asteroids, two navigation beacons on radar
-// channels A and C and an abandoned jammer buoy. All positions in km, velocities in km/s.
+// The sandbox scene: two debris fields with their asteroids and an abandoned jammer buoy; in the
+// sector, one navigation beacon at every charted station. All positions in km, velocities in km/s.
 import { ENVIRONMENT_IDS, type DebrisField, type Environment, type SpaceObject } from '../sim/environment';
+import { ActiveAsteroid } from '../sim/ActiveAsteroid';
+import { LARGE_BODIES, LargeBodies, type BodySizeClass } from '../sim/LargeBodies';
 import { createRng } from '../sim/rng';
-import { add, fromAngle } from '../sim/vec';
-import { eObjectKind } from '../sim/sensors/enums';
+import { bodyIntensity } from '../sim/ship/thermalSignature';
+import { add, fromAngle, type Vec2 } from '../sim/vec';
+import { eCategory, eObjectKind } from '../sim/sensors/enums';
+import type { eSide } from '../sim/ship/enums';
 
 const FIELDS: DebrisField[] = [
   { center: { x: 3_500, y: -2_500 }, radius_km: 1_500, vel: { x: 0.02, y: 0.01 }, clutterPerFrame: 25 },
   { center: { x: -5_000, y: 4_000 }, radius_km: 2_200, vel: { x: -0.03, y: 0.02 }, clutterPerFrame: 30 },
 ];
-const ASTEROIDS_PER_FIELD = [8, 10];
+
+/**
+ * One five-minute episode on the first rock. Scenario values for the play test: fragments of 100 m²
+ * on radar and 10 km² of dust, which glows at the rock's temperature. The fitted 3–5 µm IRST sees
+ * such a cloud only within some 230 km; a long-wave set, from some 9,000 km.
+ */
+export const EJECTION = { Start_s: 600, Lifetime_s: 300, Speed_kms: 0.1, Area_m2: 100, DustArea_m2: 1e7 } as const;
+
+function activity(body: SpaceObject): ActiveAsteroid {
+  return new ActiveAsteroid(body, { ...EJECTION, Bearing_rad: Math.atan2(-body.pos.y, -body.pos.x) });
+}
 
 /**
  * Debris in the open sector, ring by ring out from the anchorage (km from it). Each ring gets
@@ -28,18 +42,70 @@ export const SECTOR_DEBRIS = {
   /** Bearing jitter of a field off its even share of the circle, as a share of that share. */
   jitter: 0.35,
   drift_kms: 0.03,
-  /**
-   * Rocks per field: one, and one more per this many per 1,000 km of radius. Each is a real echo,
-   * a contact. Few fields, few rocks and thin clutter: every plot costs tracker work (n²).
-   */
-  asteroidsPer1000km: 0.5,
 } as const;
+
+export { LARGE_BODIES } from '../sim/LargeBodies';
+
+/** The size classes a mask keeps in play. */
+export function classesInPlay(mask: number = LARGE_BODIES.classMask): BodySizeClass[] {
+  return LargeBodies.InPlay(mask);
+}
+
+const CLASSES_IN_PLAY = classesInPlay();
+const SHARE_IN_PLAY = CLASSES_IN_PLAY.reduce((sum, sizeClass) => sum + sizeClass.share, 0);
+
+/** A diameter, km: a class by its share, then a size inside it by its slope (inverse CDF). */
+export function largeBodyDiameter(random: () => number): number {
+  let pick = random() * SHARE_IN_PLAY;
+  const classes = CLASSES_IN_PLAY;
+  let chosen: BodySizeClass = classes[classes.length - 1];
+  for (const sizeClass of classes) {
+    if (pick < sizeClass.share) {
+      chosen = sizeClass;
+      break;
+    }
+    pick -= sizeClass.share;
+  }
+  const k = 1 - chosen.slope;
+  const low = chosen.from_km ** k;
+  return (low + random() * (chosen.to_km ** k - low)) ** (1 / k);
+}
+
+/** One field's large bodies, drifting with it. */
+function fieldBodies(field: DebrisField, firstId: number, random: () => number): SpaceObject[] {
+  const count = Math.max(1, Math.round(LARGE_BODIES.per1000km * field.radius_km / 1_000));
+  const bodies: SpaceObject[] = [];
+  for (let i = 0; i < count; i++) {
+    const at = fromAngle(2 * Math.PI * random(), field.radius_km * Math.sqrt(random()));
+    const diameter = largeBodyDiameter(random);
+    bodies.push({
+      id: firstId + i, kind: eObjectKind.Asteroid, pos: add(field.center, at), vel: { ...field.vel },
+      rcs: LargeBodies.CrossSection(diameter), ir: bodyIntensity(diameter / 2), radius_km: diameter / 2,
+    });
+  }
+  return bodies;
+}
 
 /**
  * The open sector's start: debris fields on rings around the anchorage, rocks in them, nothing
  * that transmits. The sector should open quiet; the director fills it.
  */
-export function sectorEnvironment(seed = 7): Environment {
+/**
+ * One navigation beacon at every charted station, New Khiva included, on radar channels B–D in
+ * turn: channel A is the one every radar starts on, so the opening scope is clean and mutual
+ * interference comes later in the run, from ships.
+ */
+export function addStationBeacons(environment: Environment, stations: readonly { readonly pos: Vec2; readonly side?: eSide }[]): void {
+  stations.forEach((station, index) => {
+    environment.objects.push({
+      id: environment.nextId++, kind: eObjectKind.Beacon, pos: { ...station.pos }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, channel: 1 + index % 3,
+      // The holder of a station can change. Read its public side when the bridge snapshot is taken.
+      chart: { category: eCategory.Beacon, get pos() { return station.pos; }, get side() { return station.side; } },
+    });
+  });
+}
+
+export function sectorEnvironment(seed = 7, anchors?: readonly Vec2[]): Environment {
   const random = createRng(seed);
   const between = ([low, high]: readonly [number, number]) => low + (high - low) * random();
   const fields: DebrisField[] = [];
@@ -48,8 +114,9 @@ export function sectorEnvironment(seed = 7): Environment {
     const share = 2 * Math.PI / ring.count;
     for (let i = 0; i < ring.count; i++) {
       const bearing = turn + share * (i + SECTOR_DEBRIS.jitter * (2 * random() - 1)) + share / 2 * fields.length;
+      const anchor = anchors?.[fields.length] ?? { x: 0, y: 0 };
       fields.push({
-        center: fromAngle(bearing, between(ring.distance_km)), radius_km: between(ring.radius_km),
+        center: add(anchor, fromAngle(bearing, between(ring.distance_km))), radius_km: between(ring.radius_km),
         vel: fromAngle(2 * Math.PI * random(), SECTOR_DEBRIS.drift_kms * random()), clutterPerFrame: between(ring.clutter),
       });
     }
@@ -57,29 +124,25 @@ export function sectorEnvironment(seed = 7): Environment {
   const objects: SpaceObject[] = [];
   let id = ENVIRONMENT_IDS;
   for (const field of fields) {
-    const rocks = 1 + Math.floor(SECTOR_DEBRIS.asteroidsPer1000km * field.radius_km / 1_000);
-    for (let i = 0; i < rocks; i++) {
-      const at = fromAngle(2 * Math.PI * random(), field.radius_km * Math.sqrt(random()));
-      objects.push({ id: id++, kind: eObjectKind.Asteroid, pos: add(field.center, at), vel: { ...field.vel }, rcs: 50 * 20 ** random(), ir: 0 });
-    }
+    const bodies = fieldBodies(field, id, random);
+    objects.push(...bodies);
+    id += bodies.length;
   }
-  return { fields, objects, nextId: id };
+  return { fields, objects, nextId: id, activity: activity(objects[0]) };
 }
 
 export function sandboxEnvironment(seed = 7): Environment {
   const random = createRng(seed);
   const objects: SpaceObject[] = [];
   let id = ENVIRONMENT_IDS;
-  FIELDS.forEach((field, index) => {
-    for (let i = 0; i < ASTEROIDS_PER_FIELD[index]; i++) {
-      const at = fromAngle(2 * Math.PI * random(), field.radius_km * Math.sqrt(random()));
-      // Cross-sections of 50–1,000 m² (a fifth to four times a coated corvette), evenly in the logarithm.
-      const rcs = 50 * 20 ** random();
-      objects.push({ id: id++, kind: eObjectKind.Asteroid, pos: add(field.center, at), vel: { ...field.vel }, rcs, ir: 0 });
-    }
-  });
-  objects.push({ id: id++, kind: eObjectKind.Beacon, pos: { x: -9_000, y: -6_000 }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, channel: 0 });
-  objects.push({ id: id++, kind: eObjectKind.Beacon, pos: { x: 12_000, y: 9_000 }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, channel: 2 });
-  objects.push({ id: id++, kind: eObjectKind.JammerBuoy, pos: { x: 8_000, y: -9_000 }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, jamming: 1 });
-  return { fields: FIELDS.map((field) => ({ ...field, center: { ...field.center }, vel: { ...field.vel } })), objects, nextId: id };
+  for (const field of FIELDS) {
+    const bodies = fieldBodies(field, id, random);
+    objects.push(...bodies);
+    id += bodies.length;
+  }
+  const buoy = { x: 8_000, y: -9_000 };
+  objects.push({ id: id++, kind: eObjectKind.JammerBuoy, pos: { ...buoy }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, jamming: 1,
+    chart: { category: eCategory.JammerBuoy, pos: buoy } });
+  return { fields: FIELDS.map((field) => ({ ...field, center: { ...field.center }, vel: { ...field.vel } })),
+    objects, nextId: id, activity: activity(objects[0]) };
 }

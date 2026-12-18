@@ -17,7 +17,7 @@ const corvetteReach = searchRange(KESTREL_BLUEPRINT.radar, SENSOR_TUNING.radar.s
 export const REFERENCE_RADAR: RadarBlueprint = {
   // Keep the fitted catalogue model (and its incidental spectrum); only its test calibration changes.
   ...KESTREL_BLUEPRINT.radar, averagePower_kW: KESTREL_BLUEPRINT.radar.averagePower_kW * (REFERENCE_RANGE_km / corvetteReach) ** 4,
-  minRange_km: 0, minUpdate_s: 1, accuracy_km: 0.2, bearingAccuracy_deg: 0.02, refinement: 0.1,
+  minRange_km: 0, accuracy_km: 0.2, bearingAccuracy_deg: 0.02, refinement: 0.1,
   fireControl: { ...KESTREL_BLUEPRINT.radar.fireControl, lockInterval_s: 2 },
 };
 

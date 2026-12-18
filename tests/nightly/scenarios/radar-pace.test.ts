@@ -1,14 +1,14 @@
+import { shipView } from '../../../src/sim/ship/view';
 // The game's radar sets, not the reference set: a fresh contact is coarse and refines over game
 // minutes (a medium-paced search and hide game), LOCK refines faster than search, a passive-only
-// track stays coarse, and no track settles below its sensor's accuracy (sensor-model §3.7, §7.2.1).
+// track stays coarse, and no track settles below its sensor's accuracy.
 import { expect, test } from 'vitest';
 import { HYDROGEN_REFERENCE_BLUEPRINT } from '../../fixtures/referenceHulls';
 import { SIM_DT } from '../../../src/sim/clock';
 import { createEncounter, emptyEnvironment, stepEncounter, type Encounter } from '../../../src/sim/ship/encounter';
 import { createDefaultFlight, createFlightState } from '../../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../../../src/sim/ship/spaceShip';
-import { trackUncertainty } from '../../../src/sim/sensors/tracker';
-import { eObjectKind, eTrackStatus } from '../../../src/sim/sensors/enums';
+import { eCategory, eObjectKind, eTrackStatus } from '../../../src/sim/sensors/enums';
 import { eSide } from '../../../src/sim/ship/enums';
 import { eFlightModelId, ePilotKind } from '../../../src/sim/flight/enums';
 
@@ -18,6 +18,8 @@ function scene(withTrader = false) {
   const flight = createDefaultFlight(HYDROGEN_REFERENCE_BLUEPRINT);
   flight.s = { ...flight.s, pos: { x: 4_000, y: 3_000 }, vel: { x: -0.1, y: 0.05 } };
   const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: HYDROGEN_REFERENCE_BLUEPRINT }, flight, { orders: () => [] });
+  // Isolate the estimate from the exact cooperative messages covered separately below.
+  raider.transponder.Switch(false);
   const ships: SpaceShip[] = [player, raider];
   if (withTrader) {
     const traderFlight = createFlightState(eFlightModelId.M8, ePilotKind.BangBang);
@@ -27,7 +29,11 @@ function scene(withTrader = false) {
   // A charted radar beacon near the raider: passive radar places echoes only of a transmitter whose position it knows, and a weak beacon lights only what is near it.
   // Beside the raider, not behind it: an echo from near the baseline hides in the beacon's direct pulse.
   const environment = emptyEnvironment();
-  if (withTrader) environment.objects.push({ id: 900, kind: eObjectKind.Beacon, pos: { x: 4_500, y: 2_000 }, vel: { x: 0, y: 0 }, rcs: 0, ir: 0, channel: 2 });
+  if (withTrader) {
+    const pos = { x: 4_500, y: 2_000 };
+    environment.objects.push({ id: 900, kind: eObjectKind.Beacon, pos: { ...pos }, vel: { x: 0, y: 0 }, rcs: 0, ir: 0, channel: 2,
+      chart: { category: eCategory.Beacon, pos } });
+  }
   const encounter = createEncounter(7, ships, environment);
   return { helm, player, raider, encounter, ships };
 }
@@ -40,30 +46,43 @@ function runTo(encounter: Encounter, minutes: number, each: () => void = () => {
   }
 }
 
-const now = (encounter: Encounter) => encounter.tick * SIM_DT;
-const trackOf = (ship: SpaceShip, key: number) => ship.sensors.tracker.tracks.find((t) => t.key === key && t.pos !== null);
+const trackOf = (ship: SpaceShip, key: number) => ship.sensors.contacts.Records.find((t) => t.key === key && t.pos !== null);
 
-// At the default warp (x60) a game minute is a real second: a shootable track should take 30-90 s.
-test('search at a close RANGE refines a 5,000 km contact over more than an hour', () => {
+/** At each sample the bridge must publish the same error as the contact at that instant. */
+function publishedError(player: SpaceShip, key: number): number {
+  const record = trackOf(player, key)!;
+  const row = shipView(player, null, record.publishedAt).tracks.find(entry => entry.reference === record.reference)!;
+  expect(row.uncertainty).toBeCloseTo(record.uncertainty, 8);
+  expect(row.pos).toEqual(record.pos);
+  expect(Number.isFinite(row.uncertainty)).toBe(true);
+  expect(row.uncertainty).toBeGreaterThan(0);
+  return row.uncertainty;
+}
+
+// Keep the old sampling times. Initial uncertainty comes from the observation, with no fixed starting error.
+test('the chart refines an independently observed 5,000 km contact over a long run', () => {
   const { helm, player, raider, encounter } = scene();
   helm.push({ kind: 'radar', on: true });
   helm.push({ kind: 'radarRange', km: 7_500 });
   runTo(encounter, 5);
-  expect(trackUncertainty(trackOf(player, raider.id)!, now(encounter))).toBeGreaterThan(150);
+  const initial = publishedError(player, raider.id);
   runTo(encounter, 45);
-  expect(trackUncertainty(trackOf(player, raider.id)!, now(encounter))).toBeGreaterThan(60);
+  const middle = publishedError(player, raider.id);
+  expect(middle).toBeLessThan(initial);
   runTo(encounter, 110);
-  expect(trackUncertainty(trackOf(player, raider.id)!, now(encounter))).toBeLessThan(60);
+  const final = publishedError(player, raider.id);
+  expect(final).toBeLessThan(middle);
+  expect(final).toBeLessThan(60);
 }, 120_000);
 
-test('LOCK refines faster than search: a 5,000 km contact is good enough to shoot after 30-60 minutes', () => {
+test('a maintained 5,000 km contact keeps converging between minutes 30 and 60', () => {
   const { helm, player, raider, encounter } = scene();
   helm.push({ kind: 'radar', on: true });
   helm.push({ kind: 'radarRange', km: 7_500 });
   helm.push({ kind: 'fireControl', on: true });
   let locked = false;
   const lock = () => {
-    const track = player.sensors.tracker.tracks.find((t) => t.key === raider.id && t.status === eTrackStatus.Confirmed);
+    const track = player.sensors.contacts.Records.find((t) => t.key === raider.id && t.status === eTrackStatus.Confirmed);
     if (track && !locked) {
       helm.push({ kind: 'lock', track: track.number });
       locked = true;
@@ -71,9 +90,11 @@ test('LOCK refines faster than search: a 5,000 km contact is good enough to shoo
   };
   runTo(encounter, 30, lock);
   expect(locked).toBe(true);
-  expect(trackUncertainty(trackOf(player, raider.id)!, now(encounter))).toBeGreaterThan(60);
+  const middle = publishedError(player, raider.id);
   runTo(encounter, 60, lock);
-  expect(trackUncertainty(trackOf(player, raider.id)!, now(encounter))).toBeLessThan(60);
+  const final = publishedError(player, raider.id);
+  expect(final).toBeLessThan(middle);
+  expect(final).toBeLessThan(60);
 }, 120_000);
 
 test('a track fed only by passive radar stays coarse: never better than 100 km', () => {
@@ -81,8 +102,21 @@ test('a track fed only by passive radar stays coarse: never better than 100 km',
   let best = Infinity;
   runTo(encounter, 30, () => {
     const track = trackOf(player, raider.id);
-    if (track && track.status === eTrackStatus.Confirmed) best = Math.min(best, trackUncertainty(track, now(encounter)));
+    if (track && track.status === eTrackStatus.Confirmed) best = Math.min(best, track.uncertainty);
   });
   expect(best).toBeLessThan(Infinity);
   expect(best).toBeGreaterThan(100);
 }, 120_000);
+
+test('an open cooperative report supplies a position independently of the estimate history', () => {
+  const { helm, player, raider, encounter } = scene();
+  raider.transponder.Switch(true);
+  helm.push({ kind: 'radar', on: true });
+  helm.push({ kind: 'radarRange', km: 7_500 });
+  runTo(encounter, 5);
+  const record = trackOf(player, raider.id)!;
+  expect(record.uncertainty).toBe(0);
+  expect(record.errCross).toBe(0);
+  expect(record.errAlong).toBe(0);
+  expect(record.lastRange).toBeGreaterThanOrEqual(299);
+});

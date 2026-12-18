@@ -48,8 +48,9 @@ describe('sector chart', () => {
     const fleet = map.bases.find(b => b.kind === eBaseKind.FleetBase)!;
     expect(fleet.garrison[0]).toEqual(['frigate']);
     const outpost = map.bases.find(b => b.kind === eBaseKind.Outpost)!;
-    expect(outpost.garrison[0].length).toBeGreaterThanOrEqual(2);
-    expect(outpost.garrison[0].every(slot => slot === 'smallCraft')).toBe(true);
+    const squadron = Array(4).fill('patrolBoat');
+    expect(outpost.garrison).toEqual([squadron]);
+    expect(fleet.garrison[1]).toEqual(['patrolShip', ...squadron]);
   });
 
   it('keeps every trade lane clear of New Khiva and joins the trading bases', () => {

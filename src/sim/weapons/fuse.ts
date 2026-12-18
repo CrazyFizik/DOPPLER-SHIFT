@@ -22,7 +22,10 @@ export function spherePass(start: Vec2, end: Vec2, radius: number, from = 0) {
   const motion = sub(end, start);
   const rate = motion.x * motion.x + motion.y * motion.y;
   const dot = start.x * motion.x + start.y * motion.y;
-  const closest = rate > 0 ? Math.max(from, Math.min(1, -dot / rate)) : from;
+  const minimum = rate > 0 ? -dot / rate : -Infinity;
+  const closest = Math.max(from, Math.min(1, minimum));
+  // Count a turn from closing to opening once, including a minimum on the start boundary.
+  const passed = minimum >= from && minimum < 1;
   const distance = length(add(start, scale(motion, closest)));
   const atStart = length(add(start, scale(motion, from)));
   let entry = atStart <= radius ? from : Infinity;
@@ -38,5 +41,5 @@ export function spherePass(start: Vec2, end: Vec2, radius: number, from = 0) {
       if (exit === Infinity && leave >= from && leave <= 1) exit = leave;
     }
   }
-  return { entry, exit, closest, distance, opening: rate > 0 && dot + rate * from >= 0 };
+  return { entry, exit, closest, distance, passed, opening: rate > 0 && dot + rate * from >= 0 };
 }

@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/ui/stations.css" />
     <link rel="stylesheet" href="./src/ui/console.css" />
+    <link rel="stylesheet" href="./src/ui/ceres.css" />
   </head>
   <body>
     <div id="app">
@@ -16,6 +17,7 @@
           <button type="button" role="tab" id="tab-weapon" aria-controls="station-weapon" aria-selected="false" tabindex="-1" aria-label="Weapon" data-short="WPN"><span>WPN</span></button>
           <button type="button" role="tab" id="tab-engineering" aria-controls="station-engineering" aria-selected="false" tabindex="-1" aria-label="Engineering" data-short="ENG"><span>ENG</span></button>
           <button type="button" role="tab" id="tab-communication" aria-controls="station-communication" aria-selected="false" tabindex="-1" data-short="COM" data-unread aria-label="Communications, unread order" title="Unread order"><span>COMM</span></button>
+          <button type="button" role="tab" id="tab-astrogation" aria-controls="station-astrogation" aria-selected="false" tabindex="-1" aria-label="Astrogation" data-short="AST"><span>ASTRO</span></button>
         </nav>
         <div id="bridge-readouts" role="region" aria-label="Ship status and time controls"></div>
         <div id="bridge-settings"></div>
@@ -39,7 +41,7 @@
                 <option value="500">500 km</option><option value="1000">1,000 km</option>
                 <option value="2000">2,000 km</option>
                 <option value="5000" selected>5,000 km</option><option value="10000">10,000 km</option>
-                <option value="20000">20,000 km</option><option value="50000">50,000 km</option>
+                <option value="20000">20,000 km</option>
               </select></label>
               <button type="button" id="scope-zoom-out" data-key="-" aria-keyshortcuts="-" aria-label="Zoom radar out" title="Zoom radar out">−</button>
               <button type="button" id="scope-zoom-in" data-key="+" aria-keyshortcuts="Plus =" aria-label="Zoom radar in" title="Zoom radar in">+</button>
@@ -51,6 +53,7 @@
       </section>
       <section id="station-engineering" role="tabpanel" aria-labelledby="tab-engineering" tabindex="0" hidden></section>
       <section id="station-communication" role="tabpanel" aria-labelledby="tab-communication" tabindex="0" hidden></section>
+      <section id="station-astrogation" role="tabpanel" aria-labelledby="tab-astrogation" tabindex="0" hidden></section>
     </div>
     <script type="module" src="./src/main.ts"></script>
   </body>

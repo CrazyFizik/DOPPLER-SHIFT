@@ -1,32 +1,38 @@
 import { onWatchDuel, stepHunterDuel } from '../../fixtures/hunter';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../../../src/sim/clock';
-import { eStandardIdentity } from '../../../src/sim/ship/enums';
+import { eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
 import { eTrackStatus } from '../../../src/sim/sensors/enums';
 
 
 
-test.each([true, false])('her own emissions give her away: the captain attacks with or without her reply, XPDR %s', xpdr => {
+test.each([true, false])('the captain distinguishes a confirmed affiliation from a shared equipment clue, XPDR %s', xpdr => {
   const duel = onWatchDuel();
   duel.playerHelm.push({ kind: 'transponder', on: xpdr });
   duel.playerHelm.push({ kind: 'radar', on: true });
-  // Identity logic, not pace: time enough to look her over, recognise her and work up a shot.
+  // Hold the same ten-minute opening for both disclosure states.
   for (let i = 0; i < 600 / SIM_DT && duel.encounter.torpedoes.length === 0; ++i) stepHunterDuel(duel);
   const launches = duel.encounter.torpedoes.filter(round => round.ownerId === duel.raider.id);
-  expect(launches.length).toBeGreaterThan(0);
-  const opponent = duel.raider.sensors.tracker.tracks.find(track => track.key === duel.player.id);
+  const opponent = duel.raider.sensors.contacts.Records.find(track => track.key === duel.player.id);
   expect(opponent).toBeDefined();
-  expect(launches.every(round => round.trackNumber === opponent!.number)).toBe(true);
-  if (!xpdr) {
-    // No reply to its interrogation: her radar set and her navy's IFF mode, heard by its ESM, name
-    // her navy (§5.6). Lighting her radar turned her from hunter into prey.
+  expect(opponent!.status).toBe(eTrackStatus.Confirmed);
+  if (!xpdr)
+  {
     expect(opponent!.iff ?? null).toBeNull();
-    expect(opponent!.identity).toBe(eStandardIdentity.Hostile);
+    expect(opponent!.lastIff).toBeUndefined();
     expect(opponent!.clues?.some(clue => clue.includes('blue IFF mode'))).toBe(true);
+    expect(opponent!.identity).toBe(eStandardIdentity.Unknown);
+    expect(opponent!.sideSure).toBe(false);
+    expect(launches).toHaveLength(0);
+    return;
   }
+  expect(opponent!.iff?.side).toBe(eSide.Blue);
+  expect(opponent!.identity).toBe(eStandardIdentity.Hostile);
+  expect(launches.length).toBeGreaterThan(0);
+  expect(launches.every(round => round.trackNumber === opponent!.number)).toBe(true);
 });
 
-test('a public launch declaration identifies the firing faction only on an independently observed track', () => {
+test('a launch crossing the ship echo cannot tell the other captain the faction of either return', () => {
   const duel = onWatchDuel();
   // Keep the setup independent of the captain's probabilistic early shot and emission choices.
   for (const tube of duel.raider.weapons.tubes) tube.readyAt = Infinity;
@@ -34,16 +40,34 @@ test('a public launch declaration identifies the firing faction only on an indep
   duel.playerHelm.push({ kind: 'radar', on: true });
   for (let i = 0; i < 300 / SIM_DT; i++) stepHunterDuel(duel);
   expect(duel.raider.weapons.totalLaunches).toBe(0);
+  const picture = duel.raider.sensors.contacts;
+  const independent = picture.RecordByKey(duel.player.id)!;
+  expect(independent.status).toBe(eTrackStatus.Confirmed);
+  expect(independent.nContacts).toBe(1);
   for (const tube of duel.raider.weapons.tubes) tube.readyAt = 0;
-  const assigned = duel.player.sensors.tracker.tracks.find(t => t.key === duel.raider.id && t.status === eTrackStatus.Confirmed)!;
+  const assigned = duel.player.sensors.contacts.Records.find(t => t.key === duel.raider.id && t.status === eTrackStatus.Confirmed)!;
   duel.playerHelm.push({ kind: 'launch', track: assigned.number });
-  // The raider answers once its own track is precise enough to shoot (seeker chance times warhead, weighed by roulette).
-  for (let i = 0; i < 900 / SIM_DT && duel.raider.weapons.totalLaunches === 0; i++) stepHunterDuel(duel);
-  const seen = duel.raider.sensors.tracker.tracks.find(t => t.key === duel.player.id && t.status === eTrackStatus.Confirmed)!;
-  expect(seen.declaredSide).toBe('blue');
+  // The round and the ship share a row before separating. An ordinary launch supplies no credentials.
+  for (let i = 0; i < 300 / SIM_DT && !picture.BearingOwners.has(independent.reference); i++) stepHunterDuel(duel);
+  expect(duel.player.weapons.totalLaunches).toBe(1);
+  const group = picture.RecordByKey(duel.player.id)!;
+  expect(group.number).toBe(independent.number);
+  expect(group.nContacts).toBeGreaterThan(1);
+  expect(group.reference).not.toBe(independent.reference);
+  expect(picture.BearingOwners.get(independent.reference)).toBe(group.reference);
+  expect(group.iff ?? null).toBeNull();
+  expect(group.sideSure).not.toBe(true);
+  // A response and a split have independent clocks. Follow the borrowed number until the member returns.
+  for (let i = 0; i < 300 / SIM_DT && picture.BearingOwners.has(independent.reference); i++) stepHunterDuel(duel);
+  const seen = picture.RecordByKey(duel.player.id)!;
+  expect(seen.status).toBe(eTrackStatus.Confirmed);
+  expect(seen.nContacts).toBe(1);
+  expect(seen.number).toBe(independent.number);
+  expect(seen.reference).toBe(independent.reference);
+  expect(seen.identity).toBe(eStandardIdentity.Unknown);
   expect(seen.iff).toBeNull();
   // No IFF reply ever: a name, if it has one by now, came from her fingerprint, not a reply.
   expect(seen.lastIff).toBeUndefined();
-  expect(duel.player.transponder.on).toBe(false);
-  expect(duel.encounter.torpedoes.some(t => t.ownerId === duel.raider.id && t.trackNumber === seen.number)).toBe(true);
+  expect(duel.player.transponder.On).toBe(false);
+  expect(duel.raider.weapons.totalLaunches).toBe(0);
 });

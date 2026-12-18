@@ -1,0 +1,80 @@
+{
+  "sarh2": {
+    "family": "sarh",
+    "size": 2,
+    "code": "SARH-2",
+    "name": "Medium SARH torpedo",
+    "motor": {
+      "cruise_kms": 5
+    },
+    "warhead": {
+      "damage": 175,
+      "fragmentRadius_km": 65
+    }
+  },
+  "arm2": {
+    "family": "arm",
+    "size": 2,
+    "code": "ARM-2",
+    "name": "Medium passive torpedo",
+    "motor": {
+      "cruise_kms": 4
+    },
+    "warhead": {
+      "damage": 275,
+      "fragmentRadius_km": 100
+    }
+  },
+  "cmd2": {
+    "family": "cmd",
+    "size": 2,
+    "code": "CMD-2",
+    "name": "Medium command torpedo",
+    "motor": {
+      "cruise_kms": 4.5
+    },
+    "warhead": {
+      "damage": 225,
+      "fragmentRadius_km": 85
+    }
+  },
+  "sarh4": {
+    "family": "sarh",
+    "size": 4,
+    "code": "SARH-3",
+    "name": "Heavy SARH torpedo",
+    "motor": {
+      "cruise_kms": 4
+    },
+    "warhead": {
+      "damage": 300,
+      "fragmentRadius_km": 90
+    }
+  },
+  "arm4": {
+    "family": "arm",
+    "size": 4,
+    "code": "ARM-3",
+    "name": "Heavy passive torpedo",
+    "motor": {
+      "cruise_kms": 3
+    },
+    "warhead": {
+      "damage": 450,
+      "fragmentRadius_km": 130
+    }
+  },
+  "cmd4": {
+    "family": "cmd",
+    "size": 4,
+    "code": "CMD-3",
+    "name": "Heavy command torpedo",
+    "motor": {
+      "cruise_kms": 3.5
+    },
+    "warhead": {
+      "damage": 375,
+      "fragmentRadius_km": 110
+    }
+  }
+}

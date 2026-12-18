@@ -1,23 +1,18 @@
-import { eGuidanceMode, eGuidanceLaw, ePastEstimate } from './enums';
+import { ePastEstimate } from './enums';
 
-// Weapon tuning (docs/design/doppler-shift.md §5), in one plain object. Times in game seconds,
+// Weapon tuning, in one plain object. Times in game seconds,
 // distances in km, accelerations in km/s².
-
-const GUIDANCE_LAWS: Readonly<Record<eGuidanceMode, eGuidanceLaw>> = {
-  [eGuidanceMode.SemiActive]: eGuidanceLaw.Proportional,
-  [eGuidanceMode.Active]: eGuidanceLaw.Proportional,
-  [eGuidanceMode.AntiRadiation]: eGuidanceLaw.Proportional,
-  [eGuidanceMode.Infrared]: eGuidanceLaw.Proportional,
-  [eGuidanceMode.Command]: eGuidanceLaw.Proportional,
-};
 
 interface GuidanceTuning {
   lostLifetime_s: number;
   fuelOut_s: number;
-  laws: Readonly<Record<eGuidanceMode, eGuidanceLaw>>;
   pursuitTime_s: number;
+  minimumClosing_kms: number;
+  accelerationTau_s: number;
   pastEstimate: ePastEstimate;
+  pastCheck_km: number;
   navigationConstant: number;
+  finalBurnRange_km: number;
   midcourseReserve: number;
   terminalReserve: number;
   bearingAim_km: number;
@@ -37,22 +32,21 @@ const GUIDANCE_TUNING: Readonly<GuidanceTuning> = {
    * that spent its last Δv on terminal corrections still reaches a target it is closing on.
    */
   fuelOut_s: 120,
-  /**
-   * The steering law of each seeker mode; the midcourse flies proportional navigation. The
-   * infrared seeker measures a bearing only, but the rate of that bearing is all proportional
-   * navigation needs: pure pursuit (turn the velocity onto the line of sight) lagged every
-   * crossing target and missed it after the lock, so infrared flies PN too. Pursuit stays a
-   * law a mode can be given here.
-   */
-  laws: GUIDANCE_LAWS,
-  /** Pure pursuit turns the velocity across the line of sight away with this time constant, s. */
+  /** Pure pursuit damps drift across the bearing in the launch frame. */
   pursuitTime_s: 5,
+  /** Keep some steering authority while separation is still increasing. */
+  minimumClosing_kms: 0.5,
+  /** Time constant for smoothing changes in the reported velocity, in game seconds. */
+  accelerationTau_s: 8,
   /** A round past its estimate with no target in its seeker (ePastEstimate). */
   pastEstimate: ePastEstimate.Seek,
+  /** Only evaluate a pass in the immediate vicinity of the estimate. */
+  pastCheck_km: 200,
   /** Proportional navigation constant. */
   navigationConstant: 4,
-  /** Shares of the Δv kept back: by the midcourse for the terminal phase, by the terminal
-   * phase for its last corrections. */
+  /** All fitted motors switch budgets at this estimated distance, independent of receiver state. */
+  finalBurnRange_km: 3000,
+  /** Shares protected from optional acceleration. Corrections can still spend the reserve. */
   midcourseReserve: 0.3,
   terminalReserve: 0.15,
   /** A torpedo fired at a bearing-only contact first aims this far along the bearing, km. */
@@ -72,13 +66,14 @@ export const WEAPON_TUNING = {
    * ready tubes `salvoInterval_s` apart: half a game minute (half a second at x60), so the rounds
    * string out along the track and the target's point defence meets them one at a time.
    */
-  tubes: { reload_s: 600, salvoInterval_s: 30, declaration_s: 120 },
+  tubes: { reload_s: 600, salvoInterval_s: 30 },
   /**
    * A drive that goes up leaves `min`-`max` small fragments, each `rcsShare` of the hull's radar
-   * cross-section, flung out fast (`spread_kms`, one sigma): they leave the plot quickly and are
-   * gone after `life_s` (damage-system.md §3). Nothing else of the ship remains.
+   * cross-section, flung out fast (`spread_kms`, one sigma). Nothing else of the ship remains. In
+   * space they never stop: they drift out of radar reach by themselves within an hour or two. They
+   * are removed from the sector after a game day (`life_s`), a bookkeeping bound on the object list.
    */
-  fragments: { min: 10, max: 20, rcsShare: 0.02, spread_kms: 1, life_s: 600 },
+  fragments: { min: 10, max: 20, rcsShare: 0.02, spread_kms: 1, life_s: 86_400 },
   /** A hull broken in the middle: the stern piece, `rcsShare` of the cross-section, parts at `parting_kms`. */
   sternPiece: { rcsShare: 0.4, parting_kms: 0.02 },
   /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */

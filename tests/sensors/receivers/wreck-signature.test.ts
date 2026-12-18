@@ -17,7 +17,7 @@ test.each([
   ship.helm.rcsTorque = torque;
   ship.helm.rcsVector = { x: translation, y: 0 };
   ship.helm.s.vel = { x: 0.3, y: -0.2 };
-  applyShipDamage(ship, 2 * ship.units.hull.structure.spec.maxPoints, () => 0.5);
+  applyShipDamage(ship, 2 * ship.units.hull.structure.spec.maxIntegrity, () => 0.5);
   expect(ship.weapons.destroyed).toBe(true);
 
   // Drifting bypasses the flight model, so repeated snapshots must not reuse its old burn.

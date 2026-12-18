@@ -1,9 +1,10 @@
 // SOS beacons on the NAV plot: a distress call carries the caller's position, so it is drawn where
 // it was sent from, pulsing while the beacon transmits, with a line from our ship to it (the
-// ESM bearing to the transmitter). International orange, the distress colour, apart from every
-// other plot colour (instrument-ui.md §1.2).
+// ESM bearing to the transmitter). International orange keeps the distress call distinct
+// from the contact symbols, routes and mission markers.
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
+import { strokeVisibleSegmentPx } from './trackExtension';
 
 export const DISTRESS_COLOR = '#ff6a00';
 
@@ -25,10 +26,7 @@ export function drawDistress(ctx: CanvasRenderingContext2D, cam: Camera, own: Ve
     ctx.globalAlpha = 0.7;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([12, 4, 2, 4]);
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.lineTo(at.x, at.y);
-    ctx.stroke();
+    strokeVisibleSegmentPx(ctx, cam, from, at);
     // The beacon: a ring that pulses while it transmits, and its call sign.
     ctx.setLineDash([]);
     ctx.lineWidth = 2;

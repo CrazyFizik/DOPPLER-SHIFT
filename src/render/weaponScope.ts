@@ -3,7 +3,8 @@ import type { Vec2 } from '../sim/vec';
 import { createWheelSteps, screenToWorld, type Camera, type ZoomDirection } from './camera';
 import { formatPlotDistance } from './plot';
 import { drawTracks } from './tracks';
-import { drawReceiverWarning, drawRwrBearings } from './receiverWarning';
+import { drawReceiverWarning, drawRwrBearings, ReserveReceiverWarning } from './receiverWarning';
+import { ContactLabelLayout } from './ContactLabelLayout';
 import type { ContactSelection } from '../game/contactSelection';
 import { drawPowerLoss } from './powerLoss';
 import { ePowerState } from '../sim/ship/enums';
@@ -13,6 +14,7 @@ const FULL_CIRCLE = 2 * Math.PI;
 const WARNING_TOP_PX = 36;
 /** Room outside the rim for the bearing labels, px. */
 const RIM_MARGIN = 16;
+const HEADING_LENGTH_PX = 19;
 
 function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, rangeKm: number): void {
   ctx.save();
@@ -249,20 +251,25 @@ export function createWeaponScope(
       ctx.beginPath();
       ctx.arc(center.x, center.y, radius, 0, FULL_CIRCLE);
       ctx.clip();
-      drawTracks(ctx, camera, view, selected, layers);
-      drawCourseLine(ctx, center, radius, camera.kmPerPx, view, ordered);
-      drawRwrBearings(ctx, center, view, radius);
-
-      ctx.translate(center.x, center.y);
-      ctx.rotate(-view.own.heading);
-      ctx.strokeStyle = '#b8ff6a';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      // Own ship, a little larger than a contact's dot so it reads first.
-      ctx.arc(0, 0, 5, 0, FULL_CIRCLE);
-      ctx.moveTo(5, 0);
-      ctx.lineTo(19, 0);
-      ctx.stroke();
+      const kmPerPx = camera.kmPerPx;
+      const labels = new ContactLabelLayout(camera, WARNING_TOP_PX, radius);
+      labels.ReserveHeading(center, view.own.heading, HEADING_LENGTH_PX);
+      ReserveReceiverWarning(ctx, labels, view, width, WARNING_TOP_PX);
+      drawTracks(ctx, camera, view, selected, { ...layers, labels }, () => {
+        drawCourseLine(ctx, center, radius, kmPerPx, view, ordered);
+        drawRwrBearings(ctx, center, view, radius);
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        ctx.rotate(-view.own.heading);
+        ctx.strokeStyle = '#b8ff6a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5, 0, FULL_CIRCLE);
+        ctx.moveTo(5, 0);
+        ctx.lineTo(HEADING_LENGTH_PX, 0);
+        ctx.stroke();
+        ctx.restore();
+      });
       ctx.restore();
       // Top right, clear of the RADAR / ECHOES / VECTORS keys and below the floating header.
       drawReceiverWarning(ctx, view, width, WARNING_TOP_PX);

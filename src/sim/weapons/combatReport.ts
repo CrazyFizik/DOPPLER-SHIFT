@@ -1,7 +1,6 @@
 import type { eHitSide, ePowerState, eSection, eShipLoss, eUnitStatus } from '../ship/enums';
 import type { eDisarmReason } from './enums';
-import type { eContactCall } from '../sensors/enums';
-import type { eStandardIdentity } from '../ship/enums';
+import type { eAffiliation, eContactCall } from '../sensors/enums';
 
 /** Each record is addressed to one bridge. A weapon number is always that bridge's own W number. */
 export type CombatDetail =
@@ -19,7 +18,7 @@ export type CombatDetail =
   | { kind: 'power'; state: ePowerState; from: ePowerState }
   /** Our air reserve fell to DAMAGE_TUNING.airLow. */
   | { kind: 'air' }
-  /** We are lost, and how (damage-system.md §3). */
+  /** We are lost, and how. */
   | { kind: 'loss'; loss: eShipLoss }
   /** The full complement has begun a guaranteed evacuation; its deadline is in simulation seconds. */
   | { kind: 'crew-evacuation-started'; count: number; evacuationAt: number }
@@ -29,15 +28,16 @@ export type CombatDetail =
   /** The receiver's warning starts: a LOCK, an illuminator or a seeker, on this world bearing, radians. */
   | { kind: 'lock-warning' | 'launch-warning' | 'seeker-warning'; bearing: number }
   /**
-   * Our IRST saw a reactor flash: a ship went up on this world bearing, radians. `track` is the one
-   * track of ours on that bearing, now KIA; absent when none or several lie in the gate.
+   * World bearing of a witnessed reactor flash in radians. Only an unambiguous match
+   * to a public contact supplies a track number and confirms the vessel's loss.
    */
   | { kind: 'blast'; bearing: number; track?: number }
   /**
    * The CMS's contact picture changed: a new track (with its world bearing, radians), its class firm
    * (the classifier's label), its identity firm, or the track lost.
    */
-  | { kind: 'contact'; call: eContactCall; track: number; bearing?: number; label?: string; identity?: eStandardIdentity };
+  | { kind: 'contact'; call: eContactCall; track: number; reference: number; fromStatement?: true;
+      bearing?: number; label?: string; identity?: eAffiliation };
 
 export type CombatReport = CombatDetail & { id: number; time: number };
 

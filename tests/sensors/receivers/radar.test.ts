@@ -3,7 +3,7 @@ import { SIM_DT } from '../../../src/sim/clock';
 import { createRng } from '../../../src/sim/rng';
 import { emptyEnvironment } from '../../../src/sim/ship/encounter';
 import { applyOrder } from '../../../src/sim/ship/spaceShip';
-import { createRadar, stepRadar, lockInterval } from '../../../src/sim/sensors/radar';
+import { createRadar, stepLockDwell, stepRadar, lockInterval } from '../../../src/sim/sensors/radar';
 import { detectionProbability, SNR_REF, thresholdFor } from '../../../src/sim/sensors/signature';
 import { searchRange, searchSnrPerM2 } from '../../../src/sim/sensors/radarEquation';
 import { RADARS } from '../../../src/sim/sensors/radarBlueprints';
@@ -19,19 +19,19 @@ const T = thresholdFor(SENSOR_TUNING.radar.pfa);
 /** Where the reference set sees the reference target half the time on a full frame. */
 const R_REF = searchRange(REFERENCE_RADAR, SCAN, REFERENCE_RCS, SNR_REF);
 
-test('Pd curve: 50 % at R_ref and about 83.8 % at 0.7 R_ref for the reference target (§10.1)', () => {
+test('Pd curve: 50 % at R_ref and about 83.8 % at 0.7 R_ref for the reference target', () => {
   const pd = (range: number) => detectionProbability(searchSnrPerM2(REFERENCE_RADAR, range, SCAN) * REFERENCE_RCS, T);
   expect(pd(R_REF)).toBeCloseTo(0.5, 12);
   expect(pd(0.7 * R_REF)).toBeCloseTo(0.838, 3);
 });
 
-test('the search radar equation: 600 kW, 6 m², 150 K, 6 dB, a minute over the whole sky sees 1,000 m² at about 10,800 km', () => {
+test('the search radar equation: 480 kW, 6 m², 150 K, 6 dB, a minute over the whole sky sees 1,000 m² at about 10,200 km', () => {
   const wholeSky = { ...RADARS.mr25, elevation_deg: 90 };
   // R⁴ = P·A·T·σ / (4π · 4π · k·T_sys·L · SNR), worked by hand.
-  const byHand = (6e5 * 6 * 60 * 1_000 / (16 * Math.PI ** 2 * 1.380649e-23 * 150 * 10 ** 0.6 * SNR_REF)) ** 0.25 / 1_000;
+  const byHand = (4.8e5 * 6 * 60 * 1_000 / (16 * Math.PI ** 2 * 1.380649e-23 * 150 * 10 ** 0.6 * SNR_REF)) ** 0.25 / 1_000;
   expect(searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(byHand, 6);
-  expect(byHand).toBeGreaterThan(10_700);
-  expect(byHand).toBeLessThan(10_900);
+  expect(byHand).toBeGreaterThan(10_100);
+  expect(byHand).toBeLessThan(10_300);
   // A frame k times longer sees k^(1/4) farther; the coated corvette in profile is 256 m².
   expect(searchRange(wholeSky, 960, 1_000, SNR_REF) / searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(2, 10);
   expect(REFERENCE_RCS).toBeCloseTo(256, 6);
@@ -93,7 +93,7 @@ test('fire control in standby produces no plots; a held contact is the only sour
   const random = createRng(5);
   const observe = (lockKey: number | null) => {
     const plots = [];
-    for (let k = 0; k < SCAN / SIM_DT; k++) plots.push(...stepRadar(radar, own, contacts, environment, 1, SIM_DT, random, lockKey));
+    for (let k = 0; k < SCAN / SIM_DT; k++) plots.push(...stepRadar(radar, own, contacts, environment, 1, SIM_DT, random), ...stepLockDwell(radar, own, contacts, SIM_DT, random, lockKey));
     return plots;
   };
   expect(observe(null)).toHaveLength(0);
@@ -119,7 +119,7 @@ test('the navigation MTI switch filters the search plot even when fire control m
     applyOrder(player, { kind: 'mti', on: mti });
     const radar = player.sensors.radar;
     radar.lockPhase = lockInterval(radar);
-    return stepRadar(radar, own, [target], environment, 1, SIM_DT, createRng(5), target.id)
+    return [...stepRadar(radar, own, [target], environment, 1, SIM_DT, createRng(5)), ...stepLockDwell(radar, own, [target], SIM_DT, createRng(6), target.id)]
       .filter(plot => plot.objectId === target.id);
   };
   expect(sample(true, false, false)).toHaveLength(1);
@@ -135,12 +135,11 @@ test('the navigation MTI switch filters the search plot even when fire control m
 test('a LOCK searches our estimate of the target, not the target: outside that area nothing answers', () => {
   const own = at(1, 0, 0);
   const target = at(2, 4_000, 0);
-  const environment = emptyEnvironment();
   const lockPlots = (aim: { pos: { x: number; y: number }; uncertainty: number }) => {
     const radar = { ...createRadar(0, REFERENCE_RADAR), fireControlOn: true };
     const random = createRng(9);
     const plots = [];
-    for (let k = 0; k < 120 / SIM_DT; k++) plots.push(...stepRadar(radar, own, [target], environment, 1, SIM_DT, random, target.id, aim));
+    for (let k = 0; k < 120 / SIM_DT; k++) plots.push(...stepLockDwell(radar, own, [target], SIM_DT, random, target.id, aim));
     return plots.filter((plot) => plot.objectId === target.id).length;
   };
   // A good estimate: the dwell finds it. A wide one that still covers it: found, at a cost in SNR.

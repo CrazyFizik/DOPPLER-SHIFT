@@ -1,5 +1,5 @@
 // Fleet command assignments shared by captains and the sector director.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Captain's weighted emission choice; the physical FC mode is derived separately. */
 export enum eFireControlDecision {
@@ -18,10 +18,22 @@ export enum eGroupRole {
   Convoy = 'convoy',
 }
 
-/** A group's make-up, from data/groupTemplates.json: which classes, how many of each. */
-export enum eGroupTemplate {
-  /** Capital ship group: a battleship or battlecruiser, cruisers, destroyers and a few smaller ships. */
-  Csg = 'csg',
-  /** Squadron: two to four ships of one class. */
-  Squadron = 'squadron',
+/** Formation catalogue keys. The scenario supplies the ships for a transport or garrison. */
+export enum eGroupTemplate
+{
+    StrikeGroup = 'csg',
+    TacticalGroup = 'tg',
+    Squadron = 'squadron',
+    EscortGroup = 'mio',
+    Transport = 'transport',
+    Garrison = 'garrison',
+}
+
+/** Short designations are separate from the stable catalogue keys. */
+export enum eGroupTemplateCode
+{
+    StrikeGroup = 'SG',
+    TacticalGroup = 'TG',
+    Squadron = 'SQ',
+    EscortGroup = 'EG',
 }

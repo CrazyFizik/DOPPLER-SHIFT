@@ -1,8 +1,8 @@
 // Numeric design-study classifications; distinct from the commissioned fleet register.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /**
- * Reference estimates for comparing hull designs. Displacement supplies the design mass rating, and power is measured in engine units.
+ * Reference estimates for comparing hull designs. Displacement is design volume in m³. Power is measured in engine units.
  * The longer of the two plan dimensions in metres is the hull span. Speed and range are indices.
  * Fleet registration uses the class explicitly assigned by the commissioned blueprint.
  */

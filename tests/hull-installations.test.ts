@@ -11,9 +11,10 @@ test('a fresh hull has full independent frames for each fitted section before it
   const second = unitsFromBlueprint(KESTREL_BLUEPRINT).hull.structure;
   expect(Object.keys(first.sections)).toEqual(['bow', 'mid', 'stern']);
   for (const key of ['bow', 'mid', 'stern'] as const) {
-    expect(first.sections[key]).toBe(first.spec.maxPoints * first.spec.sectionShare[key]!);
+    expect(first.sections[key]).toBe(first.spec.maxIntegrity * first.spec.sectionShare[key]!);
   }
-  first.sections.bow = 0;
+  first.SetIntegrityFraction(0);
+  expect(first.sections.bow).toBe(0);
   expect(second.sections.bow).toBeGreaterThan(0);
 });
 
@@ -77,14 +78,15 @@ test('changing only the hull layout changes installation sections and carries al
 test('the same radar model fitted to two hulls has independent condition and power', () => {
   const first = unitsFromBlueprint(KESTREL_BLUEPRINT);
   const second = unitsFromBlueprint(KESTREL_BLUEPRINT);
-  first.avionics.radar.condition = { status: eUnitStatus.Damaged, health: 0.4 };
+  first.avionics.radar.ApplyFault(eUnitStatus.Damaged, () => 3600);
   first.avionics.radar.powered = false;
-  expect(second.avionics.radar.status).toBe('online');
+  expect(second.avionics.radar.status).toBe('normal');
   expect(second.avionics.radar.powered).toBe(true);
-  expect(first.avionics.fireControl.status).toBe('online');
+  expect(first.avionics.fireControl.status).toBe('normal');
   const copy = copyUnits(first);
   expect(copy.avionics.radar.spec).toBe(first.avionics.radar.spec);
   expect(copy.avionics.radar.powered).toBe(false);
-  copy.avionics.radar.condition.health = 0.2;
-  expect(first.avionics.radar.health).toBe(0.4);
+  copy.avionics.radar.AdvanceRepair(250);
+  expect(copy.avionics.radar.restore_s).toBe(3350);
+  expect(first.avionics.radar.restore_s).toBe(3600);
 });

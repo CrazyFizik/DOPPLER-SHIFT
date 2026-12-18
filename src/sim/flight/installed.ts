@@ -267,12 +267,13 @@ export function createFlight(model: eFlightModelId.M1 | eFlightModelId.M2, kind:
 export function createFlight(model: eFlightModelId.M3 | eFlightModelId.M4, kind: ePilotKind, method?: eIntegrationMethod): RateLimitedFlight;
 export function createFlight(model: eFlightModelId.M5 | eFlightModelId.M6, kind: ePilotKind, method?: eIntegrationMethod): InertialFlight;
 export function createFlight(model: eFlightModelId.M7 | eFlightModelId.M8, kind: ePilotKind, method?: eIntegrationMethod): VernierFlight;
-export function createFlight(model: eFlightModelId, kind: ePilotKind, method?: eIntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint): InstalledFlight;
+export function createFlight(model: eFlightModelId, kind: ePilotKind, method?: eIntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint, exhaustFactor?: number): InstalledFlight;
 export function createFlight(model: eFlightModelId, kind: ePilotKind,
-  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT): InstalledFlight {
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT, exhaustFactor = 1): InstalledFlight {
   if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
     const ratings = vernierRatingsFromBlueprint(blueprint);
     ratings.thrust *= main;
+    ratings.exhaustVelocity *= exhaustFactor;
     ratings.rcsThrust *= rcs;
     ratings.maxTorque *= rcs;
     if (model === eFlightModelId.M7) return new VernierFlight(new ConstantMassVernier(ratings, method), createVernierPilot(kind));
@@ -281,12 +282,14 @@ export function createFlight(model: eFlightModelId, kind: ePilotKind,
   if (model === eFlightModelId.M5 || model === eFlightModelId.M6) {
     const ratings = inertialRatingsFromBlueprint(blueprint);
     ratings.thrust *= main;
+    ratings.exhaustVelocity *= exhaustFactor;
     ratings.maxTorque *= rcs;
     const propulsion = model === eFlightModelId.M5 ? new ConstantMassInertial(ratings, method) : new VariableMassInertial(ratings, method);
     return new InertialFlight(propulsion, createInertialPilot(kind));
   }
   const spec = specFromBlueprint(blueprint);
-  const { dryMass, exhaustVelocity } = spec;
+  const { dryMass } = spec;
+  const exhaustVelocity = spec.exhaustVelocity * exhaustFactor;
   const mass = dryMass + spec.propellantCapacity;
   const thrust = spec.maxThrust * main;
   if (model === eFlightModelId.M1) {

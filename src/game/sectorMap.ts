@@ -1,10 +1,7 @@
-// The sector chart: New Khiva, the Royal Fleet's bases, the neutral ports and the trade lanes
-// between them (design/sector-generation.md section 4). Bases are giant fixed installations, not
-// ships: charted, so both fleets know where they are, and selectable on NAV. Every number comes
-// from data/sector.json; the chart is a pure function of the run seed, drawn from its own streams
-// so it shuffles nothing else in the run.
+// The shared sector chart. The Ceres director updates its orbital berths.
+// The fixed scenario below uses data/sector.json and independent random streams.
 //
-// Scale, from the Δv reference (design/fleet-projects.md): a Swift (35 km/s, cruising at
+// Use cruising speed to set travel time between bases. For example, a Swift (35 km/s, cruising at
 // 0.4–0.8 km/s) works about 35,000 km from its base, so a Royal outpost 70,000–90,000 km out
 // reaches the contested band 30,000–50,000 km from New Khiva; a Pelican (24 km/s) runs lanes of
 // up to 160,000 km; Burevestnik (203 km/s) crosses to the farthest base in about 20 game hours at
@@ -13,13 +10,14 @@ import raw from '../../data/sector.json';
 import { checkOneOf, dataError, freezeData } from '../sim/data';
 import { GROUP_TEMPLATES, rollGroup } from '../sim/ai/groupTemplates';
 import { eGroupTemplate } from '../sim/ai/enums';
+import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
 import { createRng, mix } from '../sim/rng';
-import { eCombatSlot, eFleetClass, eSide } from '../sim/ship/enums';
+import { eCombatSlot, eNavy, eShipType, eSide } from '../sim/ship/enums';
 import { fromAngle, type Vec2 } from '../sim/vec';
 import { eBaseKind } from './enums';
 
-/** A place in a Royal formation: a combat slot, or the patrol ship that leads one. */
-export type FormationSlot = eCombatSlot | eFleetClass.PatrolShip;
+/** The fixed scenario uses broad combat slots and exact patrol types. */
+export type FormationSlot = eCombatSlot | eShipType.PatrolShip | eShipType.PatrolBoat;
 
 export interface Base {
   /** Index in the chart's base list; New Khiva is 0. */
@@ -29,6 +27,8 @@ export interface Base {
   /** Who holds it: a base can change hands. */
   side: eSide;
   readonly pos: Vec2;
+  /** Orbital velocity in km/s. Fixed installations have zero velocity. */
+  velocity?: Vec2;
   /** The installation's own radius, km. */
   readonly radius_km: number;
   /** Groups at home, not in the encounter: each lists its slots, the first leading. */
@@ -73,7 +73,7 @@ export interface SectorTemplate {
 }
 
 const FILE = 'sector.json';
-const SLOTS: readonly string[] = [...Object.values(eCombatSlot), eFleetClass.PatrolShip, 'squadron'];
+const SLOTS: readonly string[] = [...Object.values(eCombatSlot), eShipType.PatrolShip, eShipType.PatrolBoat, 'squadron'];
 
 function range(path: string, value: unknown, integer = false): [number, number] {
   if (!Array.isArray(value) || value.length !== 2 || !value.every(n => typeof n === 'number' && n >= 0 && (!integer || Number.isInteger(n))) || value[0] > value[1]) {
@@ -161,14 +161,20 @@ export function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(a.x + k * dx - p.x, a.y + k * dy - p.y);
 }
 
-/** A rolled squadron of Swifts, as small-craft slots. */
-function squadron(random: () => number): FormationSlot[] {
-  const boats = rollGroup(GROUP_TEMPLATES[eGroupTemplate.Squadron], random, c => c === eFleetClass.Boat) ?? [eFleetClass.Boat, eFleetClass.Boat];
-  return boats.map(() => eCombatSlot.SmallCraft);
+/** Keep the exact PB type through commissioning, even if the fleet has other small craft. */
+export function RollPatrolSquadron(random: () => number): eShipType.PatrolBoat[] | null
+{
+    const boats = rollGroup(GROUP_TEMPLATES[eGroupTemplate.Squadron], random,
+        type => type === eShipType.PatrolBoat && FLEET_PROJECTS[eNavy.Royal][type].length > 0);
+    return boats?.map(() => eShipType.PatrolBoat) ?? null;
 }
 
 function rollGarrison(spec: KindSpec, random: () => number): FormationSlot[][] {
-  return spec.garrison.map(group => group.flatMap(slot => (slot === 'squadron' ? squadron(random) : [slot])));
+  return spec.garrison.flatMap(group =>
+  {
+    const parts = group.map(slot => slot === 'squadron' ? RollPatrolSquadron(random) : [slot]);
+    return parts.every(part => part !== null) ? [parts.flat()] : [];
+  });
 }
 
 /** May a lane run between these two bases: short enough, and clear of New Khiva? */

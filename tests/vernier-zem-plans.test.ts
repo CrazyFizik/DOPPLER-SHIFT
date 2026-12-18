@@ -36,8 +36,8 @@ for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
     const goal = { pos: vec(1, 0) };
     const result = flyToDeadline(flight, initial, goal);
     const tolerance = tolerances(flight.view(initial), goal, dt);
-    // D5 previously crossed the target while the main engine was still turning,
-    // then missed its own deadline and restarted the leg on the RCS rating.
+    // A late turn can carry the ship past the target,
+    // triggering a deadline miss and a restart on the RCS rating.
     expect(result.farthest - goal.pos.x).toBeLessThanOrEqual(tolerance.pos);
     expect(atGoal(flight.view(result.state), goal, dt)).toBe(true);
     expect(flight.pilot.hasArrived(flight.view(result.state), goal, dt)).toBe(true);

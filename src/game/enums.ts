@@ -1,5 +1,5 @@
 // Sector tasks, services and historical duel outcomes.
-// Dependency-free definitions. Stable values and usage guide: ../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Legacy duel presentation states; the sector run currently uses Active and Defeat. */
 export enum eDuelStatus {
@@ -77,6 +77,8 @@ export enum eMissionStatus {
   Open = 'open',
   Done = 'done',
   Failed = 'failed',
+  /** Replaced by command without personal credit or penalty. */
+  Relieved = 'relieved',
 }
 
 /** What the player can ask Fleet Command for on COMM. Values also key service tuning. */
@@ -85,6 +87,14 @@ export enum eServiceKind {
   Supply = 'supply',
   /** Restore the hull and installed equipment. */
   Repair = 'repair',
+}
+
+/** The SOS auxiliary's current assignment, independent of its estimated arrival. */
+export enum eTugPhase
+{
+    Inbound = 'inbound',
+    Alongside = 'alongside',
+    Returning = 'returning',
 }
 
 /**
@@ -112,9 +122,9 @@ export enum eReport {
   Vampire = 'vampire',
   /** A torpedo's own seeker has locked onto us. */
   VampireTerminal = 'vampireTerminal',
-  /** Our IRST saw a reactor flash: a ship went up, on no track of ours. */
+  /** A reactor flash could not be assigned to one of our contacts. */
   Flash = 'flash',
-  /** A reactor flash on the bearing of exactly one of our tracks: that contact is destroyed (KIA). */
+  /** A reactor flash confirmed the loss of one observed contact (KIA). */
   Splash = 'splash',
   /** The CMS confirmed a new track: its number and bearing. */
   NewContact = 'newContact',
@@ -124,11 +134,12 @@ export enum eReport {
   ContactIdentified = 'contactIdentified',
   /** A track passed its retention deadline. */
   ContactLost = 'contactLost',
+  ContactRecovered = 'contactRecovered',
   /** We took a hit: the struck section and the hull left. */
   HullHit = 'hullHit',
   /** One of our units changed status in a hit: one line per unit, after the hit's line. */
   UnitCritical = 'unitCritical',
-  UnitRepairing = 'unitRepairing',
+  UnitDamaged = 'unitDamaged',
   UnitOffline = 'unitOffline',
   UnitDestroyed = 'unitDestroyed',
   UnitOnline = 'unitOnline',
@@ -138,7 +149,7 @@ export enum eReport {
   PowerOnline = 'powerOnline',
   /** Our air reserve is low: the habitat needs the damage control party. */
   AirLow = 'airLow',
-  /** We are lost (damage-system.md §3): the drive went up. */
+  /** We are lost: the drive went up. */
   LossReactor = 'lossReactor',
   /** The stern frame is gone: the crew abandons ship before the reactor goes up. */
   LossStern = 'lossStern',
@@ -208,4 +219,6 @@ export enum eReport {
   FleetOrder = 'fleetOrder',
   /** Fleet Command heard our call and gives no new order. */
   FleetRoger = 'fleetRoger',
+  /** A Ceres duty, claim or shipping update from an addressed desk. */
+  CeresDispatch = 'ceresDispatch',
 }

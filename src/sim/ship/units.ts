@@ -1,12 +1,18 @@
 import { dataError } from '../data';
-import { SENSOR_UNITS, type SensorUnitSpec } from '../sensors/sensorSuite';
+import { SENSOR_UNITS } from '../sensors/sensorSuite';
 import type { EwBlueprint } from '../sensors/ewBlueprints';
 import type { PdsBlueprint } from '../weapons/pdsBlueprints';
-import type { RadarBlueprint } from '../sensors/radarBlueprints';
 import { massBudget, type ShipBlueprint } from '../blueprints';
 import { HULL_SECTIONS, SubSystem, type UnitSpec } from './subsystem';
 import { frameShares, HULL_LAYOUTS, sizedModel, type HullLayout, type InstallationId, type SizedUnitRole } from './equipment';
 import { eSensorUnitKey } from '../sensors/enums';
+import { Cms } from '../sensors/units/Cms';
+import { EsmReceiver } from '../sensors/units/EsmReceiver';
+import { FireControlRadar } from '../sensors/units/FireControlRadar';
+import { Irst } from '../sensors/units/Irst';
+import { PclReceiver } from '../sensors/units/PclReceiver';
+import { CommsTerminal } from '../comms/CommsTerminal';
+import { SearchRadar } from '../sensors/units/SearchRadar';
 import { type eSection, eUnitStatus, ePowerState } from './enums';
 
 // Every installed subsystem owns its condition and resolves its model and placement from data.
@@ -25,6 +31,7 @@ export class Rcs extends SubSystem<UnitSpec & { translationThrust_kN: number; an
 
 /** The empty tank. Its load is the flight body's propellant, which the flight code meters. */
 export class PropellantTank extends SubSystem<UnitSpec & { capacity_t: number }> {
+  protected override get damagedOutput(): number { return 1; } // A leak does not throttle the feed.
   copy(): PropellantTank {
     return this.copyStateTo(new PropellantTank(this.spec));
   }
@@ -32,6 +39,7 @@ export class PropellantTank extends SubSystem<UnitSpec & { capacity_t: number }>
 
 /** Command and navigation: the route, the orders and the installed autopilot. */
 export class FlightComputer extends SubSystem {
+  protected override get damagedOutput(): number { return 1; }
   copy(): FlightComputer {
     return this.copyStateTo(new FlightComputer(this.spec));
   }
@@ -50,43 +58,16 @@ export class PowerPlant extends SubSystem<UnitSpec & { electric_MW: number }> {
   }
 }
 
-/** The installed radar: one instance of the blueprint's radar set (sensor-model §3.7). */
-export class Radar extends SubSystem<UnitSpec & { set: RadarBlueprint }> {
-  copy(): Radar {
-    return this.copyStateTo(new Radar(this.spec));
-  }
-}
 
-/** The installed fire-control radar: a separate unit from the search radar, with its own range. */
-export class FireControlRadar extends SubSystem<UnitSpec & { range_km: number }> {
-  copy(): FireControlRadar {
-    return this.copyStateTo(new FireControlRadar(this.spec));
-  }
-}
 
-/** The installed EW suite: noise jammer, DRFM and decoy dispensers (sensor-model §6). */
+/** The installed EW suite: noise jammer, DRFM and decoy dispensers. */
 export class EwSuite extends SubSystem<UnitSpec & { set: EwBlueprint }> {
   copy(): EwSuite {
     return this.copyStateTo(new EwSuite(this.spec));
   }
 }
 
-/**
- * One unit of the sensor suite (sensors/sensorSuite.ts): a passive receiver with its own
- * processing (ESM, IRST, PCL), or the combat management system that fuses their returns into tracks.
- */
-export class SensorUnit extends SubSystem<UnitSpec & { set: SensorUnitSpec }> {
-  copy(): SensorUnit {
-    return this.copyStateTo(new SensorUnit(this.spec));
-  }
-}
 
-/** Fleet terminal with the standard equipment lifecycle; message exchange is not implemented yet. */
-export class PpliTerminal extends SubSystem {
-  copy(): PpliTerminal {
-    return this.copyStateTo(new PpliTerminal(this.spec));
-  }
-}
 
 /** The installed point defence: one instance of the blueprint's PDS set. */
 export class PointDefence extends SubSystem<UnitSpec & { set: PdsBlueprint }> {
@@ -102,13 +83,9 @@ export class MissionBay extends SubSystem {
   }
 }
 
-/**
- * The hull: its hit points are the ship's full-load mass in tonnes (a bigger ship takes more). The
- * frame is split among the sections by the hull's frame distribution (`sectionShare`): `sections` holds what
- * each section's frame has left, and a section at 0 is breached.
- */
+/** Each section owns its share of the full-load design mass as structural integrity. */
 interface StructureSpec extends UnitSpec {
-  maxPoints: number;
+  maxIntegrity: number;
   /**
    * Each section's mass limit, t: the fittings it is built to carry. For now the installed mass
    * with room for heavier fittings (SECTION_MARGIN); a refit stays within it.
@@ -118,35 +95,75 @@ interface StructureSpec extends UnitSpec {
   sectionShare: Readonly<Partial<Record<eSection, number>>>;
 }
 
-export class Structure extends SubSystem<StructureSpec> {
-  sections: Partial<Record<eSection, number>> = {};
+export class Structure extends SubSystem<StructureSpec>
+{
+    private readonly _frames: Partial<Record<eSection, number>> = {};
 
-  constructor(spec: Readonly<StructureSpec>) {
-    super(spec);
-    this.restoreFrames();
-  }
+    get sections(): Readonly<Partial<Record<eSection, number>>> { return this._frames; }
 
-  restoreFrames(): void {
-    this.sections = {};
-    for (const [section, share] of Object.entries(this.spec.sectionShare)) {
-      this.sections[section as eSection] = this.spec.maxPoints * share;
+    constructor(spec: Readonly<StructureSpec>)
+    {
+        super(spec);
+        this.SetIntegrityFraction(1);
     }
-  }
 
-  get hitPoints(): number {
-    return this.health * this.spec.maxPoints;
-  }
+    override Restore(): void
+    {
+        super.Restore();
+        this.SetIntegrityFraction(1);
+    }
 
-  set hitPoints(points: number) {
-    const health = Math.max(0, Math.min(1, points / this.spec.maxPoints));
-    this.condition = { health, status: health === 0 ? eUnitStatus.Destroyed : health < 1 ? eUnitStatus.Damaged : eUnitStatus.Online };
-  }
+    SectionMaximum(section: eSection): number
+    {
+        return this.spec.maxIntegrity * (this.spec.sectionShare[section] ?? 0);
+    }
 
-  copy(): Structure {
-    const unit = this.copyStateTo(new Structure(this.spec));
-    unit.sections = { ...this.sections };
-    return unit;
-  }
+    /** The pre-hit frame screens its own fittings. Overkill never spills into another section. */
+    AbsorbHit(section: eSection, points: number, roll: number): number
+    {
+        const frame = this._frames[section];
+        const maximum = this.SectionMaximum(section);
+        if (frame === undefined || maximum <= 0) throw new Error('Hit outside the fitted hull layout');
+        const fraction = Math.min(1, frame / maximum);
+        const absorbed = points * (fraction + roll * (1 - fraction));
+        this._frames[section] = Math.max(0, frame - absorbed);
+        return absorbed;
+    }
+
+    /** Scenario setup. Gameplay damage writes only the struck frame. */
+    SetIntegrityFraction(fraction: number): void
+    {
+        const ratio = Math.max(0, Math.min(1, fraction));
+        for (const [section, share] of Object.entries(this.spec.sectionShare))
+        {
+            this._frames[section as eSection] = this.spec.maxIntegrity * share * ratio;
+        }
+    }
+
+    get integrity(): number
+    {
+        let total = 0;
+        for (const section of HULL_SECTIONS) total += this._frames[section] ?? 0;
+        return total;
+    }
+
+    get integrityFraction(): number
+    {
+        return Math.min(1, this.integrity / this.spec.maxIntegrity);
+    }
+
+    override get status(): eUnitStatus
+    {
+        if (this.destroyed) return eUnitStatus.Destroyed;
+        return this.integrityFraction < 1 - Number.EPSILON ? eUnitStatus.Damaged : eUnitStatus.Normal;
+    }
+
+    copy(): Structure
+    {
+        const unit = this.copyStateTo(new Structure(this.spec));
+        Object.assign(unit._frames, this._frames);
+        return unit;
+    }
 }
 
 /** Habitat and life support of the crew. */
@@ -160,9 +177,9 @@ export interface ShipUnits {
   flight: { mainEngine: MainEngine; rcs: Rcs; tank: PropellantTank; computer: FlightComputer };
   energy: { powerPlant: PowerPlant };
   avionics: {
-    cms: SensorUnit; esm: SensorUnit; irst: SensorUnit; pcl: SensorUnit;
-    radar: Radar; fireControl: FireControlRadar; ew: EwSuite;
-    ppli: PpliTerminal;
+    cms: Cms; esm: EsmReceiver; irst: Irst; pcl: PclReceiver;
+    radar: SearchRadar; fireControl: FireControlRadar; ew: EwSuite;
+    comms: CommsTerminal;
   };
   weapons: { bay: MissionBay; pds: PointDefence };
   hull: { structure: Structure };
@@ -181,12 +198,13 @@ function sizedSpec(layout: HullLayout, role: SizedUnitRole, systemType: string, 
   return unitSpec(layout, role, systemType, { id: modelId, name: prefix + model.name, description: model.description }, mass_t);
 }
 
-function sensorUnits(layout: HullLayout, mass_t: number): Record<eSensorUnitKey, SensorUnit> {
-  const sensor = (role: eSensorUnitKey) => {
+function sensorUnits(layout: HullLayout, mass_t: number): Pick<ShipUnits['avionics'], eSensorUnitKey> {
+  const spec = (role: eSensorUnitKey) => {
     const model = SENSOR_UNITS[layout[role].model!];
-    return new SensorUnit({ ...unitSpec(layout, role, model.systemType, { ...model, name: model.model }, mass_t * model.share), set: model });
+    return { ...unitSpec(layout, role, model.systemType, { ...model, name: model.model }, mass_t * model.share), set: model };
   };
-  return { [eSensorUnitKey.Cms]: sensor(eSensorUnitKey.Cms), [eSensorUnitKey.Esm]: sensor(eSensorUnitKey.Esm), [eSensorUnitKey.Irst]: sensor(eSensorUnitKey.Irst), [eSensorUnitKey.Pcl]: sensor(eSensorUnitKey.Pcl) };
+  return { [eSensorUnitKey.Cms]: new Cms(spec(eSensorUnitKey.Cms)), [eSensorUnitKey.Esm]: new EsmReceiver(spec(eSensorUnitKey.Esm)),
+    [eSensorUnitKey.Irst]: new Irst(spec(eSensorUnitKey.Irst)), [eSensorUnitKey.Pcl]: new PclReceiver(spec(eSensorUnitKey.Pcl)) };
 }
 
 /** Room above a section's installed mass for heavier fittings: its mass limit is 20 % above it. */
@@ -197,8 +215,8 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   const layout = HULL_LAYOUTS[bp.layout];
   const fitted = fittedUnits(bp, layout);
   // Allocate the terminal from the existing frame budget, preserving total dry and wet mass.
-  const frameMass = bp.structure.mass_t - fitted.avionics.ppli.spec.mass_t;
-  if (frameMass < 0) dataError('ships.json', `${bp.id}.structure.mass_t`, 'PPLI mass exceeds the structural allocation');
+  const frameMass = bp.structure.mass_t - fitted.avionics.comms.spec.mass_t;
+  if (frameMass < 0) dataError('ships.json', `${bp.id}.structure.mass_t`, 'Comms terminal mass exceeds the structural allocation');
   // Each section's mass limit, from what it carries.
   const capacity: Partial<Record<eSection, number>> = {};
   for (const group of Object.values(fitted)) {
@@ -218,7 +236,7 @@ export function unitsFromBlueprint(bp: ShipBlueprint): ShipUnits {
   return {
     ...fitted,
     hull: { structure: new Structure({ ...sizedSpec(layout, 'structure', 'Structure', frameMass),
-      maxPoints: massBudget(bp).wet, sectionCapacity_t: capacity, sectionShare: share }) },
+      maxIntegrity: massBudget(bp).wet, sectionCapacity_t: capacity, sectionShare: share }) },
   };
 }
 
@@ -253,11 +271,11 @@ function fittedUnits(bp: ShipBlueprint, layout: HullLayout): Omit<ShipUnits, 'hu
     },
     avionics: {
       ...sensorUnits(layout, sensorMass),
-      radar: new Radar({ ...unitSpec(layout, 'radar', 'Search radar', bp.radar, bp.radar.mass_t), set: bp.radar }),
+      radar: new SearchRadar({ ...unitSpec(layout, 'radar', 'Search radar', bp.radar, bp.radar.mass_t), set: bp.radar }),
       fireControl: new FireControlRadar({ ...unitSpec(layout, 'fireControl', 'Fire-control radar', fc, fc.mass_t),
         range_km: fc.range_km, fitted: fc.id !== 'none' }),
       ew: new EwSuite({ ...unitSpec(layout, 'ew', 'EW suite', bp.ew, bp.ew.mass_t), set: bp.ew }),
-      ppli: new PpliTerminal(sizedSpec(layout, 'ppli', 'PPLI', sizedModel('ppli', layout.ppli.model!).mass_t!)),
+      comms: new CommsTerminal(sizedSpec(layout, 'comms', 'Comms terminal', sizedModel('comms', layout.comms.model!).mass_t!)),
     },
     weapons: {
       bay: new MissionBay(sizedSpec(layout, 'bay', 'Mission bay', bayMass, bp.tubes > 0 ? `${bp.tubes}-tube ` : '')),
@@ -313,14 +331,11 @@ export function unitsInSection(units: ShipUnits, section: eSection): readonly Su
   return installationIndex(units).bySection.get(section) ?? emptySection;
 }
 
-export function powerState(units: ShipUnits): ePowerState {
-  // Shared safety shutdown is a gameplay abstraction, including independently heated plants.
-  // The drive reactor is shut down when switched off, under repair, or failed with nothing left.
-  const drive = units.flight.mainEngine;
-  if (drive.status === eUnitStatus.Offline || drive.status === eUnitStatus.Repairing
-    || (drive.status === eUnitStatus.Damaged && drive.health <= 0)) return ePowerState.Scram;
-  // The power plant's critical failure is its shutdown: no ship power until it is repaired.
-  return units.energy.powerPlant.status === eUnitStatus.Online ? ePowerState.On : ePowerState.Down;
+export function powerState(units: ShipUnits): ePowerState
+{
+    // Inspect local availability only. Otherwise an unpowered drive could never restart.
+    if (!units.flight.mainEngine.enabled) return ePowerState.Scram;
+    return units.energy.powerPlant.enabled ? ePowerState.On : ePowerState.Down;
 }
 
 /** Whether the ship has power: without it every unit but the frame is dark (the SOS beacon has its own battery). */
@@ -336,7 +351,7 @@ export function copyUnits(units: ShipUnits): ShipUnits {
     avionics: {
       cms: units.avionics.cms.copy(), esm: units.avionics.esm.copy(), irst: units.avionics.irst.copy(), pcl: units.avionics.pcl.copy(),
       radar: units.avionics.radar.copy(), fireControl: units.avionics.fireControl.copy(), ew: units.avionics.ew.copy(),
-      ppli: units.avionics.ppli.copy(),
+      comms: units.avionics.comms.copy(),
     },
     weapons: { bay: units.weapons.bay.copy(), pds: units.weapons.pds.copy() },
     crew: { habitat: units.crew.habitat.copy() },

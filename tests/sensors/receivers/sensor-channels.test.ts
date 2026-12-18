@@ -1,38 +1,54 @@
+import { fix, frame } from '../contacts/sample-looks';
 import { expect, test } from 'vitest';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { eSide, eUnitStatus } from '../../../src/sim/ship/enums';
-import { eRangeSensor } from '../../../src/sim/sensors/enums';
-import { lockInterval } from '../../../src/sim/sensors/radar';
-import { updateTracker } from '../../../src/sim/sensors/tracker';
+import { lockInterval, type RadarPlot } from '../../../src/sim/sensors/radar';
+import { SHIPS } from '../../../src/sim/blueprints';
 
-
+test('frequent ESM bearings preserve the FCR velocity estimate on a silent transponder', () =>
+{
+    const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint: SHIPS.burevestnik }, new PlayerHelm());
+    const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 12, blueprint: SHIPS.swift }, new PlayerHelm());
+    observer.helm.s.pos = { x: 0, y: 0 };
+    target.helm.s.pos = { x: 4205, y: 0 };
+    applyOrder(target, { kind: 'transponder', on: false });
+    applyOrder(target, { kind: 'radar', on: true });
+    const encounter = createEncounter(1, [observer, target]);
+    applyOrder(observer, { kind: 'radar', on: true });
+    applyOrder(observer, { kind: 'fireControl', on: true });
+    applyOrder(observer, { kind: 'radarRange', km: 13000 });
+    for (let i = 0; i < 3; i++) stepEncounter(encounter, 1);
+    const track = observer.sensors.contacts.RecordByKey(target.id)!.number;
+    applyOrder(observer, { kind: 'lock', track });
+    for (let i = 0; i < 120; i++) stepEncounter(encounter, 1);
+    expect(observer.sensors.radar.lock).toBe(track);
+    const estimate = observer.sensors.contacts.RecordByNumber(track)!;
+    expect(Math.abs(estimate.vel.y)).toBeLessThan(0.1);
+    expect(Math.sqrt(estimate.velocityVariance)).toBeLessThan(0.1);
+});
 
 /** One forced FC revisit of the same held target, with search and FC health controlled separately. */
 function fireControlLook(searchHealth: number, fireControlHealth: number, searchPower?: number) {
   const owner = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, new PlayerHelm());
+  // Bind the ship's own contact stream before inserting the prepared observation.
+  stepEncounter(createEncounter(3, [owner]), 1);
   const target = createSpaceShip(2, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
   if (searchPower !== undefined) owner.sensors.radar.spec = { ...owner.sensors.radar.spec, averagePower_kW: searchPower * owner.sensors.radar.spec.averagePower_kW };
   target.helm.s.pos = { x: 5_000, y: 0 };
   const units = owner.units.avionics;
-  units.radar.condition = { status: searchHealth > 0 ? eUnitStatus.Online : eUnitStatus.Destroyed, health: searchHealth };
-  units.fireControl.condition = {
-    status: fireControlHealth < 1 ? eUnitStatus.Damaged : eUnitStatus.Online, health: fireControlHealth,
-  };
-  for (const unit of [units.esm, units.irst, units.pcl]) unit.condition = { status: eUnitStatus.Destroyed, health: -1 };
-  // The damage control party is busy with the RCS, so a failed fire-control radar keeps working.
-  owner.units.flight.rcs.condition = { status: eUnitStatus.Damaged, health: 0.9, failedAt: 0 };
-  updateTracker(owner.sensors.tracker, [{
-    kind: eRangeSensor.Radar, objectId: target.id, pos: { ...target.helm.s.pos }, radial: 0,
-    errRadial: 0.01, amplitude: 1_010, perRcs: 1_000, bearing: 0, range: 5_000,
-    errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 0.02,
-  }], [], 0, owner.helm.s.pos);
-  const track = owner.sensors.tracker.tracks[0];
+  if (!searchHealth) units.radar.Destroy();
+  if (fireControlHealth < 1) units.fireControl.ApplyFault(eUnitStatus.Damaged, () => 3600);
+  for (const unit of [units.esm, units.irst, units.pcl]) unit.Destroy();
+  const log = frame(0);
+  fix(log, target.id, target.helm.s, { refinement: 0.02 });
+  owner.sensors.contacts.Integrate(log.Looks, 0, owner.helm.s, () => target.helm.s);
+  const track = owner.sensors.contacts.Records[0];
   applyOrder(owner, { kind: 'fireControl', on: true });
   applyOrder(owner, { kind: 'lock', track: track.number });
   owner.sensors.radar.lockPhase = lockInterval(owner.sensors.radar);
   stepEncounter(createEncounter(3, [owner, target]), 1);
-  return [...owner.sensors.tracker.associated.keys()].find(plot => plot.lock);
+  return owner.units.avionics.cms.Looks.map(look => look.Plot as RadarPlot | null).find(plot => plot?.lock) ?? undefined;
 }
 
 test('a healthy fire-control receiver keeps measuring when the independent search radar is destroyed', () => {
@@ -44,10 +60,10 @@ test('a healthy fire-control receiver keeps measuring when the independent searc
 
 test('fire-control receiver damage degrades its own echo even with an intact search radar', () => {
   const healthy = fireControlLook(1, 1)!;
-  const damaged = fireControlLook(1, 0.25)!;
+  const damaged = fireControlLook(1, 0.5)!;
   expect(damaged).toBeDefined();
-  expect(damaged.snr).toBeCloseTo(healthy.snr * 0.25, 8);
-  expect(damaged.errRadial).toBeCloseTo(healthy.errRadial! * 2, 8);
+  expect(damaged.snr).toBeCloseTo(healthy.snr * 0.5, 8);
+  expect(damaged.errRadial).toBeCloseTo(healthy.errRadial! * Math.SQRT2, 8);
 });
 
 test('the same fire-control model keeps its echo power when the fitted search transmitter changes', () => {

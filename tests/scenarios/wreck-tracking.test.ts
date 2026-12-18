@@ -25,6 +25,6 @@ test('a reactor that goes up leaves small fast fragments that radar tracks for a
   order({ kind: 'radar', on: true });
   step(4 * SENSOR_TUNING.radar.scan_s);
   const ids = new Set(debris.map((piece) => piece.id));
-  const tracked = player.sensors.tracker.tracks.filter((track) => ids.has(track.key) && track.status !== eTrackStatus.Lost);
+  const tracked = player.sensors.contacts.Records.filter((track) => ids.has(track.key) && track.status !== eTrackStatus.Lost);
   expect(tracked.length).toBeGreaterThan(0);
 });

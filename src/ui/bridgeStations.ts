@@ -42,9 +42,9 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     section.append(heading, body);
     return section;
   }
-  // The route keys (PLOT, COURSE, KEEP) over the drive keys (STOP, COAST): one keypad of two rows.
+  // The route keys (PLOT, COURSE, KEEP) over the drive keys (STOP, COAST, PURSUE): a keypad of 3 × 2.
   const helm = keyboard('helm', 'ORDER', [['[data-order="plot"]', '[data-order="course-tool"]', '[data-order="course"]',
-    '[data-order="stop"]', '[data-order="coast"]']]);
+    '[data-order="stop"]', '[data-order="coast"]', '[data-order="pursue"]']]);
   helm.querySelector('.deck-keys')!.classList.add('order-keys');
   navigation.append(helm);
   // ORDER carries the order being executed: the readout and its warnings sit above its keys, the

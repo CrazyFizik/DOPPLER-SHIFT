@@ -9,7 +9,7 @@ import { TORPEDOES } from '../../../src/sim/weapons/torpedoBlueprints';
 import { hasSeekerTarget } from '../../../src/sim/weapons/torpedo';
 import { receivedRf, semiActiveReach_km } from '../../../src/sim/weapons/seeker';
 import { eEmitterKind } from '../../../src/sim/sensors/enums';
-import { at } from '../../fixtures/sensors';
+import { at, setFixtureEstimate } from '../../fixtures/sensors';
 import { lockAt } from '../../fixtures/fireControl';
 import { placedRound } from '../../fixtures/weapons';
 
@@ -17,11 +17,8 @@ function receiverTrial(supported: boolean, range = 3000) {
   const scene = lockAt(range);
   stockPds(scene.target, 0);
   // Receiver tests start with an already refined observation, not the initial track bias.
-  const track = scene.locker.sensors.tracker.byNumber.get(scene.number)!;
-  track.pos = { ...scene.target.helm.s.pos };
-  track.vel = { x: 0, y: 0 };
-  if (track.bias) track.bias = { ...track.bias, x: 0, y: 0 };
-  track.shown = undefined;
+  const track = scene.locker.sensors.contacts.RecordByNumber(scene.number)!;
+  setFixtureEstimate(track, { pos: { ...scene.target.helm.s.pos }, vel: { x: 0, y: 0 } });
   applyOrder(scene.locker, { kind: 'fireControl', on: supported });
   const round = placedRound(scene.encounter, scene.locker.id, { x: range - 500, y: 0 }, 0);
   Object.assign(round, { trackNumber: scene.number, seekerOn: true });
@@ -29,7 +26,7 @@ function receiverTrial(supported: boolean, range = 3000) {
   return { ...scene, round, step: () => stepEncounter(scene.encounter, SIM_DT) };
 }
 
-test.each([false, true])('a noise jammer can deny FAST reception at the seeker (FC support=%s)', supported => {
+test.each([false, true])('a noise jammer can deny SARH reception at the seeker (FC support=%s)', supported => {
   const clear = receiverTrial(supported, 15000);
   clear.step();
   expect(clear.round.homing).toBe(clear.target.id);
@@ -41,7 +38,7 @@ test.each([false, true])('a noise jammer can deny FAST reception at the seeker (
   expect(jammed.round.homing).toBeNull();
 });
 
-test.each([false, true])('DRFM supplies a virtual FAST aim, expires, and never inserts a physical fuse target (FC support=%s)', supported => {
+test.each([false, true])('DRFM supplies a virtual SARH aim, expires, and never inserts a physical fuse target (FC support=%s)', supported => {
   const scene = receiverTrial(supported);
   const { target, round, encounter } = scene;
   target.helm.s.heading = 0;
@@ -95,7 +92,7 @@ test('a detectable semi-active DRFM reply can win even when the physical hull ec
   const scene = receiverTrial(true, 15000);
   scene.target.helm.s.heading = 0;
   const rcs = scene.encounter.snapshot.find(source => source.id === scene.target.id)!.rcs;
-  const reach = semiActiveReach_km(TORPEDOES.fast.seeker.semiActive!, scene.locker.sensors.radar.spec.fireControl, 1, rcs / 2, 15000);
+  const reach = semiActiveReach_km(TORPEDOES.sarh.seeker.semiActive!, scene.locker.sensors.radar.spec.fireControl, 1, rcs / 2, 15000);
   scene.round.pos.x = 15000 - reach;
   scene.target.ew.drfm.ghosts = [{ key: 1_000_001, range_km: 0, bearing: 0, radial_kms: 0 }];
   scene.target.ew.drfm.until = 1000;
@@ -156,11 +153,26 @@ test('the launcher jammer is received too; excluding the launcher as a target do
   expect(scene.round.homing).toBeNull();
 });
 
+test.each([false, true])('the receiver measures offset to the reflecting cloud edge (FC support=%s)', supported =>
+{
+    for (const age of [1, 800])
+    {
+        const scene = receiverTrial(supported);
+        scene.target.helm.s.heading = 0;
+        // Keep return strength fixed. Only the older cloud reaches the predicted bearing and range.
+        scene.encounter.environment.objects.push({
+            id: 1000, kind: eObjectKind.Chaff, born: -age,
+            pos: { x: 3018, y: 0 }, vel: { x: 0, y: 0 }, rcs: 100, ir: 0,
+        });
+        scene.step();
+        expect(scene.round.homing).toBe(age === 1 ? scene.target.id : 1000);
+    }
+});
+
 test('semi-active reception rejects bright chaff inside seeker FOV but outside the illuminator beam', () => {
   const scene = receiverTrial(true);
-  const track = scene.locker.sensors.tracker.byNumber.get(scene.number)!;
-  track.bias = undefined;
-  track.cov = { pp: .01, pv: 0, vv: .0001 };
+  const track = scene.locker.sensors.contacts.RecordByNumber(scene.number)!;
+  setFixtureEstimate(track, { uncertainty: Math.sqrt(.02), gateError: Math.sqrt(.02), velocityVariance: .0001 });
   scene.encounter.environment.objects.push({ id: 1000, kind: eObjectKind.Chaff,
     pos: { x: 2950, y: 60 }, vel: { x: 0, y: 0 }, rcs: 1e6, ir: 0 });
   scene.step();

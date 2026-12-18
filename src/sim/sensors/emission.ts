@@ -1,4 +1,4 @@
-// What a transmitter gives away besides its bearing (contact-picture study §5.2.1): every emitting
+// What a transmitter gives away besides its bearing: every emitting
 // equipment model has nominal emission parameters (data/*.json), and every installed unit deviates
 // from them by its own small manufacturing tolerance, the unit's fingerprint. ESM measures the
 // parameters with an error that shrinks with SNR, and the CMS averages them over the dwell: the
@@ -8,6 +8,7 @@ import { dataError } from '../data';
 import { gaussian } from './signature';
 import { SENSOR_TUNING } from './tuning';
 import { eEmitterKind } from './enums';
+import { ChannelPlan } from './ChannelPlan';
 
 /**
  * What an emitter transmits, in the equipment catalogue. A noise jammer has no pulses (PRF and
@@ -24,9 +25,9 @@ export interface Emission {
   draw_MW: number;
 }
 
-/** Bursts on demand (an interrogation, a reply): they say a platform is there, not what it hunts with. */
+/** Bursts on demand (an interrogation, a reply, a message): they say a platform is there, not what it hunts with. */
 export function isBurst(kind: eEmitterKind): boolean {
-  return kind === eEmitterKind.Iff || kind === eEmitterKind.Transponder;
+  return kind === eEmitterKind.Iff || kind === eEmitterKind.Transponder || kind === eEmitterKind.Datalink;
 }
 
 /** The parameters one emitter transmits right now: its model's nominal values, its own deviation, its channel. */
@@ -124,7 +125,7 @@ export function measureParams(params: EmitterParams, snr: number, random: () => 
 export interface EmitterEstimate {
   kind: eEmitterKind;
   carrier_GHz: number;
-  /** Relative error of the latest carrier sample; pulsed channel hops are not averaged. */
+  /** Relative error of the carrier's average since its last channel hop. */
   carrierSigma?: number;
   prf_kHz: number;
   pulse_us: number;
@@ -153,24 +154,50 @@ export function paramDistance(estimate: EmitterEstimate, measured: MeasuredParam
   return (relative(estimate.prf_kHz, measured.prf_kHz) ** 2 + relative(estimate.pulse_us, measured.pulse_us) ** 2) / variance;
 }
 
-/** Fold one intercept into an estimate (or start one). */
+/**
+ * ESM's intercept of one transmission. A channelised receiver hears an equipment tone in the
+ * channel it falls in and reports that channel, not a finer frequency: the tone's carrier is its
+ * channel's centre, where every equipment line sits (ChannelPlan), whatever the SNR. A measured
+ * carrier, wandering by its error across neighbouring channels, would leave one tone in two or
+ * three channels of the contact's heard spectrum. The other emitters' parameters are measured.
+ */
+export function interceptParams(params: EmitterParams, kind: eEmitterKind, snr: number, random: () => number): MeasuredParams {
+  const measured = measureParams(params, snr, random);
+  if (kind !== eEmitterKind.Equipment) return measured;
+  return { ...measured, carrier_GHz: ChannelPlan.Centre_GHz(ChannelPlan.ChannelOf(params.carrier_GHz)) };
+}
+
+/**
+ * Fold one intercept into an estimate (or start one). Every carrier is averaged while it stays on
+ * its channel: an intercept outside the carrier gate (`esm.carrierGate`) of the estimate is a
+ * channel hop, and the carrier's average restarts from it. PRF and pulse width do not change with
+ * the channel and average across hops.
+ */
 export function foldParams(estimate: EmitterEstimate | undefined, kind: eEmitterKind, measured: MeasuredParams, time: number): EmitterEstimate {
+  const esm = SENSOR_TUNING.esm;
   const w = 1 / measured.sigma ** 2;
   if (!estimate || estimate.kind !== kind) {
     return { kind, carrier_GHz: measured.carrier_GHz, carrierSigma: measured.sigma,
       prf_kHz: measured.prf_kHz, pulse_us: measured.pulse_us, weight: w, heard: time, since: time };
   }
   const total = estimate.weight + w;
-  // Deliberate carriers can hop channels. Incidental equipment tones stay fixed and average.
-  const fixed = kind === eEmitterKind.Equipment;
-  const weight = Math.min(total, SENSOR_TUNING.esm.maxWeight);
+  const weight = Math.min(total, esm.maxWeight);
+  const carrierWeight = 1 / carrierVariance(estimate);
+  const hop = relative(estimate.carrier_GHz, measured.carrier_GHz) ** 2 / (1 / carrierWeight + measured.sigma ** 2) > esm.carrierGate;
+  const carrierTotal = carrierWeight + w;
   return {
-    kind, carrier_GHz: fixed ? (estimate.carrier_GHz * estimate.weight + measured.carrier_GHz * w) / total : measured.carrier_GHz,
-    carrierSigma: fixed ? 1 / Math.sqrt(weight) : measured.sigma,
+    kind,
+    carrier_GHz: hop ? measured.carrier_GHz : (estimate.carrier_GHz * carrierWeight + measured.carrier_GHz * w) / carrierTotal,
+    carrierSigma: hop ? measured.sigma : 1 / Math.sqrt(Math.min(carrierTotal, esm.maxWeight)),
     prf_kHz: (estimate.prf_kHz * estimate.weight + measured.prf_kHz * w) / total,
     pulse_us: (estimate.pulse_us * estimate.weight + measured.pulse_us * w) / total,
     weight, heard: time, since: estimate.since,
   };
+}
+
+/** The carrier estimate's relative variance: its own average's since the last channel hop. */
+export function carrierVariance(estimate: EmitterEstimate): number {
+  return (estimate.carrierSigma ?? 1 / Math.sqrt(estimate.weight)) ** 2;
 }
 
 /** Pulse-only model fit: the hull fingerprint uses the same coordinates as `unitDistance`. */
@@ -178,12 +205,6 @@ export function pulseModelDistance(estimate: EmitterEstimate, emission: Emission
   const tol = SENSOR_TUNING.esm.fingerprint;
   return relative(estimate.prf_kHz, emission.prf_kHz) ** 2 / (1 / estimate.weight + tol.prf ** 2)
     + relative(estimate.pulse_us, emission.pulse_us) ** 2 / (1 / estimate.weight + tol.pulse ** 2);
-}
-
-/** Carrier variance stays separate from the shrinking PRF/pulse mean when channels can change. */
-export function carrierVariance(estimate: EmitterEstimate): number {
-  if (estimate.kind === eEmitterKind.Equipment) return 1 / estimate.weight;
-  return (estimate.carrierSigma ?? Math.max(SENSOR_TUNING.esm.paramFloor, 1 / Math.sqrt(estimate.weight))) ** 2;
 }
 
 /**

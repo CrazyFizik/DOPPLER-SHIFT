@@ -1,8 +1,9 @@
+import { ContactQueries } from '../../../src/sim/sensors/picture/ContactQueries';
+import { prepareContact } from '../../fixtures/sensors';
 import { describe, expect, test } from 'vitest';
 import { selectedRadarTrack } from '../../../src/game/contactSelection';
 import { TICKS_PER_SECOND } from '../../../src/sim/clock';
 import { eFireControlMode, eRangeSensor, eTrackStatus } from '../../../src/sim/sensors/enums';
-import { trackPosition, updateTracker } from '../../../src/sim/sensors/tracker';
 import { eSide } from '../../../src/sim/ship/enums';
 import { applyOrder, createSpaceShip, fireControlMode, fireControlTrack, lockedTrack, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { shipView } from '../../../src/sim/ship/view';
@@ -12,13 +13,13 @@ function contact(offset: number, speed: number, bias = 0, shownOffset = offset) 
   ship.helm.s.pos = { x: 0, y: 0 };
   const range = ship.units.avionics.fireControl.spec.range_km;
   const position = range + offset;
-  updateTracker(ship.sensors.tracker, [{ kind: eRangeSensor.Radar, objectId: 2,
+  prepareContact(ship, { kind: eRangeSensor.Radar, objectId: 2,
     pos: { x: position, y: 0 }, radial: speed, errRadial: 0.01, amplitude: 20, perRcs: 10,
     bearing: 0, range: position, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
-  }], [], 0, ship.helm.s.pos);
-  const track = ship.sensors.tracker.tracks[0];
-  Object.assign(track, { status: eTrackStatus.Coasting, pos: { x: position, y: 0 },
-    vel: { x: speed, y: 0 }, bias: { x: bias, y: 0 }, lastRange: 0,
+  }, 0);
+  const track = ship.sensors.contacts.Records[0];
+  Object.assign(track, { status: eTrackStatus.Coasting, pos: { x: position + bias, y: 0 },
+    vel: { x: speed, y: 0 }, lastRange: 0,
     shown: { pos: { x: range + shownOffset, y: 0 }, at: 180 } });
   applyOrder(ship, { kind: 'fireControl', on: true });
   return { ship, track, range };
@@ -60,10 +61,11 @@ describe('fire-control eligibility uses the current track estimate', () => {
     const { ship, track, range } = contact(0, 0, bias, shownOffset);
     const time = 180;
     const view = shipView(ship, null, time);
-    expect(trackPosition(track, time)?.x).toBe(range + bias);
-    expect(view.tracks[0].pos?.x).toBe(range + shownOffset);
+    expect(ContactQueries.Position(track, time)?.x).toBe(range + bias);
+    expect(view.tracks[0].pos?.x).toBe(range + bias);
+    expect(view.tracks[0].pos?.x).not.toBe(range + shownOffset);
     expect(selectedRadarTrack(view, { kind: 'track', number: track.number })).toBe(accepted ? track.number : null);
     expect(fireControlTrack(ship, track.number, time)?.number ?? null).toBe(accepted ? track.number : null);
-    expect(track.bias).toEqual({ x: bias, y: 0 });
+    expect(track.pos).toEqual({ x: range + bias, y: 0 });
   });
 });

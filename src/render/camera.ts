@@ -76,15 +76,18 @@ const WHEEL_LADDER = [1, 1.5, 2, 3, 4, 5, 7, 10];
  * One wheel notch on the plot: the next round width on the ladder (1, 1.5, 2, 3, 4, 5, 7 × 10ⁿ
  * km), anchored at the pointer. The ZOOM keys keep halving and doubling.
  */
-export function wheelStep(c: Camera, direction: ZoomDirection, screenPt: Vec2): Camera {
-  const widthKm = Math.max(1, c.widthPx) * c.kmPerPx;
+export function wheelWidth(widthKm: number, direction: ZoomDirection): number {
   const decade = Math.floor(Math.log10(widthKm));
   const widths = [decade - 1, decade, decade + 1].flatMap((e) => WHEEL_LADDER.map((m) => m * 10 ** e));
   const next = direction === 'in'
     ? Math.max(...widths.filter((w) => w < widthKm * (1 - 1e-6)))
     : Math.min(...widths.filter((w) => w > widthKm * (1 + 1e-6)));
-  const width = next >= 1 ? Math.round(next) : Math.round(next * 1000) / 1000;
-  return zoomAt(c, screenPt, width / widthKm);
+  return next >= 1 ? Math.round(next) : Math.round(next * 1000) / 1000;
+}
+
+export function wheelStep(c: Camera, direction: ZoomDirection, screenPt: Vec2): Camera {
+  const widthKm = Math.max(1, c.widthPx) * c.kmPerPx;
+  return zoomAt(c, screenPt, wheelWidth(widthKm, direction) / widthKm);
 }
 
 /** The wheel's travel that makes one zoom step: one notch of a classic mouse wheel, px. */

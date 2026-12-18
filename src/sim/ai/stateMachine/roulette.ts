@@ -1,5 +1,5 @@
 // Roulette-wheel selection: each option is chosen with a probability proportional to its weight.
-// The randomness comes from a seeded stream, never Math.random (AGENTS.md, simulation rules).
+// A seeded stream keeps the same scenario reproducible across runs.
 
 export interface Weighted<T> {
   value: T;

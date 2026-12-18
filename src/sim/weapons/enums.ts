@@ -1,5 +1,5 @@
 // Torpedo sensing, steering and termination reasons.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Guidance modes; fitted terminal receivers are tried in catalogue order. */
 export enum eGuidanceMode {
@@ -15,10 +15,12 @@ export enum eGuidanceMode {
   Command = 'command',
 }
 
-/** Torpedo steering laws (torpedo.ts). */
+/** Steering laws. The fitted model keeps its law across receiver changes. */
 export enum eGuidanceLaw {
   /** Turn against line-of-sight rotation to intercept. */
   Proportional = 'proportional',
+  /** Add the target's observed transverse acceleration to proportional navigation. */
+  Augmented = 'augmented',
   /** Turn toward the target's current bearing. */
   Pursuit = 'pursuit',
 }

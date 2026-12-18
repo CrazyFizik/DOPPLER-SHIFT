@@ -13,7 +13,7 @@ export type InstallationId = SizedUnitRole | eSensorUnitKey | 'mainEngine' | 'ra
 
 const installationIds = [
   'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl, 'radar',
-  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat', 'ppli',
+  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat', 'comms',
 ] as const satisfies readonly InstallationId[];
 const stations = Object.values(eStation);
 const sensorRoles = [eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl] as const;
@@ -58,7 +58,7 @@ for (const [role, models] of Object.entries(sizedModels)) {
   checkShape('unitModels.json', models, { name: '', description: '', mass_t: 0, crew: 0 }, ['mass_t', 'crew']);
   for (const [id, model] of Object.entries(models)) {
     if (!model.name.trim() || !model.description.trim()) dataError('unitModels.json', `${role}.${id}`, 'expected a model name and description');
-    if ((['ppli', 'computer', 'habitat'].includes(role) && model.mass_t === undefined)
+    if ((['comms', 'computer', 'habitat'].includes(role) && model.mass_t === undefined)
       || (model.mass_t !== undefined && (!Number.isFinite(model.mass_t) || model.mass_t <= 0))) {
       dataError('unitModels.json', `${role}.${id}.mass_t`, 'expected a positive finite installed mass');
     }
@@ -152,7 +152,7 @@ const frameOverrides: Readonly<Record<string, FrameShares>> = freezeData(Object.
   })));
 
 /**
- * How a hull's frame is shared among its sections (damage-system.md §2): its strength in each.
+ * How a hull's frame is shared among its sections: its strength in each.
  * A design parameter, not the fitted mass: the bow is built to keep the crew alive.
  */
 export function frameShares(layout: HullLayoutId): FrameShares {

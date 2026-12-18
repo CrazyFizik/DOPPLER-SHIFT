@@ -9,5 +9,5 @@ test('the same seed gives the same tracks', () => {
     run.order({ kind: 'radar', on: true });
     run.step(30);
   }
-  expect(runs[0].player.sensors.tracker.tracks).toEqual(runs[1].player.sensors.tracker.tracks);
+  expect(runs[0].player.sensors.contacts.Records).toEqual(runs[1].player.sensors.contacts.Records);
 });

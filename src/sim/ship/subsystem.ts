@@ -1,11 +1,13 @@
 // One installed unit of a ship: something that can be damaged, switched and seen (the main
 // engine, the tank, the reactor, the sensors...). The base holds only the owner's state model and
 // the questions the whole ship asks of its parts. It has no generic step(): each unit gets typed
-// methods in the stage that gives it behaviour (ship-systems.md, "SubSystem").
+// methods in the stage that gives it behaviour.
 
+import { TICKS_PER_SECOND } from '../clock';
 import { freezeData } from '../data';
 import type { InstallationId } from './equipment';
 import { eSection, type eStation, eUnitStatus } from './enums';
+import { DAMAGE_TUNING } from './damageTuning';
 
 /** Schematic order from bow to drive; also used when allocating section frames. */
 export const HULL_SECTIONS = [eSection.Bow, eSection.Midships, eSection.Stern] as const;
@@ -31,58 +33,101 @@ export interface UnitSpec {
   slot: number;
 }
 
-/** The unit's own condition: plain numbers, copied for forecasts. */
-export interface UnitCondition {
-  status: eUnitStatus;
-  /** Hit points as a fraction of the unit's own, −1 to 1: at −1 it is destroyed. */
-  health: number;
-  /** When it last failed critically, game s: the repair queue takes earlier failures first. */
-  failedAt?: number;
-}
+export abstract class SubSystem<Spec extends UnitSpec = UnitSpec>
+{
+    // Keep fractional draws but subtract whole ticks at both supported step sizes.
+    private _restartTicks = 0;
+    private _restoreTicks = 0;
+    private _destroyed = false;
+    private _switchedOff = false;
+    private _powered = true;
 
-export abstract class SubSystem<Spec extends UnitSpec = UnitSpec> {
-  condition: UnitCondition = { status: eUnitStatus.Online, health: 1 };
-  /** False while the ship's power plant is out: an unpowered unit does nothing (set by the ship). */
-  powered = true;
-
-  constructor(readonly spec: Readonly<Spec>) {
-    freezeData(spec);
-    if (!this.installed) {
-      this.condition = { status: eUnitStatus.Offline, health: 0 };
-      this.powered = false;
+    constructor(readonly spec: Readonly<Spec>)
+    {
+        freezeData(spec);
+        this._powered = this.installed;
     }
-  }
 
-  get installed(): boolean { return this.spec.fitted !== false; }
+    get installed(): boolean { return this.spec.fitted !== false; }
+    get powered(): boolean { return this._powered; }
+    set powered(value: boolean) { this._powered = value && this.installed; }
+    get switchedOff(): boolean { return this._switchedOff; }
+    get destroyed(): boolean { return this._destroyed; }
 
-  protected copyStateTo<T extends SubSystem>(unit: T): T {
-    unit.condition = { ...this.condition };
-    unit.powered = this.powered;
-    return unit;
-  }
+    /** Work is quoted in simulation seconds. Restoration waits for restart. */
+    get restart_s(): number { return this._restartTicks / TICKS_PER_SECOND; }
+    get restore_s(): number { return this._restoreTicks / TICKS_PER_SECOND; }
+    get nextRepair_s(): number { return (this._restartTicks || this._restoreTicks) / TICKS_PER_SECOND; }
+    get fullRepair_s(): number { return (this._restartTicks + this._restoreTicks) / TICKS_PER_SECOND; }
 
-  get status(): eUnitStatus {
-    return this.condition.status;
-  }
+    get status(): eUnitStatus
+    {
+        if (this._destroyed) return eUnitStatus.Destroyed;
+        if (this._restartTicks > 0) return eUnitStatus.Failure;
+        if (this._restoreTicks > 0) return eUnitStatus.Damaged;
+        return this._switchedOff || !this.installed ? eUnitStatus.Offline : eUnitStatus.Normal;
+    }
 
-  get health(): number {
-    return this.condition.health;
-  }
+    /** Independent of the electrical bus, so the drive and plant can restart a dark ship. */
+    get enabled(): boolean
+    {
+        return this.installed && !this._switchedOff && !this._destroyed && this._restartTicks === 0;
+    }
 
-  /** Dry mass of the unit, t. */
-  installedMass(): number {
-    return this.spec.mass_t;
-  }
+    SetSwitchedOff(off: boolean): void
+    {
+        if (this.installed && !this._destroyed && this._restartTicks === 0) this._switchedOff = off;
+    }
 
-  /** 1 when online, max(health, 0) after a critical failure, 0 under repair, offline, destroyed or unpowered. */
-  effectiveness(): number {
-    if (!this.installed || !this.powered) return 0;
-    const { status, health } = this.condition;
-    if (status === eUnitStatus.Online) return 1;
-    if (status === eUnitStatus.Damaged) return Math.max(0, health);
-    return 0;
-  }
+    ApplyFault(event: eUnitStatus.Damaged | eUnitStatus.Failure, increment: () => number): void
+    {
+        if (!this.installed || this._destroyed) return;
+        if (event === eUnitStatus.Failure) this._restartTicks += increment() * TICKS_PER_SECOND;
+        if (event === eUnitStatus.Damaged || this._restoreTicks === 0) this._restoreTicks += increment() * TICKS_PER_SECOND;
+    }
 
-  /** An independent unit with the same spec (shared, never cloned) and a copy of the condition. */
-  abstract copy(): SubSystem<Spec>;
+    AdvanceRepair(dt: number): void
+    {
+        if (!(dt > 0)) return;
+        const ticks = dt * TICKS_PER_SECOND;
+        const spent = Math.min(this._restartTicks, ticks);
+        this._restartTicks -= spent;
+        this._restoreTicks = Math.max(0, this._restoreTicks - (ticks - spent));
+    }
+
+    /** Permanent loss is a separate scenario event. Ordinary hits only add work. */
+    Destroy(): void
+    {
+        this._destroyed = true;
+        this._restartTicks = this._restoreTicks = 0;
+    }
+
+    Restore(): void
+    {
+        this._destroyed = false;
+        this._restartTicks = this._restoreTicks = 0;
+    }
+
+    protected copyStateTo<T extends SubSystem>(unit: T): T
+    {
+        unit._restartTicks = this._restartTicks;
+        unit._restoreTicks = this._restoreTicks;
+        unit._destroyed = this._destroyed;
+        unit._switchedOff = this._switchedOff;
+        unit._powered = this._powered;
+        return unit;
+    }
+
+    installedMass(): number { return this.spec.mass_t; }
+
+    /** Specialised effects such as a leak or slower identification are applied by their owners. */
+    protected get damagedOutput(): number { return DAMAGE_TUNING.damagedOutput; }
+
+    effectiveness(): number
+    {
+        if (!this.enabled || !this._powered) return 0;
+        return this._restoreTicks > 0 ? this.damagedOutput : 1;
+    }
+
+    abstract copy(): SubSystem<Spec>;
 }

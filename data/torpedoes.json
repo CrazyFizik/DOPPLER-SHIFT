@@ -1,7 +1,10 @@
 {
-  "fast": {
-    "code": "FAST",
-    "name": "Fast torpedo, semi-active and active seeker",
+  "sarh": {
+    "code": "SARH",
+    "law": "augmented",
+    "turnFloorFraction": 1,
+    "name": "SARH torpedo, semi-active and active seeker",
+    "dryMass_kg": 50,
     "seeker": {
       "semiActive": {
         "fov_deg": 7.6,
@@ -30,13 +33,13 @@
       "handover_km": 3000
     },
     "motor": {
-      "accel_kms2": 0.025,
-      "deltaV_kms": 10,
+      "profile": "highAcceleration",
+      "deltaV_kms": 9.5,
       "cruise_kms": 6
     },
     "warhead": {
-      "damage": 250,
-      "fragmentRadius_km": 30
+      "damage": 100,
+      "fragmentRadius_km": 50
     },
     "fuse": {
       "proximity_km": 5
@@ -47,25 +50,28 @@
   },
   "arm": {
     "code": "ARM",
+    "law": "pursuit",
+    "turnFloorFraction": 0,
     "name": "Anti-radiation torpedo, passive seeker",
+    "dryMass_kg": 75,
     "seeker": {
       "antiRadiation": {
-        "fov_deg": 15,
+        "fov_deg": 20,
         "sensitivity_dBm": -110
       },
       "infrared": {
-        "fov_deg": 60,
+        "fov_deg": 45,
         "range_km": 6000
       }
     },
     "motor": {
-      "accel_kms2": 0.008,
-      "deltaV_kms": 18,
-      "cruise_kms": 3.5
+      "profile": "economy",
+      "deltaV_kms": 8.5,
+      "cruise_kms": 4.5
     },
     "warhead": {
-      "damage": 500,
-      "fragmentRadius_km": 40
+      "damage": 150,
+      "fragmentRadius_km": 75
     },
     "fuse": {
       "proximity_km": 5
@@ -73,5 +79,30 @@
     "rcs": 3,
     "ir": 0.3,
     "life_s": 14400
+  },
+  "cmd": {
+    "code": "CMD",
+    "law": "proportional",
+    "turnFloorFraction": 0,
+    "name": "Command torpedo",
+    "dryMass_kg": 60,
+    "seeker": {
+      "command": {}
+    },
+    "motor": {
+      "profile": "economy",
+      "deltaV_kms": 9.5,
+      "cruise_kms": 5.5
+    },
+    "warhead": {
+      "damage": 125,
+      "fragmentRadius_km": 65
+    },
+    "fuse": {
+      "proximity_km": 5
+    },
+    "rcs": 2,
+    "ir": 0.3,
+    "life_s": 7200
   }
 }

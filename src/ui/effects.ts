@@ -3,6 +3,7 @@
 import type { CombatFeedbackEntry } from '../game/combatFeedback';
 import { worldToScreen, type Camera } from '../render/camera';
 import type { Vec2 } from '../sim/vec';
+import type { ReactorBlast } from '../sim/ship/encounter';
 import type { Torpedo } from '../sim/weapons/torpedo';
 import type { TorpedoDetonation } from '../sim/weapons/fuse';
 import { HIT_EFFECTS } from './hitEffects';
@@ -73,11 +74,11 @@ export function createBridgeEffects(app: HTMLElement) {
       while (bursts.length > 0 && now - bursts[0].born > (bursts[0].blast ? BLAST_MS : BURST_MS)) bursts.shift();
     },
     /** A drive reactor going up: a big white-hot burst where it was, if our IRST saw the flash (or it was us). */
-    blasts(list: readonly { shipId: number; pos: Vec2 }[], ownId: number, seen: boolean, now: number): void {
+    blasts(list: readonly ReactorBlast[], ownId: number, now: number): void {
       for (const blast of list) {
         if (blastsSeen.has(blast.shipId)) continue;
         blastsSeen.add(blast.shipId);
-        if (seen || blast.shipId === ownId) bursts.push({ pos: { ...blast.pos }, born: now, hostile: false, blast: true });
+        if (blast.SeenBy(ownId)) bursts.push({ pos: { ...blast.pos }, born: now, hostile: false, blast: true });
       }
     },
     /** Expanding phosphor rings over the navigation plot. */

@@ -20,16 +20,22 @@ function slab(origin: number, direction: number, size: number): { enter: number;
   return { enter: Math.min(a, b), leave: Math.max(a, b) };
 }
 
-/** Append the visible part of p + t·direction, for 0 ≤ t ≤ limit, in screen coordinates. */
-function visibleLine(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec2, direction: Vec2,
-  limit: number, cursor: Vec2 | null): Vec2 | null {
-  if (direction.x === 0 && direction.y === 0) return cursor;
+/** Clip p + t·direction, for 0 ≤ t ≤ limit, in screen coordinates. */
+function clipLine(cam: Camera, p: Vec2, direction: Vec2, limit: number): { enter: number; leave: number } | null {
+  if (direction.x === 0 && direction.y === 0) return null;
   const x = slab(p.x, direction.x, cam.widthPx);
   const y = slab(p.y, direction.y, cam.heightPx);
-  if (!x || !y) return cursor;
+  if (!x || !y) return null;
   const enter = Math.max(0, x.enter, y.enter);
   const leave = Math.min(limit, x.leave, y.leave);
-  if (leave <= enter) return cursor;
+  return leave > enter ? { enter, leave } : null;
+}
+
+function visibleLine(ctx: CanvasRenderingContext2D, cam: Camera, p: Vec2, direction: Vec2,
+  limit: number, cursor: Vec2 | null): Vec2 | null {
+  const clip = clipLine(cam, p, direction, limit);
+  if (!clip) return cursor;
+  const { enter, leave } = clip;
   if (enter > 0 || !cursor || p.x !== cursor.x || p.y !== cursor.y) {
     ctx.moveTo(p.x + enter * direction.x, p.y + enter * direction.y);
   }
@@ -43,6 +49,61 @@ export function appendVisibleLeg(ctx: CanvasRenderingContext2D, cam: Camera, fro
   const start = worldToScreen(cam, from);
   const end = worldToScreen(cam, to);
   visibleLine(ctx, cam, start, sub(end, start), 1, null);
+}
+
+/** Keep dashes anchored to the original path when panning. Reduce the skipped distance
+ * before giving it to Canvas, where a sector-scale offset can lose pixel precision. */
+function strokeDashes(ctx: CanvasRenderingContext2D, skipped: number): void {
+  const period = ctx.getLineDash?.()?.reduce((sum, part) => sum + part, 0);
+  const offset = ctx.lineDashOffset;
+  if (period) ctx.lineDashOffset = (offset + skipped) % period;
+  ctx.stroke();
+  if (period) ctx.lineDashOffset = offset;
+}
+
+/** Stroke a finite segment in CSS pixels. Return the full path length up to its end
+ * so a route keeps its dash phase across waypoints, even on entirely hidden legs. */
+export function strokeVisibleSegmentPx(ctx: CanvasRenderingContext2D, cam: Camera, from: Vec2, to: Vec2, previous = 0): number {
+  const direction = sub(to, from);
+  const distance = length(direction);
+  const clip = clipLine(cam, from, direction, 1);
+  if (clip) {
+    ctx.beginPath();
+    ctx.moveTo(from.x + clip.enter * direction.x, from.y + clip.enter * direction.y);
+    ctx.lineTo(from.x + clip.leave * direction.x, from.y + clip.leave * direction.y);
+    strokeDashes(ctx, previous + clip.enter * distance);
+  }
+  return previous + distance;
+}
+
+/** Clip a dashed outline in CSS pixels against the disk enclosing the viewport.
+ * Only the stroke is clipped. A filled disk may cover the whole viewport. */
+export function strokeVisibleCirclePx(ctx: CanvasRenderingContext2D, cam: Camera, center: Vec2, radius: number): void {
+  const dx = cam.widthPx / 2 - center.x;
+  const dy = cam.heightPx / 2 - center.y;
+  const distance = Math.hypot(dx, dy);
+  const reach = Math.hypot(cam.widthPx, cam.heightPx) / 2 + ctx.lineWidth;
+  if (Math.abs(distance - radius) > reach) return;
+  const turn = 2 * Math.PI;
+  if (distance <= reach) {
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, radius, 0, turn);
+    ctx.stroke();
+    return;
+  }
+  // From a centre outside the disk, the two tangents bound every visible point.
+  const half = Math.asin(reach / distance);
+  const start = (Math.atan2(dy, dx) - half + turn) % turn;
+  const end = start + 2 * half;
+  ctx.beginPath();
+  ctx.arc(center.x, center.y, radius, start, Math.min(end, turn));
+  strokeDashes(ctx, start * radius);
+  if (end > turn) {
+    // Preserve the original dash seam at angle zero.
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, radius, 0, end - turn);
+    ctx.stroke();
+  }
 }
 
 function midpoint(a: Vec2, b: Vec2): Vec2 {

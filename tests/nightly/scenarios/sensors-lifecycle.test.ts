@@ -1,53 +1,72 @@
+import type { ContactRecord } from '../../../src/sim/sensors/picture/ContactRecord';
 import { expect, test } from 'vitest';
 import { shipView } from '../../../src/sim/ship/view';
+import { SHIPS } from '../../../src/sim/blueprints';
+import { chaffPeakRcs } from '../../../src/sim/sensors/classifier';
 import { SIM_DT } from '../../../src/sim/clock';
+import { chaffEnvelope } from '../../../src/sim/environment';
 import { createEncounter, emptyEnvironment, stepEncounter } from '../../../src/sim/ship/encounter';
 import { createFlightState } from '../../../src/sim/ship/flightState';
-import { createSpaceShip, PlayerHelm, type SpaceShip } from '../../../src/sim/ship/spaceShip';
-import { trackMode, updateTracker, type Track } from '../../../src/sim/sensors/tracker';
+import { applyOrder, createSpaceShip, PlayerHelm, type SpaceShip } from '../../../src/sim/ship/spaceShip';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
 import { sub } from '../../../src/sim/vec';
+import { frame } from '../../sensors/contacts/sample-looks';
 import { duel } from '../../fixtures/sensors';
-import { eSide } from '../../../src/sim/ship/enums';
+import { eShipRank, eShipType, eShipTypeCode, eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
+import type { InterrogationReply } from '../../../src/sim/ship/registry';
 import { eEmitterKind, eRangeSensor, eObjectKind, eTrackMode, eTrackSource, eTrackStatus } from '../../../src/sim/sensors/enums';
 import { eFlightModelId, ePilotKind } from '../../../src/sim/flight/enums';
 
 
 const SCAN = SENSOR_TUNING.radar.scan_s;
 
+function ExpectedReply(ship: SpaceShip): InterrogationReply
+{
+  return {
+    name: 'East Reach Raider', shipType: eShipType.Corvette, shipClass: ship.blueprint.name, publicOnly: true,
+    side: eSide.Red, pennant: 'F72', prefix: eShipTypeCode.FS, rank: eShipRank.III,
+  };
+}
 
 /** Step a frame at a time until the CMS tracks the contact (ACQ → TRK), at most `frames` frames. */
-function untilTracked(step: (seconds: number) => void, find: () => Track | undefined, frames = 40): Track {
-  for (let i = 0; i < frames && (find()?.acquiring ?? true); i++) step(SCAN);
-  const track = find()!;
-  expect(trackMode(track, Infinity)).not.toBe(eTrackMode.Acquiring);
+function untilTracked(step: (seconds: number) => void, find: () => ContactRecord | undefined, frames = 40): ContactRecord {
+  let track = find();
+  for (let i = 0; i < frames && (!track || track.mode === eTrackMode.Acquiring); i++) {
+    step(SCAN);
+    track = find();
+  }
+  if (!track) throw new Error('Track never appeared');
+  expect(track.mode).not.toBe(eTrackMode.Acquiring);
   return track;
 }
 
-test('radar confirms a target in three frames; ESM adds its bearing; IFF names it only when it answers', () => {
+test('a radar contact progresses from ACQ to TRK and IFF names it only when it answers', () => {
   const { player, raider, step, order } = duel();
   order({ kind: 'radar', on: true });
-  step(4 * SCAN);
-  let track = player.sensors.tracker.tracks.find((t) => t.key === raider.id)!;
+  // Inspect the first confirmed echo before repeated independent observations refine it.
+  step(SCAN);
+  let track = player.sensors.contacts.Records.find((t) => t.key === raider.id)!;
   expect(track.status).toBe('confirmed');
   // Its radar is off: nothing on ESM. (Its radiators may already show faintly on IR.)
   expect(track.sources[0]).toBe('R');
   expect(track.sources).not.toContain('E');
-  // ACQ: something may be there. IFF asks it at once; silence says only that it is not ours.
-  expect(track.acquiring).toBe(true);
+  // Interrogation starts on acquisition. Silence gives no evidence of allegiance.
+  expect(track.mode).toBe(eTrackMode.Acquiring);
   expect(track.iff).toBeNull();
   // A steady echo takes it to TRK.
-  track = untilTracked(step, () => player.sensors.tracker.tracks.find((t) => t.key === raider.id));
+  step(3 * SCAN);
+  track = untilTracked(step, () => player.sensors.contacts.Records.find((t) => t.key === raider.id));
+  expect(track.mode).toBe(eTrackMode.Tracking);
   const truth = raider.helm.s.pos;
   expect(Math.hypot(track.pos!.x - truth.x, track.pos!.y - truth.y)).toBeLessThan(3 * Math.hypot(track.errAlong, track.errCross));
   raider.sensors.radar.on = true;
   raider.sensors.radar.channel = 1;
-  raider.transponder.on = true;
+  raider.transponder.Switch(true);
   step(5);
-  track = player.sensors.tracker.tracks.find((t) => t.key === raider.id)!;
+  track = player.sensors.contacts.Records.find((t) => t.key === raider.id)!;
   expect(track.sources).toContain('E');
   expect(track.emitter).toBe('radar');
-  expect(track.iff).toEqual({ name: 'East Reach Raider', fleetClass: 'corvette', side: 'red', pennant: 'F72', prefix: 'FS', rank: 'III' });
+  expect(track.iff).toStrictEqual(ExpectedReply(raider));
 });
 
 test('passive radar ranges a third ship only by an illuminator whose position we know', () => {
@@ -64,32 +83,94 @@ test('passive radar ranges a third ship only by an illuminator whose position we
   // Heard only as a bearing (ESM), the raider gives us no ranges: an echo's delay is only a sum of legs.
   step(300);
   expect(player.sensors.radar.on).toBe(false);
-  expect(player.sensors.tracker.tracks.find((t) => t.key === raider.id)?.pos).toBeNull();
-  expect(player.sensors.tracker.tracks.find((t) => t.key === third.id)?.sources ?? []).not.toContain('P');
+  expect(player.sensors.contacts.Records.find((t) => t.key === raider.id)?.pos).toBeNull();
+  expect(player.sensors.contacts.Records.find((t) => t.key === third.id)?.sources ?? []).not.toContain('P');
   // While our own radar sees the raider, its pulses range the third ship for us: it lights it once
   // a frame, and our receiver needs its integration time, so give it several minutes.
   for (let look = 0; look < 10; look++) {
     const time = encounter.tick * SIM_DT;
     const offset = { x: raider.helm.s.pos.x - player.helm.s.pos.x, y: raider.helm.s.pos.y - player.helm.s.pos.y };
-    updateTracker(player.sensors.tracker, [{
+    const log = frame(time, 60);
+    log.Hit({
       kind: eRangeSensor.Radar, objectId: raider.id, pos: { ...raider.helm.s.pos }, radial: 0, errRadial: 0.01, amplitude: 1_010, perRcs: 1_000,
       bearing: Math.atan2(offset.y, offset.x), range: Math.hypot(offset.x, offset.y), errAlong: 1, errCross: 1, snr: 1_000, accuracy_km: 1, refinement: 0.1,
-    }], [], time, player.helm.s.pos);
+    });
+    player.sensors.contacts.Integrate(log.Looks, time, player.helm.s, id => id === raider.id ? raider.helm.s : undefined);
     step(60);
   }
-  expect(player.sensors.tracker.tracks.some((t) => t.key === third.id && t.sources.includes(eTrackSource.Passive))).toBe(true);
-  // Once our radar no longer sees it, the raider is not a known illuminator: the echoes stop ranging.
-  // (The third ship's radiators may still give IRST a bearing: no range.)
-  step(300);
-  expect(player.sensors.tracker.tracks.find((t) => t.key === third.id && t.status !== eTrackStatus.Lost && t.pos !== null)).toBeUndefined();
+  expect(player.sensors.contacts.Records.some((t) => t.key === third.id && t.sources.includes(eTrackSource.Passive))).toBe(true);
+  // The illuminator remains usable through the radar source's own recency window.
+  const lastRadar = player.sensors.contacts.RecordByKey(raider.id)!.sourceSeen[eTrackSource.Radar]!;
+  const ttl = SENSOR_TUNING.tracker.sourceRecent_s[eTrackSource.Radar];
+  const last = () => player.sensors.contacts.Records.find(t => t.key === third.id)?.sourceSeen[eTrackSource.Passive];
+  expect(last()).toBeDefined();
+  step(ttl);
+  const lastSeen = last();
+  expect(lastSeen).toBeLessThanOrEqual(lastRadar + ttl);
+  // Independent observations can maintain the contact without refreshing the expired channel.
+  step(300 - ttl);
+  const record = player.sensors.contacts.Records.find(t => t.key === third.id)!;
+  expect(record.sourceSeen[eTrackSource.Passive]).toBe(lastSeen);
+  expect(record.lastUpdate).toBeGreaterThan(lastSeen!);
+  expect(shipView(player).tracks.find(t => t.number === record.number)!.sources).not.toContain(eTrackSource.Passive);
 });
 
-test('a confirmed passive contact cannot query IFF; radar shutdown preserves only the last signed reply', () => {
+test.each([1, SIM_DT])('a fleet mate coasts for 410 s and returns on course in radio silence at step %s', dt =>
+{
+    const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint: SHIPS.burevestnik }, new PlayerHelm());
+    const ally = createSpaceShip(2, { side: eSide.Blue, hullNumber: 14, blueprint: SHIPS.burevestnik }, new PlayerHelm());
+    ally.helm.s.pos = { x: 1000, y: 0 };
+    ally.helm.s.vel = { x: 4.4, y: 0 };
+    observer.transponder.Switch(false);
+    ally.transponder.Switch(false);
+    applyOrder(observer, { kind: 'radar', on: true });
+    applyOrder(observer, { kind: 'fireControl', on: true });
+    applyOrder(observer, { kind: 'radarRange', km: 13000 });
+    const world = createEncounter(7, [observer, ally]);
+    const advance = (seconds: number) =>
+    {
+        for (let i = 0; i < Math.round(seconds / dt); i++) stepEncounter(world, dt);
+        return observer.sensors.contacts.RecordByKey(ally.id)!;
+    };
+    applyOrder(observer, { kind: 'lock', track: advance(60).number });
+    const seen = advance(120);
+    expect(seen.mode).toBe(eTrackMode.Tracking);
+    expect(seen.iff?.pennant).toBe('F14');
+    const last = seen.replyAt;
+    const remembered = (row: ContactRecord) =>
+    {
+        expect(row.reference).toBe(seen.reference);
+        expect(row.replyAt).toBe(last);
+        expect(row.lastIff?.pennant).toBe('F14');
+        expect(row.identity).toBe(eStandardIdentity.Friend);
+        expect(row.classGuess).toBe('Corvette');
+        expect(row.rankGuess).toBe(eShipRank.III);
+    };
+    // The bridge receives no looks or messages during the missing leg.
+    world.ships.pop();
+    const coast = advance(410);
+    expect(coast.mode).toBe(eTrackMode.DeadReckoning);
+    expect(coast.iff).toBeUndefined();
+    remembered(coast);
+    ally.helm.s.pos.x += 410 * ally.helm.s.vel.x;
+    ally.units.avionics.comms.SetSwitchedOff(true);
+    world.ships.push(ally);
+    const silent = advance(120);
+    expect(silent.mode).toBe(eTrackMode.Tracking);
+    expect(silent.iff).toBeNull();
+    remembered(silent);
+    ally.units.avionics.comms.SetSwitchedOff(false);
+    const restored = advance(120);
+    expect(restored.iff?.pennant).toBe('F14');
+    expect(restored.replyAt).toBeGreaterThan(last!);
+});
+
+test('only an active interrogator gets a direct answer and shutdown preserves its public origin', () => {
   const { player, raider, step, order } = duel();
   raider.sensors.radar.on = true;
-  raider.transponder.on = true;
+  raider.transponder.Switch(true);
   step(60);
-  const number = player.sensors.tracker.tracks.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed)!.number;
+  const number = player.sensors.contacts.Records.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed)!.number;
   const contact = () => shipView(player).tracks.find(t => t.number === number)!;
   expect(contact().sources).toContain('E');
   expect(contact().iff).toBeUndefined();
@@ -97,12 +178,12 @@ test('a confirmed passive contact cannot query IFF; radar shutdown preserves onl
   order({ kind: 'radar', on: true });
   // The radar track takes over the ESM track and its number; IFF asks it once confirmed.
   step(4 * SCAN);
-  const reply = { name: 'East Reach Raider', fleetClass: 'corvette', side: 'red', pennant: 'F72', prefix: 'FS', rank: 'III' };
-  expect(contact().iff).toEqual(reply);
+  const reply = ExpectedReply(raider);
+  expect(contact().iff).toStrictEqual(reply);
   order({ kind: 'radar', on: false });
   step(SIM_DT);
   expect(contact().iff).toBeUndefined();
-  expect(contact().lastIff).toEqual(reply);
+  expect(contact().lastIff).toStrictEqual(reply);
 });
 
 test('only the designated receiver hears fire control on ESM, without range or identification', () => {
@@ -112,11 +193,11 @@ test('only the designated receiver hears fire control on ESM, without range or i
   encounter.ships.push(observer);
   order({ kind: 'radar', on: true });
   step(4 * SCAN);
-  const number = player.sensors.tracker.tracks.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed)!.number;
+  const number = player.sensors.contacts.Records.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed)!.number;
   order({ kind: 'radar', on: false });
   order({ kind: 'fireControl', on: true });
   const interval = SENSOR_TUNING.esm.update_s;
-  const contactOn = (receiver: SpaceShip) => receiver.sensors.tracker.tracks.find(t => t.key === player.id)!;
+  const contactOn = (receiver: SpaceShip) => receiver.sensors.contacts.Records.find(t => t.key === player.id)!;
   // When each receiver last heard fire control from us; our IFF bursts are heard by all.
   const fcHeard = (receiver: SpaceShip) => contactOn(receiver).emitters?.find(e => e.kind === eEmitterKind.FireControl)?.heard;
   step(2 * interval);
@@ -152,7 +233,7 @@ test('DRFM grows three false tracks next to the raider, silent to IFF, for its a
   order({ kind: 'radar', on: true });
   raider.ew.drfm.requested = true;
   step(5 * SCAN);
-  const ghosts = player.sensors.tracker.tracks.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed);
+  const ghosts = player.sensors.contacts.Records.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed);
   expect(ghosts).toHaveLength(raider.blueprint.ew.drfmGhosts);
   for (const ghost of ghosts) {
     expect(ghost.iff).toBeNull();
@@ -161,10 +242,10 @@ test('DRFM grows three false tracks next to the raider, silent to IFF, for its a
   }
   step(raider.blueprint.ew.drfmActive_s + SENSOR_TUNING.tracker.coast_s + 10);
   expect(raider.ew.drfm.ghosts).toHaveLength(0);
-  expect(player.sensors.tracker.tracks.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed)).toHaveLength(0);
+  expect(player.sensors.contacts.Records.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed)).toHaveLength(0);
 });
 
-test('a kit fades from release: the flare over its life, the chaff over its longer one, both drifting', () => {
+test('a kit fades from release: the flare over its life, the chaff blooms and disperses over its longer one, both drifting', () => {
   const { encounter, player, step, order } = duel();
   player.helm.s.vel = { x: 0.18, y: -0.26 };
   order({ kind: 'chaff' });
@@ -181,15 +262,19 @@ test('a kit fades from release: the flare over its life, the chaff over its long
   // One mixed kit: the flare and the chaff leave together at the eject speed relative to the ship.
   expect(flareVelocity).toEqual(velocity);
   expect(Math.hypot(velocity.x - player.helm.s.vel.x, velocity.y - player.helm.s.vel.y)).toBeCloseTo(SENSOR_TUNING.decoyEject_kms, 9);
-  const kitRcs = reflector.rcs;
-  expect(kitRcs).toBeGreaterThanOrEqual(SENSOR_TUNING.chaff.rcsMin);
-  expect(kitRcs).toBeLessThanOrEqual(SENSOR_TUNING.chaff.rcsMax);
+  // The kit's peak: the cloud blooms towards it within seconds, then disperses.
+  const kitRcs = reflector.initial!;
+  const bounds = chaffPeakRcs(player.blueprint);
+  expect(kitRcs).toBeGreaterThanOrEqual(bounds.lo);
+  expect(kitRcs).toBeLessThanOrEqual(bounds.hi);
+  expect(reflector.rcs).toBeLessThan(kitRcs);
   expect(flare.ir).toBe(SENSOR_TUNING.flare.ir);
   const flareLife = SENSOR_TUNING.flare.life_s;
   const chaffLife = SENSOR_TUNING.chaff.life_s;
   step(flareLife / 2);
   expect(flare.ir).toBeCloseTo(SENSOR_TUNING.flare.ir / 2, 6);
-  expect(reflector.rcs).toBeCloseTo(kitRcs * (1 - flareLife / 2 / chaffLife), 6);
+  expect(reflector.rcs).toBeCloseTo(kitRcs * chaffEnvelope(encounter.tick * SIM_DT - reflector.born!), 6);
+  expect(reflector.rcs).toBeGreaterThan(kitRcs * SENSOR_TUNING.classifier.faded);
   expect(flare.vel).toEqual(flareVelocity);
   expect(flare.pos.x).toBeCloseTo(release.x + flareVelocity.x * flareLife / 2, 6);
   expect(flare.pos.y).toBeCloseTo(release.y + flareVelocity.y * flareLife / 2, 6);
@@ -219,7 +304,7 @@ test('a still asteroid seen from a ship flying at 1 km/s gets a still track, not
   environment.objects.push({ id: 1000, kind: eObjectKind.Asteroid, pos: { x: 3_000, y: 4_000 }, vel: { x: 0, y: 0 }, rcs: 256, ir: 0 });
   const encounter = createEncounter(2, [player], environment);
   for (let k = 0; k < Math.round(12 * SCAN / SIM_DT); k++) stepEncounter(encounter, SIM_DT);
-  const track = player.sensors.tracker.tracks.find((t) => t.key === 1000)!;
+  const track = player.sensors.contacts.Records.find((t) => t.key === 1000)!;
   expect(Math.hypot(track.vel.x, track.vel.y)).toBeLessThan(0.1);
   expect(track.radial).toBeLessThan(-0.3);
 });

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { drawTracks } from '../../src/render/tracks';
-import { eFleetClass, eShipTypeCode, eSide } from '../../src/sim/ship/enums';
+import { eShipType, eShipTypeCode, eSide } from '../../src/sim/ship/enums';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
 import { FACTIONS, type IffReply } from '../../src/sim/ship/registry';
 import { shipView, type ShipView, type TrackView } from '../../src/sim/ship/view';
@@ -10,7 +10,7 @@ import { wpnContactDetails } from '../../src/ui/wpnContactCard';
 import { duel } from '../fixtures/sensors';
 
 const remembered: IffReply = { side: eSide.Red, pennant: 'P102', name: 'Dawn',
-  prefix: eShipTypeCode.PB, fleetClass: eFleetClass.Boat };
+  prefix: eShipTypeCode.PB, shipType: eShipType.PatrolBoat };
 const inferred: IffReply = { ...remembered, pennant: 'P103', name: 'Dusk' };
 const base = shipView(duel().player, null);
 const selected = { kind: 'track', number: 1 } as const;
@@ -50,13 +50,13 @@ test.each([
     compact: 'P102*', full: 'P102* Dawn', stale: true },
   { name: 'firm conflicting inference is shown as a conflict, not a replacement name',
     observed: { iff: null, lastIff: remembered, hull: inferred, hullSure: true },
-    compact: 'P102* / P103?', full: 'P102* / P103? · Dawn / Dusk', stale: false },
+    compact: 'P102* / P103?', full: 'P102* / P103? / Dawn / Dusk', stale: false },
   { name: 'uncertain conflicting inference retains both observed candidates',
     observed: { iff: null, lastIff: remembered, hull: inferred, hullSure: false },
-    compact: 'P102* / P103?', full: 'P102* / P103? · Dawn / Dusk', stale: false },
+    compact: 'P102* / P103?', full: 'P102* / P103? / Dawn / Dusk', stale: false },
 ])('$name', ({ observed, compact, full, stale }) => {
   const contact = Object.freeze({ ...track, ...observed });
-  const view = { ...base, tracks: [contact], plots: [], trackAliases: new Map([[199, 200]]) };
+  const view = { ...base, tracks: [contact], plots: [] };
   const snapshot = structuredClone(contact);
   expect(mapLabels(view)).toContain(`T01 ${compact}`);
   expect(contactRows(view, 'navigation')[0].cells[1]).toContain(compact);

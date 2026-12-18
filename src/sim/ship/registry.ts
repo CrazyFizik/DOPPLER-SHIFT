@@ -1,6 +1,7 @@
-import { eShipTypeCode, ePennantFamily, eService, eHullType, eFleetClass, eRank, eSide, eRelation, eStandardIdentity } from './enums';
+import { eShipTypeCode, ePennantFamily, eService, eHullType, eShipType, eShipRank, eSide, eRelation } from './enums';
+import { ContactAffiliation, type AffiliationSource } from '../sensors/picture/ContactAffiliation';
 
-export interface FleetClassEntry {
+export interface ShipTypeEntry {
   name: string;
   prefix: eShipTypeCode;
   group: ePennantFamily;
@@ -13,41 +14,43 @@ export interface FleetClassEntry {
 /**
  * The project catalogue supplies the exact type. Mass ranges give authors a starting point.
  * Corvettes are commonly around 500–1,250/1,500 t, with designs up to roughly 2,000–3,000 t.
- * Frigate and destroyer design ranges overlap. Only the registered rank is derived from mass.
+ * Destroyers overlap frigates and light cruisers. Service and mission distinguish their roles.
+ * Battlecruisers stay lighter than battleships, which start at 50,000 t.
+ * Only the registered rank is derived from mass.
  */
-export const FLEET_CLASSES = {
-  [eFleetClass.PatrolCraft]: { name: 'Patrol craft', prefix: eShipTypeCode.PC, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
-  [eFleetClass.Boat]: { name: 'Patrol boat', prefix: eShipTypeCode.PB, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
-  [eFleetClass.TorpedoBoat]: { name: 'Torpedo boat', prefix: eShipTypeCode.PT, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
-  [eFleetClass.FastAttackCraft]: { name: 'Fast attack craft', prefix: eShipTypeCode.FAC, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
-  [eFleetClass.PatrolShip]: { name: 'Patrol ship', prefix: eShipTypeCode.PG, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [500, 1_500] },
-  [eFleetClass.Corvette]: { name: 'Corvette', prefix: eShipTypeCode.FS, group: ePennantFamily.F, service: eService.Independent, hull: eHullType.Starship, mass_t: [500, 1_500] },
-  [eFleetClass.Frigate]: { name: 'Frigate', prefix: eShipTypeCode.FF, group: ePennantFamily.F, service: eService.Independent, hull: eHullType.Starship, mass_t: [2_000, 8_000] },
-  [eFleetClass.Destroyer]: { name: 'Destroyer', prefix: eShipTypeCode.DD, group: ePennantFamily.D, service: eService.Formation, hull: eHullType.Starship, mass_t: [3_000, 9_000] },
-  [eFleetClass.Cruiser]: { name: 'Cruiser', prefix: eShipTypeCode.CC, group: ePennantFamily.C, service: eService.Independent, hull: eHullType.Starcruiser, mass_t: [5_000, 20_000] },
-  [eFleetClass.LightCruiser]: { name: 'Light cruiser', prefix: eShipTypeCode.CL, group: ePennantFamily.C, service: eService.Independent, hull: eHullType.Starcruiser, mass_t: null },
-  [eFleetClass.Battleship]: { name: 'Battleship', prefix: eShipTypeCode.BB, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: null },
-  [eFleetClass.Battlecruiser]: { name: 'Battlecruiser', prefix: eShipTypeCode.BC, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: [25_000, Infinity] },
-  [eFleetClass.Carrier]: { name: 'Aircraft-carrying cruiser', prefix: eShipTypeCode.CV, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: null },
-  [eFleetClass.Auxiliary]: { name: 'Fleet auxiliary', prefix: eShipTypeCode.AA, group: ePennantFamily.A, service: eService.Formation, hull: eHullType.Starship, mass_t: null },
-  [eFleetClass.Merchant]: { name: 'Merchant', prefix: eShipTypeCode.MS, group: ePennantFamily.M, service: eService.Independent, hull: eHullType.Starship, mass_t: null },
-} as const satisfies Readonly<Record<eFleetClass, FleetClassEntry>>;
+export const SHIP_TYPES = {
+  [eShipType.PatrolCraft]: { name: 'Patrol craft', prefix: eShipTypeCode.PC, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
+  [eShipType.PatrolBoat]: { name: 'Patrol boat', prefix: eShipTypeCode.PB, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
+  [eShipType.TorpedoBoat]: { name: 'Torpedo boat', prefix: eShipTypeCode.PT, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
+  [eShipType.FastAttackCraft]: { name: 'Fast attack craft', prefix: eShipTypeCode.FAC, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [0, 500] },
+  [eShipType.PatrolShip]: { name: 'Patrol ship', prefix: eShipTypeCode.PG, group: ePennantFamily.P, service: eService.Formation, hull: eHullType.Starship, mass_t: [500, 1_500] },
+  [eShipType.Corvette]: { name: 'Corvette', prefix: eShipTypeCode.FS, group: ePennantFamily.F, service: eService.Independent, hull: eHullType.Starship, mass_t: [500, 1_500] },
+  [eShipType.Frigate]: { name: 'Frigate', prefix: eShipTypeCode.FF, group: ePennantFamily.F, service: eService.Independent, hull: eHullType.Starship, mass_t: [2_000, 8_000] },
+  [eShipType.Destroyer]: { name: 'Destroyer', prefix: eShipTypeCode.DD, group: ePennantFamily.D, service: eService.Formation, hull: eHullType.Starship, mass_t: [3_000, 9_000] },
+  [eShipType.HeavyCruiser]: { name: 'Heavy cruiser', prefix: eShipTypeCode.CA, group: ePennantFamily.C, service: eService.Independent, hull: eHullType.Starcruiser, mass_t: [15_000, 25_000] },
+  [eShipType.LightCruiser]: { name: 'Light cruiser', prefix: eShipTypeCode.CL, group: ePennantFamily.C, service: eService.Independent, hull: eHullType.Starcruiser, mass_t: [7_000, 15_000] },
+  [eShipType.Battleship]: { name: 'Battleship', prefix: eShipTypeCode.BB, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: [50_000, Infinity] },
+  [eShipType.Battlecruiser]: { name: 'Battlecruiser', prefix: eShipTypeCode.BC, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: [25_000, 50_000] },
+  [eShipType.Carrier]: { name: 'Aircraft-carrying cruiser', prefix: eShipTypeCode.CV, group: ePennantFamily.R, service: eService.Formation, hull: eHullType.Starcruiser, mass_t: null },
+  [eShipType.Auxiliary]: { name: 'Fleet auxiliary', prefix: eShipTypeCode.AA, group: ePennantFamily.A, service: eService.Formation, hull: eHullType.Starship, mass_t: null },
+  [eShipType.Merchant]: { name: 'Merchant', prefix: eShipTypeCode.MS, group: ePennantFamily.M, service: eService.Independent, hull: eHullType.Starship, mass_t: null },
+} as const satisfies Readonly<Record<eShipType, ShipTypeEntry>>;
 
 /**
  * What a rank is worth: each rank up doubles it. The score for a kill and the commander's
  * weighing of forces both count in these units.
  */
-export const RANK_VALUE: Readonly<Record<eRank, number>> = { [eRank.IV]: 1, [eRank.III]: 2, [eRank.II]: 4, [eRank.I]: 8 };
+export const RANK_VALUE: Readonly<Record<eShipRank, number>> = { [eShipRank.IV]: 1, [eShipRank.III]: 2, [eShipRank.II]: 4, [eShipRank.I]: 8 };
 
 /**
  * Registration uses the full-load design mass. An echo estimate uses the observed ship's current mass.
  * The bands are I from 5,000 t, II from 1,500 t, III from 500 t and IV below 500 t.
  */
-export function rankOf(mass_t: number): eRank {
-  if (mass_t >= 5_000) return eRank.I;
-  if (mass_t >= 1_500) return eRank.II;
-  if (mass_t >= 500) return eRank.III;
-  return eRank.IV;
+export function rankOf(mass_t: number): eShipRank {
+  if (mass_t >= 5_000) return eShipRank.I;
+  if (mass_t >= 1_500) return eShipRank.II;
+  if (mass_t >= 500) return eShipRank.III;
+  return eShipRank.IV;
 }
 
 /**
@@ -66,61 +69,51 @@ export function relationTo(observer: eSide, observed?: eSide): eRelation {
   return observer === observed ? eRelation.Friendly : eRelation.Hostile;
 }
 
-/** The affiliation a standard identity gives a contact's symbol and the captains' rules. */
-const RELATION_OF: Readonly<Record<eStandardIdentity, eRelation>> = {
-  [eStandardIdentity.Pending]: eRelation.Unknown,
-  [eStandardIdentity.Unknown]: eRelation.Unknown,
-  [eStandardIdentity.AssumedFriend]: eRelation.Friendly,
-  [eStandardIdentity.Friend]: eRelation.Friendly,
-  [eStandardIdentity.Neutral]: eRelation.Neutral,
-  // A suspect is not yet an enemy: neither the plot nor a captain treats it as one.
-  [eStandardIdentity.Suspect]: eRelation.Unknown,
-  [eStandardIdentity.Hostile]: eRelation.Hostile,
-};
-
-/**
- * Only evidence recorded on this particular track is available on the bridge: its standard
- * identity once the classifier has judged it, else what a hand-built view carries (IFF, a launch
- * declaration, a navy).
- */
-export function trackRelation(observer: eSide, track: { identity?: eStandardIdentity; iff?: IffReply | null; lastIff?: IffReply; declaredSide?: eSide; idSide?: eSide }): eRelation {
-  if (observer !== eSide.Neutral && track.identity !== undefined) return RELATION_OF[track.identity];
-  return relationTo(observer, (track.iff ?? track.lastIff)?.side ?? track.declaredSide ?? track.idSide);
+/** Tactical relation for mission decisions. The bridge also shows tentative affiliations. */
+export function trackRelation(observer: eSide, track: AffiliationSource): eRelation {
+  return new ContactAffiliation(track, observer).Relation;
 }
 
 export interface ShipIdentity {
   /** Ship name with its operator prefix, such as Kestrel. */
   name: string;
-  fleetClass: eFleetClass;
+  shipType: eShipType;
   /** Group letter and hull number, such as F11. */
   pennant: string;
-  rank: eRank | null;
+  rank: eShipRank | null;
   side: eSide;
 }
 
 /** The group letter and the hull's number; the digits can be reused in another era. */
-export function pennantOf(fleetClass: eFleetClass, hullNumber: number): string {
-  return `${FLEET_CLASSES[fleetClass].group}${hullNumber}`;
+export function pennantOf(shipType: eShipType, hullNumber: number): string {
+  return `${SHIP_TYPES[shipType].group}${hullNumber}`;
 }
 
 /** "Kestrel · FS · F11 · II": ship, type prefix, pennant, rank. */
 export function identityLabel(identity: ShipIdentity): string {
-  const parts = [identity.name, FLEET_CLASSES[identity.fleetClass].prefix, identity.pennant];
+  const parts = [identity.name, SHIP_TYPES[identity.shipType].prefix, identity.pennant];
   if (identity.rank) parts.push(identity.rank);
-  return parts.join(' · ');
+  return parts.join(' ');
 }
 
 /** What a transponder answers an IFF interrogation with. Sensors read it from stage D on. */
 export interface IffReply {
+  /** A project explicitly declared in an open reply. */
+  shipClass?: string;
   name: string;
-  fleetClass: eFleetClass;
+  shipType: eShipType;
   side: eSide;
   pennant: string;
   prefix: eShipTypeCode;
   /** The registered rank, when the identity carries one. */
-  rank?: eRank;
+  rank?: eShipRank;
 }
 
-export function iffReply({ name, fleetClass, side, pennant, rank }: ShipIdentity): IffReply {
-  return { name, fleetClass, side, pennant, prefix: FLEET_CLASSES[fleetClass].prefix, ...(rank ? { rank } : {}) };
+/** Provenance of a direct answer belongs to the receiving ship, never to a transmitted identity or a hull file. */
+export interface InterrogationReply extends IffReply {
+  readonly publicOnly?: true;
+}
+
+export function iffReply({ name, shipType, side, pennant, rank }: ShipIdentity): IffReply {
+  return { name, shipType, side, pennant, prefix: SHIP_TYPES[shipType].prefix, ...(rank ? { rank } : {}) };
 }

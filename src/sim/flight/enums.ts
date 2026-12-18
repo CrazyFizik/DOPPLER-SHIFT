@@ -1,5 +1,5 @@
 // Flight configuration, pilot grades, route feasibility and order status.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
 
 /** Physical hull families. Stable IDs pair fixed-mass odd models with fuel-dependent even models. */
 export enum eFlightModelId {

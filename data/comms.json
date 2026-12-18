@@ -1,0 +1,36 @@
+{
+  "note": "Radio communications. Nets list their channel centres, GHz; the first channel of a net carries its reports. Every terminal also guards the distress channel. The block is reserved for communications.",
+  "block": {"low_GHz": 2.85, "high_GHz": 3.9},
+  "channelWidth_MHz": 50,
+  "nets": {
+    "imperial": [2.875, 2.925, 2.975, 3.025, 3.075, 3.125],
+    "civil": [3.225, 3.275, 3.425, 3.475],
+    "royal": [3.625, 3.675, 3.725, 3.775, 3.825, 3.875]
+  },
+  "distress_GHz": 3.35,
+  "beacon": {
+    "note": "The battery-backed SOS beacon on the distress channel. A slow message in a 200 ms burst carries ten times a report's energy: every terminal's guard receiver decodes it to about 85,000 km.",
+    "burstPower_kW": 80,
+    "burst_ms": 200,
+    "gain_dBi": 0,
+    "message_bits": 1024,
+    "ebN0_dB": 6,
+    "margin_dB": 6,
+    "repeat_s": 12
+  },
+  "station": {"note": "A base's antenna farm: more gain than a ship's omnidirectional antenna.", "gain_dBi": 20, "noiseTemperature_K": 500},
+  "terminals": {
+    "commsTerminal": {
+      "note": "Two terminals reach about 30,000 km at 3 GHz. A 20 ms burst carries a 1,024-bit message at about 50 kbit/s, spread over the 50 MHz channel.",
+      "burstPower_kW": 80,
+      "burst_ms": 20,
+      "gain_dBi": 0,
+      "noiseTemperature_K": 500,
+      "message_bits": 1024,
+      "ebN0_dB": 6,
+      "margin_dB": 6,
+      "leak_W": 5,
+      "minInterval_s": 12
+    }
+  }
+}

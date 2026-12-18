@@ -10,31 +10,42 @@ export interface ContactIdentity {
 }
 
 /** Shared observed identity and its evidence for the plot, list and contact cards. */
-export function contactIdentity(track: Pick<TrackView, 'iff' | 'lastIff' | 'hull' | 'hullSure'>): ContactIdentity | null {
+export function contactIdentity(track: Pick<TrackView, 'iff' | 'lastIff' | 'hull' | 'hullSure' | 'claim' | 'claimStale' | 'inert' | 'pennantGuess'>): ContactIdentity | null {
+  if (track.inert) return null;
   const label = (reply: IffReply, marker = '') => {
     const compact = reply.pennant + marker;
     return { compact, full: `${compact} ${reply.name}` };
   };
   if (track.iff) {
-    const signed = label(track.iff);
-    return { ...signed, description: `Current IFF · ${signed.full}`, stale: false, conflict: false };
+    const current = label(track.iff);
+    const source = track.iff.publicOnly ? 'Open transponder reply' : 'Current IFF';
+    return { ...current, description: `${source} / ${current.full}`, stale: false, conflict: false };
   }
-  if (track.lastIff) {
-    const remembered = label(track.lastIff, '*');
-    if (track.hull && (track.hull.side !== track.lastIff.side || track.hull.pennant !== track.lastIff.pennant)) {
-      // A firm posterior can still contradict signed memory. Show that conflict without changing either claim.
+  if (track.claim && !track.claimStale) {
+    const claim = label(track.claim.reply);
+    return { ...claim, description: `Open transponder claim / ${claim.full}`, stale: false, conflict: false };
+  }
+  const previous = track.claim?.reply ?? track.lastIff;
+  if (previous) {
+    const source = track.claim ? 'Last transponder claim' : track.lastIff?.publicOnly ? 'Last transponder reply' : 'Last IFF';
+    const remembered = label(previous, '*');
+    if (track.hull && (track.hull.side !== previous.side || track.hull.pennant !== previous.pennant)) {
       const inferred = label(track.hull, '?');
       const compact = `${remembered.compact} / ${inferred.compact}`;
-      return { compact, full: `${compact} · ${track.lastIff.name} / ${track.hull.name}`,
-        description: `Identity conflict · Last IFF: ${remembered.full} (${FACTIONS[track.lastIff.side].name}) · Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}): ${inferred.full} (${FACTIONS[track.hull.side].name})`,
+      return { compact, full: `${compact} / ${previous.name} / ${track.hull.name}`,
+        description: `Identity conflict / ${source}: ${remembered.full} (${FACTIONS[previous.side].name}) / Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}): ${inferred.full} (${FACTIONS[track.hull.side].name})`,
         stale: false, conflict: true };
     }
-    return { ...remembered, description: `Last IFF, no current reply · ${remembered.full}`, stale: true, conflict: false };
+    return { ...remembered, description: `${source}, no current reply / ${remembered.full}`, stale: true, conflict: false };
   }
   if (track.hull) {
     const inferred = label(track.hull, track.hullSure ? '' : '?');
-    return { ...inferred, description: `Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}) · ${inferred.full}`,
+    return { ...inferred, description: `Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}) / ${inferred.full}`,
       stale: false, conflict: false };
+  }
+  if (track.pennantGuess) {
+    const compact = track.pennantGuess + '?';
+    return { compact, full: compact, description: `FCR track estimate / ${compact}`, stale: false, conflict: false };
   }
   return null;
 }

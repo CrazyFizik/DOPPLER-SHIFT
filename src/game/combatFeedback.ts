@@ -10,6 +10,11 @@ export interface CombatFeedbackEntry extends ReportLine {
   readonly id: number;
   readonly time: number;
   readonly kind: CombatReport['kind'];
+  /** Lifetime key within this ship's contact picture. Independent of the visible number. */
+  readonly reference?: number;
+  readonly track?: number;
+  /** All identity facts in this call came from one fresh message. */
+  readonly fromStatement?: true;
   readonly weapon?: number;
   /** A power report's new state (ON, SCRAM, DOWN). */
   readonly power?: ePowerState;
@@ -24,13 +29,13 @@ const SAFED = {
 } as const satisfies Readonly<Record<eDisarmReason, eReport>>;
 /** A unit's new status after a hit, as its own line. */
 const CASUALTY = {
-  [eUnitStatus.Online]: eReport.UnitOnline,
-  [eUnitStatus.Damaged]: eReport.UnitCritical,
-  [eUnitStatus.Repairing]: eReport.UnitRepairing,
+  [eUnitStatus.Normal]: eReport.UnitOnline,
+  [eUnitStatus.Damaged]: eReport.UnitDamaged,
+  [eUnitStatus.Failure]: eReport.UnitCritical,
   [eUnitStatus.Offline]: eReport.UnitOffline,
   [eUnitStatus.Destroyed]: eReport.UnitDestroyed,
 } as const satisfies Readonly<Record<eUnitStatus, eReport>>;
-/** How we were lost (damage-system.md §3). */
+/** Cause of loss, preserved for the end-of-run summary. */
 const LOSS = {
   [eShipLoss.Reactor]: eReport.LossReactor,
   [eShipLoss.Stern]: eReport.LossStern,
@@ -52,6 +57,7 @@ function contactLine(report: Extract<CombatReport, { kind: 'contact' }>): Report
     case eContactCall.New: return reportLine(eReport.NewContact, { t, brg: bearingCall(report.bearing ?? 0) });
     case eContactCall.Classified: return reportLine(eReport.ContactClassified, { t, cls: (report.label ?? '').toUpperCase() });
     case eContactCall.Identified: return reportLine(eReport.ContactIdentified, { t, id: report.identity ?? '' });
+    case eContactCall.Recovered: return reportLine(eReport.ContactRecovered, { t });
     case eContactCall.Lost: return reportLine(eReport.ContactLost, { t });
   }
 }
@@ -95,6 +101,7 @@ export function combatFeedback(encounter: Encounter, shipId: number): readonly C
   if (!rows) {
     rows = reports.map((report) => ({
       id: report.id, time: report.time, kind: report.kind, ...describe(report),
+      ...(report.kind === 'contact' ? { track: report.track, reference: report.reference, fromStatement: report.fromStatement } : {}),
       weapon: 'weapon' in report ? report.weapon : undefined,
       power: report.kind === 'power' ? report.state : undefined,
     }));

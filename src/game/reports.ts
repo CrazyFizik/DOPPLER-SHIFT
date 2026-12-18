@@ -17,9 +17,10 @@ const PARAMS = {
   [eReport.ContactClassified]: ['t', 'cls'],
   [eReport.ContactIdentified]: ['t', 'id'],
   [eReport.ContactLost]: ['t'],
+  [eReport.ContactRecovered]: ['t'],
   [eReport.HullHit]: ['side', 'hull'],
   [eReport.UnitCritical]: ['unit'],
-  [eReport.UnitRepairing]: ['unit'],
+  [eReport.UnitDamaged]: ['unit'],
   [eReport.UnitOffline]: ['unit'],
   [eReport.UnitDestroyed]: ['unit'],
   [eReport.UnitOnline]: ['unit'],
@@ -76,29 +77,32 @@ const PARAMS = {
   [eReport.NetReady]: ['who', 'pos'],
   [eReport.FleetOrder]: ['to', 'order'],
   [eReport.FleetRoger]: ['to'],
+  [eReport.CeresDispatch]: ['desk', 'call'],
 } as const satisfies Record<eReport, readonly string[]>;
 
 export type ReportParams<K extends eReport> = Readonly<Record<(typeof PARAMS)[K][number], string | number>>;
 
-interface Entry { readonly level: eReportLevel; readonly text: string }
+interface Entry { readonly level: eReportLevel; readonly text: string; readonly compact?: string }
 
 const FILE = 'reports.json';
 const PLACEHOLDER = /\{(\w+)\}/g;
 
 function load(raw: Readonly<Record<string, unknown>>): Readonly<Record<eReport, Entry>> {
-  checkShape(FILE, raw, { level: '', text: '' });
+  checkShape(FILE, raw, { level: '', text: '', compact: '' }, ['compact']);
   const keys = Object.values(eReport);
   for (const key of Object.keys(raw)) checkOneOf(FILE, key, key, keys);
   const entries = {} as Record<eReport, Entry>;
   for (const key of keys) {
-    const entry = raw[key] as { level: string; text: string } | undefined;
+    const entry = raw[key] as Entry | undefined;
     if (!entry) dataError(FILE, key, 'missing');
     const level = checkOneOf(FILE, `${key}.level`, entry.level, Object.values(eReportLevel));
     const allowed: readonly string[] = PARAMS[key];
-    for (const [, name] of entry.text.matchAll(PLACEHOLDER)) {
-      if (!allowed.includes(name)) dataError(FILE, `${key}.text`, `{${name}} is not one of ${allowed.map(p => `{${p}}`).join(', ') || 'no placeholders'}`);
+    for (const field of ['text', 'compact'] as const) {
+      for (const [, name] of entry[field]?.matchAll(PLACEHOLDER) ?? []) {
+        if (!allowed.includes(name)) dataError(FILE, `${key}.${field}`, `{${name}} is not one of ${allowed.map(p => `{${p}}`).join(', ') || 'no placeholders'}`);
+      }
     }
-    entries[key] = Object.freeze({ level, text: entry.text });
+    entries[key] = Object.freeze({ level, text: entry.text, compact: entry.compact });
   }
   return Object.freeze(entries);
 }
@@ -106,17 +110,16 @@ function load(raw: Readonly<Record<string, unknown>>): Readonly<Record<eReport, 
 const REPORTS = load(book);
 
 /** One printed report: its key, its level and its words. */
-export interface ReportLine {
+export interface ReportLine extends Entry {
   readonly report: eReport;
-  readonly level: eReportLevel;
-  readonly text: string;
 }
 
 /** The report's line with its placeholders filled. */
 export function reportLine<K extends eReport>(report: K, ...[params]: (typeof PARAMS)[K] extends readonly [] ? [] : [ReportParams<K>]): ReportLine {
   const entry = REPORTS[report];
   const values = (params ?? {}) as Readonly<Record<string, string | number>>;
-  return { report, level: entry.level, text: entry.text.replace(PLACEHOLDER, (_, name: string) => String(values[name])) };
+  const format = (template: string) => template.replace(PLACEHOLDER, (_, name: string) => String(values[name]));
+  return { report, level: entry.level, text: format(entry.text), ...(entry.compact ? { compact: format(entry.compact) } : {}) };
 }
 
 // ── Formats shared by the callers ─────────────────────────────────────────────────────────────

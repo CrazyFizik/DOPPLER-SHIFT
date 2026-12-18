@@ -16,7 +16,7 @@ export default defineConfig(function ({ mode }) {
       // New tests are fast by default. Long replays live explicitly in nightly/;
       // --mode all is the complete release gate, --mode nightly its slow subset.
       include: mode === 'nightly' ? [nightly] : ['tests/**/*.test.ts'],
-      exclude: [...configDefaults.exclude, ...(extended ? [] : [nightly])],
+      exclude: [...configDefaults.exclude, 'tests/_dbg/**', ...(extended ? [] : [nightly])],
       runner: 'tests/setup/yieldWorker.ts',
       environment: 'node',
       pool: extended ? 'forks' : 'threads',

@@ -1,5 +1,58 @@
 // Physical signatures, observation provenance and the observer contact picture.
-// Dependency-free definitions. Stable values and usage guide: ../../ENUMS.md.
+// Keep serialized values stable across saved scenarios and replay fixtures.
+
+/**
+ * How a search radar's plot extractor treats the range–Doppler coupling of its chirped pulse
+ * (radars.json `rangeDoppler`, Waveform.RangeDopplerCoupling_s). Values are stable serialized identifiers.
+ */
+export enum eRangeDoppler {
+  /** The extractor removes the shift with the RV it measured: only the coupling times the RV's error remains, and the plot reports it. */
+  Corrected = 'corrected',
+  /**
+   * The plot keeps the shift left by the filter it was matched in, the coupling times the true RV
+   * less that filter's: a bias that follows the target's motion, not in its reported error.
+   */
+  Uncorrected = 'uncorrected',
+  /** An unmodulated pulse: no chirp, so no coupling (its resolution is its own length, cτ/2). */
+  None = 'none',
+}
+
+/**
+ * How a search radar processes its echoes (radars.json `processing`, Waveform's Doppler responses).
+ * Values are stable serialized identifiers.
+ */
+export enum eRadarProcessing {
+  /**
+   * Coherent: a bank of Doppler filters, each matched to its own radial speed, spaced half the
+   * pulse's bandwidth across ±`dopplerCoverage_kms`. It measures RV and runs MTI; an echo between
+   * two filters loses a little (straddle), one beyond the bank fades out within one bandwidth.
+   */
+  Doppler = 'doppler',
+  /**
+   * Incoherent: one wide receiver filter that passes ±`dopplerCoverage_kms` of Doppler at the
+   * price of its extra noise. It measures no RV and has no MTI; Doppler separates nothing.
+   */
+  Incoherent = 'incoherent',
+}
+
+/** How the game presents a second possible position on a search display. */
+export enum eSearchPattern
+{
+    /** One repeating range scale. */
+    Single = 'single',
+    /** Inconsistent positions leave alternating paint on the scope. */
+    Staggered = 'staggered',
+    /** Repeated observations resolve a faint position. */
+    Majority = 'majority',
+}
+
+/** NSR processing for one contact. The three stages follow TEN, ACQ and TRK respectively. */
+export enum eSearchStage
+{
+    Search = 'SRC',
+    RangeWhileSearch = 'RWS',
+    TrackWhileScan = 'TWS',
+}
 
 /** Fire-control operating state, independent of the search radar. */
 export enum eFireControlMode {
@@ -15,7 +68,9 @@ export enum eObjectKind {
   Ship = 'ship',
   /** A natural solid body. */
   Asteroid = 'asteroid',
-  /** A charted navigation transmitter. */
+  /** A short-lived cloud of particles from an active asteroid. */
+  Ejecta = 'ejecta',
+  /** A navigation transmitter. Chart publication is a separate scenario decision. */
   Beacon = 'beacon',
   /** An independent electronic-warfare transmitter. */
   JammerBuoy = 'jammerBuoy',
@@ -38,7 +93,7 @@ export enum eBroadcastRole {
 }
 
 /**
- * The calibrated spectrum of the brightest heat source (§5.2): a nuclear/fusion drive, a chemical
+ * The calibrated spectrum of the brightest heat source: a nuclear/fusion drive, a chemical
  * motor, a flare's black body, or a ship's cool radiators. Values are stable serialized identifiers.
  */
 export enum eSpectralClass {
@@ -52,6 +107,8 @@ export enum eSpectralClass {
   Flare = 'flare',
   /** Waste heat from a ship's radiators. */
   Radiator = 'radiator',
+  /** A cold grey body: an asteroid or another natural body warmed by its star. */
+  Body = 'body',
 }
 
 /** Spectral groups used in track association and classification. Values are stable serialized identifiers. */
@@ -62,6 +119,8 @@ export enum eSpectralGroup {
   Motor = 'motor',
   /** A hot decoy flare. */
   Flare = 'flare',
+  /** A natural body: no vessel. */
+  Body = 'body',
 }
 
 /** Radio emitters ESM distinguishes by their pattern. Stable serialized values also label its evidence. */
@@ -80,6 +139,26 @@ export enum eEmitterKind {
   Seeker = 'seeker',
   /** Weak unintended RF leakage from powered equipment, resolved as measured frequency lines. */
   Equipment = 'equipment',
+  /** A comms terminal's message burst on its net's channel. */
+  Datalink = 'link',
+}
+
+/** Stable table indices. Line starts the presence and level blocks, each indexed by the equipment channel plan. */
+export enum eIdentityFeature
+{
+    Size = 0,
+    Heat = 1,
+    Acceleration = 3,
+    Search = 4,
+    Tracking = 5,
+    Jammer = 6,
+    Interrogator = 7,
+    Transponder = 8,
+    Link = 9,
+    Radio = 10,
+    Profile = 11,
+    Plume = 12,
+    Line = 13,
 }
 
 /** Origin of a ranged observation. Values are stable serialized sensor identifiers. */
@@ -98,30 +177,6 @@ export enum eBearingSensor {
   Ir = 'ir',
 }
 
-/**
- * How bearing-only tracks take intercepts, confirm and are lost (sensor-model §5.3). Values are
- * stable serialized identifiers.
- */
-export enum eBearingTracking {
-  /** The default: gated centroid per look, group merging, phosphor-like glow for confirmation and loss. */
-  Centroid = 'centroid',
-  /** Kept for comparison: greedy nearest-neighbour association, M of N confirmation and sequential missed-look evidence. */
-  NearestNeighbour = 'nearestNeighbour',
-}
-
-/**
- * How a bearing-only track smooths its line of sight (sensor-model §5.3). Values are stable
- * serialized identifiers.
- */
-export enum eBearingFilter {
-  /** The default: a fading-memory alpha-beta-gamma filter on bearing, its rate and acceleration, inside a set tracking gate. */
-  AlphaBetaGamma = 'alphaBetaGamma',
-  /** A Kalman filter on bearing, its rate and acceleration: each intercept weighed by its own error, its gate its innovation, bounded. */
-  Kalman = 'kalman',
-  /** Kept for comparison: an interacting multiple model of a steady and a turning bearing. */
-  Imm = 'imm',
-}
-
 /** Observation sources contributing to a track. Stable values are the bridge source-lamp codes. */
 export enum eTrackSource {
   /** Own active radar supplied a ranged plot. */
@@ -134,6 +189,16 @@ export enum eTrackSource {
   Infrared = 'I',
 }
 
+/** Independent observation histories. Search and fire control share the bridge's R lamp. */
+export enum eObservationChannel
+{
+    Search = 'search',
+    FireControl = 'fireControl',
+    Passive = 'passive',
+    Esm = 'esm',
+    Infrared = 'infrared',
+}
+
 /** Installed sensor roles used by sensors.json and the damage system. Values are stable serialized keys. */
 export enum eSensorUnitKey {
   /** Combat management system: track processing and contact identification. */
@@ -144,6 +209,16 @@ export enum eSensorUnitKey {
   Irst = 'irst',
   /** Passive coherent location: ranged echoes of other transmitters. */
   Pcl = 'pcl',
+}
+
+/** Per-channel existence law. Values double as the stable scenario identifiers. */
+export enum eExistenceModel {
+  /** A: Wald's sequential test, one roll per look at the channel's revisit. */
+  Sequential = 'A',
+  /** C: a chain of hits and a run of misses using the events sampled by the receiver. */
+  Hazard = 'C',
+  /** D: conditional evidence against one threshold drawn per sighting. */
+  Evidence = 'D',
 }
 
 /** Tracker lifecycle, distinct from the bridge's eTrackMode. Values are stable serialized identifiers. */
@@ -159,7 +234,7 @@ export enum eTrackStatus {
 }
 
 /**
- * What holds a contact now (§7.1), shown on the contact list and the card. Serialized values are
+ * What holds a contact now, shown on the contact list and the card. Serialized values are
  * the stable display codes.
  */
 export enum eTrackMode {
@@ -181,10 +256,19 @@ export enum eTrackMode {
   Lost = 'LOST',
 }
 
+/** Our relationship to the estimated side, independent of actions. */
+export enum eAffiliation {
+  Friend = 'FRIEND',
+  Neutral = 'NEUTRAL',
+  Enemy = 'ENEMY',
+}
+
 /** A change in the contact picture the CMS calls out to the bridge. Stable serialized values. */
 export enum eContactCall {
   /** A track was confirmed for the first time. */
   New = 'new',
+  /** A previously lost contact returns within the same lifetime. */
+  Recovered = 'recovered',
   /** Its class became firm. */
   Classified = 'classified',
   /** Its standard identity became hostile, friend or neutral. */
@@ -199,11 +283,11 @@ export enum eAssessment {
   Hit = 'HIT',
   /** The struck contact has remained silent and shown no further drive plume. */
   Mia = 'MIA',
-  /** A destruction flash was observed on the contact's bearing. */
+  /** A witnessed destruction flash was uniquely attributed to this contact. */
   Kia = 'KIA',
 }
 
-/** First rung of the evidence-based classification ladder. Stable serialized values are the display codes. */
+/** Broad classifications from contact evidence or an explicit public chart entry. Values are display codes. */
 export enum eCategory {
   /** A spacecraft, before its rank, class and hull are identified. */
   Vessel = 'VESSEL',
@@ -215,4 +299,8 @@ export enum eCategory {
   Rock = 'ROCK',
   /** A fragment consistent with a destroyed spacecraft. */
   Debris = 'DEBRIS',
+  /** A navigation aid explicitly listed on the public chart. */
+  Beacon = 'NAV BEACON',
+  /** A charted electronic-warfare buoy. This label alone implies no affiliation. */
+  JammerBuoy = 'EW BUOY',
 }

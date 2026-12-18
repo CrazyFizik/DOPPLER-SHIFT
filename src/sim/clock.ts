@@ -36,10 +36,18 @@ export function advanceClock(c: ClockState, realDelta: number, hidden: boolean, 
   return steps;
 }
 
-/** Whether a periodic event falls in (before, after], measured against the same game clock. */
-export function crossedInterval(before: number, after: number, seconds: number): boolean {
+/** A visit in (before, after]. A stable zero-based index spreads batches without a second clock. */
+export function crossedInterval(before: number, after: number, seconds: number, index = 0): boolean {
   const units = seconds * TICKS_PER_SECOND;
-  return Math.floor(after / units) > Math.floor(before / units);
+  if (after - before >= units) return true;
+  // Reverse the index bits into a fraction (0, 1/2, 1/4, 3/4, ...).
+  // Each new group fills gaps without moving existing visits.
+  let phase = 0;
+  for (let weight = units / 2; index > 0; weight /= 2, index = Math.floor(index / 2)) {
+    if (index % 2) phase += weight;
+  }
+  const offset = Math.floor(phase);
+  return Math.floor((after + offset) / units) > Math.floor((before + offset) / units);
 }
 
 /** Local clock for controllers: first decision on schedule, then one per elapsed interval. */

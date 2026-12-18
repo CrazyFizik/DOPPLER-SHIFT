@@ -6,7 +6,7 @@ import { VernierFlight } from '../src/sim/flight/installed';
 import { createDefaultFlight, flightWorldView, goToPoint, setFlightStep, stepFlightState } from '../src/sim/ship/flightState';
 import { length, vec } from '../src/sim/vec';
 
-test.each(['swift', 'pike', 'burevestnik', 'sentinel'] as const)(
+test.each(['swift', 'pike', 'ravenIIB', 'burevestnik', 'sentinel'] as const)(
   '%s completes an off-axis five-kilometre M8 order and settles at the destination', (id) => {
     const ship = createDefaultFlight(SHIPS[id]);
     setFlightStep(ship, 1);

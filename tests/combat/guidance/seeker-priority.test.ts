@@ -11,8 +11,8 @@ test('an autonomous-first seeker frees illumination after acquisition; semi-acti
   const { locker, target, encounter, number } = lockAt(15_000);
   const round = placedRound(encounter, locker.id, { x: 12_000, y: 0 }, 0);
   Object.assign(round, { trackNumber: number, seekerOn: true, mode: eGuidanceMode.Active, homing: target.id });
-  const preferredActive = { ...TORPEDOES.fast,
-    seeker: { active: TORPEDOES.fast.seeker.active, semiActive: TORPEDOES.fast.seeker.semiActive } };
+  const preferredActive = { ...TORPEDOES.sarh,
+    seeker: { active: TORPEDOES.sarh.seeker.active, semiActive: TORPEDOES.sarh.seeker.semiActive } };
   expect(requiresIllumination(round)).toBe(true);
   expect(requiresIllumination(round, preferredActive)).toBe(false);
   round.homing = null;

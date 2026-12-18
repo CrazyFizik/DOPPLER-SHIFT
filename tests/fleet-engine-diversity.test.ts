@@ -1,14 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { massBudget, SHIPS } from '../src/sim/blueprints';
 import { electricalBudget } from '../src/sim/ship/electricalBudget';
+import { allUnits, unitsFromBlueprint } from '../src/sim/ship/units';
 import { ePropulsionCycle } from '../src/sim/ship/enums';
 
-const comparisonIds = ['swift', 'pike', 'burevestnik', 'sentinel'] as const;
+const comparisonIds = ['swift', 'pike', 'ravenIIB', 'burevestnik', 'sentinel'] as const;
 
-describe('four propulsion comparison designs', () => {
-  it('fits four independent propulsion installations', () => {
+describe('five propulsion comparison designs', () => {
+  it('fits three propulsion families with a common patrol drive', () => {
     expect(new Set(comparisonIds.map((id) => SHIPS[id].thruster.engine.id)).size).toBe(4);
     expect(new Set(comparisonIds.map((id) => SHIPS[id].thruster.engine.cycle)).size).toBe(3);
+  });
+
+  it('Raven shares the Pelican platform and trades freight for endurance', () =>
+  {
+    const raven = SHIPS.pike, pelican = SHIPS.trader;
+    const units = unitsFromBlueprint(raven);
+    expect(raven.thruster.engine).toBe(SHIPS.swift.thruster.engine);
+    expect(raven.thruster.engine).toBe(pelican.thruster.engine);
+    expect(raven.powerPlant).toEqual(pelican.powerPlant);
+    expect(raven.radar.id).toBe(pelican.radar.id);
+    expect(units.avionics.esm.spec.modelId).toBe(unitsFromBlueprint(pelican).avionics.esm.spec.modelId);
+    expect(raven.massGeometry.tankRadius_m).toBe(pelican.massGeometry.tankRadius_m);
+    expect(raven.massGeometry.dryLength_m - pelican.massGeometry.dryLength_m).toBe(15);
+    expect(raven.massGeometry.tankLength_m - pelican.massGeometry.tankLength_m).toBe(15);
+    expect(raven.payload.cargo_t).toBe(0);
+    expect(raven.propellant.capacity_t).toBeGreaterThan(pelican.propellant.capacity_t);
+    expect(massBudget(raven)).toMatchObject({ dry: 312, wet: 992 });
+    expect(allUnits(units).reduce((sum, unit) => sum + unit.installedMass(), 0)).toBeCloseTo(312, 9);
   });
 
   it.each(comparisonIds)('%s gives its propellant allocation room within the tank envelope', (id) => {
@@ -22,7 +41,7 @@ describe('four propulsion comparison designs', () => {
   it.each(comparisonIds)('%s budgets its generator and two radiator temperature loops', (id) => {
     const bp = SHIPS[id];
     const load_W = electricalBudget(bp).maximum_MW * 1e6;
-    // Conceptual sizing in fleet-signature-audit-2026-12-04.md: 25% conversion,
+    // Use the design budget of 25% conversion,
     // 600 K rejection + 350 K equipment, emissivity 0.9, unobstructed two-sided panels.
     const radiance = (temperature_K: number) => 0.9 * 5.670374419e-8 * temperature_K ** 4;
     const emittingArea_m2 = 3 * load_W / radiance(600) + load_W / radiance(350);

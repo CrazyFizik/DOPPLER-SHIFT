@@ -21,6 +21,8 @@ export interface InputHandlers {
   plotTool(): void;
   /** C: COURSE — the next click on the plot sets the destination. */
   courseTool(): void;
+  /** ;: PURSUE — pursue the selected contact (right click on a contact does the same). */
+  pursue(): void;
   /** The plot tool in use, if any. */
   activeTool(): 'plot' | 'course' | null;
   clearTool(): void;
@@ -34,8 +36,6 @@ export interface InputHandlers {
   startDrfm(): void;
   dropChaff(): void;
   clearMemory(): void;
-  /** L: REPAIR — the unit selected on ENG goes on top of the damage control party's stack. */
-  repair(): void;
   /** Space or the FIRE button: press starts the action and release ends it. */
   startSalvo(): void;
   endSalvo(): void;
@@ -48,6 +48,10 @@ export interface InputHandlers {
   toggleGuides(): void;
   /** Developer truth overlay on the NAV plot (dev builds and `?dev` only). */
   toggleTruth(): void;
+  /** 0: alternate between the live spectrum and the selected contact's best saved frame. */
+  toggleSpectrumHistory(): void;
+  /** L: vessels only, hiding firmly identified rocks, debris and decoys from the contact list. */
+  toggleVesselFilter(): void;
 }
 
 /** Held keys that pan the plot: arrows and WASD, as (x, y) directions on the screen, y up. */
@@ -74,16 +78,17 @@ const CLICK_SLOP_PX = 4;
 
 /** Physical positions and alternate glyphs for the shortcuts printed on the HUD. */
 const SHORTCUT_ALIASES = new Map([
+  ['Digit0', '0'], ['Numpad0', '0'],
   ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
   ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
-  ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyX', 'x'], ['KeyL', 'l'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'], ['KeyQ', 'q'],
+  ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyX', 'x'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'], ['KeyQ', 'q'], ['Semicolon', ';'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
 
 /** Keys that leave a plot tool active: the tools themselves and the view controls. */
-const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v', 'o', 'y']);
+const TOOL_KEEPERS: ReadonlySet<string> = new Set(['t', 'c', '+', '-', 'v', 'o', 'y', '0']);
 
 /** A HUD button and its shortcut issue the same discrete command. */
 export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => void> {
@@ -92,10 +97,13 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['t', () => h.plotTool()],
     ['h', h.stop],
     ['q', () => h.coast()],
+    [';', () => h.pursue()],
     ['space', () => { h.startSalvo(); h.endSalvo(); }],
     ['v', () => h.recenter()],
     ['o', () => h.toggleGuides()],
     ['y', () => h.toggleTruth()],
+    ['0', () => h.toggleSpectrumHistory()],
+    ['l', () => h.toggleVesselFilter()],
     ['m', h.openModels],
     ['b', h.openMass],
     ['p', h.openPilots],
@@ -110,11 +118,10 @@ export function commandBindings(h: InputHandlers): ReadonlyMap<string, () => voi
     ['g', () => h.startDrfm()],
     ['z', () => h.dropChaff()],
     ['e', () => h.clearMemory()],
-    ['l', () => h.repair()],
     ['+', () => h.zoom('in')],
     ['-', () => h.zoom('out')],
   ]);
-  // The digits fire torpedo tubes; warp has its buttons in the header (and follows the station).
+  // Digits 1–9 address tubes. Zero belongs to the spectrum.
   for (let tube = 0; tube < 9; tube++) commands.set(String(tube + 1), () => h.fireTube(tube));
   // Any other key or button ends a plot tool; the view keys do not, so the chart can move while plotting.
   for (const [key, command] of commands) {
@@ -139,7 +146,7 @@ export function attachInput(
   // One gesture at a time. Left click selects (or, with PLOT or COURSE, navigates), right click
   // navigates (a press that moves farther than the slop is no click); any button drags the map.
   // Arrows and WASD pan too.
-  // TEMPORARY (owner, 30.11): a right-button drag also pans, since a held drag and a click differ.
+  // A right-button drag also pans. The click threshold keeps it separate from a course order.
   let gesture: { button: number; from: Vec2; last: Vec2; dragging: boolean } | null = null;
 
   const local = (e: MouseEvent): Vec2 => {

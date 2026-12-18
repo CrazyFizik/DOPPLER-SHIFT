@@ -1,42 +1,45 @@
-import { SHIPS, type ShipBlueprint } from './blueprints';
+import { canCommission, SHIPS, type ShipBlueprint } from './blueprints';
 import ships from '../../data/ships.json';
 import { dataError, freezeData } from './data';
-import { FLEET_CLASSES } from './ship/registry';
-import { eFleetClass, eCombatSlot, eNavy } from './ship/enums';
+import { SHIP_TYPES } from './ship/registry';
+import { eShipType, eCombatSlot, eNavy, eSide } from './ship/enums';
 
 const design = (id: string, at: string, designs = SHIPS): ShipBlueprint =>
   Object.hasOwn(designs, id) ? designs[id] : dataError('ships.json', at, `no ship "${id}"`);
 
 /** A scenario slot accepts these exact types; an uncommissioned slot remains empty. */
 const COMBAT_SLOT_TYPES = {
-  [eCombatSlot.SmallCraft]: [eFleetClass.Boat, eFleetClass.PatrolCraft, eFleetClass.TorpedoBoat, eFleetClass.FastAttackCraft],
-  [eCombatSlot.Corvette]: [eFleetClass.Corvette],
-  [eCombatSlot.Frigate]: [eFleetClass.Frigate],
-  [eCombatSlot.Destroyer]: [eFleetClass.Destroyer],
-  [eCombatSlot.Cruiser]: [eFleetClass.Cruiser, eFleetClass.LightCruiser],
-  [eCombatSlot.Capital]: [eFleetClass.Battlecruiser, eFleetClass.Battleship, eFleetClass.Carrier],
-} as const satisfies Record<eCombatSlot, readonly eFleetClass[]>;
+  [eCombatSlot.SmallCraft]: [eShipType.PatrolBoat, eShipType.PatrolCraft, eShipType.TorpedoBoat, eShipType.FastAttackCraft],
+  [eCombatSlot.Corvette]: [eShipType.Corvette],
+  [eCombatSlot.Frigate]: [eShipType.Frigate],
+  [eCombatSlot.Destroyer]: [eShipType.Destroyer],
+  [eCombatSlot.Cruiser]: [eShipType.HeavyCruiser, eShipType.LightCruiser],
+  [eCombatSlot.Capital]: [eShipType.Battlecruiser, eShipType.Battleship, eShipType.Carrier],
+} as const satisfies Record<eCombatSlot, readonly eShipType[]>;
 export const COMBAT_SLOTS: readonly eCombatSlot[] = Object.freeze(Object.values(eCombatSlot));
 
-type ProjectRoster = Readonly<Record<eFleetClass, readonly ShipBlueprint[]>>;
+type ProjectRoster = Readonly<Record<eShipType, readonly ShipBlueprint[]>>;
 type CombatRoster = Readonly<Record<eCombatSlot, readonly ShipBlueprint[]>>;
 type RawRoster = Readonly<Record<string, unknown>>;
 
-function readRoster(navy: eNavy, raw: RawRoster, designs: typeof SHIPS, registered: Set<string>): ProjectRoster {
+function readRoster(navy: eNavy, raw: RawRoster, designs: typeof SHIPS): ProjectRoster {
+  const registered = new Set<string>();
+  const side = navy === eNavy.Imperial ? eSide.Blue : eSide.Red;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) dataError('ships.json', `fleetProjects.${navy}`, 'expected a roster');
   for (const key of Object.keys(raw)) {
-    if (!Object.hasOwn(FLEET_CLASSES, key)) dataError('ships.json', `fleetProjects.${navy}.${key}`, 'unknown class');
+    if (!Object.hasOwn(SHIP_TYPES, key)) dataError('ships.json', `fleetProjects.${navy}.${key}`, 'unknown class');
   }
-  const roster = {} as Record<eFleetClass, ShipBlueprint[]>;
-  for (const fleetClass of Object.values(eFleetClass)) {
-    const path = `fleetProjects.${navy}.${fleetClass}`;
-    const ids = Object.hasOwn(raw, fleetClass) ? raw[fleetClass] : [];
+  const roster = {} as Record<eShipType, ShipBlueprint[]>;
+  for (const shipType of Object.values(eShipType)) {
+    const path = `fleetProjects.${navy}.${shipType}`;
+    const ids = Object.hasOwn(raw, shipType) ? raw[shipType] : [];
     if (!Array.isArray(ids)) dataError('ships.json', path, 'expected a list of projects');
-    roster[fleetClass] = ids.map((id, index) => {
+    roster[shipType] = ids.map((id, index) => {
       const entry = `${path}[${index}]`;
       if (typeof id !== 'string') dataError('ships.json', entry, 'expected a project ID');
       const ship = design(id, entry, designs);
-      if (ship.fleetClass !== fleetClass) dataError('ships.json', entry, `"${id}" is a ${ship.fleetClass}`);
+      if (ship.shipType !== shipType) dataError('ships.json', entry, `"${id}" is a ${ship.shipType}`);
+      if (!canCommission(ship, side)) dataError('ships.json', entry, `"${id}" requires the ${ship.shipyard} shipyard`);
       if (registered.has(id)) dataError('ships.json', entry, `"${id}" is already registered`);
       registered.add(id);
       return ship;
@@ -58,10 +61,9 @@ export function readFleetProjects(raw: Readonly<Record<eNavy, RawRoster>>, desig
   for (const key of Object.keys(raw)) {
     if (key !== eNavy.Imperial && key !== eNavy.Royal) dataError('ships.json', `fleetProjects.${key}`, 'unknown navy');
   }
-  const registered = new Set<string>();
   const projects = {
-    [eNavy.Imperial]: readRoster(eNavy.Imperial, raw[eNavy.Imperial], designs, registered),
-    [eNavy.Royal]: readRoster(eNavy.Royal, raw[eNavy.Royal], designs, registered),
+    [eNavy.Imperial]: readRoster(eNavy.Imperial, raw[eNavy.Imperial], designs),
+    [eNavy.Royal]: readRoster(eNavy.Royal, raw[eNavy.Royal], designs),
   };
   const combatProjects = { [eNavy.Imperial]: combatRoster(projects[eNavy.Imperial]), [eNavy.Royal]: combatRoster(projects[eNavy.Royal]) };
   return freezeData({ projects, combatProjects });
@@ -78,8 +80,8 @@ function selectProject(projects: readonly ShipBlueprint[], serial: number, path:
 }
 
 /** Commission the declared ship type by its one-based serial. */
-export function fleetProject(navy: eNavy, fleetClass: eFleetClass, serial: number): ShipBlueprint {
-  return selectProject(FLEET_PROJECTS[navy][fleetClass], serial, `${navy}.${fleetClass}`);
+export function fleetProject(navy: eNavy, shipType: eShipType, serial: number): ShipBlueprint {
+  return selectProject(FLEET_PROJECTS[navy][shipType], serial, `${navy}.${shipType}`);
 }
 
 /** Adjacent serials cycle through commissioned designs without consuming RNG; empty slots fail explicitly. */
@@ -91,6 +93,6 @@ export const PIKE_BLUEPRINT = design('pike', 'ships.pike');
 export const SENTINEL_BLUEPRINT = design('sentinel', 'ships.sentinel');
 
 /** The lead project of each commissioned Royal type, used by historical scenarios and fleet comparisons. */
-export const ROYAL_FLEET: Readonly<Partial<Record<eFleetClass, ShipBlueprint>>> = Object.freeze(Object.fromEntries(
+export const ROYAL_FLEET: Readonly<Partial<Record<eShipType, ShipBlueprint>>> = Object.freeze(Object.fromEntries(
   Object.entries(FLEET_PROJECTS[eNavy.Royal]).filter(([, projects]) => projects.length).map(([type, projects]) => [type, projects[0]]),
 ));

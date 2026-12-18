@@ -1,5 +1,5 @@
 {
-  "note": "The sector chart (game/sectorMap.ts, design/sector-generation.md section 4). Distances in km from New Khiva. Royal bases lie on the front axis, farther and nearer it by kind; neutral ports flank it. A garrison is a list of groups; each group lists formation slots, the first leading, and 'squadron' adds a rolled squadron of Swifts (groupTemplates.json).",
+  "note": "The fixed sector chart uses distances in km from New Khiva. Royal bases lie along the front axis and neutral ports flank it. Each station specifies its garrison as a list of groups, leader first. A 'squadron' slot supplies four Royal patrol boats together. A patrol ship listed before it leads the combined group.",
   "radius_km": 250000,
   "spacing_km": 45000,
   "laneClear_km": 40000,

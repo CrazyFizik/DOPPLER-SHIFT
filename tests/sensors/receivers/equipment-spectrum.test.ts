@@ -4,15 +4,16 @@ import { FUSION_REFERENCE_BLUEPRINT } from '../../fixtures/referenceHulls';
 import { eEmitterKind, eSpectralClass } from '../../../src/sim/sensors/enums';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { equipmentEmissions, equipmentLines, equipmentTransmissions } from '../../../src/sim/ship/electromagneticSignature';
-import { eSide, eUnitStatus } from '../../../src/sim/ship/enums';
+import { eSide } from '../../../src/sim/ship/enums';
 import { createDefaultFlight } from '../../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { allUnits } from '../../../src/sim/ship/units';
+import { LinkMargin } from '../../../src/sim/sensors/LinkMargin';
 import { stepEsm } from '../../../src/sim/sensors/passive';
 import { createRng } from '../../../src/sim/rng';
 import { at } from '../../fixtures/sensors';
 
-test('ESM detects powered Burevestnik leakage at 500 km without a deliberate transmitter, but not at 1500 km or after power loss', () => {
+test('a quiet Burevestnik leaks equipment lines at medium range, loses them at distance and goes dark without power', () => {
   const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 1 }, new PlayerHelm());
   const transmissions = equipmentTransmissions(ship);
   expect(transmissions.length).toBeGreaterThan(0);
@@ -20,7 +21,10 @@ test('ESM detects powered Burevestnik leakage at 500 km without a deliberate tra
   const observer = at(1, 0, 0);
   const hear = (distance: number) => stepEsm(observer, [at(2, distance, 0, { transmissions })], 1, createRng(19));
   expect(hear(500).length).toBeGreaterThan(0);
-  expect(hear(1500)).toHaveLength(0);
+  // Nominal reach and a stochastic detection are different quantities.
+  expect(transmissions.some(line => LinkMargin.Esm(1_000, line.power, 1) >= 1)).toBe(true);
+  expect(transmissions.every(line => LinkMargin.Esm(2_000, line.power, 1) < 1)).toBe(true);
+  expect(hear(15_000)).toHaveLength(0);
   for (const unit of allUnits(ship.units)) unit.powered = false;
   expect(stepEsm(observer, [at(2, 500, 0, { transmissions: equipmentTransmissions(ship) })], 1, createRng(19))).toHaveLength(0);
 });
@@ -34,21 +38,21 @@ test.each(Object.values(SHIPS))('$id has an explicit spectrum for every fitted c
 test('nominal equipment models are shared immutable catalogue entries', () => {
   const swift = equipmentEmissions(SHIPS.swift);
   const raven = equipmentEmissions(SHIPS.pike);
-  const computer = swift.find(model => model.band_GHz === 0.125)!;
-  expect(raven.find(model => model.band_GHz === 0.125)).toBe(computer);
+  const computer = swift.find(model => model.band_GHz === 0.1248)!;
+  expect(raven.find(model => model.band_GHz === 0.1248)).toBe(computer);
   expect(Object.isFrozen(swift)).toBe(true);
   expect(Object.isFrozen(computer)).toBe(true);
   expect(Reflect.set(computer, 'band_GHz', 99)).toBe(false);
-  expect(computer.band_GHz).toBe(0.125);
+  expect(computer.band_GHz).toBe(0.1248);
 });
 
 test('component lines disappear when equipment is switched off, and return when restored', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 1 }, new PlayerHelm());
   const initial = equipmentTransmissions(ship);
   const computer = ship.units.flight.computer;
-  computer.condition.status = eUnitStatus.Offline;
+  computer.SetSwitchedOff(true);
   expect(equipmentTransmissions(ship)).toHaveLength(initial.length - 1);
-  computer.condition.status = eUnitStatus.Online;
+  computer.SetSwitchedOff(false);
   expect(equipmentTransmissions(ship)).toEqual(initial);
   for (const unit of allUnits(ship.units)) unit.powered = false;
   expect(equipmentTransmissions(ship)).toEqual([]);

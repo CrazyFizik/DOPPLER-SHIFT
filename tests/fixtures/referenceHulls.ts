@@ -19,7 +19,7 @@ export const HYDROGEN_REFERENCE_BLUEPRINT: ShipBlueprint = {
   structure: { mass_t: 112 },
   payload: { crew: 6, habitat_t: 20, command_t: 5, sensors_t: 15, weapons_t: 30, cargo_t: 0 },
   radar: fitRadar(RADARS.mr25, FIRE_CONTROL.mk2), ew: EW_SUITES.patrol, pds: PDS_SETS.corvette,
-  loadout: { fast: 10, arm: 3 }, tubes: 2,
+  loadout: { sarh: 10, arm: 3 }, tubes: 2,
 };
 
 /** A fitted fusion engine exercises thermal source classification without adding a fleet project. */

@@ -1,10 +1,15 @@
 // The sector chart on the NAV plot (game/sectorMap.ts): trade lanes as faint dashed lines, and each
 // base as a station mark in its holder's colour, with its own size drawn to scale once it is
 // larger than the mark. Bases are charted places, not sensor contacts: they show at any range.
+import type { CeresChart } from '../game/ceres/CeresChart';
+import { CERES } from '../game/ceres/tuning';
 import { eBaseKind } from '../game/enums';
 import type { Base, SectorMap } from '../game/sectorMap';
+import type { ChartEntry } from '../sim/sensors/picture/ChartedIdentity';
+import { eCategory } from '../sim/sensors/enums';
 import { eRelation, eSide } from '../sim/ship/enums';
 import { worldToScreen, type Camera } from './camera';
+import { strokeVisibleCirclePx, strokeVisibleSegmentPx } from './trackExtension';
 import { CONTACT_COLORS } from './tracks';
 
 const RELATION: Readonly<Record<eSide, eRelation>> = {
@@ -45,20 +50,31 @@ function drawMark(ctx: CanvasRenderingContext2D, x: number, y: number, kind: eBa
  * to be restocked), drawn dashed round its base as the tenders' rendezvous are.
  */
 export function drawSectorChart(ctx: CanvasRenderingContext2D, cam: Camera, map: SectorMap, selected: number | null = null,
-  dock: { base: number; radius_km: number } | null = null): void {
+  dock: { base: number; radius_km: number } | null = null, charted: readonly ChartEntry[] = [], ceres?: CeresChart): void {
   ctx.save();
+  if (ceres) {
+    const center = worldToScreen(cam, ceres.Center);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#3b6654';
+    for (const orbit of ceres.Orbits) strokeVisibleCirclePx(ctx, cam, center, orbit.Radius_km / cam.kmPerPx);
+    const disk = CERES.radius / cam.kmPerPx;
+    ctx.fillStyle = '#254739';
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, disk, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9fc0ac';
+    ctx.font = '11px monospace';
+    ctx.fillText('1 CERES', center.x - 23, center.y - disk - 5);
+  }
   ctx.lineWidth = 1;
   ctx.strokeStyle = CONTACT_COLORS[eRelation.Neutral];
   ctx.globalAlpha = 0.22;
   ctx.setLineDash([6, 8]);
-  ctx.beginPath();
   for (const lane of map.lanes) {
     const a = worldToScreen(cam, map.bases[lane.from].pos);
     const b = worldToScreen(cam, map.bases[lane.to].pos);
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    strokeVisibleSegmentPx(ctx, cam, a, b);
   }
-  ctx.stroke();
   ctx.setLineDash([]);
   ctx.font = 'bold 11px monospace';
   ctx.lineWidth = 1.5;
@@ -77,17 +93,18 @@ export function drawSectorChart(ctx: CanvasRenderingContext2D, cam: Camera, map:
       ctx.globalAlpha = 0.6;
       ctx.stroke();
     }
-    if (dock?.base === base.id) {
+    if (dock && (dock.base === base.id || ceres && base.side === eSide.Neutral)) {
       ctx.globalAlpha = 0.45;
       ctx.setLineDash([3, 5]);
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, Math.max(8, dock.radius_km / cam.kmPerPx), 0, Math.PI * 2);
-      ctx.stroke();
+      strokeVisibleCirclePx(ctx, cam, c, Math.max(8, dock.radius_km / cam.kmPerPx));
       ctx.setLineDash([]);
     }
     ctx.globalAlpha = 0.9;
     drawMark(ctx, c.x, c.y, base.kind);
-    const label = base.name.toUpperCase();
+    // A station and its navigation aid share a single label. Expand it only on selection.
+    const beacon = base.id === selected && charted.some(entry => entry.category === eCategory.Beacon
+      && entry.pos.x === base.pos.x && entry.pos.y === base.pos.y);
+    const label = base.name.toUpperCase() + (beacon ? ' NAV' : '');
     ctx.fillText(label, c.x - ctx.measureText(label).width / 2, c.y + Math.max(r, MARK_PX[base.kind]) + 14);
     if (base.id === selected) {
       // Selection brackets, as round a selected contact.
@@ -102,6 +119,13 @@ export function drawSectorChart(ctx: CanvasRenderingContext2D, cam: Camera, map:
       }
       ctx.stroke();
     }
+  }
+  for (const entry of charted) {
+    if (entry.category !== eCategory.JammerBuoy) continue;
+    const c = worldToScreen(cam, entry.pos);
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = CONTACT_COLORS[entry.side === undefined ? eRelation.Unknown : RELATION[entry.side]];
+    ctx.fillText(entry.category, c.x, c.y);
   }
   ctx.restore();
 }

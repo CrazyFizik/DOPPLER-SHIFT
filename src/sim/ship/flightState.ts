@@ -2,6 +2,7 @@
 import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../blueprints';
 import { SIM_DT, TICKS_PER_SECOND } from '../clock';
 import type { HullState } from '../flight/hull';
+import { StationKeeping } from '../flight/vernier/StationKeeping';
 import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal } from '../flight/flightPilot';
 import { createRoute, routeGoal, routeGoalForStep, type Route } from '../flight/route';
 import { rocketBrakingDistance } from '../flight/rocketBrake';
@@ -19,7 +20,10 @@ export interface FlightState {
   flight: InstalledFlight;
   s: HullState;
   route: Route | null;
-  orderKind: 'coast' | 'goTo' | 'stop';
+  orderKind: 'coast' | 'goTo' | 'stop' | 'station' | 'rendezvous';
+  station: StationKeeping | null;
+  /** Last reported moving fix. Forecasts advance it on their own clock. */
+  rendezvous: { pos: Vec2; vel: Vec2; timeTicks: number } | null;
   /** COURSE: pass the last route point and keep the course (true), or stop on it (false). */
   keepCourse: boolean;
   /** Nose turn rate this step (axial hulls), rad/s. */
@@ -41,6 +45,7 @@ export interface FlightState {
   version: number;
   mainEffectiveness: number;
   rcsEffectiveness: number;
+  exhaustFactor: number;
 }
 
 export function createFlightState(model: eFlightModelId = eFlightModelId.M1, pilot: ePilotKind = ePilotKind.Zem,
@@ -54,6 +59,8 @@ export function createFlightState(model: eFlightModelId = eFlightModelId.M1, pil
     s,
     route: null,
     orderKind: 'coast',
+    station: null,
+    rendezvous: null,
     keepCourse: false,
     angVel: 0,
     thrust: 0,
@@ -67,6 +74,7 @@ export function createFlightState(model: eFlightModelId = eFlightModelId.M1, pil
     version: 0,
     mainEffectiveness: 1,
     rcsEffectiveness: 1,
+    exhaustFactor: 1,
   };
 }
 
@@ -80,11 +88,12 @@ function resetPilot(ship: FlightState): void {
 }
 
 /** A changed installed drive rating invalidates the pilot's schedule and its predicted route. */
-export function setFlightEffectiveness(ship: FlightState, main: number, rcs: number): void {
-  if (main === ship.mainEffectiveness && rcs === ship.rcsEffectiveness) return;
+export function setFlightEffectiveness(ship: FlightState, main: number, rcs: number, exhaustFactor = 1): void {
+  if (main === ship.mainEffectiveness && rcs === ship.rcsEffectiveness && exhaustFactor === ship.exhaustFactor) return;
   ship.mainEffectiveness = main;
   ship.rcsEffectiveness = rcs;
-  ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod, main, rcs, ship.blueprint);
+  ship.exhaustFactor = exhaustFactor;
+  ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod, main, rcs, ship.blueprint, exhaustFactor);
   if (ship.route) {
     ship.route.legAccel = null;
     ship.route.legOrder = undefined;
@@ -123,6 +132,7 @@ export function setFlightStep(ship: FlightState, dt: number): void {
     orderStop(ship);
     return;
   }
+  if (ship.rendezvous) resetPilot(ship);
   if (ship.route && !ship.route.finished) {
     ship.route.legAccel = null;
     ship.route.legOrder = undefined;
@@ -133,6 +143,8 @@ export function setFlightStep(ship: FlightState, dt: number): void {
 
 /** Click replaces the route with one point and keeps the selected COURSE setting. */
 export function goToPoint(ship: FlightState, p: Vec2): void {
+  ship.station = null;
+  ship.rendezvous = null;
   ship.orderKind = 'goTo';
   ship.route = createRoute(ship.s.pos, [p]);
   resetPilot(ship);
@@ -197,6 +209,8 @@ export function toggleKeepCourse(ship: FlightState): void {
 
 /** COAST: drop the route, drive off. */
 export function orderCoast(ship: FlightState): void {
+  ship.station = null;
+  ship.rendezvous = null;
   ship.orderKind = 'coast';
   ship.route = null;
   resetPilot(ship);
@@ -205,15 +219,50 @@ export function orderCoast(ship: FlightState): void {
 
 const stopsAtEnd = (ship: FlightState): boolean => ship.orderKind === 'stop' || !ship.keepCourse;
 
+/** Meet a coasting ship with zero relative velocity. The pilot keeps its plan for consistent fixes. */
+export function orderRendezvous(ship: FlightState, point: Vec2, velocity: Vec2): void
+{
+    if (!ship.rendezvous) resetPilot(ship);
+    ship.station = null;
+    ship.route = null;
+    ship.orderKind = 'rendezvous';
+    ship.rendezvous = { pos: { ...point }, vel: { ...velocity }, timeTicks: ship.timeTicks };
+    ship.version++;
+}
+
+/** A short-lived formation update. Losing further samples must not leave a drive burning. */
+export function orderStation(ship: FlightState, leader: number, point: Vec2, velocity: Vec2, speed: number, interval: number): void
+{
+    if (!(ship.flight instanceof VernierFlight)) return;
+    if (!ship.station) resetPilot(ship);
+    ship.rendezvous = null;
+    ship.station = new StationKeeping(leader, { ...point }, { ...velocity }, speed, ship.timeTicks, interval * TICKS_PER_SECOND, ship.station);
+    ship.orderKind = 'station';
+    ship.route = null;
+    ship.version++;
+}
+
 export function stepFlightState(ship: FlightState, dt = ship.dt): void {
   if (dt !== ship.dt) setFlightStep(ship, dt);
   const before = ship.s;
+  if (ship.station?.Expired(ship.timeTicks)) orderCoast(ship);
   let goal: Goal | null = null;
-  if (ship.route) {
+  const fix = ship.rendezvous;
+  if (fix)
+  {
+    const elapsed = (ship.timeTicks - fix.timeTicks) * SIM_DT;
+    goal = { pos: add(fix.pos, scale(fix.vel, elapsed)), vel: fix.vel };
+  }
+  else if (ship.route) {
     goal = routeGoalForStep(ship.route, ship.flight.pilot, routeAcceleration(ship.flight, before), ship.flight.view(before), stopsAtEnd(ship), dt);
   }
   let result;
-  if (ship.orderKind === 'stop' && ship.flight instanceof VernierFlight) {
+  if (ship.station && ship.flight instanceof VernierFlight)
+  {
+    const drive = ship.flight.propulsion;
+    result = drive.step(before, ship.station.Steer(before, drive.accelNow(before.propellant), ship.timeTicks, dt), dt);
+  }
+  else if (ship.orderKind === 'stop' && ship.flight instanceof VernierFlight) {
     result = ship.flight.brake(before, dt);
   } else {
     result = ship.flight.step(before, goal, dt);
@@ -309,6 +358,7 @@ const budgets = new WeakMap<FlightState, { version: number; index: number; dry: 
 /** Mixed-efficiency thrusters and unscheduled feedback use the separately flown preview.
  * A scheduled single-engine leg can instead price its chosen impulse analytically. */
 export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightState>): RouteBudget | null {
+  if (ship.station || ship.rendezvous) return null;
   if (ship.flight instanceof VernierFlight || !ship.flight.pilot.schedulesArrival) {
     if (ship.orderKind === 'coast' || atFinalStop(ship) || ship.route?.finished) return null;
     const end = forecast?.end;

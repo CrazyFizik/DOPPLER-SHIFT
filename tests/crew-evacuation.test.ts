@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
-import { airReserve, applyShipDamage, loseShip, repairShip } from '../src/sim/ship/damage';
+import { DAMAGE_TUNING, applyShipDamage, loseShip, repairShip } from '../src/sim/ship/damage';
 import { createEncounter, shipLost, stepEncounter, streamFor } from '../src/sim/ship/encounter';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
-import { eCrewStatus, eSection, eShipLoss, eSide, eUnitStatus } from '../src/sim/ship/enums';
+import { eCrewStatus, eSection, eShipLoss, eSide } from '../src/sim/ship/enums';
 import { eStreamPurpose } from '../src/sim/enums';
 
 function trial(seed = 7) {
@@ -117,8 +117,9 @@ test.each([eShipLoss.Stern, eShipLoss.Split])('%s reactor countdown remains inde
 
 test('air loss starts evacuation at the instant the reserve runs out inside the step', () => {
   const { ship, encounter } = trial();
-  ship.units.crew.habitat.condition = { status: eUnitStatus.Destroyed, health: -1 };
-  ship.air = 0.25 / airReserve(ship);
+  ship.units.crew.habitat.Destroy();
+  ship.airLossRate = 1;
+  ship.air = 0.25 / DAMAGE_TUNING.airReserve_s;
   stepEncounter(encounter, 1);
   expect(ship.loss).toBe(eShipLoss.Derelict);
   expect(ship.lossAt).toBeCloseTo(0.25, 10);

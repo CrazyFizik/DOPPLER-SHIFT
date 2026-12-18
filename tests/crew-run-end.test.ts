@@ -86,8 +86,8 @@ test('a lost bridge cannot request service or transmit new calls while its crew 
   expect(netReport(run, eRadioCall.Ready)).toBeNull();
   sendSos(run);
   expect(run.sos).toBeNull();
-  expect(player.sosBeacon).toBe(false);
-  expect(player.transponder.on).toBe(false);
+  expect(player.beacon.On).toBe(false);
+  expect(player.transponder.On).toBe(false);
 });
 
 test('a distant NPC remains until its pending evacuation and reactor aftermath are resolved', () => {

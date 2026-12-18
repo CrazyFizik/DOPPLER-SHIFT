@@ -1,53 +1,38 @@
-import { hasRadialEstimate, type ContactSelection } from '../game/contactSelection';
+import type { ContactSelection } from '../game/contactSelection';
+import { ContactReadout, type IContactField } from './ContactReadout';
 import { contactIdentity } from '../game/contactIdentity';
 import { CONTACT_COLORS } from '../render/tracks';
-import { TORPEDOES } from '../sim/weapons/torpedoBlueprints';
-import { FACTIONS, FLEET_CLASSES, trackRelation } from '../sim/ship/registry';
-import { eBaseKind } from '../game/enums';
+import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
+import { commandOnly } from '../sim/weapons/torpedoBlueprints';
+import { FACTIONS } from '../sim/ship/registry';
+import { eBaseKind, eTugPhase } from '../game/enums';
+import type { ITugMark } from '../game/sector';
 import type { Base } from '../game/sectorMap';
 import { baseColor } from '../render/sectorChart';
 import type { ShipView } from '../sim/ship/view';
-import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
-import { eGuidanceMode, eGuidanceLaw } from '../sim/weapons/enums';
-import { eRelation } from '../sim/ship/enums';
-import { eTrackMode, eTrackSource, eTrackStatus, eAssessment } from '../sim/sensors/enums';
+import { angleOf, dot, length, sub, toBearingDeg } from '../sim/vec';
+import { eGuidanceMode } from '../sim/weapons/enums';
+import { ContactSymbol } from '../game/ContactSymbol';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const marks = { [eRelation.Friendly]: '○', [eRelation.Neutral]: '△', [eRelation.Hostile]: '◇', [eRelation.Unknown]: '□' } as const satisfies Record<eRelation, string>;
 const SEEKER_NAMES = { [eGuidanceMode.SemiActive]: 'semi-active', [eGuidanceMode.Active]: 'active',
   [eGuidanceMode.AntiRadiation]: 'anti-radiation', [eGuidanceMode.Infrared]: 'infrared',
   [eGuidanceMode.Command]: 'command' } as const satisfies Record<eGuidanceMode, string>;
 
-interface Readout {
-  label: string;
-  value: string;
-  wide?: boolean;
-  /** A remembered value, no longer confirmed: shown dimmed. */
-  stale?: boolean;
-  title?: string;
-  /** A fixed row of letter lamps instead of text (the sources). */
-  lamps?: { letter: string; on: boolean }[];
+interface Readout extends IContactField
+{
+    wide?: boolean;
 }
 
-/** Track sources: radar, passive radar, ESM, infrared. */
-const SOURCES = [eTrackSource.Radar, eTrackSource.Passive, eTrackSource.Esm, eTrackSource.Infrared] as const;
 
 /** The card always shows this many rows, a contact's rows written over them, so the box never jumps. */
 export const NAV_CARD_ROWS = 10;
 /** The card with nothing selected: a contact's rows, every value blank. */
-const BLANK: Readout[] = ['NAME', 'CLS', 'ID', 'BRG', 'RNG', 'RV', 'CRS', 'SPD', 'LCD'].map(label => ({ label, value: '—', wide: true }));
-BLANK.push({ label: 'SRC', value: SOURCES.join(' '), wide: true, lamps: SOURCES.map(letter => ({ letter, on: false })) });
+const BLANK: Readout[] = ['NAME', 'CLS', 'IFF', 'BRG', 'RNG', 'RV', 'CRS', 'SPD', 'LCD'].map(label => ({ label, value: '—', wide: true }));
+BLANK.push({ ...ContactReadout.Channels(), wide: true });
 
 /** Signed radial velocity: minus closes, plus opens. */
 const radialSpeed = (radial: number) => (radial < 0 ? '−' : '+') + Math.abs(radial).toFixed(2) + ' km/s';
-
-function clock(seconds: number): string {
-  const whole = Math.max(0, Math.round(seconds));
-  const h = Math.floor(whole / 3600);
-  const m = String(Math.floor(whole / 60) % 60).padStart(2, '0');
-  const s = String(whole % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
-}
 
 function bearing(angle: number): string {
   return String(Math.round(toBearingDeg(angle)) % 360).padStart(3, '0') + '°';
@@ -73,9 +58,33 @@ function baseDetails(view: ShipView, base: Base) {
   return { id: '▣ ' + id, description: `${FACTIONS[base.side].name} ${BASE_KINDS[base.kind].toLowerCase()} ${base.name}`, color: baseColor(base), fields };
 }
 
+/** The rescue ship's own fleet report stays distinct from a local T-number. */
+function tugDetails(view: ShipView, mark: ITugMark)
+{
+    const offset = sub(mark.pos, view.own.pos);
+    const range = length(offset);
+    const speed = length(mark.vel);
+    const radial = range > 0 ? dot(offset, sub(mark.vel, view.own.vel)) / range : 0;
+    const inbound = mark.phase === eTugPhase.Inbound;
+    const phase = inbound ? 'Intercept' : mark.phase === eTugPhase.Alongside ? 'Repair' : 'RTB';
+    const fields: Readout[] = [
+        { label: 'NAME', value: mark.name, wide: true },
+        { label: 'TASK', value: 'SOS / ' + phase, wide: true },
+        { label: 'BRG', value: range > 0 ? bearing(angleOf(offset)) : '—', wide: true },
+        { label: 'RNG', value: kilometres.format(range) + ' km', wide: true },
+        { label: 'RV', value: range > 0 ? radialSpeed(radial) : '—', wide: true },
+        { label: 'CRS', value: speed > 0 ? bearing(angleOf(mark.vel)) : '—', wide: true },
+        { label: 'SPD', value: speed.toFixed(2) + ' km/s', wide: true },
+    ];
+    if (mark.phase !== eTugPhase.Returning)
+        fields.push({ label: inbound ? 'ETA' : 'REPAIR', value: mark.remaining, wide: true });
+    return { id: '○ TUG', description: 'Fleet report, ' + mark.name, color: CONTACT_COLORS.friendly, fields };
+}
+
 /** Only observed tracks, transponder replies, our own datalinks and the sector chart reach this card. */
-export function navContactDetails(view: ShipView, selected: ContactSelection, bases: readonly Base[] = []) {
+export function navContactDetails(view: ShipView, selected: ContactSelection, bases: readonly Base[] = [], tug: ITugMark | null = null) {
   if (!selected) return null;
+  if (selected.kind === 'tug') return tug?.id === selected.number ? tugDetails(view, tug) : null;
   if (selected.kind === 'base') {
     const base = bases.find(b => b.id === selected.number);
     return base ? baseDetails(view, base) : null;
@@ -87,16 +96,20 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
     const offset = sub(own.pos, view.own.pos);
     const range = length(offset);
     const relative = sub(own.vel, view.own.vel);
+    const model = TorpedoCatalogue.ForRound(own);
+    const receiver = !own.tracking || own.mode === null ? 'Searching' : SEEKER_NAMES[own.mode];
+    const phase = commandOnly(model) ? (own.mode === null ? 'Command lost' : 'Command')
+      : !model.midcourse ? receiver : own.seekerOn ? 'Terminal, ' + receiver.toLowerCase() : 'Midcourse';
     const fields: Readout[] = [
-      { label: 'CLASS', value: 'Torpedo ' + TORPEDOES[own.type].code, wide: true },
-      { label: 'LINK', value: 'Own datalink', wide: true },
+      { label: 'CLASS', value: 'Own ' + model.code, wide: true },
       { label: 'BRG', value: bearing(angleOf(offset)) },
       { label: 'RNG', value: kilometres.format(range) + ' km' },
       // Its range rate from us, as a contact's RV.
       { label: 'RV', value: range > 0 ? radialSpeed((offset.x * relative.x + offset.y * relative.y) / range) : '—' },
       { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' lost') },
       { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' s' },
-      { label: 'PHASE', value: (own.seekerOn ? 'Terminal, ' + (own.mode === null ? 'searching' : SEEKER_NAMES[own.mode]) : 'Midcourse') + (own.law === eGuidanceLaw.Pursuit ? ', PP' : ', PN') },
+      { label: 'ΔV', value: ContactReadout.Drive(own) },
+      { label: 'PHASE', value: `${phase}, ${ContactReadout.Law[own.law]}` },
       { label: 'FUSE', value: own.armed ? 'Armed' : 'Safe' },
       { label: 'SPD', value: length(own.vel).toFixed(2) + ' km/s' },
     ];
@@ -105,54 +118,30 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
 
   const track = view.tracks.find(t => t.number === selected.number);
   if (!track) return null;
-  const reply = track.iff ?? track.lastIff;
-  const relation = trackRelation(view.identity.side, track);
-  const sure = (value: string, firm?: boolean) => (firm ? value : `${value}?`);
-  const replyClass = (claim: NonNullable<typeof reply>) => `${FLEET_CLASSES[claim.fleetClass].name}${claim.rank ? ` ${claim.rank}` : ''}`;
+  const symbol = new ContactSymbol(track, view.identity.side);
   const named = contactIdentity(track);
-  const name = named?.full ?? (track.iff === null ? 'No reply' : 'Unknown');
-  // The classifier's ladder (§7.6): category, then rank, then class; "?" until each is firm.
-  const ladder = track.classGuess ? `${sure(track.classGuess, track.classSure)}${track.rankGuess ? ` ${sure(track.rankGuess, track.rankSure)}` : ''}`
-    : track.rankGuess ? `${sure(track.category ?? 'VESSEL', track.categorySure)} ${sure(track.rankGuess, track.rankSure)}`
-    : track.category ? sure(track.category, track.categorySure) : 'Unknown';
-  const offset = track.pos && sub(track.pos, view.own.pos);
+  const name = named?.full ?? (track.inert ? '—' : track.iff === null ? 'No reply' : 'Unknown');
+  const reading = new ContactReadout(track, view.own.pos);
   // One column, as an ARPA target box: who it is, where it is, how it moves, and how fresh. The
   // track number is the card's badge; its error and the full source names are on WPN.
   const fields: Readout[] = [
     // A previous IFF reply (the contact no longer answers) is shown dimmed.
     { label: 'NAME', wide: true, stale: named?.stale ?? false, value: name, title: named?.description },
-    // Class and rank (I–IV): what the ship is and what it is worth. A current reply gives both;
-    // else the classifier's ladder; else what the last reply claimed.
-    { label: 'CLS', wide: true, stale: !track.iff && !track.classGuess && !!reply,
-      value: track.iff ? replyClass(track.iff) : track.classGuess || !reply ? ladder : replyClass(reply) },
-    // Standard identity: friend, hostile, suspect… (PENDING until the CMS holds the track).
-    { label: 'ID', wide: true, value: track.identity ?? 'PENDING' },
-    { label: 'BRG', wide: true, value: bearing(offset ? angleOf(offset) : track.bearing) },
-    { label: 'RNG', wide: true, value: offset ? kilometres.format(length(offset)) + ' km' : '—' },
+    { label: 'CLS', wide: true, ...ContactReadout.ClassLabel(track, false) },
+    { label: 'IFF', wide: true, value: symbol.Iff },
+    { label: 'BRG', wide: true, value: reading.Bearing, title: reading.BearingTitle },
+    { label: 'RNG', wide: true, value: reading.DistanceLabel, title: reading.RangeTitle },
   ];
-  const datum = track.mode === eTrackMode.Datum;
   // Every row stays on the card, a dash while it has no reading.
-  const radial = hasRadialEstimate(track);
-  fields.push({ label: radial && track.radialEstimated ? 'RV EST' : 'RV', wide: true, value: radial ? radialSpeed(track.radial) : '—' });
+  fields.push({ label: reading.Radial !== '—' && track.radialEstimated ? 'RV EST' : 'RV', wide: true, value: reading.RadialLabel });
   // Course and speed; the closest point of approach is a WEAPON station number.
-  const moving = !!offset && track.mature && !datum;
-  const speed = length(track.vel);
-  fields.push({ label: 'CRS', wide: true, value: moving && speed > 0.001 ? bearing(angleOf(track.vel)) : '—' });
-  fields.push({ label: 'SPD', wide: true, value: moving ? speed.toFixed(2) + ' km/s' : '—' });
-  // What holds it now, and for PSV and DR how long since the last range (DR: since any contact).
-  const mode = track.mode ?? (track.status === eTrackStatus.Confirmed ? eTrackMode.Tracking : eTrackMode.DeadReckoning);
-  let lcd: string = mode;
-  if (mode === eTrackMode.Passive) lcd = `PSV ${clock(track.sinceRange ?? track.age)}`;
-  else if (mode === eTrackMode.DeadReckoning || mode === eTrackMode.Datum || mode === eTrackMode.Lost) lcd = `${mode} ${clock(track.age)}`;
-  // Battle damage assessment in the same fixed row: HIT beside the mode; MIA (silent and cold
-  // since the hit) and KIA (seen to blow) in its place.
-  if (track.assessment === eAssessment.Hit) lcd = `${mode} HIT`;
-  else if (track.assessment) lcd = track.assessment;
-  fields.push({ label: 'LCD', wide: true, value: lcd });
+  fields.push({ label: 'CRS', wide: true, value: reading.Course });
+  fields.push({ label: 'SPD', wide: true, value: reading.SpeedLabel, title: reading.SpeedTitle });
+  fields.push({ label: 'LCD', wide: true, value: ContactReadout.Lifecycle(track) });
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.
-  fields.push({ label: 'SRC', wide: true, value: SOURCES.join(' '), lamps: SOURCES.map((letter) => ({ letter, on: track.sources.includes(letter) })) });
+  fields.push({ ...ContactReadout.Channels(view, track), wide: true });
   // The classifier's evidence and the contact's spectrum are WPN material: NAV keeps the ARPA box.
-  return { id: marks[relation] + ' T' + id, description: relation + ' contact T' + id, color: CONTACT_COLORS[relation], fields };
+  return { id: symbol.Mark + ' T' + id, description: symbol.Iff + ' contact T' + id, color: CONTACT_COLORS[symbol.Relation], fields };
 }
 
 /** Keep live values as text so names are displayed literally and the card stays stable between ticks. */
@@ -173,11 +162,11 @@ export function createNavContactCard(badge: HTMLElement) {
 
   return {
     body,
-    update(view: ShipView, selected: ContactSelection, bases: readonly Base[] = []) {
-      const card = navContactDetails(view, selected, bases);
+    update(view: ShipView, selected: ContactSelection, bases: readonly Base[] = [], tug: ITugMark | null = null) {
+      const card = navContactDetails(view, selected, bases, tug);
       badge.hidden = !card;
       body.classList.toggle('contact-blank', !card);
-      if (card && badge.textContent !== card.id) {
+      if (card && (badge.textContent !== card.id || badge.getAttribute('aria-label') !== card.description)) {
         badge.textContent = card.id;
         badge.setAttribute('aria-label', card.description);
         badge.style.color = card.color;

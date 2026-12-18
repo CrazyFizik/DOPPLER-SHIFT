@@ -22,9 +22,9 @@ export interface HunterDuel {
  * director (sector.ts) brings everyone else. There is no single opponent, so `raider` is the
  * player and the duel's verdict is not used: the run ends when Kestrel is lost.
  */
-export function createOpenDuel(flight = createDefaultFlight(), environment: Environment): HunterDuel {
+export function createOpenDuel(flight = createDefaultFlight(), environment: Environment, seed: number): HunterDuel {
   const playerHelm = new PlayerHelm();
   const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, flight, playerHelm);
-  player.transponder.on = false;
-  return { playerHelm, player, raider: player, encounter: createEncounter(1, [player], environment), status: eDuelStatus.Active, roundsAtResolution: new Set() };
+  player.transponder.Switch(false);
+  return { playerHelm, player, raider: player, encounter: createEncounter(seed, [player], environment), status: eDuelStatus.Active, roundsAtResolution: new Set() };
 }

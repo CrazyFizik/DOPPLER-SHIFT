@@ -1,18 +1,53 @@
 {
   "csg": {
-    "name": "Capital ship group",
+    "name": "Strike Group",
+    "code": "SG",
+    "description": "Patrols the sector and responds to alarms. One battleship or battlecruiser leads one or two cruisers, two or three destroyers or frigates, and up to two corvettes or patrol vessels.",
     "slots": [
       { "classes": ["battleship", "battlecruiser"], "count": [1, 1] },
-      { "classes": ["cruiser"], "count": [1, 2] },
-      { "classes": ["destroyer"], "count": [2, 3] },
-      { "classes": ["corvette", "frigate", "patrolShip", "boat"], "count": [0, 2] }
+      { "classes": ["heavyCruiser", "lightCruiser"], "count": [1, 2] },
+      { "classes": ["destroyer", "frigate"], "count": [2, 3] },
+      { "classes": ["corvette", "patrolCraft", "patrolBoat", "patrolShip"], "count": [0, 2] }
+    ]
+  },
+  "tg": {
+    "name": "Tactical Group",
+    "code": "TG",
+    "description": "Waits under cover at a station, a designated post or an ambush point. Responds only to nearby alarms. One cruiser leads two or three destroyers or frigates and up to two corvettes or patrol vessels.",
+    "slots": [
+      { "classes": ["heavyCruiser", "lightCruiser"], "count": [1, 1] },
+      { "classes": ["destroyer", "frigate"], "count": [2, 3] },
+      { "classes": ["corvette", "patrolCraft", "patrolBoat", "patrolShip"], "count": [0, 2] }
     ]
   },
   "squadron": {
     "name": "Squadron",
+    "code": "SQ",
+    "description": "Four warships of the same exact type share one assignment. Ships of different designs can serve together if they have the same type.",
     "oneClass": true,
     "slots": [
-      { "classes": "any", "count": [2, 4] }
+      { "classes": "any", "count": [4, 4] }
     ]
+  },
+  "mio": {
+    "name": "Escort Group",
+    "code": "EG",
+    "description": "A three-ship group for local patrol, ambush or escort. A frigate leads two corvettes, or a patrol ship leads two patrol boats. The escorted vessel is separate.",
+    "alternatives": [
+      ["frigate", "corvette", "corvette"],
+      ["patrolShip", "patrolBoat", "patrolBoat"]
+    ]
+  },
+  "transport": {
+    "name": "Transport",
+    "code": null,
+    "description": "Carries cargo between ports along a route that can be intercepted. The voyage determines which merchants sail and what light escort they have. A prize ship can sail alone.",
+    "slots": null
+  },
+  "garrison": {
+    "name": "Garrison",
+    "code": null,
+    "description": "Guards a station without leaving its post. On detecting an intruder, the watch can alert the nearest available Strike Group and the nearest Tactical Group within support range. The station supplies the roster.",
+    "slots": null
   }
 }

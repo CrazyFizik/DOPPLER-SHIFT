@@ -10,12 +10,15 @@ import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
 import { SHIPS } from '../../../src/sim/blueprints';
 import { eEmitterKind } from '../../../src/sim/sensors/enums';
 import { at } from '../../fixtures/sensors';
+import { Waveform } from '../../../src/sim/sensors/Waveform';
 
 const corvette = SHIPS.burevestnik.radar;
 const burevestnik = hullRcs(SHIPS.burevestnik);
 /** Where a set sees Burevestnik half the time on one frame of `frame_s`, km. */
 const seesAt = (set: typeof corvette | typeof RADARS.mr20, frame_s: number): number => searchRange(set, frame_s, burevestnik, SNR_REF);
-const sees = seesAt(corvette, corvette.frameAtMax_s);
+/** The search frame at full RANGE: every beam position waits 2R/c. */
+const fullFrame = (set: typeof RADARS.mr20): number => Waveform.SearchFrame_s(set.beamWidth_deg, set.maxRange_km);
+const sees = seesAt(corvette, fullFrame(corvette));
 
 test('fire-control marks quote 1, 2 and 3 MW peaks; the average is the peak times the duty cycle', () => {
   expect([FIRE_CONTROL.mk1.peakPower_kW, FIRE_CONTROL.mk2.peakPower_kW, FIRE_CONTROL.mk3.peakPower_kW]).toEqual([1_000, 2_000, 3_000]);
@@ -24,22 +27,26 @@ test('fire-control marks quote 1, 2 and 3 MW peaks; the average is the peak time
   expect(corvette.averagePower_kW).toBeCloseTo(averagePower_kW(corvette.peakPower_kW, corvette.emission), 9);
 });
 
-test('MR-20, MR-25 and MR-30 quote 20, 25 and 30 MW peaks and see Burevestnik at 6.5, 10 and 13.4 thousand km on the short frame', () => {
+test('MR-20, MR-25 and MR-30 quote 20, 20 and 30 MW peaks and see Burevestnik at 5.2, 12.2 and 18.5 thousand km at full RANGE', () => {
   const sets = [RADARS.mr20, RADARS.mr25, RADARS.mr30];
-  expect(sets.map((set) => set.peakPower_kW)).toEqual([20_000, 25_000, 30_000]);
-  const short = sets.map((set) => seesAt(set, set.minUpdate_s) / 1_000);
-  [6.5, 10, 13.4].forEach((passport, k) => expect(short[k]).toBeCloseTo(passport, 1));
+  expect(sets.map((set) => set.peakPower_kW)).toEqual([20_000, 20_000, 30_000]);
+  // MR-20's wide incoherent filter passes ±10 km/s of Doppler at 6.5 dB of extra noise.
+  expect(10 * Math.log10(RADARS.mr20.filterLoss)).toBeCloseTo(6.5, 1);
+  // 360°/beam positions, each waiting 2R/c: 55, 83 and 111 s at 60,000 km.
+  [55.4, 82.8, 111.4].forEach((frame, k) => expect(fullFrame(sets[k])).toBeCloseTo(frame, 1));
+  const full = sets.map((set) => seesAt(set, fullFrame(set)) / 1_000);
+  [5.2, 12.2, 18.5].forEach((passport, k) => expect(full[k]).toBeCloseTo(passport, 1));
   for (const set of sets) {
-    // The long frame (60 s at full RANGE) integrates twice the energy: 2^(1/4) farther.
-    expect([set.minUpdate_s, set.frameAtMax_s]).toEqual([30, 60]);
-    expect(seesAt(set, set.frameAtMax_s) / seesAt(set, set.minUpdate_s)).toBeCloseTo(2 ** 0.25, 6);
+    // A third of the RANGE is a third of the frame and its energy: 3^(1/4) nearer.
+    const near = seesAt(set, Waveform.SearchFrame_s(set.beamWidth_deg, set.maxRange_km / 3));
+    expect(seesAt(set, fullFrame(set)) / near).toBeCloseTo(3 ** 0.25, 6);
   }
 });
 
 test('ESM intercepts MR-25 well beyond its echo range, capped by the instrumented RF horizon', () => {
   const heard = esmReach_km(esmPowerOf(corvette, false));
-  const long = seesAt(corvette, corvette.frameAtMax_s);
-  expect(heard / long).toBeGreaterThan(4.9);
+  const long = seesAt(corvette, fullFrame(corvette));
+  expect(heard / long).toBeGreaterThan(4.8);
   expect(heard).toBe(SENSOR_TUNING.esm.maxRange_km);
   for (const set of [RADARS.mr20, RADARS.mr25, RADARS.mr30]) expect(esmReach_km(esmPowerOf(set, false))).toBeLessThanOrEqual(SENSOR_TUNING.esm.maxRange_km);
   // A fire-control main lobe would carry far beyond the receiver's instrumented range.

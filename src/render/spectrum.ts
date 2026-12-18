@@ -2,8 +2,8 @@ import type { EmitterEstimate } from '../sim/sensors/emission';
 import { eEmitterKind } from '../sim/sensors/enums';
 
 /**
- * The WPN station's ESM spectrum (instrument-ui.md, "ESM spectrum"): one contact's emitters as its
- * intercepts measured them, on a log-frequency axis. Each peak stands at a measured carrier; its
+ * The WPN spectrum groups one contact's measured emitters on a log-frequency axis so nearby
+ * carriers remain distinguishable across bands. Each peak stands at a measured carrier. Its
  * height is the latest intercept's level and its width the carrier's measurement error, so a tall,
  * narrow line is a firm reading. Equipment leakage shows as faint fixed tones, a radar as a strong
  * line, a noise jammer as a broad hump. Nothing here comes from the contact's truth: only
@@ -29,7 +29,7 @@ export const SPECTRUM_BANDS: readonly { name: string; lo: number; hi: number }[]
 export const EMITTER_TAGS = {
   [eEmitterKind.Radar]: 'RAD', [eEmitterKind.FireControl]: 'FC', [eEmitterKind.Jammer]: 'JAM',
   [eEmitterKind.Iff]: 'IFF', [eEmitterKind.Transponder]: 'XPDR', [eEmitterKind.Seeker]: 'SKR',
-  [eEmitterKind.Equipment]: 'EQ',
+  [eEmitterKind.Equipment]: 'EQ', [eEmitterKind.Datalink]: 'LINK',
 } as const satisfies Record<eEmitterKind, string>;
 
 /** The ESM bearing colour (SOURCE_COLORS.E): the spectrum is the same receiver's picture. */

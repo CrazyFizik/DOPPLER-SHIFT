@@ -1,24 +1,53 @@
 import { expect, test } from 'vitest';
 import { createRng } from '../../../src/sim/rng';
 import { createIrstMemory, stepEsm, stepInfrared } from '../../../src/sim/sensors/passive';
-import { esmSnr } from '../../../src/sim/sensors/signature';
+import { irstReach_km } from '../../../src/sim/sensors/signature';
+import { LinkMargin } from '../../../src/sim/sensors/LinkMargin';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
 import { at, searching } from '../../fixtures/sensors';
+import { LookLog } from '../../../src/sim/sensors/Look';
+import { eBroadcastRole, eObservationChannel } from '../../../src/sim/sensors/enums';
+import { esmCell } from '../../../src/sim/sensors/passive';
 
 
 
 test('ESM hears out to its instrumented limit, not through our own plume, and plumes show on IR', () => {
   const limit = SENSOR_TUNING.esm.maxRange_km;
-  expect(esmSnr(limit, (limit / SENSOR_TUNING.esm.rangeRef_km) ** 2)).toBeCloseTo(1, 12);
-  expect(esmSnr(limit * 1.01, 1e6)).toBe(0);
+  expect(LinkMargin.Esm(limit, (limit / SENSOR_TUNING.esm.rangeRef_km) ** 2, 1)).toBeCloseTo(1, 12);
+  expect(LinkMargin.Esm(limit * 1.01, 1e6, 1)).toBe(0);
   const emitter = at(2, 0, -50_000, searching());
   const facingAway = at(1, 0, 0, { heading: Math.PI / 2 });
   expect(stepEsm(facingAway, [emitter], 1, createRng(1))).toHaveLength(1);
   expect(stepEsm({ ...facingAway, throttle: 1 }, [emitter], 1, createRng(1))).toHaveLength(0);
-  const burning = at(3, 30_000, 0, { ir: 1 });
+  // A full plume at two thirds of the IRST's 50 % reach: held nearly every look; a cold hull is not.
+  const near = 2 / 3 * irstReach_km(1);
+  const burning = at(3, near, 0, { ir: 1 });
   const hits = Array.from({ length: 50 }, (_, i) => stepInfrared(facingAway, [burning], 1, createRng(i)).length);
   expect(hits.filter((n) => n > 0).length).toBeGreaterThan(45);
-  expect(stepInfrared(facingAway, [at(4, 30_000, 0)], 1, createRng(2))).toHaveLength(0);
+  expect(stepInfrared(facingAway, [at(4, near, 0)], 1, createRng(2))).toHaveLength(0);
+});
+
+test('IR SEEN is the range where a reference IRST holds a steady plume half the time', () => {
+  const reach = irstReach_km(1);
+  expect(reach).toBeCloseTo(SENSOR_TUNING.ir.rangeRef_km / Math.sqrt(SENSOR_TUNING.ir.detectionSnr), 6);
+  expect(irstReach_km(4) / reach).toBeCloseTo(2, 12);
+  expect(irstReach_km(0)).toBe(0);
+  const observer = at(1, 0, 0, { heading: Math.PI / 2 });
+  const share = (range_km: number) => {
+    const random = createRng(7);
+    const memory = createIrstMemory();
+    const plume = at(2, range_km, 0, { ir: 1 });
+    let seen = 0;
+    for (let look = 0; look < 1200; look++) {
+      const plots = stepInfrared(observer, [plume], 1, random, memory);
+      if (look >= 200 && plots.length > 0) seen++;
+    }
+    return seen / 1000;
+  };
+  expect(share(reach)).toBeGreaterThan(0.3);
+  expect(share(reach)).toBeLessThan(0.7);
+  expect(share(0.8 * reach)).toBeGreaterThan(0.9);
+  expect(share(1.25 * reach)).toBeLessThan(0.1);
 });
 
 test('IR sees heat sources in one resolution cell as one spot, tagged with the brightest', () => {
@@ -57,4 +86,16 @@ test('coincident sources have no measurable passive line of sight', () => {
   expect(stepEsm(own, [source], 1, createRng(1))).toEqual([]);
   expect(stepEsm(own, [source], 0, createRng(1))).toEqual([]);
   expect(stepInfrared(own, [source], 1, createRng(1))).toEqual([]);
+});
+
+test('a charted beacon is heard but never told to the contact picture: its place and frequency are known', () => {
+  const own = at(1, 0.0005, 0);
+  const beacon = at(2, 0, 0, { ...searching(), broadcastRole: eBroadcastRole.Nav });
+  const ship = at(3, 0, -50_000, searching());
+  const log = new LookLog(0);
+  log.Configure(eObservationChannel.Esm, esmCell());
+  const plots = stepEsm(own, [beacon, ship], 1, createRng(1), log);
+  expect(plots.map((plot) => plot.objectId)).toContain(2);
+  expect(log.Looks.map((look) => look.Source)).not.toContain(2);
+  expect(log.Looks.map((look) => look.Source)).toContain(3);
 });

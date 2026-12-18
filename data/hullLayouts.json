@@ -10,7 +10,7 @@
     "cms": {"section": "bow", "station": "CMD", "slot": 8, "model": "cms"},
     "bay": {"section": "mid", "station": "WEAP", "slot": 1, "model": "tubeLauncher"},
     "habitat": {"section": "bow", "station": "CMD", "slot": 9, "model": "lss6"},
-    "ppli": {"section": "bow", "station": "CMD", "slot": 10, "model": "ppliTerminal"},
+    "comms": {"section": "bow", "station": "CMD", "slot": 10, "model": "commsTerminal"},
     "pds": {"section": "mid", "station": "WEAP", "slot": 2},
     "rcs": {"section": "mid", "station": "HELM", "slot": 3, "model": "hotHydrogen"},
     "tank": {"section": "mid", "station": "HELM", "slot": 4, "model": "cryogenicAlLi"},
@@ -23,7 +23,7 @@
   "layouts": {
     "corvette": {},
     "boat": {"esm": {"model": "esm80"}, "habitat": {"model": "lss3"}},
-    "patrol": {},
+    "patrol": {"esm": {"model": "esm80"}},
     "frigate": {"pcl": {"section": "mid", "slot": 6}},
     "destroyer": {},
     "cruiser": {"habitat": {"section": "mid", "slot": 6}},
@@ -31,6 +31,7 @@
     "auxiliary": {"esm": {"model": "esm80"}, "bay": {"model": "cargoBay"}, "habitat": {"model": "lss3"}},
     "auxiliaryNswr": {"esm": {"model": "esm80"}, "bay": {"model": "cargoBay"}, "rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss12"}},
     "corvetteNswr": {"rcs": {"model": "hotWater"}, "tank": {"model": "brineCells"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}},
-    "frigateFusion": {"esm": {"model": "esm110"}, "pcl": {"section": "mid", "slot": 6}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss12"}}
+    "packetFusion": {"esm": {"model": "esm100"}, "irst": {"model": "irstLw"}, "pcl": {"section": "mid", "slot": 6}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss18"}},
+    "frigateFusion": {"esm": {"model": "esm100"}, "pcl": {"section": "mid", "slot": 6}, "tank": {"model": "fusionCryogenic"}, "powerPlant": {"model": "auxiliaryFissionBrayton"}, "habitat": {"model": "lss12"}}
   }
 }

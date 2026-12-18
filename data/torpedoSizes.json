@@ -1,0 +1,5 @@
+{
+  "1": { "code": "S1", "linearScale": 1,   "fullMass_kg": 500 },
+  "2": { "code": "S2", "linearScale": 1.5, "fullMass_kg": 1700 },
+  "4": { "code": "S3", "linearScale": 2,   "fullMass_kg": 4000 }
+}

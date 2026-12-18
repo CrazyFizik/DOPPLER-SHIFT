@@ -7,28 +7,28 @@ import { createRng } from '../src/sim/rng';
 import { KESTREL, SHIPS, massBudget, readShipBlueprints } from '../src/sim/blueprints';
 import { fleetProject } from '../src/sim/fleetBlueprints';
 import { rankOf } from '../src/sim/ship/registry';
-import { eSizeTag, eNameStyle, eNavy, eHullType, eFleetClass, eService } from '../src/sim/ship/enums';
+import { eSizeTag, eNameStyle, eNavy, eHullType, eShipType, eService } from '../src/sim/ship/enums';
 
 test('ship blueprints resolve component keys and determine rank from registered mass', () => {
-  expect(rankOf(massBudget(fleetProject(eNavy.Royal, eFleetClass.PatrolShip, 1)).wet)).toBe('III');
+  expect(rankOf(massBudget(fleetProject(eNavy.Royal, eShipType.PatrolShip, 1)).wet)).toBe('III');
   expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['burevestnik', 'swift', 'sentinel', 'trader', 'bogatyr']));
   expect(SHIPS.burevestnik.radar.id).toBe('mr25');
   expect(SHIPS.swift.radar.id).toBe('mr20');
-  expect(fleetProject(eNavy.Royal, SHIPS.sentinel.fleetClass, 1)).toBe(SHIPS.sentinel);
+  expect(fleetProject(eNavy.Royal, SHIPS.sentinel.shipType, 1)).toBe(SHIPS.sentinel);
   expect(massBudget(SHIPS.burevestnik).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
 });
 
 test('changing a declared ship type preserves its physical mass and rank', () => {
   const base = shipData.ships.burevestnik;
   const hull = { ...base, propellant: { ...base.propellant, capacity_t: 4000 - massBudget(SHIPS.burevestnik).dry } };
-  const ships = readShipBlueprints({ foo: { ...hull, fleetClass: eFleetClass.Frigate, service: eService.Independent },
-    bar: { ...hull, fleetClass: eFleetClass.Destroyer, service: eService.Formation } });
-  expect(ships.foo.fleetClass).toBe('frigate');
-  expect(ships.bar.fleetClass).toBe('destroyer');
+  const ships = readShipBlueprints({ foo: { ...hull, shipType: eShipType.Frigate, service: eService.Independent },
+    bar: { ...hull, shipType: eShipType.Destroyer, service: eService.Formation } });
+  expect(ships.foo.shipType).toBe('frigate');
+  expect(ships.bar.shipType).toBe('destroyer');
   expect(massBudget(ships.foo)).toEqual(massBudget(ships.bar));
   expect(massBudget(ships.foo).wet).toBe(4000);
   expect(rankOf(massBudget(ships.foo).wet)).toBe('II');
-  expect(() => readShipBlueprints({ wrong: { ...hull, fleetClass: 'invented' } })).toThrow(/wrong.fleetClass.*invented/);
+  expect(() => readShipBlueprints({ wrong: { ...hull, shipType: 'invented' } })).toThrow(/wrong.shipType.*invented/);
   expect(() => readShipBlueprints({ wrong: { ...hull, radar: 'constructor' } })).toThrow(/wrong.radar.*constructor/);
   expect(() => readShipBlueprints({ wrong: { ...hull, structure: { mass_t: -4 } } })).toThrow(/wrong.structure.mass_t/);
 });

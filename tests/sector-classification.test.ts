@@ -1,5 +1,4 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { eSide } from '../src/sim/ship/enums';
 import { eMissionKind } from '../src/game/enums';
 
 // Synthetic authored types exercise the public registry without commissioning deferred designs.
@@ -10,10 +9,10 @@ function commissionRoyal(smallClass: 'patrolCraft' | 'torpedoBoat' | 'fastAttack
     return { default: {
       ...data,
       ships: { ...ships,
-        swift: { ...ships.swift, fleetClass: smallClass },
+        swift: { ...ships.swift, shipType: smallClass },
       },
       fleetProjects: { ...fleetProjects, royal: { ...fleetProjects.royal,
-        boat: [], [smallClass]: ['swift'],
+        patrolBoat: [], [smallClass]: ['swift'],
       } },
     } };
   });
@@ -28,15 +27,20 @@ test.each([
   ['patrolCraft', 'PC'], ['torpedoBoat', 'PT'], ['fastAttackCraft', 'FAC'],
 ] as const)('the opening patrol reports the authored exact type %s', async (smallClass, code) => {
   commissionRoyal(smallClass);
-  const { createSectorRun } = await import('../src/game/sector');
+  const { createSectorRun, openMission } = await import('../src/game/sector');
   const { interrogate } = await import('../src/sim/ship/spaceShip');
+  const { iffReply } = await import('../src/sim/ship/registry');
   const patrolTypes = new Set<string>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
+    // The explicit opening accepts small craft. Later PB squadrons cannot use a different type.
+    openMission(run, [3_500, 5_500], 'hunt');
+    expect(run.missions.some(order => order.kind === eMissionKind.Hunt)).toBe(false);
+    expect(run.map.bases.flatMap(base => base.garrison)).toEqual([['frigate']]);
     const zone = run.orders.find(order => order.kind === eMissionKind.Hunt)!;
     const patrol = run.duel.encounter.ships.find(ship => ship.id === zone.targetIds![0])!;
-    const reply = interrogate(patrol, eSide.Red)!;
-    expect(interrogate(patrol, eSide.Blue)).toBeNull();
+    const reply = iffReply(patrol.identity);
+    expect(interrogate(patrol)).toBeNull();
     expect(reply.pennant).toMatch(/^P\d+$/);
     expect(reply.prefix).toBe(code);
     expect(zone.detail).toContain(`${reply.name} (${reply.prefix} ${reply.pennant})`);
@@ -47,7 +51,7 @@ test.each([
 
 test('the sector reports the independent frigate with its actual type and pennant', async () => {
   const { createSectorRun, openMission, SECTOR_TUNING } = await import('../src/game/sector');
-  const { interrogate } = await import('../src/sim/ship/spaceShip');
+  const { iffReply } = await import('../src/sim/ship/registry');
   const run = createSectorRun();
   run.kills = SECTOR_TUNING.escalation.frigatesFrom;
   run.random = () => 0.99;
@@ -55,7 +59,7 @@ test('the sector reports the independent frigate with its actual type and pennan
   const strike = run.missions.find(mission => mission.kind === eMissionKind.Destroy)!;
   const group = run.command.groups.find(group => group.leader === strike.targetIds![0])!;
   const leader = run.duel.encounter.ships.find(ship => ship.id === group.leader)!;
-  const reply = interrogate(leader, eSide.Red)!;
-  expect(reply).toMatchObject({ fleetClass: 'frigate', prefix: 'FF', pennant: expect.stringMatching(/^F\d+$/) });
+  const reply = iffReply(leader.identity);
+  expect(reply).toMatchObject({ shipType: 'frigate', prefix: 'FF', pennant: expect.stringMatching(/^F\d+$/) });
   expect(strike.detail).toContain(`${reply.name} (FF ${reply.pennant})`);
 });

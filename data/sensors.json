@@ -1,6 +1,7 @@
 {
   "cms": {
     "role": "cms",
+    "contactCapacity": 32,
     "systemType": "Combat management system",
     "model": "Tactical data system",
     "share": 0.3,
@@ -12,6 +13,8 @@
     "model": "ESM-80",
     "share": 0.25,
     "sensitivity_dBm": -80,
+    "dfAntennas": 4,
+    "bearingFloor_deg": 2,
     "description": "Listens for radio emitters and reports bearings and receiver warnings."
   },
   "esm90": {
@@ -20,14 +23,18 @@
     "model": "ESM-90",
     "share": 0.25,
     "sensitivity_dBm": -90,
+    "dfAntennas": 8,
+    "bearingFloor_deg": 1,
     "description": "Listens for radio emitters and reports bearings and receiver warnings."
   },
-  "esm110": {
+  "esm100": {
     "role": "esm",
     "systemType": "ESM receiver",
-    "model": "ESM-110",
+    "model": "ESM-100",
     "share": 0.25,
     "sensitivity_dBm": -100,
+    "dfAntennas": 16,
+    "bearingFloor_deg": 0.6,
     "description": "Listens for radio emitters and reports bearings and receiver warnings."
   },
   "irst": {
@@ -35,7 +42,24 @@
     "systemType": "IRST",
     "model": "Cooled IR telescope",
     "share": 0.25,
-    "description": "Tracks bearings to heat sources such as drive plumes."
+    "description": "Tracks bearings to heat sources such as drive plumes.",
+    "band_um": [3, 5]
+  },
+  "irstLw": {
+    "role": "irst",
+    "systemType": "IRST",
+    "model": "Long-wave IR telescope",
+    "share": 0.25,
+    "band_um": [8, 12],
+    "description": "Tracks bearings to warm sources: radiators and cold bodies stand out, drive plumes less so."
+  },
+  "irstWide": {
+    "role": "irst",
+    "systemType": "IRST",
+    "model": "Broadband IR telescope",
+    "share": 0.25,
+    "band_um": [3, 12],
+    "description": "Tracks bearings across both infrared windows, at the cost of the noise a wide band collects."
   },
   "pcl77": {
     "role": "pcl",
@@ -45,8 +69,8 @@
     "directReceiver": {
       "sensitivity_dBm": -77,
       "maxRange_km": 60000,
-      "bearingSigma_deg": 2,
-      "bearingFloor_deg": 0.2,
+      "dfAntennas": 8,
+      "bearingFloor_deg": 1,
       "gain_dBi": 0
     },
     "description": "Measures echoes from external transmitters and feeds the results to the contact tracker."

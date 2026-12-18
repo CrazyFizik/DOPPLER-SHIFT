@@ -32,10 +32,10 @@
   border-radius: 50%;
   background: var(--phosphor);
 }
-/* ENG's light is amber: damaged equipment waits for a REPAIR order. */
+/* Amber while any fitting has active repair work. */
 #tab-engineering[data-alert]::after { background: var(--warn); }
 
-#station-weapon, #station-engineering, #station-communication {
+#station-weapon, #station-communication {
   min-height: 0;
   overflow: auto;
   padding: clamp(8px, 2vw, 24px);

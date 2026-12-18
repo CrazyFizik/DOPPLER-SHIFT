@@ -1,32 +1,89 @@
-import { expect, test } from 'vitest';
+import { bridgeFixture, prepareContact } from './fixtures/sensors';
+import { contact } from './fixtures/hunter';
+import { expect, test, vi } from 'vitest';
 import { combatFeedback } from '../src/game/combatFeedback';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import { updateTracker } from '../src/sim/sensors/tracker';
 import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/combatReport';
 import type { Torpedo } from '../src/sim/weapons/torpedo';
 import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
 import { eGuidanceMode } from '../src/sim/weapons/enums';
-import { eHitSide, eSection, eSide, eStandardIdentity, eUnitStatus } from '../src/sim/ship/enums';
+import { eTubeSize, eShipType, eShipTypeCode, eHitSide, eSection, eSide, eStandardIdentity, eUnitStatus } from '../src/sim/ship/enums';
 import { eReport, eReportLevel } from '../src/game/enums';
-import { eContactCall, eRangeSensor } from '../src/sim/sensors/enums';
+import { eAffiliation, eContactCall, eRangeSensor, eTrackStatus } from '../src/sim/sensors/enums';
+import type { ContactRecord } from '../src/sim/sensors/picture/ContactRecord';
+
+/** Supply only published records. The encounter owns the call logic and the report stream. */
+function contactLog() {
+  const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+  const encounter = createEncounter(7, [owner]);
+  const picture = bridgeFixture(owner);
+  vi.spyOn(owner.units.avionics.cms, 'Update').mockImplementation(context => context.CallContacts());
+  return (...records: ContactRecord[]) => {
+    picture.tracks = records;
+    stepEncounter(encounter, 1);
+    return combatFeedback(encounter, owner.id).filter(entry => entry.kind === 'contact');
+  };
+}
+
+test('each continuous contact loss is announced once, including after recovery of the same reference', () => {
+  const publish = contactLog();
+  const held = contact(4, { reference: 17, identity: eStandardIdentity.Neutral, sideSure: true });
+  publish(held);
+  const lost = { ...held, status: eTrackStatus.Lost };
+  publish(lost);
+  publish(lost);
+  publish(held);
+  publish(held);
+  publish(lost);
+  const rows = publish(lost);
+  expect(rows.map(row => row.report)).toEqual([eReport.NewContact, eReport.ContactIdentified, eReport.ContactLost, eReport.ContactRecovered, eReport.ContactLost]);
+  expect(rows.map(row => row.time)).toEqual([1, 1, 2, 4, 6]);
+  expect(rows.every(row => row.reference === 17 && row.track === 4)).toBe(true);
+});
+
+test('the contact log announces a side once it is supported, never for a suspicion alone', () => {
+  const publish = contactLog();
+  const held = contact(4, { reference: 17, identity: eStandardIdentity.Suspect, idSide: eSide.Red, sideSure: false });
+  publish(held);
+  const confirmed = { ...held, identity: eStandardIdentity.Hostile, sideSure: true };
+  publish(confirmed);
+  const rows = publish(confirmed).filter(r => r.report === eReport.ContactIdentified);
+  expect(rows.map(row => row.text)).toEqual(['T04 IDENTIFIED ENEMY']);
+  expect(rows[0].fromStatement).toBeFalsy();
+});
+
+test('one fresh, matching reply can join all facts, an old or conflicting reply cannot', () => {
+  for (const replyAt of [0, 1]) {
+    const publish = contactLog();
+    const held = contact(4, { reference: 44, identity: eStandardIdentity.Friend, idSide: eSide.Blue,
+      classGuess: 'Corvette', classSure: true, sideSure: true, replyAt,
+      iff: { side: eSide.Blue, name: 'Wind', pennant: 'F13', shipType: eShipType.Corvette, prefix: eShipTypeCode.FS } });
+    const rows = publish(held);
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => !!row.fromStatement === (replyAt === 1))).toBe(true);
+    const other = contact(5, { reference: 45, identity: eStandardIdentity.Hostile, idSide: eSide.Red,
+      classGuess: 'Corvette', classSure: true, iff: held.iff, replyAt: 2 });
+    expect(publish(other).slice(3).every(row => !row.fromStatement)).toBe(true);
+  }
+});
 
 test('successful launches start at W01 even with a partial magazine and retain their sequence after restock', () => {
   const ship = createSpaceShip(1, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
   const encounter = createEncounter(1, [ship]);
   for (const time of [-120, -60, 0]) {
-    updateTracker(ship.sensors.tracker, [{
+    prepareContact(ship, {
       kind: eRangeSensor.Radar, objectId: 2, pos: { x: 8000, y: 0 }, radial: 0, errRadial: 0.01, amplitude: 20, perRcs: 10, bearing: 0, range: 8000, errAlong: 1, errCross: 1, snr: 10, accuracy_km: 1, refinement: 0.02,
-    }], [], time, ship.helm.s.pos);
+    }, time);
   }
-  const track = ship.sensors.tracker.tracks[0].number;
-  // FAST rides the LOCK's illumination: it leaves the tube only at a track under the LOCK.
+  const track = ship.sensors.contacts.Records[0].number;
+  // SARH rides the LOCK's illumination: it leaves the tube only at a track under the LOCK.
   applyOrder(ship, { kind: 'fireControl', on: true });
   applyOrder(ship, { kind: 'lock', track });
   for (const stock of [4, 0, 8]) {
-    stockTorpedoes(ship, { fast: stock, arm: 0 });
+    stockTorpedoes(ship, { sarh: stock, arm: 0 });
     applyOrder(ship, { kind: 'launch', track });
     stepEncounter(encounter, SIM_DT);
   }
@@ -37,19 +94,19 @@ test('successful launches start at W01 even with a partial magazine and retain t
 
 test('miss and expiry give each owner one distinct terminal report at the exact game tick', () => {
   const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  // A hostile 100 km down the line: the first round's active seeker holds it while opening past.
+  // The first round passes 100 km abeam, halfway through the first tick.
   const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
   target.helm.s = { ...target.helm.s, pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 } };
   const encounter = createEncounter(1, [owner, target]);
   const shot: Torpedo = {
-    id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 },
-    vel: { x: -1, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'fast', mode: eGuidanceMode.Active, closest: null, burning: false, launched: 0,
+    id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 - SIM_DT / 2 },
+    vel: { x: 0, y: 1 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'sarh', size: eTubeSize.Standard, mode: eGuidanceMode.Active, closest: null, burning: false, launched: 0,
     aim: { pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 }, time: 0 },
   };
   encounter.torpedoes.push(shot, {
     // Far from everything; its only fix was the launch, its type's life ago.
-    ...shot, id: encounter.nextTorpedoId++, launchNumber: 2, pos: { x: 1_000_000, y: 0 }, launched: -TORPEDOES.fast.life_s,
-    aim: { pos: { x: 1_000_100, y: 0 }, vel: { x: 0, y: 0 }, time: -TORPEDOES.fast.life_s },
+    ...shot, id: encounter.nextTorpedoId++, launchNumber: 2, pos: { x: 1_000_000, y: 0 }, launched: -TORPEDOES.sarh.life_s,
+    aim: { pos: { x: 1_000_100, y: 0 }, vel: { x: 0, y: 0 }, time: -TORPEDOES.sarh.life_s },
   });
   stepEncounter(encounter, SIM_DT);
   stepEncounter(encounter, SIM_DT);
@@ -86,7 +143,7 @@ test('a hit and every unit it changed are separate lines; a flash on one track i
   reportCombat(encounter.combatReports, 1, 30, { kind: 'blast', bearing: 0 });
   expect(combatFeedback(encounter, 1).map(r => [r.report, r.level, r.text])).toEqual([
     [eReport.HullHit, eReportLevel.Warning, 'HIT STARBOARD, HULL 80%'],
-    [eReport.UnitCritical, eReportLevel.Warning, 'FLIGHT COMPUTER CRITICAL'],
+    [eReport.UnitDamaged, eReportLevel.Caution, 'FLIGHT COMPUTER DAMAGED'],
     [eReport.UnitOffline, eReportLevel.Warning, 'RCS OFFLINE'],
     [eReport.Splash, eReportLevel.Advisory, 'SPLASH T03, BRG 000'],
     [eReport.Flash, eReportLevel.Caution, 'FLASH 090'],
@@ -95,37 +152,37 @@ test('a hit and every unit it changed are separate lines; a flash on one track i
 
 test('contact calls read as an operator calls them: new by number and bearing, class, identity, lost', () => {
   const encounter = createEncounter(1, []);
-  reportCombat(encounter.combatReports, 1, 5, { kind: 'contact', call: eContactCall.New, track: 5, bearing: 0 });
-  reportCombat(encounter.combatReports, 1, 60, { kind: 'contact', call: eContactCall.Classified, track: 5, label: 'Corvette' });
-  reportCombat(encounter.combatReports, 1, 90, { kind: 'contact', call: eContactCall.Identified, track: 5, identity: eStandardIdentity.Hostile });
-  reportCombat(encounter.combatReports, 1, 900, { kind: 'contact', call: eContactCall.Lost, track: 5 });
+  reportCombat(encounter.combatReports, 1, 5, { kind: 'contact', call: eContactCall.New, track: 5, reference: 51, bearing: 0 });
+  reportCombat(encounter.combatReports, 1, 60, { kind: 'contact', call: eContactCall.Classified, track: 5, reference: 51, label: 'Corvette' });
+  reportCombat(encounter.combatReports, 1, 90, { kind: 'contact', call: eContactCall.Identified, track: 5, reference: 51, identity: eAffiliation.Enemy });
+  reportCombat(encounter.combatReports, 1, 900, { kind: 'contact', call: eContactCall.Lost, track: 5, reference: 51 });
   expect(combatFeedback(encounter, 1).map(r => [r.report, r.text])).toEqual([
     [eReport.NewContact, 'NEW CONTACT T05, BRG 090'],
     [eReport.ContactClassified, 'T05 CLASSIFIED CORVETTE'],
-    [eReport.ContactIdentified, 'T05 IDENTIFIED HOSTILE'],
+    [eReport.ContactIdentified, 'T05 IDENTIFIED ENEMY'],
     [eReport.ContactLost, 'T05 LOST'],
   ]);
 });
 
-test('the CMS calls a ranged contact new once its track holds past ACQ, never before', () => {
+test('the CMS calls a contact once at first confirmation, including ACQ', () => {
   const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
   target.helm.s = { ...target.helm.s, pos: { x: 0, y: 1_500 }, vel: { x: 0, y: 0 } };
   const encounter = createEncounter(1, [owner, target]);
   applyOrder(owner, { kind: 'radar', on: true });
-  // A short scope range: 30 s frames, so ACQ to TRK (`trackUpdates` frames) takes ten minutes.
   owner.sensors.radar.range_km = 2_000;
   const calls = () => combatFeedback(encounter, owner.id).filter(r => r.report === eReport.NewContact);
   const calledFor = (number: number) => calls().filter(r => r.text.startsWith(`NEW CONTACT T${String(number).padStart(2, '0')}`));
-  // The IRST may see its radiators first: a confirmed bearing is called, and the radar's range
-  // then joins that track under its number. Only a radar ACQ must not be called.
-  const calledOnBearing = new Set<number>();
-  for (let t = 0; t < 800; t += SIM_DT) {
-    stepEncounter(encounter, SIM_DT);
-    for (const track of owner.sensors.tracker.tracks) if (track.pos === null && calledFor(track.number).length > 0) calledOnBearing.add(track.number);
-    const ranged = owner.sensors.tracker.tracks.find(track => track.pos !== null);
-    if (ranged?.acquiring && !ranged.classSure && !calledOnBearing.has(ranged.number)) expect(calledFor(ranged.number)).toHaveLength(0);
+  const confirmed = new Set<number>();
+  // The game's own one-second step: 800 encounter steps instead of 48,000 fine ones.
+  for (let t = 0; t < 800; t += 1) {
+    stepEncounter(encounter, 1);
+    for (const track of owner.sensors.contacts.Records) {
+      if (track.status !== eTrackStatus.Confirmed || confirmed.has(track.number)) continue;
+      confirmed.add(track.number);
+      expect(calledFor(track.number)).toHaveLength(1);
+    }
   }
-  expect(calls()).toHaveLength(1);
-  expect(calls()[0].text).toMatch(/^NEW CONTACT T\d{2}, BRG 000$/);
+  expect(confirmed.size).toBeGreaterThan(0);
+  expect(calls()).toHaveLength(confirmed.size);
 });

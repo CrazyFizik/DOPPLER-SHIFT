@@ -1,12 +1,35 @@
 import { warningText } from '../game/bridgeWarnings';
 import type { ShipView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
+import type { ContactLabelLayout } from './ContactLabelLayout';
 
 /** RWR colours: yellow for a radar LOCK, red for a torpedo seeker. */
 export const RWR_COLORS = { lock: '#ffd36a', seeker: '#ff5a4a' } as const;
 
 export function receiverWarningColor({ rwr }: Pick<ShipView, 'rwr'>): string {
   return rwr.seeker || rwr.launch ? RWR_COLORS.seeker : RWR_COLORS.lock;
+}
+
+const WarningFont = 'bold 14px Consolas, monospace';
+const WarningHeight = 22;
+
+function WarningBox(ctx: CanvasRenderingContext2D, text: string, right?: number): { left: number; width: number }
+{
+    ctx.font = WarningFont;
+    const width = ctx.measureText(text).width + 16;
+    return { left: right === undefined ? 7 : right - 7 - width, width };
+}
+
+/** Reserve exactly the visible annunciator. The rest of this row stays usable for labels. */
+export function ReserveReceiverWarning(ctx: CanvasRenderingContext2D, layout: ContactLabelLayout, view: ShipView,
+    right: number | undefined, top: number): void
+{
+    const text = warningText(view);
+    if (!text) return;
+    ctx.save();
+    const box = WarningBox(ctx, text, right);
+    ctx.restore();
+    layout.ReserveBox(box.left, top, box.width, WarningHeight);
 }
 
 /**
@@ -18,15 +41,13 @@ export function drawReceiverWarning(ctx: CanvasRenderingContext2D, view: ShipVie
   const text = warningText(view);
   if (!text) return;
   ctx.save();
-  ctx.font = 'bold 14px Consolas, monospace';
+  const { left, width } = WarningBox(ctx, text, right);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const boxWidth = ctx.measureText(text).width + 16;
-  const left = right === undefined ? 7 : right - 7 - boxWidth;
   ctx.fillStyle = '#0b100e';
-  ctx.fillRect(left, top, boxWidth, 22);
+  ctx.fillRect(left, top, width, WarningHeight);
   ctx.fillStyle = receiverWarningColor(view);
-  ctx.fillText(text, left + 8, top + 11);
+  ctx.fillText(text, left + 8, top + WarningHeight / 2);
   ctx.restore();
 }
 

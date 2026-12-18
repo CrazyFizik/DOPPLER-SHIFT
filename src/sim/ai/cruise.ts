@@ -1,4 +1,4 @@
-// How AI ships travel: burn, coast, burn. A plume is seen across the sector (sensor-model §5), so
+// How AI ships travel: burn, coast, burn. A plume is seen across the sector, so
 // a ship that keeps its drive lit is never lost; one that boosts to a cruise speed, shuts down and
 // coasts disappears from infrared until it brakes. The autopilot's goTo burns all the way (to the
 // midpoint, then braking), so the captain cuts it to COAST once the ship moves toward its point

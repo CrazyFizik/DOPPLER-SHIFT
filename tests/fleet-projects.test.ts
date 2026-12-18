@@ -1,16 +1,16 @@
 import { expect, test } from 'vitest';
 import data from '../data/ships.json';
-import { KESTREL_BLUEPRINT, massBudget, readShipBlueprints, SHIPS } from '../src/sim/blueprints';
+import { canCommission, KESTREL_BLUEPRINT, massBudget, readShipBlueprints, SHIPS } from '../src/sim/blueprints';
 import { COMBAT_SLOTS, FLEET_COMBAT_PROJECTS, FLEET_PROJECTS, fleetCombatProject, fleetProject, readFleetProjects, ROYAL_FLEET } from '../src/sim/fleetBlueprints';
-import { FLEET_CLASSES } from '../src/sim/ship/registry';
-import { eNavy, eFleetClass, eService } from '../src/sim/ship/enums';
+import { SHIP_TYPES } from '../src/sim/ship/registry';
+import { eNavy, eShipType, eService, eShipyard, eSide } from '../src/sim/ship/enums';
 
-test('the sparse fleet commissions only the five accepted naval projects', () => {
+test('the sparse fleet commissions seven naval projects by exact type', () => {
   const ids: string[] = [];
   for (const navy of [eNavy.Imperial, eNavy.Royal]) {
     for (const [type, projects] of Object.entries(FLEET_PROJECTS[navy])) {
       for (const project of projects) {
-        expect(project.fleetClass).toBe(type);
+        expect(project.shipType).toBe(type);
         expect(SHIPS[project.id]).toBe(project);
         ids.push(project.id);
       }
@@ -21,7 +21,7 @@ test('the sparse fleet commissions only the five accepted naval projects', () =>
       else expect(() => fleetCombatProject(navy, slot, 1)).toThrow(`No commissioned projects in ${navy}.${slot}`);
     }
   }
-  expect(ids.sort()).toEqual(['bogatyr', 'burevestnik', 'pike', 'sentinel', 'swift']);
+  expect(ids.sort()).toEqual(['bogatyr', 'burevestnik', 'herald', 'pike', 'ravenIIB', 'sentinel', 'swift']);
 });
 
 test('installed equipment leaves enough mass for the remaining sensor suite and mission bay', () => {
@@ -33,27 +33,27 @@ test('installed equipment leaves enough mass for the remaining sensor suite and 
 });
 
 test('active patrol, frigate, player and tug projects remain selectable by any positive serial', () => {
-  expect(fleetProject(eNavy.Imperial, eFleetClass.Corvette, 1)).toBe(KESTREL_BLUEPRINT);
-  expect(fleetProject(eNavy.Royal, eFleetClass.Boat, 20)).toBe(SHIPS.swift);
-  expect(fleetProject(eNavy.Royal, eFleetClass.PatrolShip, 19)).toBe(SHIPS.pike);
-  expect(fleetProject(eNavy.Royal, eFleetClass.Frigate, 20)).toBe(SHIPS.sentinel);
-  expect(fleetProject(eNavy.Imperial, eFleetClass.Auxiliary, 12)).toBe(SHIPS.bogatyr);
-  expect(() => fleetProject(eNavy.Royal, eFleetClass.Boat, 0)).toThrow(RangeError);
+  expect(fleetProject(eNavy.Imperial, eShipType.Corvette, 1)).toBe(KESTREL_BLUEPRINT);
+  expect(fleetProject(eNavy.Royal, eShipType.PatrolBoat, 20)).toBe(SHIPS.swift);
+  expect(fleetProject(eNavy.Royal, eShipType.PatrolShip, 19)).toBe(SHIPS.pike);
+  expect(fleetProject(eNavy.Royal, eShipType.Frigate, 20)).toBe(SHIPS.sentinel);
+  expect(fleetProject(eNavy.Imperial, eShipType.Auxiliary, 12)).toBe(SHIPS.bogatyr);
+  expect(() => fleetProject(eNavy.Royal, eShipType.PatrolBoat, 0)).toThrow(RangeError);
 });
 
 // Synthetic authoring fixtures retain support for future types without commissioning them in the game.
 test.each([
-  [eFleetClass.PatrolCraft, eFleetClass.Battleship], [eFleetClass.TorpedoBoat, eFleetClass.Battleship],
-  [eFleetClass.FastAttackCraft, eFleetClass.Carrier],
+  [eShipType.PatrolCraft, eShipType.Battleship], [eShipType.TorpedoBoat, eShipType.Battleship],
+  [eShipType.FastAttackCraft, eShipType.Carrier],
 ])('maps authored %s and %s to the proper scenario slots', (smallType, capitalType) => {
   const projects = readShipBlueprints({
     ...data.ships,
-    alternate: { ...data.ships.swift, fleetClass: smallType },
-    capital: { ...data.ships.sentinel, fleetClass: capitalType, service: eService.Formation },
-    light: { ...data.ships.sentinel, fleetClass: eFleetClass.LightCruiser },
+    alternate: { ...data.ships.swift, shipType: smallType },
+    capital: { ...data.ships.sentinel, shipType: capitalType, service: eService.Formation },
+    light: { ...data.ships.sentinel, shipType: eShipType.LightCruiser },
   });
   const fleet = readFleetProjects({ imperial: data.fleetProjects.imperial, royal: {
-    boat: ['swift'], [smallType]: ['alternate'], [capitalType]: ['capital'], lightCruiser: ['light'],
+    patrolBoat: ['swift'], [smallType]: ['alternate'], [capitalType]: ['capital'], lightCruiser: ['light'],
   } }, projects);
   expect(fleet.projects.royal[capitalType]).toEqual([projects.capital]);
   expect(fleet.combatProjects.royal.capital).toEqual([projects.capital]);
@@ -65,12 +65,12 @@ test.each([
 test('the loader keeps three projects in authored order without requiring a fixed roster size', () => {
   const projects = readShipBlueprints({ ...data.ships, sister: { ...data.ships.swift }, third: { ...data.ships.swift } });
   const fleet = readFleetProjects({ imperial: data.fleetProjects.imperial,
-    royal: { boat: ['swift', 'sister', 'third'] } }, projects);
+    royal: { patrolBoat: ['swift', 'sister', 'third'] } }, projects);
   expect(fleet.combatProjects.royal.smallCraft.map(bp => bp.id)).toEqual(['swift', 'sister', 'third']);
 });
 
 test('an uncommissioned type is available to authors and has no lead project', () => {
-  const types = Object.keys(FLEET_CLASSES) as eFleetClass[];
+  const types = Object.keys(SHIP_TYPES) as eShipType[];
   const empty = types.filter(type => FLEET_PROJECTS.royal[type].length === 0);
   expect(empty.length).toBeGreaterThan(0);
   for (const type of empty) {
@@ -83,9 +83,30 @@ test('sparse rosters still reject unknown, duplicated and misclassified project 
   const load = (entries: Record<string, unknown>) => readFleetProjects({ ...data.fleetProjects,
     royal: { ...data.fleetProjects.royal, ...entries } }, SHIPS);
   expect(() => load({ unknownClass: [] })).toThrow(/royal.unknownClass.*unknown class/);
-  expect(() => load({ boat: ['swift', 'unknownShip'] })).toThrow(/\[1\].*unknownShip/);
-  expect(() => load({ boat: ['swift', 'swift'] })).toThrow(/\[1\].*already registered/);
-  expect(() => load({ boat: ['swift', 'pike'] })).toThrow(/\[1\].*pike.*patrolShip/);
-  expect(() => load({ corvette: ['burevestnik'] })).toThrow(/already registered/);
-  expect(() => load({ boat: 'swift' })).toThrow(/royal.boat.*expected a list/);
+  expect(() => load({ patrolBoat: ['swift', 'unknownShip'] })).toThrow(/\[1\].*unknownShip/);
+  expect(() => load({ patrolBoat: ['swift', 'swift'] })).toThrow(/\[1\].*already registered/);
+  expect(() => load({ patrolBoat: ['swift', 'pike'] })).toThrow(/\[1\].*pike.*patrolShip/);
+  expect(() => load({ corvette: ['burevestnik'] })).toThrow(/royal.corvette.*shipyard/);
+  expect(() => load({ patrolBoat: 'swift' })).toThrow(/royal.patrolBoat.*expected a list/);
+});
+
+test('shipyard licences apply regardless of which navy happens to list a hull', () =>
+{
+    expect(SHIPS.burevestnik.shipyard).toBe(eShipyard.Imperial);
+    expect(SHIPS.sentinel.shipyard).toBe(eShipyard.Royal);
+    expect(SHIPS.herald.shipyard).toBe(eShipyard.Royal);
+    expect(canCommission(SHIPS.herald, eSide.Neutral)).toBe(false);
+    expect(canCommission(SHIPS.herald, eSide.Blue)).toBe(false);
+    for (const key of ['swift', 'pike', 'ravenIIB', 'trader', 'bogatyr'])
+    {
+        expect(SHIPS[key].shipyard).toBe(eShipyard.Public);
+        for (const side of Object.values(eSide)) expect(canCommission(SHIPS[key], side)).toBe(true);
+    }
+    expect(canCommission(SHIPS.sentinel, eSide.Neutral)).toBe(false);
+    expect(canCommission(SHIPS.burevestnik, eSide.Neutral)).toBe(false);
+    expect(() => readFleetProjects({ imperial: { frigate: ['sentinel'] }, royal: {} }, SHIPS))
+        .toThrow(/imperial.frigate.*shipyard/);
+    expect(() => readShipBlueprints({ x: { ...data.ships.swift, shipyard: 'unknown' } })).toThrow(/x.shipyard/);
+    const fleet = readFleetProjects({ imperial: { patrolBoat: ['swift'] }, royal: { patrolBoat: ['swift'] } }, SHIPS);
+    expect(fleet.projects.imperial.patrolBoat).toEqual(fleet.projects.royal.patrolBoat);
 });

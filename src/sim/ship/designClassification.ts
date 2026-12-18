@@ -1,4 +1,6 @@
 import { eOperatingRange, eDesignRank, eDesignFlag, eDesignShipType, eDesignHull, eDesignPrefix, eDesignSize, eOperatingLicense } from './designEnums';
+import { eShipType, eService } from './enums';
+import { SHIP_TYPES } from './registry';
 
 // Use single precision for reproducible threshold and rounding decisions.
 const float = Math.fround;
@@ -141,4 +143,21 @@ export function classifyHullDesign(ship: HullDesignInputs, assigned: Readonly<As
 /** A zero-based design index starts at pennant number ten. */
 export function designPennantNumber(flag: eDesignFlag, number: number): string {
   return `${eDesignFlag[flag]}${number + 10}`;
+}
+
+/**
+ * Check the opening fleet's patrol roles against registered full-load tonnes and service.
+ * The design study above uses volume. Specialist roles and DD need an explicit fleet class.
+ */
+export function classifyPatrolHull(fullMass_t: number, service: eService): eShipType | undefined
+{
+  if (!Number.isFinite(fullMass_t) || fullMass_t <= 0) return undefined;
+  const candidates = service === eService.Formation
+    ? [eShipType.PatrolBoat, eShipType.PatrolShip] as const
+    : [eShipType.Corvette, eShipType.Frigate] as const;
+  return candidates.find((kind) =>
+  {
+    const [minimum, maximum] = SHIP_TYPES[kind].mass_t;
+    return fullMass_t >= minimum && (kind === eShipType.PatrolBoat ? fullMass_t < maximum : fullMass_t <= maximum);
+  });
 }

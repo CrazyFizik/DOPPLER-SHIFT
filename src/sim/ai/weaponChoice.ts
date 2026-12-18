@@ -1,4 +1,4 @@
-// What a captain's weapons officer weighs (doppler-shift.md §5): for each torpedo it could fire
+// What a captain's weapons officer weighs: for each torpedo it could fire
 // now, the chance its seeker finds the target, times the warhead. No hand-set weights: every
 // number comes from the torpedo's components (torpedoBlueprints.ts), their physics (seeker.ts,
 // the same the round uses in flight) and what our own track says of the target.
@@ -17,7 +17,9 @@
 //     transmits (a radar or a jammer heard on ESM now), infrared one whose plume we see now.
 import { fireControlEffectiveness, fireControlTrack, sensorEffectiveness, type SpaceShip } from '../ship/spaceShip';
 import type { TrackView } from '../ship/view';
-import { launchRequiresIllumination, seekerModes, TORPEDOES, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { launchRequiresIllumination, seekerModes, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { TorpedoCatalogue } from '../weapons/TorpedoCatalogue';
+import { LaunchChannel } from '../weapons/LaunchChannel';
 import { activeReach_km, semiActiveReach_km } from '../weapons/seeker';
 import { eGuidanceMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
@@ -44,7 +46,7 @@ export function transmitting(track: TrackView): boolean {
 
 /** The chance a torpedo of this type, fired by `ship`, finds this contact, 0–1. */
 export function seekerChance(type: TorpedoType, track: TrackView, ship: SpaceShip): number {
-  const spec = TORPEDOES[type];
+  const spec = TorpedoCatalogue.Get(type, ship.blueprint.tubeSize);
   let missed = 1;
   for (const mode of seekerModes(spec)) missed *= 1 - componentChance(spec, mode, track, ship);
   return 1 - missed;
@@ -104,12 +106,13 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
   const options: FireOption[] = [];
   for (const type of TORPEDO_TYPES) {
     if (readyTubes(ship, time, type).length === 0) continue;
-    const damage = TORPEDOES[type].warhead.damage;
+    const spec = TorpedoCatalogue.Get(type, ship.blueprint.tubeSize);
+    const damage = spec.warhead.damage;
     for (const track of targets) {
-      // A semi-active round (FAST) leaves only under our LOCK: fire control must hold the track.
-      const spec = TORPEDOES[type];
+      // A semi-active round (SARH) leaves only under our LOCK: fire control must hold the track.
       if (spec.midcourse && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
-      if (launchRequiresIllumination(spec) && !fireControlTrack(ship, track.number, time)) continue;
+      const canLock = launchRequiresIllumination(spec) && !!fireControlTrack(ship, track.number, time);
+      if (!LaunchChannel.Available(spec, track, track.sources, canLock, sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0)) continue;
       const chance = seekerChance(type, track, ship);
       if (chance <= 0) continue;
       options.push({ track: track.number, type, value: chance * damage, shortfall: (1 - chance) * damage });
@@ -122,10 +125,10 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
  * Which type each tube's loader should feed: the tubes shared in proportion to the torpedoes of
  * each type aboard (magazine and tubes), by largest remainder. A type with none aboard gets none.
  */
-export function loaderPlan(tubes: number, aboard: Readonly<Record<TorpedoType, number>>): TorpedoType[] {
-  const total = TORPEDO_TYPES.reduce((sum, type) => sum + aboard[type], 0);
+export function loaderPlan(tubes: number, aboard: Readonly<Partial<Record<TorpedoType, number>>>): TorpedoType[] {
+  const total = TORPEDO_TYPES.reduce((sum, type) => sum + (aboard[type] ?? 0), 0);
   if (total === 0 || tubes === 0) return [];
-  const quota = TORPEDO_TYPES.map((type) => ({ type, exact: tubes * aboard[type] / total }));
+  const quota = TORPEDO_TYPES.map((type) => ({ type, exact: tubes * (aboard[type] ?? 0) / total }));
   const share = quota.map((q) => ({ ...q, n: Math.floor(q.exact) }));
   let left = tubes - share.reduce((sum, q) => sum + q.n, 0);
   for (const q of [...share].sort((a, b) => (b.exact - b.n) - (a.exact - a.n))) {
@@ -138,8 +141,7 @@ export function loaderPlan(tubes: number, aboard: Readonly<Record<TorpedoType, n
 
 /** `total` torpedoes in the mix of a loadout (a scenario's stores for a ship of that blueprint). */
 export function mixedStores(loadout: Readonly<Partial<Record<TorpedoType, number>>>, total: number): Record<TorpedoType, number> {
-  const full = Object.fromEntries(TORPEDO_TYPES.map((type) => [type, loadout[type] ?? 0])) as Record<TorpedoType, number>;
   const counts = Object.fromEntries(TORPEDO_TYPES.map((type) => [type, 0])) as Record<TorpedoType, number>;
-  for (const type of loaderPlan(total, full)) counts[type]++;
+  for (const type of loaderPlan(total, loadout)) counts[type]++;
   return counts;
 }

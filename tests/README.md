@@ -1,15 +1,17 @@
 # Regression suites
 
+Local scratch files under `tests/_dbg/` are outside the app typecheck and Vitest suites. Keep reproducible checks in a named suite.
+
 Run commands from the app directory. The default suite is intended for short
 feedback before a commit; the complete suite remains the public release gate.
 
 | Command | Scope | When |
 |---|---|---|
 | `npm test` | Fast tests outside `nightly/` | While editing |
-| `npm run test:precommit` | Fast tests, TypeScript check and production build | Before committing |
+| `npm run test:precommit` | Fast tests, C#-style lint of migrated files, TypeScript check and production build | Before committing |
 | `npm run test:nightly` | Only `nightly/**/*.test.ts` | After changing the corresponding simulation or as a separate long check |
 | `npm run test:all` | Fast and nightly tests together | Before publishing, daily CI and manual full CI |
-| `npm run release` | Full suite, build and versioned ZIP | Local release packaging |
+| `npm run release` | Full suite, lint, build and versioned ZIP | Local release packaging |
 
 Fast tests cover the contracts that need immediate feedback: fixed-step clocks,
 physics and integrators, installed mass and power, blueprint loading and fleet
@@ -62,13 +64,15 @@ can appear below `nightly/`. Unrelated flight tests retain their existing paths.
 | Directory | Responsibility | Representative tests |
 |---|---|---|
 | `sensors/receivers/` | Physical signatures, receiver equations, resolution, availability and measured observables | [radar](sensors/receivers/radar.test.ts), [passive receivers](sensors/receivers/passive.test.ts), [independent receiver channels](sensors/receivers/sensor-channels.test.ts), [bistatic Doppler](sensors/receivers/passive-doppler.test.ts), [thermal signature](sensors/receivers/thermal-signature.test.ts), [equipment spectrum](sensors/receivers/equipment-spectrum.test.ts) |
-| `sensors/tracking/` | Association, fusion, filtering, confirmation, ageing and contact-number continuity | [bearing rate](sensors/tracking/bearing-rate.test.ts), [groups and fragments](sensors/tracking/bearing-fragments.test.ts), [uncertainty](sensors/tracking/bearing-uncertainty.test.ts), [ESM association](sensors/tracking/esm-association.test.ts), [track identity](sensors/tracking/track-identity.test.ts), [SEARCH miss evidence](sensors/tracking/search-miss-evidence.test.ts), [PCL tracking](sensors/tracking/passive-doppler.test.ts), [truth boundary](sensors/tracking/truth-firewall.test.ts) |
+| `sensors/contacts/` | Receiver streams, grouping, uncertainty and evidence | [receiver handoff](sensors/contacts/bearing-streams.test.ts), [bearing history](sensors/contacts/bearing-history.test.ts), group lifetime, [position evidence](sensors/contacts/position-evidence.test.ts), [confirmation and misses](sensors/contacts/contact-evidence.test.ts), [error process](sensors/contacts/error-process.test.ts) |
+| `sensors/contacts/` | The observer's picture and its consumers | [fusion](sensors/contacts/fusion.test.ts), [identity continuity](sensors/contacts/picture-identities.test.ts), [ageing and capacity](sensors/contacts/picture-memory.test.ts), [bridge and CLEAR](sensors/contacts/picture-bridge.test.ts), [ghosts](sensors/contacts/ghosts.test.ts) |
+| `sensors/tracking/` | Cross-cutting boundaries | [truth boundary](sensors/tracking/truth-firewall.test.ts), [update order](sensors/tracking/update-order.test.ts) |
 | `sensors/identity/` | Classification hypotheses, emitter models, IFF and observed attribution | [classifier](sensors/identity/classifier.test.ts), [infrared absence](sensors/identity/infrared-absence.test.ts), [emitter estimates](sensors/identity/emitter-spectrum.test.ts), [attribution](sensors/identity/attribution.test.ts) |
 | `combat/guidance/` | Observed fire-control estimates, guidance receivers, seeker handover, support and RWR | [fire control](combat/guidance/fire-control.test.ts), [command guidance](combat/guidance/command-guidance.test.ts), [seeker priority](combat/guidance/seeker-priority.test.ts), [seeker guidance](combat/guidance/seeker-guidance.test.ts), [RWR](combat/guidance/rwr.test.ts) |
 | `combat/captain/` | Decisions made from the contact picture, probabilistic action selection and weapon choice | [captain](combat/captain/hunter-captain.test.ts), [weapon choice](combat/captain/weapon-choice.test.ts) |
 | `scenarios/` | Cross-layer sensor/tactical checks and the resulting bridge presentation | [captain engagement](scenarios/captain-engagement.test.ts), [receiver recovery](scenarios/receiver-recovery.test.ts), [sensor availability](scenarios/sensor-availability.test.ts), [displayed estimate](scenarios/radar-display-estimate.test.ts), [contact presentation](scenarios/contact-presentation.test.ts) |
 | `nightly/sensors/receivers/` | Statistical receiver experiments with their original sample counts | [radar statistics](nightly/sensors/receivers/radar-statistics.test.ts) |
-| `nightly/scenarios/` | Complete sensor lifecycles and tactical encounters | [sensor lifecycle](nightly/scenarios/sensors-lifecycle.test.ts), [radar pace](nightly/scenarios/radar-pace.test.ts), [weapons](nightly/scenarios/weapons-replay.test.ts), [captain](nightly/scenarios/hunter-replay.test.ts), [opening](nightly/scenarios/sector-opening.test.ts) |
+| `nightly/scenarios/` | Complete sensor lifecycles and tactical encounters | [sensor lifecycle](nightly/scenarios/sensors-lifecycle.test.ts), [identification and disclosure](nightly/scenarios/identification-replay.test.ts), [radar pace](nightly/scenarios/radar-pace.test.ts), [weapons](nightly/scenarios/weapons-replay.test.ts), [captain](nightly/scenarios/hunter-replay.test.ts), [opening](nightly/scenarios/sector-opening.test.ts) |
 
 Weapon loading, fuses, lifetime and point-defence mechanics remain in
 [weapons](weapons.test.ts). The independent patrol-flight replay remains in
@@ -76,13 +80,23 @@ Weapon loading, fuses, lifetime and point-defence mechanics remain in
 [fixtures](fixtures/); the controlled observed-track fixture for LOCK, RWR and
 command guidance is [fire control](fixtures/fireControl.ts).
 
-The test level is part of the evidence, even when two files cover the same source:
+For a controlled contact test, build a tick with [sample looks](sensors/contacts/sample-looks.ts).
+Pass all simultaneous inputs to `ContactPicture.Integrate` together. Trace the
+observer, `Reference` and `Number`. A candidate starts with a private reference.
+After confirmation and the capacity check, its number stays with that history
+through loss, recovery and temporary grouping. Check that a retired number
+never returns. The [memory tests](sensors/contacts/picture-memory.test.ts)
+exercise eviction, redirects and T99 → T100. Use a separate seeded stream
+for the picture when the receiver supplies its own random samples.
 
-| Production area | Receiver or formula level | Controlled tracker/decision level | Encounter or presentation level |
+Each level of a test supplies different evidence even when several tests cover
+the same source file.
+
+| Production area | Receiver or formula level | Controlled picture or decision level | Encounter or presentation level |
 |---|---|---|---|
 | `radar.ts`, `radarEquation.ts`, `signature.ts` | Reference detection probability, MTI, interference, jammer/DRFM plots; nightly false-alarm statistics | SEARCH miss evidence, initiation and acquisition | Radar pace, displayed estimate, receiver recovery |
 | `passive.ts`, thermal/equipment signatures | IR spot resolution and integration reset, ESM range/baffles, bistatic Doppler projection | IR/ESM close pass and handoff; PCL association and velocity uncertainty | Known-illuminator lifecycle, wreck signature and tracking |
-| `tracker.ts`, bearing/ESM evidence | Real receiver samples feed selected fusion cases | Synthetic plots isolate association, grouping, covariance, confirmation, expiry and numbering | Sensor lifecycle and deterministic encounter replay |
+| `contacts/Contact.ts`, `contacts/ContactPicture.ts` | Real receiver samples feed selected fusion cases | Controlled looks isolate grouping, covariance, confirmation, expiry, capacity, identity and numbering | Sensor lifecycle, bridge labels and deterministic encounter replay |
 | `classifier.ts`, `emission.ts`, IFF/registry | Component-spectrum generation and received pulse parameters | Controlled feature hypotheses, negative IR opportunities and stale/replaced IFF evidence | Observed launch attribution and progressive encounter identification |
 | `torpedo.ts`, `seeker.ts`, encounter warning updates | Seeker pickup scaling and guidance-law checks | Controlled observed LOCK fixture, command updates and priority selection | Launch/support warnings, autonomous fallback, decoys and complete weapon replay |
 | `hunter.ts`, `weaponChoice.ts` | Seeker-chance formulas | Seeded decision samples and contact-view fixtures | Sensor-to-shot engagement and quiet sector opening |

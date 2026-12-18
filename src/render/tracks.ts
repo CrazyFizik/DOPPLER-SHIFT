@@ -4,31 +4,38 @@
 // from the ShipView: the plot shows no truth.
 import type { ShipView, TrackView } from '../sim/ship/view';
 
-import { trackRelation } from '../sim/ship/registry';
+import { ContactSymbol } from '../game/ContactSymbol';
 import { add, fromAngle, type Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
-import { appendVisibleLeg } from './trackExtension';
+import { ContactLabelLayout } from './ContactLabelLayout';
+import { appendVisibleLeg, strokeVisibleCirclePx, strokeVisibleSegmentPx } from './trackExtension';
 import { plottableTrack, type ContactSelection } from '../game/contactSelection';
 import { contactIdentity } from '../game/contactIdentity';
+import { BearingInk } from '../game/BearingInk';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
-import { eTrackMode, eTrackSource, eTrackStatus, eAssessment, eEmitterKind } from '../sim/sensors/enums';
+import { eTrackMode, eTrackSource, eTrackStatus, eAssessment, eEmitterKind, eCategory } from '../sim/sensors/enums';
 import { eRelation } from '../sim/ship/enums';
 
 /** A matured track's velocity vector points this far ahead, s (ten game minutes). */
 const VECTOR_LEAD_S = 600;
 const ECHO_STYLE = {
-  core_px: 5, halo_px: 10, nearHalo_px: 14,
-  coreGain: 0.9, haloGain: 0.23, nearHaloGain: 0.17,
+  core_px: 5, halo_px: 18, nearHalo_px: 24,
+  peak: 0.5, coreGain: 0.88, haloGain: 0.34, nearHaloGain: 0.28,
+  crowdGain: 0.42,
   haloStart_kmPerPx: 8, haloZoomStops: 2,
 } as const;
 
 /**
- * How reliability reads on the plot (instrument-ui §1.1): shape and colour carry affiliation;
- * brightness and the vector carry how well a sensor holds the contact. Pixel sizes are typography.
+ * Shape and colour identify affiliation. Brightness and the vector distinguish live tracks
+ * from uncertain positions without requiring a wider caption.
  */
 export const SYMBOLS = {
   /** Half-size of a contact symbol, px. */
   size_px: 9,
+  /** Extra room between a selected symbol and its corner brackets. */
+  bracketGap_px: 6,
+  /** A thin dark edge separates glyphs from crossing vectors without hiding the chart. */
+  captionStroke_px: 2,
   /** Opacity of a contact held only by its bearing (PSV) or no longer held (DR, DATUM). */
   dim: 0.55,
   /** History dots behind a DR cross: they span the same time as a TRK vector, so the two compare. */
@@ -46,14 +53,12 @@ function drawCross(ctx: CanvasRenderingContext2D, p: Vec2, size: number): void {
 }
 
 export const CONTACT_COLORS = {
-  [eRelation.Hostile]: '#ff766d', [eRelation.Friendly]: '#78b5ff', [eRelation.Neutral]: '#d8dadd', [eRelation.Unknown]: '#83a48b', ownTorpedo: '#ffd36a',
+  [eRelation.Hostile]: '#ff766d', [eRelation.Friendly]: '#78b5ff', [eRelation.Neutral]: '#ffffff', [eRelation.Unknown]: '#a0a0a0', ownTorpedo: '#ffd36a',
 } as const satisfies Record<eRelation | 'ownTorpedo', string>;
 
 /**
- * Bearing colours by the sensor that gives them (docs/_doppler_shift/sensors/instrument-ui.md,
- * plot colours). Only ESM (magenta) and infrared (violet) give bearings; radar and passive radar
- * give ranges and draw no line of their own. Both stay at least ΔE 38 (CIELAB) from every other
- * plot colour: contact affiliations, RWR lines, task marks, our ship, its vectors and its flame.
+ * Magenta and violet distinguish the two bearing sources without implying an affiliation.
+ * The colours also separate the rays from warning lines, task marks and the ship's vectors.
  */
 export const SOURCE_COLORS = { [eTrackSource.Esm]: '#ff4fd8', [eTrackSource.Infrared]: '#a98bff' } as const satisfies Partial<Record<eTrackSource, string>>;
 
@@ -64,7 +69,7 @@ export function bearingColor(track: Pick<TrackView, 'sources'>, relation: eRelat
   return CONTACT_COLORS[relation];
 }
 
-function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, size: number): void {
+export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, size: number): void {
   ctx.beginPath();
   if (shape === eRelation.Friendly) {
     ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
@@ -82,21 +87,18 @@ function symbolPath(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, si
   } else {
     ctx.rect(p.x - size, p.y - size, 2 * size, 2 * size);
   }
-}
-
-export function drawSymbol(ctx: CanvasRenderingContext2D, p: Vec2, shape: eRelation, size: number): void {
-  symbolPath(ctx, p, shape, size);
   ctx.stroke();
 }
 
 function drawEllipse(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView, p: Vec2): void {
-  // Two sigma along and across the line of sight, grown by what the track lost since its last plot.
+  // Two sigma along and across the line of sight the error is held on (fixed in space between
+  // looks), grown by what the track lost since its last plot.
   const growth = Math.max(0, track.uncertainty - Math.hypot(track.errAlong, track.errCross));
   const along = 2 * (track.errAlong + growth) / cam.kmPerPx;
   const across = 2 * (track.errCross + growth) / cam.kmPerPx;
   if (along < 2 && across < 2) return;
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y, Math.max(along, 1), Math.max(across, 1), -track.bearing, 0, Math.PI * 2);
+  ctx.ellipse(p.x, p.y, Math.max(along, 1), Math.max(across, 1), -(track.errAxis ?? track.bearing), 0, Math.PI * 2);
   ctx.stroke();
 }
 
@@ -107,31 +109,41 @@ function trackLabel(track: TrackView): string {
   return text + (identity ? ` ${identity.compact}` : '');
 }
 
-/**
- * A bearing-only track: a steady sector of ±2σ with its centre line, drawn from our ship as it is
- * now. A bearing is taken from where the ship was at the plot, but a contact that has no range is
- * far away, so the direction is the same; drawn from the old position, the line's foot would hop
- * behind a moving ship at every new plot.
- */
-function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, selected: boolean): void {
+function bearingReach(cam: Camera, origin: Vec2): number {
+  return Math.hypot(cam.center.x - origin.x, cam.center.y - origin.y) + Math.hypot(cam.widthPx, cam.heightPx) * cam.kmPerPx;
+}
+
+/** One bearing lifetime of chart history, under live ink. No current sector or edge marker. */
+function drawLastBearing(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView, selected: boolean): void {
+  const fade = BearingInk.History(track);
+  if (!(fade > 0)) return;
+  const origin = track.origin;
+  ctx.save();
+  ctx.globalAlpha = (selected ? 1 : SYMBOLS.dim) * fade;
+  ctx.strokeStyle = CONTACT_COLORS[eRelation.Unknown];
+  ctx.lineWidth = selected ? 2.5 : 1.5;
+  ctx.setLineDash([3, 6]);
+  ctx.beginPath();
+  appendVisibleLeg(ctx, cam, origin, add(origin, fromAngle(track.bearing, bearingReach(cam, origin))));
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The CMS publishes a sector covering the observation cell and the uncertainty of the line. */
+function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView,
+  layout: ContactLabelLayout | null = null): void {
+  const selected = layout !== null;
   const origin = view.own.pos;
-  const offsetX = cam.center.x - origin.x;
-  const offsetY = cam.center.y - origin.y;
-  const reach = Math.hypot(offsetX, offsetY) + Math.hypot(cam.widthPx, cam.heightPx) * cam.kmPerPx;
+  const reach = bearingReach(cam, origin);
   const from = worldToScreen(cam, origin);
-  const edge = (offset: number): Vec2 => worldToScreen(cam, add(origin, fromAngle(track.bearing + offset, reach)));
-  const spread = 2 * track.errCross;
-  // Like a phosphor: a line lit by one stray intercept is faint, a held one full (§5.3, glow).
-  const lit = selected || track.glow === undefined ? 1
-    : Math.max(0.2, Math.min(1, track.glow / SENSOR_TUNING.tracker.centroid.confirm));
+  const spread = track.bearingHalfWidth ?? Math.min(Math.PI, 2 * track.errCross);
+  const lit = BearingInk.Live(track);
   ctx.save();
   ctx.globalAlpha = (selected ? 0.26 : 0.12) * lit;
   ctx.beginPath();
   ctx.moveTo(from.x, from.y);
-  const left = edge(-spread);
-  const right = edge(spread);
-  ctx.lineTo(left.x, left.y);
-  ctx.lineTo(right.x, right.y);
+  // Canvas Y points down. A sector stays on the correct side beyond a half-plane.
+  ctx.arc(from.x, from.y, reach / cam.kmPerPx, -track.bearing - spread, -track.bearing + spread);
   ctx.closePath();
   ctx.fill();
   ctx.globalAlpha = (selected ? 1 : 0.6) * lit;
@@ -142,29 +154,31 @@ function drawBearing(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView,
   ctx.stroke();
   if (selected) {
     // The label follows the visible line as the chart pans. Its placement is purely typographic.
-    const along = offsetX * Math.cos(track.bearing) + offsetY * Math.sin(track.bearing);
+    const along = (cam.center.x - origin.x) * Math.cos(track.bearing) + (cam.center.y - origin.y) * Math.sin(track.bearing);
     const near = Math.min(cam.widthPx, cam.heightPx) * cam.kmPerPx / 5;
     const at = worldToScreen(cam, add(origin, fromAngle(track.bearing, Math.max(near, along))));
     ctx.font = 'bold 11px monospace';
-    const label = `${trackLabel(track)} · BEARING ONLY`;
-    if (at.x >= 0 && at.x <= cam.widthPx && at.y >= 0 && at.y <= cam.heightPx) {
-      ctx.fillText(label, Math.max(3, Math.min(at.x + 6, cam.widthPx - ctx.measureText(label).width - 3)),
-        Math.max(14, Math.min(at.y - 6, cam.heightPx - 3)));
+    const label = `${trackLabel(track)} BEARING ONLY`;
+    if (layout.Visible(at)) {
+      const box = layout.PlaceBearing(at, ctx.measureText(label).width);
+      if (box) ctx.fillText(label, box.x, box.y + box.h - 3);
     }
   }
   ctx.restore();
 }
 
-function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, vectors: boolean, selected = false): void {
+function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, track: TrackView, vectors: boolean,
+  overlay: ContactOverlay, selected = false): void {
   if (!plottableTrack(track)) return;
   ctx.save();
-  const relation = trackRelation(view.identity.side, track);
+  const symbol = new ContactSymbol(track, view.identity.side);
+  const relation = symbol.Relation;
   ctx.strokeStyle = CONTACT_COLORS[relation];
   ctx.fillStyle = ctx.strokeStyle;
   ctx.lineWidth = 1.5;
   if (track.pos === null) {
     ctx.strokeStyle = ctx.fillStyle = bearingColor(track, relation);
-    drawBearing(ctx, cam, view, track, false);
+    drawBearing(ctx, cam, view, track);
     ctx.restore();
     return;
   }
@@ -175,14 +189,16 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     return;
   }
   const mode = track.mode ?? (track.status === eTrackStatus.Coasting ? eTrackMode.DeadReckoning : eTrackMode.Tracking);
+  // A rock, debris or a decoy, once firm, is drawn like a contact no sensor holds: dim, no vector.
+  const liveRange = (mode === eTrackMode.Acquiring || mode === eTrackMode.Tracking)
+    && track.assessment !== eAssessment.Mia && track.assessment !== eAssessment.Kia && !track.inert;
   // A short label: the number and the identity only (mode, sources and age are on the contact
-  // card); KIA says so. Labels are placed after every symbol, so none covers another.
+  // card). The label queue resolves text collisions in priority order.
   const label = (tag?: string) => {
     let text = trackLabel(track);
     if (tag) text += ` ${tag}`;
     const distance = Math.hypot(track.pos!.x - view.own.pos.x, track.pos!.y - view.own.pos.y);
-    queueLabel(text, p, String(ctx.fillStyle), ctx.globalAlpha,
-      (selected ? 4 : 0) + (relation === eRelation.Hostile ? 2 : 0) + (mode === eTrackMode.DeadReckoning || mode === eTrackMode.Datum ? -1 : 0) + 1 / (1 + distance));
+    overlay.Queue({ text, at: p, relation, alpha: ctx.globalAlpha, selected, live: liveRange, mode, distance, number: track.number });
   };
   // KIA (MIL-STD-2525 "destroyed"): the symbol gives way to a cross, like a datum: nothing to fight.
   if (track.assessment === eAssessment.Kia) {
@@ -195,10 +211,11 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
   }
   if (mode === eTrackMode.Datum) {
     drawDatum(ctx, cam, track, p, selected);
+    label();
     ctx.restore();
     return;
   }
-  if (mode === eTrackMode.DeadReckoning) {
+  if (mode === eTrackMode.DeadReckoning && track.assessment !== eAssessment.Mia) {
     // A virtual target: a cross moving with the last velocity, dots where it was dead-reckoned.
     ctx.globalAlpha = SYMBOLS.dim;
     drawCross(ctx, p, SYMBOLS.size_px * 0.8);
@@ -223,24 +240,17 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.globalAlpha = 0.3;
     ctx.strokeStyle = bearingColor(track, relation);
     ctx.setLineDash([4, 6]);
-    ctx.beginPath();
-    ctx.moveTo(from.x, from.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    strokeVisibleSegmentPx(ctx, cam, from, p);
     ctx.setLineDash([]);
     ctx.strokeStyle = CONTACT_COLORS[relation];
   }
-  const liveRange = (mode === eTrackMode.Acquiring || firm) && track.assessment !== eAssessment.Mia;
-  const brightness = liveRange ? (firm ? 1 : 0.9) : SYMBOLS.dim;
-  symbolPath(ctx, p, relation, SYMBOLS.size_px);
-  if (liveRange) {
-    ctx.globalAlpha = firm ? 0.2 : 0.13;
-    ctx.lineWidth = firm ? 5.5 : 4.5;
-    ctx.stroke();
-  }
+  const identified = track.category === eCategory.Vessel && relation !== eRelation.Unknown;
+  const brightness = liveRange ? ContactOverlay.Brightness(mode, identified) : SYMBOLS.dim;
   ctx.globalAlpha = brightness;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
+  if (!liveRange) {
+    ctx.lineWidth = 2.2;
+    drawSymbol(ctx, p, relation, SYMBOLS.size_px);
+  }
   // MIA (MIL-STD-2525 "damaged"): one slash across the symbol. A HIT is not marked: the burst
   // shows it, and the contact card says so.
   if (track.assessment === eAssessment.Mia) {
@@ -251,7 +261,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
     ctx.stroke();
   }
   ctx.lineWidth = 1.5;
-  if (firm && vectors && track.mature) {
+  if (liveRange && firm && vectors && track.mature) {
     // The tracker's prediction: where the contact will be in VECTOR_LEAD_S (an ARPA vector).
     // Only a tracked contact has one: ACQ has not settled its velocity, PSV has no range on it.
     const lead = worldToScreen(cam, add(track.pos, { x: track.vel.x * VECTOR_LEAD_S, y: track.vel.y * VECTOR_LEAD_S }));
@@ -270,8 +280,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, t
 }
 
 /**
- * A DATUM: no point any more. A diagonal cross that stays on the place of last range, labelled
- * with the datum time, fading out over the time the ship remembers a contact. For the selected
+ * A DATUM: a diagonal cross at the last position fading with its age. The card gives the time. For the selected
  * one the furthest-on circle: the dashed edge of where the contact could be by now (drawn for one
  * only, or a field of old echoes would fill the plot with circles).
  */
@@ -283,78 +292,182 @@ function drawDatum(ctx: CanvasRenderingContext2D, cam: Camera, track: TrackView,
   const radius = track.uncertainty / cam.kmPerPx;
   if (selected && radius > SYMBOLS.size_px) {
     ctx.setLineDash([8, 6]);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-    ctx.stroke();
+    strokeVisibleCirclePx(ctx, cam, p, radius);
     ctx.setLineDash([]);
   }
-  // The datum time is on the contact card; observed identity keeps the same evidence markers.
-  queueLabel(trackLabel(track), p, String(ctx.fillStyle), ctx.globalAlpha, (selected ? 4 : 0) - 1);
 }
 
-interface QueuedLabel { text: string; at: Vec2; color: string; alpha: number; priority: number }
-let queuedLabels: QueuedLabel[] = [];
+interface ContactMark {
+  at: Vec2; relation: eRelation; text: string; alpha: number;
+  selected: boolean; live: boolean; mode: eTrackMode; distance: number; number: number;
+}
 
-/** A track label to place once every symbol is drawn. */
-function queueLabel(text: string, at: Vec2, color: string, alpha: number, priority: number): void {
-  queuedLabels.push({ text, at: { ...at }, color, alpha, priority });
+/** One frame per station. Keep the small, bright outlines separate from long lines and area fills. */
+class ContactOverlay
+{
+    private static readonly Acquiring = { core: 0.7, width: 2 };
+    private static readonly Tracking = { core: 0.83, width: 3 };
+    private readonly _marks: ContactMark[] = [];
+    private readonly _layout: ContactLabelLayout;
+
+    public constructor(layout: ContactLabelLayout)
+    {
+        this._layout = layout;
+    }
+
+    public static Brightness(mode: eTrackMode, identified: boolean): number
+    {
+        if (mode !== eTrackMode.Tracking) return ContactOverlay.Acquiring.core;
+        return identified ? 1 : ContactOverlay.Tracking.core;
+    }
+
+    public Queue(mark: ContactMark): void
+    {
+        if (mark.alpha === 0) return;
+        this._layout.Reserve(mark.at, SYMBOLS.size_px + (mark.selected ? SYMBOLS.bracketGap_px : 0));
+        this._marks.push(mark);
+    }
+
+    public DrawLabels(ctx: CanvasRenderingContext2D): void
+    {
+        if (!this._marks.length) return;
+        ctx.save();
+        ctx.font = 'bold 12px monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        this._marks.sort((a, b) => Number(b.selected) - Number(a.selected)
+            || Number(b.live) - Number(a.live)
+            || Number(b.live && b.mode === eTrackMode.Tracking) - Number(a.live && a.mode === eTrackMode.Tracking)
+            || b.alpha - a.alpha
+            || Number(b.relation === eRelation.Hostile) - Number(a.relation === eRelation.Hostile)
+            || a.distance - b.distance || a.number - b.number);
+        for (const label of this._marks)
+        {
+            if (!this._layout.Visible(label.at)) continue;
+            const width = Math.ceil(ctx.measureText?.(label.text)?.width ?? label.text.length * 7.2);
+            const radius = SYMBOLS.size_px + (label.selected ? SYMBOLS.bracketGap_px : 0);
+            const box = this._layout.Place(label.at, radius, width, label.selected);
+            if (!box) continue;
+            ctx.fillStyle = CONTACT_COLORS[label.relation];
+            ctx.globalAlpha = label.alpha;
+            if (box.leader)
+            {
+                const right = box.x > label.at.x;
+                const below = box.y > label.at.y;
+                ctx.strokeStyle = ctx.fillStyle;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(label.at.x + (right ? radius : -radius), label.at.y + (below ? radius : -radius));
+                ctx.lineTo(right ? box.x : box.x + box.w, box.y + box.h / 2);
+                ctx.stroke();
+            }
+            const baseline = box.y + box.h - 3;
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = SYMBOLS.captionStroke_px;
+            ctx.strokeStyle = '#050a08';
+            ctx.strokeText?.(label.text, box.x, baseline);
+            ctx.fillText(label.text, box.x, baseline);
+        }
+        ctx.restore();
+    }
+
+    public DrawHighlights(ctx: CanvasRenderingContext2D, cam: Camera): void
+    {
+        if (!this._marks.length) return;
+        ctx.save();
+        ctx.lineJoin = 'miter';
+        const margin = SYMBOLS.size_px + ContactOverlay.Tracking.width;
+        const scale = ctx.getTransform?.()?.a || 1;
+        for (const mode of [eTrackMode.Acquiring, eTrackMode.Tracking])
+        {
+            const style = mode === eTrackMode.Tracking ? ContactOverlay.Tracking : ContactOverlay.Acquiring;
+            const pixels = Math.max(1, Math.round(style.width * scale));
+            const offset = pixels % 2 / 2;
+            const size = Math.round(SYMBOLS.size_px * scale) / scale;
+            // Within a mode draw the selected mark last even when its label was the only one that fit.
+            for (let i = this._marks.length - 1; i >= 0; i--)
+            {
+                const mark = this._marks[i];
+                if (!mark.live || mark.mode !== mode) continue;
+                const { at, relation } = mark;
+                if (at.x < -margin || at.y < -margin || at.x > cam.widthPx + margin || at.y > cam.heightPx + margin) continue;
+                // Centre odd and even strokes on the pixel grid. Keep actual positions for picking.
+                const centre = { x: (Math.round(at.x * scale - offset) + offset) / scale,
+                    y: (Math.round(at.y * scale - offset) + offset) / scale };
+                ctx.strokeStyle = CONTACT_COLORS[relation];
+                ctx.globalAlpha = mark.alpha;
+                ctx.lineWidth = pixels / scale;
+                drawSymbol(ctx, centre, relation, size);
+            }
+        }
+        ctx.restore();
+    }
+}
+
+/** Only raw echoes have a luminous skirt. Live contact outlines stay sharp. */
+class EchoLayer
+{
+  public static Draw(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void
+  {
+    if (view.plots.length === 0) return;
+    const style = ECHO_STYLE;
+    const zoom = Math.max(0, Math.min(1, Math.log2(style.haloStart_kmPerPx / cam.kmPerPx) / style.haloZoomStops));
+    const halo = style.halo_px + (style.nearHalo_px - style.halo_px) * zoom;
+    const haloGain = style.haloGain + (style.nearHaloGain - style.haloGain) * zoom;
+    const radius = halo / 2;
+    const brush = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+    brush.addColorStop(0, '#7dff9a');
+    brush.addColorStop(0.45, '#7dff9a70');
+    brush.addColorStop(1, '#7dff9a00');
+
+    // World-anchored bins keep the same neighbours while panning. Count
+    // remaining light, so an expiring trail cannot dim a fresh return.
+    const cell = style.core_px * cam.kmPerPx;
+    const stride = Math.ceil((cam.widthPx + halo) / style.core_px) + 2;
+    const light = new Map<number, number>();
+    const visible = [];
+    for (const plot of view.plots)
+    {
+      const ageGain = 1 - plot.age / SENSOR_TUNING.radar.afterglow_s;
+      if (ageGain <= 0) continue;
+      const { x, y } = worldToScreen(cam, plot.pos);
+      if (x < -radius || y < -radius || x > cam.widthPx + radius || y > cam.heightPx + radius) continue;
+      const bin = Math.floor(plot.pos.x / cell) + stride * Math.floor(plot.pos.y / cell);
+      light.set(bin, (light.get(bin) ?? 0) + ageGain);
+      visible.push({ x, y, bin, ageGain });
+    }
+    for (const { x, y, bin, ageGain } of visible)
+    {
+      const neighbours = light.get(bin)! - ageGain;
+      const glow = style.peak * ageGain / (1 + style.crowdGain * neighbours);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = brush;
+      ctx.globalAlpha = glow * haloGain;
+      ctx.fillRect(-radius, -radius, halo, halo);
+      ctx.fillStyle = '#7dff9a';
+      ctx.globalAlpha = glow * style.coreGain;
+      ctx.fillRect(-style.core_px / 2, -style.core_px / 2, style.core_px, style.core_px);
+      ctx.restore();
+    }
+  }
 }
 
 /**
- * Place the queued labels, the most important first (selected, hostile, nearest), each beside its
- * symbol; one that would cover a label already placed is left out.
+ * Our exposure. While our radar transmits: the range at which this frame sees a hull like ours in
+ * profile half the time, and the far range at which every ESM hears it. Always: the range at which
+ * an IRST sees our heat half the time. No moving beam.
  */
-function flushLabels(ctx: CanvasRenderingContext2D): void {
-  const alpha = ctx.globalAlpha;
-  ctx.font = 'bold 12px monospace';
-  // A monospace character is 0.6 em wide: the width needs no measuring.
-  const charPx = 12 * 0.6;
-  const placed: { x: number; y: number; w: number; h: number }[] = [];
-  for (const label of queuedLabels.sort((a, b) => b.priority - a.priority)) {
-    const box = { x: label.at.x + SYMBOLS.size_px + 3, y: label.at.y - SYMBOLS.size_px - 14, w: label.text.length * charPx, h: 13 };
-    if (placed.some((other) => box.x < other.x + other.w && other.x < box.x + box.w && box.y < other.y + other.h && other.y < box.y + box.h)) continue;
-    placed.push(box);
-    ctx.fillStyle = label.color;
-    ctx.globalAlpha = label.alpha;
-    ctx.fillText(label.text, box.x, box.y + box.h - 1);
-  }
-  ctx.globalAlpha = alpha;
-  queuedLabels = [];
-}
-
-/** Raw radar plots, true and false alike, fading over the afterglow. */
-function drawPlots(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
-  if (view.plots.length === 0) return;
-  const afterglow = SENSOR_TUNING.radar.afterglow_s;
-  const style = ECHO_STYLE;
-  const zoom = Math.max(0, Math.min(1, Math.log2(style.haloStart_kmPerPx / cam.kmPerPx) / style.haloZoomStops));
-  const halo = style.halo_px + (style.nearHalo_px - style.halo_px) * zoom;
-  const haloGain = style.haloGain + (style.nearHaloGain - style.haloGain) * zoom;
-  ctx.save();
-  ctx.fillStyle = '#7dff9a';
-  for (const plot of view.plots) {
-    const p = worldToScreen(cam, plot.pos);
-    const glow = 0.65 * Math.max(0, 1 - plot.age / afterglow);
-    ctx.globalAlpha = glow * haloGain;
-    ctx.fillRect(p.x - halo / 2, p.y - halo / 2, halo, halo);
-    ctx.globalAlpha = glow * style.coreGain;
-    ctx.fillRect(p.x - style.core_px / 2, p.y - style.core_px / 2, style.core_px, style.core_px);
-  }
-  ctx.restore();
-}
-
-/**
- * While our radar transmits: the range at which this frame sees a hull like ours in profile half
- * the time, and the far range at which every ESM hears it. No moving beam.
- */
-function drawRadarRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
-  if (!view.radar.on || view.radar.sees_km === undefined || view.radar.heard_km === undefined) return;
+function drawExposureRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
   const c = worldToScreen(cam, view.own.pos);
-  const rings: [number, string, string][] = [
-    [view.radar.sees_km, '#7dff9a', 'RADAR SEES'],
-    [view.radar.heard_km, '#ff8a6a', 'RADAR HEARD'],
-  ];
+  const rings: [number, string, string][] = [];
+  if (view.radar.on && view.radar.sees_km !== undefined && view.radar.heard_km !== undefined) {
+    rings.push([view.radar.sees_km, '#7dff9a', 'RADAR SEES'], [view.radar.heard_km, '#ff8a6a', 'RADAR HEARD']);
+  }
+  if (view.irSeen_km !== undefined && view.irSeen_km > 0) rings.push([view.irSeen_km, '#a98bff', 'IR SEEN']);
+  if (rings.length === 0) return;
   ctx.save();
+  ctx.lineWidth = 1;
   ctx.font = '10px monospace';
   for (const [range, colour, caption] of rings) {
     const r = range / cam.kmPerPx;
@@ -362,9 +475,7 @@ function drawRadarRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipVi
     ctx.fillStyle = colour;
     ctx.globalAlpha = 0.35;
     ctx.setLineDash([10, 6]);
-    ctx.beginPath();
-    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-    ctx.stroke();
+    strokeVisibleCirclePx(ctx, cam, c, r);
     ctx.globalAlpha = 0.6;
     ctx.fillText(caption, c.x + 4, c.y - r - 4);
   }
@@ -394,44 +505,59 @@ function drawTorpedoes(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipVie
   ctx.restore();
 }
 
-export interface TrackLayers { echoes: boolean; vectors: boolean }
+export interface TrackLayers { echoes: boolean; vectors: boolean; labels?: ContactLabelLayout }
 const ALL_LAYERS: TrackLayers = { echoes: true, vectors: true };
 
 export function drawTracks(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, selected: ContactSelection = null,
-  layers: TrackLayers = ALL_LAYERS): void {
-  drawRadarRings(ctx, cam, view);
-  if (layers.echoes) drawPlots(ctx, cam, view);
-  const selectedTrack = selected?.kind === 'track'
-    ? view.tracks.find(track => track.number === selected.number && track.status !== eTrackStatus.Lost) : undefined;
-  queuedLabels = [];
+  layers: TrackLayers = ALL_LAYERS, drawStationLayers?: () => void): void {
+  drawExposureRings(ctx, cam, view);
+  if (layers.echoes) EchoLayer.Draw(ctx, cam, view);
   for (const track of view.tracks) {
-    if (track !== selectedTrack || track.pos) drawTrack(ctx, cam, view, track, layers.vectors, track === selectedTrack);
+    if (track.status === eTrackStatus.Lost) drawLastBearing(ctx, cam, track,
+      selected?.kind === 'track' && selected.number === track.number);
   }
-  flushLabels(ctx);
+  const selectedTrack = selected?.kind === 'track'
+    ? view.tracks.find(track => track.number === selected.number && plottableTrack(track)) : undefined;
+  const layout = layers.labels ?? new ContactLabelLayout(cam);
+  layout.Reserve(worldToScreen(cam, view.own.pos), SYMBOLS.size_px, false);
+  for (const item of view.torpedoes) layout.Reserve(worldToScreen(cam, item.pos), 11, false);
+  const overlay = new ContactOverlay(layout);
+  for (const track of view.tracks) {
+    if (track !== selectedTrack || track.pos) drawTrack(ctx, cam, view, track, layers.vectors, overlay, track === selectedTrack);
+  }
   if (selectedTrack?.pos === null) {
     ctx.save();
-    ctx.fillStyle = ctx.strokeStyle = bearingColor(selectedTrack, trackRelation(view.identity.side, selectedTrack));
-    drawBearing(ctx, cam, view, selectedTrack, true);
+    ctx.fillStyle = ctx.strokeStyle = bearingColor(selectedTrack, new ContactSymbol(selectedTrack, view.identity.side).Relation);
+    drawBearing(ctx, cam, view, selectedTrack, layout);
     ctx.restore();
   }
   if (view.torpedoes.length > 0) drawTorpedoes(ctx, cam, view, selected);
+  drawStationLayers?.();
+  overlay.DrawLabels(ctx);
+  overlay.DrawHighlights(ctx, cam);
   const chosen = selected?.kind === 'ownTorpedo'
     ? view.torpedoes.find(torpedo => torpedo.launchNumber === selected.number) : selectedTrack;
   if (chosen?.pos) {
-    // Selection brackets around the selected contact.
-    const p = worldToScreen(cam, chosen.pos);
+    const color = selectedTrack ? CONTACT_COLORS[new ContactSymbol(selectedTrack, view.identity.side).Relation] : CONTACT_COLORS.ownTorpedo;
+    drawSelectionBrackets(ctx, worldToScreen(cam, chosen.pos), color);
+  }
+}
+
+/** NAV fleet reports use the same selection corners as contacts on the two plots. */
+export function drawSelectionBrackets(ctx: CanvasRenderingContext2D, p: Vec2, color: string): void
+{
     ctx.save();
-    ctx.strokeStyle = selectedTrack ? CONTACT_COLORS[trackRelation(view.identity.side, selectedTrack)] : CONTACT_COLORS.ownTorpedo;
+    ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
-    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      ctx.beginPath();
-      const outer = SYMBOLS.size_px + 6;
-      const inner = SYMBOLS.size_px;
-      ctx.moveTo(p.x + sx * outer, p.y + sy * inner);
-      ctx.lineTo(p.x + sx * outer, p.y + sy * outer);
-      ctx.lineTo(p.x + sx * inner, p.y + sy * outer);
-      ctx.stroke();
+    const outer = SYMBOLS.size_px + SYMBOLS.bracketGap_px;
+    const inner = SYMBOLS.size_px;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    {
+        ctx.beginPath();
+        ctx.moveTo(p.x + sx * outer, p.y + sy * inner);
+        ctx.lineTo(p.x + sx * outer, p.y + sy * outer);
+        ctx.lineTo(p.x + sx * inner, p.y + sy * outer);
+        ctx.stroke();
     }
     ctx.restore();
-  }
 }

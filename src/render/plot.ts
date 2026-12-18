@@ -4,7 +4,9 @@ import { add, fromAngle, length, scale, type Vec2 } from '../sim/vec';
 import type { WorldView } from '../sim/worldView';
 import type { ShipView } from '../sim/ship/view';
 import { worldToScreen, type Camera } from './camera';
-import { pathMarks, type PathClock } from './pathMarks';
+import { pathMarks, type PathClock, type PathMark } from './pathMarks';
+import { ContactLabelLayout } from './ContactLabelLayout';
+import { ReserveReceiverWarning } from './receiverWarning';
 import { drawTracks } from './tracks';
 import type { ContactSelection } from '../game/contactSelection';
 
@@ -23,6 +25,7 @@ const COLORS = {
 const distanceNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 /** Velocity vector shows where the ship will be in this many seconds. */
 const VELOCITY_LEAD_S = 60;
+const EstimateKey = { left: 7, bottom: 8, width: 57, height: 16 } as const;
 
 export function formatPlotDistance(km: number): string {
   return km < 1 ? `${distanceNumber.format(km * 1000)} m` : `${distanceNumber.format(km)} km`;
@@ -75,9 +78,9 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
   }
 }
 
-/** Predicted track: a faint line plus clock-anchored time marks (see pathMarks). */
-function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[], shipPx: Vec2, clock?: PathClock): void {
-  if (path.length < 2) return;
+/** Draw the line and clock dots under the contacts. Reserve the text for the remaining gaps. */
+function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[], shipPx: Vec2, clock?: PathClock): PathMark[] {
+  if (path.length < 2) return [];
   ctx.strokeStyle = COLORS.path;
   ctx.globalAlpha = 0.6;
   ctx.lineWidth = 1;
@@ -90,15 +93,34 @@ function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[]
   ctx.stroke();
 
   ctx.fillStyle = COLORS.path;
-  ctx.font = '10px Consolas, monospace';
-  for (const m of pathMarks(path, (p) => worldToScreen(cam, p), shipPx, cam, clock)) {
+  const marks = pathMarks(path, (p) => worldToScreen(cam, p), shipPx, cam, clock);
+  for (const m of marks) {
     ctx.globalAlpha = m.major ? 0.9 : 0.45;
     ctx.beginPath();
     ctx.arc(m.x, m.y, m.major ? 2.5 : 1.2, 0, Math.PI * 2);
     ctx.fill();
-    if (m.label) ctx.fillText(m.label, m.x + 5, m.y - 4);
   }
   ctx.globalAlpha = 1;
+  return marks;
+}
+
+/** A dot can clear the ship while its clock would still cross the hull or heading line. */
+function DrawPathLabels(ctx: CanvasRenderingContext2D, layout: ContactLabelLayout, marks: PathMark[], shipPx: Vec2): void
+{
+    if (!marks.length) return;
+    layout.Reserve(shipPx, SHIP_ICON.axis_px, false);
+    ctx.save();
+    ctx.font = '10px Consolas, monospace';
+    ctx.fillStyle = COLORS.path;
+    ctx.globalAlpha = 0.9;
+    for (const mark of marks)
+    {
+        if (!mark.label) continue;
+        const width = Math.ceil(ctx.measureText?.(mark.label)?.width ?? mark.label.length * 6);
+        const box = layout.PlaceTime(mark, width);
+        if (box) ctx.fillText(mark.label, box.x, box.y + box.h - 3);
+    }
+    ctx.restore();
 }
 
 function drawTarget(ctx: CanvasRenderingContext2D, cam: Camera, target: Vec2): void {
@@ -203,6 +225,8 @@ export function drawPlot(
   extension: TrackExtension | null = null,
   selected: ContactSelection = null,
   pathClock?: PathClock,
+  drawChartLayers?: () => void,
+  labelTop_px = 0,
 ): void {
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, cam.widthPx, cam.heightPx);
@@ -219,18 +243,28 @@ export function drawPlot(
     showEstimateKey = drawTrackExtension(ctx, cam, end.pos, extension);
     ctx.restore();
   }
-  drawPath(ctx, cam, path, worldToScreen(cam, w.own.pos), pathClock);
-  drawTracks(ctx, cam, w, selected);
-  if (target) drawTarget(ctx, cam, target);
-  drawShip(ctx, cam, w);
+  const shipPx = worldToScreen(cam, w.own.pos);
+  const marks = drawPath(ctx, cam, path, shipPx, pathClock);
+  const labels = new ContactLabelLayout(cam, labelTop_px);
+  labels.ReserveHeading(shipPx, w.own.heading, SHIP_ICON.axis_px);
+  ReserveReceiverWarning(ctx, labels, w, undefined, labelTop_px + 7);
+  if (showEstimateKey) labels.ReserveBox(EstimateKey.left, cam.heightPx - EstimateKey.bottom - EstimateKey.height,
+    EstimateKey.width, EstimateKey.height);
+  drawTracks(ctx, cam, w, selected, { echoes: true, vectors: true, labels }, () => {
+    if (target) drawTarget(ctx, cam, target);
+    drawShip(ctx, cam, w);
+    drawChartLayers?.();
+  });
+  DrawPathLabels(ctx, labels, marks, shipPx);
   if (showEstimateKey) drawEstimateKey(ctx, cam.heightPx);
 }
 
 function drawEstimateKey(ctx: CanvasRenderingContext2D, height: number): void {
-  const y = height - 15;
+  const top = height - EstimateKey.bottom - EstimateKey.height;
+  const y = top + 9;
   ctx.save();
   ctx.fillStyle = COLORS.bg;
-  ctx.fillRect(7, y - 9, 57, 16);
+  ctx.fillRect(EstimateKey.left, top, EstimateKey.width, EstimateKey.height);
   ctx.strokeStyle = COLORS.path;
   ctx.fillStyle = COLORS.path;
   ctx.globalAlpha = 0.8;

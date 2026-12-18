@@ -3,7 +3,8 @@
     "burevestnik": {
       "name": "Burevestnik",
       "role": "Independent nuclear salt-water corvette with an interplanetary return reserve",
-      "fleetClass": "corvette",
+      "shipType": "corvette",
+      "shipyard": "imperial",
       "layout": "corvetteNswr",
       "thruster": {
         "engine": "nswr3500",
@@ -44,17 +45,20 @@
       "fireControl": "mk2",
       "ew": "corvette",
       "loadout": {
-        "fast": 24,
-        "arm": 6
+        "sarh": 16,
+        "cmd": 8,
+        "arm": 8
       },
       "tubes": 2,
+      "tubeSize": 1,
       "pds": "corvette",
       "service": "independent"
     },
     "trader": {
       "name": "Pelican-class freighter",
       "role": "Unarmed independent cargo carrier sharing the Swift drive and ship-service plant",
-      "fleetClass": "merchant",
+      "shipType": "merchant",
+      "shipyard": "public",
       "layout": "auxiliary",
       "thruster": {
         "engine": "gasCore70035",
@@ -97,20 +101,22 @@
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,
+      "tubeSize": 0,
       "pds": "none",
       "service": "independent",
       "note": "The propulsion installation and 6 MWe plant are shared with Swift. A larger loaded hull, navigation radar, absent fire control and absent weapons provide other evidence; passive classification is not guaranteed to distinguish them."
     },
     "pike": {
       "name": "Raven-class patrol ship",
-      "role": "Formation patrol leader with an extended local circuit and relief reserve",
-      "fleetClass": "patrolShip",
+      "role": "Formation patrol leader on a stretched Pelican hull with extra tankage in place of freight",
+      "shipType": "patrolShip",
+      "shipyard": "public",
       "layout": "patrol",
       "thruster": {
-        "engine": "gasCore100050",
-        "tanks_t": 65,
+        "engine": "gasCore70035",
+        "tanks_t": 60,
         "rcs": {
-          "mass_t": 5,
+          "mass_t": 6,
           "angularAccel_degs2": 0.25,
           "maxTurnRate_degs": 3,
           "translationThrust_kN": 120,
@@ -118,16 +124,16 @@
         }
       },
       "powerPlant": {
-        "mass_t": 25,
-        "electric_MW": 10
+        "mass_t": 24,
+        "electric_MW": 6
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 800
+        "capacity_t": 680
       },
       "massGeometry": {
-        "dryLength_m": 160,
-        "tankLength_m": 130,
+        "dryLength_m": 115,
+        "tankLength_m": 95,
         "tankRadius_m": 6
       },
       "structure": {
@@ -141,20 +147,22 @@
         "weapons_t": 30,
         "cargo_t": 0
       },
-      "radar": "mr20",
+      "radar": "mr25",
       "fireControl": "mk2",
       "ew": "boat",
       "loadout": {
-        "fast": 10
+        "sarh": 16
       },
       "tubes": 2,
+      "tubeSize": 1,
       "pds": "boat",
       "service": "formation"
     },
     "sentinel": {
       "name": "Resolute-class frigate",
       "role": "Independent fusion frigate for long-duration cruise and remote patrol",
-      "fleetClass": "frigate",
+      "shipType": "frigate",
+      "shipyard": "royal",
       "layout": "frigateFusion",
       "thruster": {
         "engine": "zPinch3850",
@@ -181,31 +189,33 @@
         "tankRadius_m": 10
       },
       "structure": {
-        "mass_t": 455
+        "mass_t": 565
       },
       "payload": {
         "crew": 12,
         "habitat_t": 200,
         "command_t": 5,
         "sensors_t": 70,
-        "weapons_t": 350,
+        "weapons_t": 240,
         "cargo_t": 0
       },
       "radar": "mr30",
       "fireControl": "mk3",
       "ew": "frigate",
       "loadout": {
-        "fast": 13,
-        "arm": 13
+        "sarh": 32,
+        "arm": 16
       },
-      "tubes": 4,
+      "tubes": 2,
+      "tubeSize": 2,
       "pds": "frigate",
       "service": "independent"
     },
     "swift": {
       "name": "Swift-class patrol boat",
       "role": "Formation patrol boat with an open-core drive and a local return reserve",
-      "fleetClass": "boat",
+      "shipType": "patrolBoat",
+      "shipyard": "public",
       "layout": "boat",
       "thruster": {
         "engine": "gasCore70035",
@@ -246,16 +256,18 @@
       "fireControl": "mk1",
       "ew": "boat",
       "loadout": {
-        "fast": 4
+        "sarh": 8
       },
       "tubes": 1,
+      "tubeSize": 1,
       "pds": "boat",
       "service": "formation"
     },
     "bogatyr": {
       "name": "Verny-class auxiliary",
       "role": "Heavy long-range rescue and service tug with fuel, spares and docking machinery",
-      "fleetClass": "auxiliary",
+      "shipType": "auxiliary",
+      "shipyard": "public",
       "layout": "auxiliaryNswr",
       "thruster": {
         "engine": "nswr3500",
@@ -302,11 +314,118 @@
       "ew": "merchant",
       "loadout": {},
       "tubes": 0,
+      "tubeSize": 0,
       "pds": "none",
       "service": "formation",
-      "note": "The individually named Tug Bogatyr belongs to this project. Tow equipment is an engineering allowance, not a simulated towing joint. SOS motion, refuelling and repairs retain the existing scheduled service abstraction; they do not consume these stores or simulate an attached hull."
+      "note": "Tug Bogatyr flies with this project's propulsion and tank. Fuel for the casualty and repair stores are separate fixed cargo. Transfer inventory and a towing joint are not simulated."
+    },
+    "ravenIIB": {
+      "name": "Raven II",
+      "role": "Formation patrol ship with a heavier drive and a reduced propellant load",
+      "shipType": "patrolShip",
+      "shipyard": "public",
+      "layout": "patrol",
+      "thruster": {
+        "engine": "gasCore100050",
+        "tanks_t": 60,
+        "rcs": {
+          "mass_t": 6,
+          "angularAccel_degs2": 0.25,
+          "maxTurnRate_degs": 3,
+          "translationThrust_kN": 120,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 24,
+        "electric_MW": 6
+      },
+      "propellant": {
+        "kind": "Liquid hydrogen",
+        "capacity_t": 650
+      },
+      "massGeometry": {
+        "dryLength_m": 115,
+        "tankLength_m": 95,
+        "tankRadius_m": 6
+      },
+      "structure": {
+        "mass_t": 112
+      },
+      "payload": {
+        "crew": 6,
+        "habitat_t": 20,
+        "command_t": 5,
+        "sensors_t": 15,
+        "weapons_t": 30,
+        "cargo_t": 0
+      },
+      "radar": "mr25",
+      "fireControl": "mk2",
+      "ew": "boat",
+      "loadout": {
+        "sarh": 24
+      },
+      "tubes": 2,
+      "tubeSize": 1,
+      "pds": "boat",
+      "service": "formation"
+    },
+    "herald": {
+      "name": "Herald-class light cruiser",
+      "role": "Royal survey flagship keeping the packet routes and port almanac for Crown Haven",
+      "shipType": "lightCruiser",
+      "shipyard": "royal",
+      "layout": "packetFusion",
+      "thruster": {
+        "engine": "zPinch7500",
+        "tanks_t": 500,
+        "rcs": {
+          "mass_t": 75,
+          "angularAccel_degs2": 0.04,
+          "maxTurnRate_degs": 0.8,
+          "translationThrust_kN": 360,
+          "exhaustVelocity_kms": 3
+        }
+      },
+      "powerPlant": {
+        "mass_t": 200,
+        "electric_MW": 32
+      },
+      "propellant": {
+        "kind": "Hydrogen reaction mass with deuterium and helium-3 fusion-fuel allocation",
+        "capacity_t": 5000
+      },
+      "massGeometry": {
+        "dryLength_m": 185,
+        "tankLength_m": 150,
+        "tankRadius_m": 13.5
+      },
+      "structure": {
+        "mass_t": 1889
+      },
+      "payload": {
+        "crew": 18,
+        "habitat_t": 500,
+        "command_t": 5,
+        "sensors_t": 295,
+        "weapons_t": 336,
+        "cargo_t": 0
+      },
+      "radar": "mr30",
+      "fireControl": "mk3",
+      "ew": "cruiser",
+      "loadout": {
+        "sarh": 32,
+        "arm": 16
+      },
+      "tubes": 4,
+      "tubeSize": 2,
+      "pds": "cruiser",
+      "service": "independent"
     }
   },
+  "referenceProjects": {},
   "fleetProjects": {
     "imperial": {
       "corvette": [
@@ -317,14 +436,18 @@
       ]
     },
     "royal": {
-      "boat": [
+      "patrolBoat": [
         "swift"
       ],
       "patrolShip": [
-        "pike"
+        "pike",
+        "ravenIIB"
       ],
       "frigate": [
         "sentinel"
+      ],
+      "lightCruiser": [
+        "herald"
       ]
     }
   }

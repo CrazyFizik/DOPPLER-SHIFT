@@ -1,66 +1,71 @@
 {
   "mainEngine": {
-    "gasCore70035": [{"band_GHz": 0.36, "eirp_W": 9.2, "thrustEirp_W": 370}],
-    "gasCore100050": [{"band_GHz": 0.36, "eirp_W": 15, "thrustEirp_W": 740}],
-    "nswr3500": [{"band_GHz": 0.42, "eirp_W": 25, "thrustEirp_W": 2000}, {"band_GHz": 0.84, "eirp_W": 40, "thrustEirp_W": 3000}],
-    "zPinch3850": [{"band_GHz": 1.4, "eirp_W": 1100, "thrustEirp_W": 70000}, {"band_GHz": 2.8, "eirp_W": 1100, "thrustEirp_W": 90000}],
-    "openCore3500": [{"band_GHz": 0.42, "eirp_W": 25, "thrustEirp_W": 1500}, {"band_GHz": 0.84, "eirp_W": 40, "thrustEirp_W": 2000}],
-    "solidCore334": [{"band_GHz": 0.18, "eirp_W": 1.4, "thrustEirp_W": 37}],
-    "lightbulb3560": [{"band_GHz": 0.66, "eirp_W": 120, "thrustEirp_W": 5000}],
-    "fusionPulse240": [{"band_GHz": 1.4, "eirp_W": 1100, "thrustEirp_W": 28000}, {"band_GHz": 2.8, "eirp_W": 1100, "thrustEirp_W": 33000}],
-    "boat700": [{"band_GHz": 0.36, "eirp_W": 9.2, "thrustEirp_W": 370}],
-    "closedCore8000": [{"band_GHz": 0.72, "eirp_W": 150, "thrustEirp_W": 6600}],
-    "closedCore9000": [{"band_GHz": 0.72, "eirp_W": 150, "thrustEirp_W": 7400}],
-    "closedCore37400": [{"band_GHz": 0.96, "eirp_W": 390, "thrustEirp_W": 26000}],
-    "cluster60000": [{"band_GHz": 0.96, "eirp_W": 520, "thrustEirp_W": 39000}],
-    "courier950": [{"band_GHz": 0.36, "eirp_W": 9.2, "thrustEirp_W": 460}],
-    "survey6200": [{"band_GHz": 0.72, "eirp_W": 150, "thrustEirp_W": 5900}],
-    "atlas46000": [{"band_GHz": 0.96, "eirp_W": 520, "thrustEirp_W": 33000}]
+    "gasCore70035": [{"band_GHz": 0.3736, "eirp_W": 300, "thrustEirp_W": 370}],
+    "gasCore100050": [{"band_GHz": 0.3736, "eirp_W": 490, "thrustEirp_W": 740}],
+    "nswr3500": [{"band_GHz": 0.4168, "eirp_W": 450, "thrustEirp_W": 2000}, {"band_GHz": 0.8048, "eirp_W": 40, "thrustEirp_W": 3000}],
+    "zPinch7500": [{"band_GHz": 1.392, "eirp_W": 13800, "thrustEirp_W": 140000}, {"band_GHz": 2.688, "eirp_W": 2200, "thrustEirp_W": 180000}],
+    "zPinch3850": [{"band_GHz": 1.392, "eirp_W": 6900, "thrustEirp_W": 70000}, {"band_GHz": 2.688, "eirp_W": 1100, "thrustEirp_W": 90000}],
+    "openCore3500": [{"band_GHz": 0.4168, "eirp_W": 25, "thrustEirp_W": 1500}, {"band_GHz": 0.8048, "eirp_W": 40, "thrustEirp_W": 2000}],
+    "solidCore334": [{"band_GHz": 0.1734, "eirp_W": 1.4, "thrustEirp_W": 37}],
+    "lightbulb3560": [{"band_GHz": 0.6463, "eirp_W": 120, "thrustEirp_W": 5000}],
+    "fusionPulse240": [{"band_GHz": 1.392, "eirp_W": 1100, "thrustEirp_W": 28000}, {"band_GHz": 2.688, "eirp_W": 1100, "thrustEirp_W": 33000}],
+    "boat700": [{"band_GHz": 0.3736, "eirp_W": 9.2, "thrustEirp_W": 370}],
+    "closedCore8000": [{"band_GHz": 0.7212, "eirp_W": 150, "thrustEirp_W": 6600}],
+    "closedCore9000": [{"band_GHz": 0.7212, "eirp_W": 150, "thrustEirp_W": 7400}],
+    "closedCore37400": [{"band_GHz": 1.002, "eirp_W": 390, "thrustEirp_W": 26000}],
+    "cluster60000": [{"band_GHz": 1.002, "eirp_W": 520, "thrustEirp_W": 39000}],
+    "courier950": [{"band_GHz": 0.3736, "eirp_W": 9.2, "thrustEirp_W": 460}],
+    "survey6200": [{"band_GHz": 0.7212, "eirp_W": 150, "thrustEirp_W": 5900}],
+    "atlas46000": [{"band_GHz": 1.002, "eirp_W": 520, "thrustEirp_W": 33000}]
   },
-  "powerPlant": {"bimodalBrayton": [{"band_GHz": 0.075, "eirp_W": 8, "thrustEirp_W": 0}], "auxiliaryFissionBrayton": [{"band_GHz": 0.075, "eirp_W": 8, "thrustEirp_W": 0}]},
-  "computer": {"triplexGuidance": [{"band_GHz": 0.125, "eirp_W": 1.8, "thrustEirp_W": 0}]},
-  "cms": {"cms": [{"band_GHz": 0.25, "eirp_W": 8.9, "thrustEirp_W": 0}]},
+  "powerPlant": {"bimodalBrayton": [{"band_GHz": 0.07212, "eirp_W": 8, "thrustEirp_W": 0}], "auxiliaryFissionBrayton": [{"band_GHz": 0.07212, "eirp_W": 8, "thrustEirp_W": 0}]},
+  "computer": {"triplexGuidance": [{"band_GHz": 0.1248, "eirp_W": 1.8, "thrustEirp_W": 0}]},
+  "cms": {"cms": [{"band_GHz": 0.2409, "eirp_W": 8.9, "thrustEirp_W": 0}]},
   "esm": {
-    "esm80": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}],
-    "esm90": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}],
-    "esm110": [{"band_GHz": 0.9, "eirp_W": 12, "thrustEirp_W": 0}]
+    "esm80": [{"band_GHz": 0.8981, "eirp_W": 12, "thrustEirp_W": 0}],
+    "esm90": [{"band_GHz": 0.8981, "eirp_W": 12, "thrustEirp_W": 0}],
+    "esm100": [{"band_GHz": 0.8981, "eirp_W": 12, "thrustEirp_W": 0}]
   },
-  "irst": {"irst": [{"band_GHz": 0.03, "eirp_W": 0.026, "thrustEirp_W": 0}]},
-  "pcl": {"pcl77": [{"band_GHz": 0.15, "eirp_W": 0.64, "thrustEirp_W": 0}]},
-  "ppli": {"ppliTerminal": []},
-  "rcs": {"hotHydrogen": [{"band_GHz": 0.055, "eirp_W": 0.043, "thrustEirp_W": 0}], "hotWater": [{"band_GHz": 0.055, "eirp_W": 0.043, "thrustEirp_W": 0}]},
+  "irst": {
+    "irst": [{"band_GHz": 0.03, "eirp_W": 0.026, "thrustEirp_W": 0}],
+    "irstLw": [{"band_GHz": 0.03, "eirp_W": 0.026, "thrustEirp_W": 0}]
+  },
+  "pcl": {"pcl77": [{"band_GHz": 0.1554, "eirp_W": 0.64, "thrustEirp_W": 0}]},
+  "comms": {"commsTerminal": []},
+  "rcs": {"hotHydrogen": [{"band_GHz": 0.05792, "eirp_W": 0.043, "thrustEirp_W": 0}], "hotWater": [{"band_GHz": 0.05792, "eirp_W": 0.043, "thrustEirp_W": 0}]},
   "tank": {"cryogenicAlLi": [], "brineCells": [], "fusionCryogenic": []},
   "structure": {"graphiteTruss": []},
   "habitat": {
-    "lss3": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}],
-    "lss6": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}],
-    "lss12": [{"band_GHz": 0.045, "eirp_W": 0.086, "thrustEirp_W": 0}]
+    "lss3": [{"band_GHz": 0.04652, "eirp_W": 0.086, "thrustEirp_W": 0}],
+    "lss6": [{"band_GHz": 0.04652, "eirp_W": 0.086, "thrustEirp_W": 0}],
+    "lss18": [{"band_GHz": 0.04652, "eirp_W": 0.086, "thrustEirp_W": 0}],
+    "lss12": [{"band_GHz": 0.04652, "eirp_W": 0.086, "thrustEirp_W": 0}]
   },
-  "bay": {"tubeLauncher": [{"band_GHz": 0.08, "eirp_W": 0.18, "thrustEirp_W": 0}], "cargoBay": []},
+  "bay": {"tubeLauncher": [{"band_GHz": 0.08048, "eirp_W": 0.18, "thrustEirp_W": 0}], "cargoBay": []},
   "radar": {
-    "mr20": [{"band_GHz": 1.225, "eirp_W": 43, "thrustEirp_W": 0}],
-    "mr25": [{"band_GHz": 1.175, "eirp_W": 79, "thrustEirp_W": 0}],
-    "mr30": [{"band_GHz": 0.7, "eirp_W": 42, "thrustEirp_W": 0}]
+    "mr20": [{"band_GHz": 1.248, "eirp_W": 3200, "thrustEirp_W": 0}],
+    "mr25": [{"band_GHz": 1.118, "eirp_W": 2500, "thrustEirp_W": 0}],
+    "mr30": [{"band_GHz": 0.7212, "eirp_W": 1500, "thrustEirp_W": 0}]
   },
   "fireControl": {
-    "none": [], "mk1": [{"band_GHz": 1.9, "eirp_W": 100, "thrustEirp_W": 0}],
-    "mk2": [{"band_GHz": 2.1, "eirp_W": 250, "thrustEirp_W": 0}],
-    "mk3": [{"band_GHz": 2.3, "eirp_W": 450, "thrustEirp_W": 0}]
+    "none": [], "mk1": [{"band_GHz": 1.935, "eirp_W": 100, "thrustEirp_W": 0}],
+    "mk2": [{"band_GHz": 2.159, "eirp_W": 10000, "thrustEirp_W": 0}],
+    "mk3": [{"band_GHz": 2.409, "eirp_W": 450, "thrustEirp_W": 0}]
   },
   "ew": {
-    "corvette": [{"band_GHz": 0.32, "eirp_W": 4.4, "thrustEirp_W": 0}],
-    "patrol": [{"band_GHz": 0.32, "eirp_W": 4.4, "thrustEirp_W": 0}],
-    "boat": [], "frigate": [{"band_GHz": 0.48, "eirp_W": 16, "thrustEirp_W": 0}],
-    "destroyer": [{"band_GHz": 0.32, "eirp_W": 5.8, "thrustEirp_W": 0}],
-    "cruiser": [{"band_GHz": 0.64, "eirp_W": 41, "thrustEirp_W": 0}],
-    "battlecruiser": [{"band_GHz": 0.64, "eirp_W": 52, "thrustEirp_W": 0}], "merchant": []
+    "corvette": [{"band_GHz": 0.3348, "eirp_W": 4.4, "thrustEirp_W": 0}],
+    "patrol": [{"band_GHz": 0.3348, "eirp_W": 4.4, "thrustEirp_W": 0}],
+    "boat": [], "frigate": [{"band_GHz": 0.4652, "eirp_W": 16, "thrustEirp_W": 0}],
+    "destroyer": [{"band_GHz": 0.3348, "eirp_W": 5.8, "thrustEirp_W": 0}],
+    "cruiser": [{"band_GHz": 0.6463, "eirp_W": 41, "thrustEirp_W": 0}],
+    "battlecruiser": [{"band_GHz": 0.6463, "eirp_W": 52, "thrustEirp_W": 0}], "merchant": []
   },
   "pds": {
-    "none": [], "boat": [{"band_GHz": 0.21, "eirp_W": 1.3, "thrustEirp_W": 0}],
-    "corvette": [{"band_GHz": 0.28, "eirp_W": 4.5, "thrustEirp_W": 0}],
-    "frigate": [{"band_GHz": 0.35, "eirp_W": 10, "thrustEirp_W": 0}],
-    "destroyer": [{"band_GHz": 0.35, "eirp_W": 10, "thrustEirp_W": 0}],
-    "cruiser": [{"band_GHz": 0.49, "eirp_W": 27, "thrustEirp_W": 0}],
-    "battlecruiser": [{"band_GHz": 0.49, "eirp_W": 34, "thrustEirp_W": 0}]
+    "none": [], "boat": [{"band_GHz": 0.2159, "eirp_W": 1.3, "thrustEirp_W": 0}],
+    "corvette": [{"band_GHz": 0.2688, "eirp_W": 4.5, "thrustEirp_W": 0}],
+    "frigate": [{"band_GHz": 0.3348, "eirp_W": 10, "thrustEirp_W": 0}],
+    "destroyer": [{"band_GHz": 0.3348, "eirp_W": 10, "thrustEirp_W": 0}],
+    "cruiser": [{"band_GHz": 0.4652, "eirp_W": 27, "thrustEirp_W": 0}],
+    "battlecruiser": [{"band_GHz": 0.4652, "eirp_W": 34, "thrustEirp_W": 0}]
   }
 }
