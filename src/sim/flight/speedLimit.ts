@@ -1,5 +1,7 @@
-import { add, dot, length, normalize, scale, sub, type Vec2 } from '../vec';
-import type { Goal } from './flightPilot';
+import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, type Vec2 } from '../vec';
+import { clampLength, roundingBound, tolerances, ZERO, type Goal } from './flightPilot';
+import type { VectorCommand } from './flightModel';
+import { zemProfile } from './vector/zem';
 
 // Order speed limits. A navigation order fixes one limit for its whole route:
 //   the view limit   sqrt(A R): accelerate and stop again inside the view radius R at the
@@ -7,9 +9,8 @@ import type { Goal } from './flightPilot';
 //   the level limit  the extra speed that would carry a ship out of the Solar System from
 //                    the primary's orbit (vis-viva, evaluated at perihelion so it holds at
 //                    every point of that orbit).
-// The leg flies burn, coast, burn: it first matches a reference point moving at the limit
-// along the leg, then hands over to the real point once the remaining distance falls to
-// what the change of velocity needs.
+// The pilot always receives the real point. The governor limits the requested velocity
+// change. At the limit the ship coasts until it needs the pilot for the final manoeuvre.
 
 /** Heliocentric escape speed minus orbital speed at perihelion, km/s (vis-viva). */
 export function solarEscapeExcess(sunMu_km3s2: number, semiMajorAxis_km: number, eccentricity: number): number {
@@ -35,17 +36,16 @@ export function orderSpeedLimit(accel_kms2: number, viewRadius_km: number | unde
   return Math.min(view, ceiling_kms);
 }
 
-/** The coast reference of one leg: a point moving at the limit along the leg. */
+/** One step of a speed-limited leg. A coast can also prepare the next burn. */
 export interface CruiseLeg {
-  /** Route point index this reference serves. */
   index: number;
-  /** False once the leg handed over to its real point (or never needed a coast). */
+  limit: number;
   active: boolean;
-  origin: Vec2;
-  /** Reference velocity, km/s. */
-  vel: Vec2;
-  /** Game time when the reference stood at `origin`, 1/60 s units. */
-  startTicks: number;
+  /** A late turn missed the point. Capture the outbound line without going back. */
+  rejoining?: boolean;
+  /** Whole ticks to the scheduled waypoint and in its exit burn. */
+  turn?: { left: number; burn: number };
+  command?: VectorCommand & { heading?: number; targetHeading?: number; dampRotation: boolean };
 }
 
 export interface CruiseShip {
@@ -57,9 +57,8 @@ export interface CruiseShip {
   alignment(direction: Vec2): number;
   /** Seconds of a half-turn from rest to rest: one flip of the main engine. */
   halfTurn: number;
-  timeTicks: number;
-  ticksPerSecond: number;
   dt: number;
+  scheduled: boolean;
 }
 
 function pointVelocity(goal: Goal): Vec2 {
@@ -90,46 +89,110 @@ function changeDistance(ship: CruiseShip, from: Vec2, to: Vec2, dir: Vec2): numb
 }
 
 /**
- * The goal to fly this step under `limit`. A leg that the time-optimal transfer flies below the
- * limit keeps its real point. A longer leg first follows a reference point moving at the limit,
- * placed so one full burn matches it, and returns to the real point when the remaining distance
- * comes down to the turn and the change of velocity.
+ * Bound the requested next velocity, never the physical state. A ship already faster
+ * than a new order may decelerate or steer but cannot ask for a further speed increase.
+ * The actuator still owns pointing, saturation, mass loss and the impulse it can deliver.
  */
-export function limitedGoal(ship: CruiseShip, goal: Goal, index: number, limit: number, cruise: CruiseLeg | null): { goal: Goal; cruise: CruiseLeg | null } {
-  if (!Number.isFinite(limit) || !(limit > 0)) return { goal, cruise: null };
-  const real = limitArrival(goal, limit);
-  const frameVel = pointVelocity(real);
-  const exit = sub(real.arrive ?? frameVel, frameVel);
-  if (!cruise || cruise.index !== index) {
-    const offset = sub(real.pos, ship.pos);
-    const distance = length(offset);
-    const dir = distance > 0 ? normalize(offset) : { x: 0, y: 0 };
-    const relative = sub(ship.vel, frameVel);
-    const cruiseVel = scale(dir, limit);
-    const speed = dot(relative, dir);
-    const accelerate = changeDistance(ship, relative, cruiseVel, dir);
-    const settle = changeDistance(ship, cruiseVel, exit, dir);
-    const needed = distance > 0 && ship.accel > 0 && accelerate + settle < distance;
-    // One full burn from the present along-track speed meets a point that moves at the limit;
-    // the point starts behind by what the alignment turn and the burn lose against it.
-    const gap = (speed - limit) * Math.abs(speed - limit) / (2 * Math.max(ship.accel, 1e-12)) - limit * ship.alignment(cruiseVel);
-    cruise = {
-      index, active: needed,
-      origin: add(ship.pos, scale(dir, gap)),
-      vel: add(frameVel, cruiseVel),
-      startTicks: ship.timeTicks,
-    };
-  }
-  if (!cruise.active) return { goal: real, cruise };
-  const dir = normalize(sub(cruise.vel, frameVel));
-  const relative = sub(ship.vel, frameVel);
-  const remaining = dot(sub(real.pos, ship.pos), dir);
-  const settle = changeDistance(ship, relative, exit, dir);
-  if (remaining - settle <= Math.max(0, dot(relative, dir)) * ship.dt) {
-    cruise = { ...cruise, active: false };
-    return { goal: real, cruise };
-  }
-  const elapsed = (ship.timeTicks - cruise.startTicks) / ship.ticksPerSecond;
-  const pos = add(cruise.origin, scale(cruise.vel, elapsed));
-  return { goal: { pos, vel: cruise.vel, arrive: cruise.vel }, cruise };
+export function limitCommand<T extends VectorCommand & { ticks?: number; targetHeading?: number }>(
+    command: T, velocity: Vec2, dt: number, control?: CruiseLeg | null, axialHeading?: number): T
+{
+    if (!control || (command.ticks ?? 0) > 0) return command;
+    const speed = length(velocity);
+    const limit = Math.max(control.limit, speed);
+    if (axialHeading !== undefined)
+    {
+        // The nozzle delivers only the projection on the entry nose. Solve
+        // |v + nose * impulse| = limit, avoiding cancellation on a prograde burn.
+        const nose = fromAngle(axialHeading);
+        const along = dot(velocity, nose);
+        const room = (limit - speed) * (limit + speed);
+        const root = Math.sqrt(along * along + room);
+        const impulse = along > 0 ? room / (root + along) : root - along;
+        if (dot(command.accel, nose) * dt <= impulse) return command;
+        const targetHeading = command.targetHeading ?? angleOf(command.accel);
+        return { ...command, targetHeading, accel: scale(nose, impulse / dt) };
+    }
+    const requested = add(velocity, scale(command.accel, dt));
+    const allowed = clampLength(requested, limit);
+    if (allowed === requested) return command;
+    const impulse = sub(allowed, velocity);
+    const accel = length(impulse) <= roundingBound(12) * speed ? ZERO : scale(impulse, 1 / dt);
+    return { ...command, accel };
+}
+
+/** Coast and turn into a scheduled VIA. In kick-drift Euler a uniform N-tick
+ * burn covers ((N-1) v + (N+1) u) dt/2 from cruise v to exit u. Subtract the
+ * exit contribution to solve the remaining time at VMAX, rounding up to keep
+ * the required cruise speed feasible. The final burn corrects measured error. */
+function waypointTurn(ship: CruiseShip, offset: Vec2, exit: Vec2, direct: CruiseLeg,
+    previous: CruiseLeg | null, tolerance: number): CruiseLeg
+{
+    const { dt, vel, accel, halfTurn } = ship;
+    const delta = sub(exit, vel);
+    const plan = previous?.index === direct.index ? previous.turn : undefined;
+    // Allow for pointing into each of the two burns.
+    const burn = plan?.burn ?? Math.max(2, Math.ceil((length(delta) / accel + 2 * halfTurn) / dt));
+    const remaining = sub(offset, scale(exit, (burn + 1) * dt / 2));
+    const ticks = plan?.left ?? Math.ceil(length(remaining) / (direct.limit * dt) + (burn + 1) / 2);
+    if (ticks <= 0 || (!plan && ticks <= burn)) return direct;
+
+    let demand: Vec2;
+    let prepare: number | undefined;
+    if (ticks > burn)
+    {
+        const cruise = scale(remaining, 1 / ((ticks - (burn + 1) / 2) * dt));
+        const change = sub(cruise, vel);
+        demand = length(change) <= tolerance ? ZERO : clampLength(scale(change, 1 / dt), accel);
+        if (demand === ZERO || (ticks - burn) * dt <= halfTurn) prepare = angleOf(delta);
+    }
+    else
+    {
+        const frame = { r: sub(offset, scale(delta, dt / 2)), w: vel, u: exit };
+        demand = zemProfile(frame, ticks, dt).first;
+    }
+    return { ...direct, active: true, turn: { left: ticks - 1, burn },
+        command: { accel: demand, heading: prepare, targetHeading: prepare, dampRotation: true } };
+}
+
+/** Run the free transfer up to VMAX. Coast on the actual bearing, then replan
+ * from the measured state as soon as the exit velocity needs the remaining leg. */
+export function cruiseControl(ship: CruiseShip, goal: Goal, index: number, limit: number, previous: CruiseLeg | null): CruiseLeg
+{
+    const direct = { index, limit, active: false };
+    const speed = length(ship.vel);
+    const atLimit = speed >= limit * (1 - roundingBound(12));
+    const offset = sub(goal.pos, ship.pos);
+    const exit = goal.arrive ?? ZERO;
+    const keep = !goal.via && length(exit) > 0;
+    const rejoining = keep && dot(offset, exit) <= 0 && dot(ship.vel, exit) > 0;
+    if (!rejoining && !atLimit && !(previous?.active && previous.index === index)) return direct;
+    const direction = normalize(offset);
+    const tolerance = tolerances(ship, goal, ship.dt);
+    if (goal.via && ship.scheduled && length(exit) > 0 && ship.accel > 0 && Number.isFinite(ship.halfTurn))
+    {
+        return waypointTurn(ship, offset, exit, direct, previous, tolerance.vel);
+    }
+    if (!rejoining && dot(direction, ship.vel) <= 0 && speed <= limit) return direct;
+    if (!keep && length(offset) <= changeDistance(ship, ship.vel, exit, direction) + speed * ship.dt) return direct;
+
+    let desired = scale(direction, limit);
+    if (rejoining)
+    {
+        // A late turn may leave less room than the transverse braking distance.
+        // Bound the intercept speed and capture the outbound line on a wide miss.
+        const axis = normalize(exit);
+        const side = { x: -axis.y, y: axis.x };
+        const error = dot(offset, side);
+        // Split the available acceleration between steering and braking.
+        const brake = ship.accel / 2;
+        const reserve = brake * ship.dt;
+        const lateral = Math.sqrt(reserve * reserve + 2 * brake * Math.abs(error)) - reserve;
+        const forward = Math.min(limit, dot(ship.vel, axis));
+        desired = clampLength(add(scale(axis, forward), scale(side, Math.sign(error) * lateral)), limit);
+    }
+    const correction = sub(desired, ship.vel);
+    const accel = !rejoining && length(correction) <= tolerance.vel ? ZERO
+        : clampLength(scale(correction, 1 / ship.dt), ship.accel);
+    const prepare = accel === ZERO && !keep ? angleOf(sub(exit, ship.vel)) : undefined;
+    return { index, limit, active: true, rejoining, command: { accel, heading: prepare, targetHeading: prepare, dampRotation: true } };
 }

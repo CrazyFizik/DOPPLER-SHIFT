@@ -366,6 +366,9 @@ function pointOrderText(point: FlightState): string {
   const r = point.route;
   if (!r) return 'COAST';
   if (r.finished) return `KEEP COURSE ${pad3(toBearingDeg(angleOf(point.s.vel)))}`;
+  if (r.cruise?.rejoining && r.legOrder?.goal.arrive) {
+    return `JOIN COURSE ${pad3(toBearingDeg(angleOf(r.legOrder.goal.arrive)))}`;
+  }
   const d = sub(r.points[r.index], point.s.pos);
   const leg = r.points.length > 1 ? `ROUTE ${r.index + 1}/${r.points.length} / ` : 'GO TO ';
   return `${leg}${pad3(toBearingDeg(angleOf(d)))} / ${length(d).toFixed(0)} km`;
@@ -407,7 +410,8 @@ function frame(now: number): void {
   cam = followShip(cam, ownPosition());
   const horizon = FORECAST_MINUTES * 60 * run.simulationRate;
   const forecast = flightForecast.updateWithEnd(point, point.version, horizon, TRACK_STEPS_PER_FRAME);
-  const route = point.route;
+  // While correcting a late KEEP turn the last marker is already astern.
+  const route = point.route?.cruise?.rejoining ? { ...point.route, finished: true } : point.route;
   const budget = routeBudget(point, forecast);
   const view = shipView(player, budget, time, encounter.environment, encounter.torpedoes, encounter.snapshot);
   radialDisplay.Update(view.tracks);

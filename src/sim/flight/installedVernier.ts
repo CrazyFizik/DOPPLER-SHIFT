@@ -1,4 +1,5 @@
 import { atGoal, tolerances, ZERO, type Goal } from './flightPilot';
+import { limitCommand, type CruiseLeg } from './speedLimit';
 import { add, length, scale } from '../vec';
 import type { HullState, HullStep } from './hull';
 import { ConstantMassVernier, VariableMassVernier, RCS_CHANNEL_SHARE, type VernierModel, type VernierCommand } from './vernier/dynamics';
@@ -118,10 +119,11 @@ export class VernierFlight {
     return this.pilot.estimate(this.view(s), goal, dt);
   }
 
-  step(s: HullState, goal: Goal | null, dt: number): HullStep {
+  step(s: HullState, goal: Goal | null, dt: number, control?: CruiseLeg | null): HullStep {
     let command: VernierCommand = { accel: ZERO };
     if (goal) {
-      command = this.pilot.steer(this.view(s), goal, dt);
+      const axialHeading = control && this.propulsion.rcsAccelNow(s.propellant) === 0 ? s.heading : undefined;
+      command = limitCommand(control?.command ?? this.pilot.steer(this.view(s), goal, dt), s.vel, dt, control, axialHeading);
     }
     return this.propulsion.step(s, { ...command, dampRotation: true }, dt);
   }

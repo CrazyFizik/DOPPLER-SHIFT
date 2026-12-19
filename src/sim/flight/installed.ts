@@ -2,9 +2,10 @@ import { inertialRatingsFromBlueprint, vernierRatingsFromBlueprint, specFromBlue
 import { ConstantMassVernier, VariableMassVernier } from './vernier/dynamics';
 import { createVernierPilot, VernierFlight } from './installedVernier';
 export { VernierFlight } from './installedVernier';
-import { angleOf, wrapAngle, type Vec2 } from '../vec';
+import { angleOf, dot, fromAngle, length, scale, wrapAngle, type Vec2 } from '../vec';
 import { slewTicks } from './attitude';
 import { ZERO, type Goal, type LegEstimate, type VectorView } from './flightPilot';
+import { limitCommand, type CruiseLeg } from './speedLimit';
 import type { HullState, HullStep } from './hull';
 import { inertialCoastTicks } from './inertial/actuator';
 import { ConstantMassInertial, VariableMassInertial, type InertialCommand, type InertialView } from './inertial/dynamics';
@@ -103,10 +104,10 @@ export class VectorFlight {
     return this.pilot.estimate(this.view(s), goal, dt);
   }
 
-  step(s: HullState, goal: Goal | null, dt: number): HullStep {
+  step(s: HullState, goal: Goal | null, dt: number, control?: CruiseLeg | null): HullStep {
     let command = { accel: ZERO };
     if (goal) {
-      command = this.pilot.steer(this.view(s), goal, dt);
+      command = limitCommand(control?.command ?? this.pilot.steer(this.view(s), goal, dt), s.vel, dt, control);
     }
     const { state, throttle, saturation } = this.propulsion.step(s, command, dt);
     let heading = s.heading;
@@ -174,10 +175,21 @@ export class RateLimitedFlight {
     return this.pilot.estimate(this.view(s), goal, dt);
   }
 
-  step(s: HullState, goal: Goal | null, dt: number): HullStep {
+  step(s: HullState, goal: Goal | null, dt: number, control?: CruiseLeg | null): HullStep {
     let command: AxialCommand = { accel: ZERO };
     if (goal) {
-      command = this.pilot.steer(this.view(s), goal, dt);
+      command = control?.command ?? this.pilot.steer(this.view(s), goal, dt);
+      if (control && !command.ticks && length(command.accel) > 0) {
+        const aim = angleOf(command.accel);
+        const wait = rateLimitedCoastTicks(this.propulsion.maxTurnRate, aim - s.heading, dt);
+        if (wait === 0 || (control.active && wait === 1)) {
+          // A cruise correction changes bearing every tick. Fire along the entry
+          // nose while preparing the new bearing, or a small offset can bar ignition forever.
+          const nose = fromAngle(s.heading);
+          const accel = wait === 0 ? command.accel : scale(nose, Math.max(0, dot(command.accel, nose)));
+          command = limitCommand({ ...command, heading: command.heading ?? aim, accel }, s.vel, dt, control, s.heading);
+        }
+      }
     }
     const { state, throttle, saturation } = this.propulsion.step(s, command, dt);
     return {
@@ -237,10 +249,10 @@ export class InertialFlight {
     return this.pilot.estimate(this.view(s), goal, dt);
   }
 
-  step(s: HullState, goal: Goal | null, dt: number): HullStep {
+  step(s: HullState, goal: Goal | null, dt: number, control?: CruiseLeg | null): HullStep {
     let command: InertialCommand = { accel: ZERO, dampRotation: true };
     if (goal) {
-      command = this.pilot.steer(this.view(s), goal, dt);
+      command = limitCommand(control?.command ?? this.pilot.steer(this.view(s), goal, dt), s.vel, dt, control, s.heading);
     }
     return this.propulsion.step(s, command, dt);
   }

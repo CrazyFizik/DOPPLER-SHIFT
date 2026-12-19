@@ -3,13 +3,131 @@ import { escapeSpeed, orderSpeedLimit, solarEscapeExcess, viewSpeedLimit } from 
 import { createRoute, routeGoalForStep } from '../src/sim/flight/route';
 import { atGoal } from '../src/sim/flight/flightPilot';
 import { ePilotKind } from '../src/sim/flight/enums';
-import { createDefaultFlight, createFlightForecast, goToPoint, setFlightStep, stepFlightState } from '../src/sim/ship/flightState';
+import { addRoutePoint, createDefaultFlight, createFlightForecast, goToPoint, setFlightStep, stepFlightState } from '../src/sim/ship/flightState';
+import { flightTrackExtension } from '../src/game/plotForecast';
 import { applyOrder } from '../src/sim/ship/spaceShip';
 import { createCeresRun, createSectorRun } from '../src/game/sector';
 import { CERES } from '../src/game/ceres/tuning';
-import { length } from '../src/sim/vec';
+import { add, deg, dot, fromAngle, length, normalize, sub, type Vec2 } from '../src/sim/vec';
+
+const bearing = (degrees: number, magnitude: number) => fromAngle(deg(90 - degrees), magnitude);
+
+function movingOrder(distance: number, course: number, speed: number, destination: number, limit: number) {
+  const ship = createDefaultFlight();
+  setFlightStep(ship, 1);
+  ship.keepCourse = true;
+  ship.s.heading = deg(90 - course);
+  ship.s.vel = bearing(course, speed);
+  const point = bearing(destination, distance);
+  goToPoint(ship, point, limit);
+  return { ship, point };
+}
+
+function checkFirstPass(ship: ReturnType<typeof createDefaultFlight>, point: Vec2) {
+  const direction = normalize(sub(point, ship.s.pos));
+  let peak = length(ship.s.vel);
+  const remaining = () => dot(sub(point, ship.s.pos), direction);
+  for (let i = 0; i < 12_000 && remaining() > 0; i++) {
+    stepFlightState(ship);
+    peak = Math.max(peak, length(ship.s.vel));
+  }
+  expect(remaining()).toBeLessThanOrEqual(0);
+  const { vel, propellant } = ship.s;
+  expect(dot(vel, direction)).toBeGreaterThan(0);
+  stepFlightState(ship);
+  expect(ship.route?.finished).toBe(true);
+  for (let i = 0; i < 2_300; i++) stepFlightState(ship);
+  expect(ship.s.vel).toEqual(vel);
+  // The rotation jets may still arrest the last slew.
+  expect(propellant - ship.s.propellant).toBeLessThan(0.01);
+  expect(peak).toBeLessThanOrEqual(ship.route!.speedLimit + 1e-9);
+  return peak;
+}
 
 describe('order speed limits', () => {
+  const start = createDefaultFlight();
+  const viewLimit = viewSpeedLimit(start.flight.view(start.s).accel, 10_000 * 1270 / (2 * 1624));
+
+  it('leaves every step of a sub-limit oblique KEEP transfer unchanged', () => {
+    const { ship, point } = movingOrder(3_500, 43, 1.262, 46, viewLimit);
+    const free = movingOrder(3_500, 43, 1.262, 46, Infinity).ship;
+    let peak = 0;
+    for (let i = 0; i < 1_500; i++) {
+      stepFlightState(free);
+      stepFlightState(ship);
+      peak = Math.max(peak, length(free.s.vel));
+      expect(ship.s).toEqual(free.s);
+      expect(ship.flight.pilot.goal?.pos).toEqual(point);
+    }
+    expect(peak).toBeLessThan(viewLimit);
+    expect(ship.route?.finished).toBe(true);
+  });
+
+  it.each([[4_000, 43, 1.262, 46], [4_500, 223, 1, 220], [30_000, 0, 0, 222]])(
+    'limits a %i km KEEP transfer from %i degrees without a return burn', (distance, course, speed, destination) => {
+      const { ship, point } = movingOrder(distance, course, speed, destination, viewLimit);
+      stepFlightState(ship);
+      expect(ship.flight.pilot.goal?.pos).toEqual(point);
+      expect(checkFirstPass(ship, point)).toBeCloseTo(viewLimit, 5);
+    });
+
+  it('flies through an oblique replot from a departure burn without chasing the old marker', () => {
+    const ship = createDefaultFlight();
+    setFlightStep(ship, 1);
+    goToPoint(ship, bearing(222, 6_000), 4.75);
+    for (let i = 0; i < 2_160; i++) stepFlightState(ship);
+    const point = bearing(221, 7_525);
+    ship.keepCourse = true;
+    goToPoint(ship, point, viewSpeedLimit(ship.flight.view(ship.s).accel, 3_910));
+    checkFirstPass(ship, point);
+  });
+
+  it.each([0, 45, 90])('meets a capped VIA on the first pass through a %i degree bend', turn => {
+    const { ship, point } = movingOrder(10_000, 43, 0, 43, 3.35);
+    const end = add(point, bearing(43 + turn, 8_000));
+    addRoutePoint(ship, end, 3.35);
+    let peak = 0;
+    let closest = Infinity;
+    let backwards = false;
+    for (let i = 0; i < 4_500 && ship.route!.index === 0; i++) {
+      stepFlightState(ship);
+      peak = Math.max(peak, length(ship.s.vel));
+      closest = Math.min(closest, length(sub(ship.s.pos, point)));
+      if (dot(ship.s.vel, point) < 0) backwards = true;
+    }
+    expect(backwards).toBe(false);
+    expect(closest).toBeLessThan(0.002);
+    expect(ship.route!.index).toBe(1);
+    expect(peak).toBeLessThanOrEqual(3.35 + 1e-9);
+    checkFirstPass(ship, end);
+  });
+
+  it('joins the forward course instead of reversing after an unreachable late turn', () => {
+    const { ship } = movingOrder(6_000, 0, 0, 222, 4.75);
+    for (let i = 0; i < 2_500; i++) stepFlightState(ship);
+    const point = bearing(221, 7_525);
+    const direction = normalize(sub(point, ship.s.pos));
+    const side = { x: -direction.y, y: direction.x };
+    goToPoint(ship, point, viewSpeedLimit(ship.flight.view(ship.s).accel, 3_910));
+    expect(length(ship.s.vel)).toBeGreaterThan(ship.route!.speedLimit);
+    let minProgress = Infinity;
+    let crossed = false;
+    for (let i = 0; i < 4_000 && !ship.route!.finished; i++) {
+      stepFlightState(ship);
+      minProgress = Math.min(minProgress, dot(ship.s.vel, direction));
+      if (!crossed && dot(sub(ship.s.pos, point), direction) > 0) {
+        crossed = true;
+        expect(Math.abs(dot(sub(ship.s.pos, point), side))).toBeGreaterThan(50);
+        expect(ship.route!.finished).toBe(false);
+      }
+    }
+    expect(crossed).toBe(true);
+    expect(minProgress).toBeGreaterThan(0);
+    expect(ship.route!.finished).toBe(true);
+    expect(Math.abs(dot(sub(ship.s.pos, point), side))).toBeLessThan(0.01);
+    expect(Math.abs(dot(ship.s.vel, side))).toBeLessThan(1e-5);
+  });
+
   function plotEast(distance: number, keep: boolean) {
     const { duel: { player, encounter } } = createCeresRun(undefined, 7);
     const ship = player.helm;
@@ -58,9 +176,13 @@ describe('order speed limits', () => {
     expect(ship.s.pos.x).toBeGreaterThan(point.x);
     stepFlightState(ship);
     expect(ship.route?.finished).toBe(false);
+    const track = createFlightForecast().updateWithEnd(ship, ship.version, 2);
+    expect(flightTrackExtension(track)?.waypoints).toEqual([]);
+    addRoutePoint(ship, add(point, { x: 5_000, y: 0 }), ship.route!.speedLimit);
+    expect(ship.route?.index).toBe(1);
   });
 
-  it('forecasts the actual stop at 20,000 km after matching the moving cruise reference', () => {
+  it('forecasts the actual stop at 20,000 km through the coast at the speed limit', () => {
     const { ship, point } = plotEast(20_000, false);
     const { end, stopped } = createFlightForecast().updateWithEnd(ship, ship.version, 8_000);
     expect(stopped).toBe(true);
@@ -94,6 +216,7 @@ describe('order speed limits', () => {
       let t = 0;
       for (; t < 20_000; t++) {
         stepFlightState(ship);
+        if (t === 0) expect(ship.flight.pilot.goal?.pos).toEqual({ x: distance, y: 0 });
         peak = Math.max(peak, length(ship.s.vel));
         farthest = Math.max(farthest, ship.s.pos.x);
         if (ship.flight.pilot.arrived && ship.route?.cruise?.active === false) break;
@@ -101,7 +224,7 @@ describe('order speed limits', () => {
       expect(length(ship.s.vel)).toBeLessThan(1e-3);
       expect(Math.abs(ship.s.pos.x - distance)).toBeLessThan(1);
       expect(farthest - distance).toBeLessThan(1);
-      expect(peak).toBeLessThan(1.03 * limit);
+      expect(peak).toBeLessThanOrEqual(limit + 1e-9);
       // Within 2 % of the ideal burn, coast, burn time d/V + V/A.
       expect(t).toBeLessThan(1.02 * (distance / limit + limit / accel));
     }

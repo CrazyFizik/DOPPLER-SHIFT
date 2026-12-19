@@ -20,7 +20,7 @@ export interface Route {
   legOrder?: { index: number; next?: Vec2; stop: boolean; pilot: ePilotKind; goal: Goal };
   /** Speed limit the order fixed for the whole route, km/s relative to each point (speedLimit.ts). */
   speedLimit: number;
-  /** The current leg's coast reference under that limit, immutable once made. */
+  /** Current speed control. A forecast shares it only until the next step. */
   cruise: CruiseLeg | null;
 }
 
@@ -56,7 +56,7 @@ export function routeGoal(route: Route, currentAccel: number, stopAtEnd = true, 
     if (pilot?.kind === ePilotKind.Reactive && acceleration === 0 && length(incoming) > 0 && length(outgoing) > 0
         && length(add(normalize(incoming), normalize(outgoing))) > 2 * roundingBound(4)) goal.ballisticVia = true;
   }
-  return goal;
+  return limitArrival(goal, route.speedLimit);
 }
 
 function assignLeg(route: Route, accel: number, stop: boolean, pilot: RoutePilot, view: RouteView): Goal {
@@ -80,15 +80,18 @@ export function routeGoalForStep(route: Route, pilot: RoutePilot & Pick<FlightPi
   if (route.finished) return null;
   route.legAccel ??= accel;
   let goal = assignLeg(route, accel, stopAtEnd, pilot, ship);
-  const previous = pilot.goal;
+  // A capped turn may have started on the very first tick, before the free
+  // transfer pilot had to steer. Check the actual waypoint at its deadline.
+  const previous = route.cruise?.turn?.left === 0 && route.cruise.index === route.index ? goal : pilot.goal;
   const samePoint = previous && previous.pos.x === goal.pos.x && previous.pos.y === goal.pos.y;
   if (samePoint && pilot.hasArrived(ship, previous, dt)) {
     if (route.index < route.points.length - 1) {
       route.index++;
       route.legAccel = accel;
       goal = assignLeg(route, accel, stopAtEnd, pilot, ship);
-    } else if (!stopAtEnd && pilot.hasArrived(ship, limitArrival(goal, route.speedLimit), dt)) {
+    } else if (!stopAtEnd && pilot.hasArrived(ship, goal, dt)) {
       route.finished = true;
+      route.cruise = null;
       return null;
     }
   }
