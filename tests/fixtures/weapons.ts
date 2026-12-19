@@ -65,7 +65,8 @@ export function lockAndRefine({ player, raider, step, order }: ReturnType<typeof
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track: number });
   const track = player.sensors.contacts.Records.find((item) => item.number === number)!;
-  for (let s = 0; s < 3_600 && track.uncertainty > REFINED_KM; s += 10) step(10);
+  for (let s = 0; s < 3_600 && (!player.units.avionics.fireControl.HasSolution || track.uncertainty > REFINED_KM); s += 10) step(10);
+  expect(player.units.avionics.fireControl.HasSolution).toBe(true);
   expect(track.uncertainty).toBeLessThan(REFINED_KM);
   return number;
 }

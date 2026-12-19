@@ -3,6 +3,7 @@ import { radarSwitchOrders } from '../src/input/bridgeRadar';
 import { attachInput, commandBindings } from '../src/input/input';
 import { followShip, recenterOnShip, type Camera } from '../src/render/camera';
 import { vec } from '../src/sim/vec';
+import { createRunOverlay } from '../src/ui/runOverlay';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -57,17 +58,23 @@ test('right click navigates and keeps tracking; a middle drag pans until V recen
   expect(cam.followOffset).toEqual(vec(0, 0));
 });
 
-function bindInput(shortcutAvailable?: (key: string) => boolean) {
-  const keyboard = new EventTarget();
-  vi.stubGlobal('window', keyboard);
-  const document = Object.assign(new EventTarget(), { hidden: false });
+function salvoControl(hidden: boolean) {
   const heldClass = new Set<string>();
   const button = Object.assign(new EventTarget(), {
+    hidden, heldClass,
     disabled: false,
     setPointerCapture: vi.fn(),
     classList: { add: (name: string) => heldClass.add(name), remove: (name: string) => heldClass.delete(name) },
-    closest: (selector: string): EventTarget | null => selector === 'button' ? button : null,
+    closest: (selector: string): EventTarget | null => selector === 'button' || (selector === '[hidden]' && button.hidden) ? button : null,
   });
+  return button;
+}
+
+function bindInput(shortcutAvailable?: (key: string) => boolean, keyboard = new EventTarget()) {
+  vi.stubGlobal('window', keyboard);
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const button = salvoControl(false);
+  const weapon = salvoControl(true);
   const canvas = Object.assign(new EventTarget(), {
     ownerDocument: document,
     setPointerCapture() {},
@@ -79,15 +86,32 @@ function bindInput(shortcutAvailable?: (key: string) => boolean) {
     openPilots: vi.fn(), openIntegration: vi.fn(), openSimulationStep: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), pursue: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
     recenter: vi.fn(), zoom: vi.fn(), toggleSpectrumHistory: vi.fn(), toggleVesselFilter: vi.fn(),
   };
-  const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers, shortcutAvailable, button as unknown as HTMLButtonElement);
+  const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers,
+    shortcutAvailable, button as unknown as HTMLButtonElement, weapon as unknown as HTMLButtonElement);
   const press = (code: string, key: string, modifiers: KeyboardEventInit = {}) => {
     const event = Object.assign(new Event('keydown', { cancelable: true }), { code, key, ...modifiers });
     keyboard.dispatchEvent(event);
     return event.defaultPrevented;
   };
   const release = (code: string, key: string) => keyboard.dispatchEvent(Object.assign(new Event('keyup', { cancelable: true }), { code, key }));
-  return { handlers, press, release, canvas, cancelPlotGesture, camera: () => camera, document, keyboard, button, heldClass };
+  return { handlers, press, release, canvas, cancelPlotGesture, camera: () => camera, document, keyboard, button, weapon, heldClass: button.heldClass };
 }
+
+test('only a plain right-click on NAV asks to pursue a contact at the destination', () => {
+  const { canvas, handlers } = bindInput();
+  function click(button: number, shiftKey = false): void {
+    for (const type of ['pointerdown', 'pointerup']) {
+      canvas.dispatchEvent(Object.assign(new Event(type), { button, shiftKey, clientX: 300, clientY: 200, pointerId: 1 }));
+    }
+  }
+  click(2);
+  expect(handlers.goTo).toHaveBeenLastCalledWith(expect.anything(), false, true);
+  click(2, true);
+  expect(handlers.goTo).toHaveBeenLastCalledWith(expect.anything(), true, false);
+  Object.assign(handlers, { activeTool: () => 'course' });
+  click(0);
+  expect(handlers.goTo).toHaveBeenLastCalledWith(expect.anything(), false);
+});
 
 test('opening a picker cancels a plot click or pan even when the pointer is released after closing', function () {
   const input = bindInput();
@@ -184,7 +208,9 @@ test('HUD and keyboard share canonical command keys; unknown keys leave the even
   // Q: COAST, on any layout.
   press('KeyQ', 'й');
   expect(handlers.coast).toHaveBeenCalledOnce();
-  expect(press('KeyL', 'д')).toBe(false);
+  expect(press('KeyL', 'l')).toBe(true);
+  expect(press('KeyL', 'д')).toBe(true);
+  expect(handlers.toggleVesselFilter).toHaveBeenCalledTimes(2);
   // ;: PURSUE, on any layout (the key carries Ж on a Russian one).
   expect(press('Semicolon', 'ж')).toBe(true);
   expect(handlers.pursue).toHaveBeenCalledOnce();
@@ -231,6 +257,39 @@ test('N and its HUD button toggle MTI once per press', () => {
   expect(handlers.toggleRadar).not.toHaveBeenCalled();
 });
 
+function bindRunOverlay() {
+  const keyboard = new EventTarget();
+  const panel = { hidden: false, setAttribute() {}, querySelector: () => new EventTarget() };
+  vi.stubGlobal('window', keyboard);
+  vi.stubGlobal('document', { createElement: () => panel });
+  const newRun = vi.fn();
+  createRunOverlay({ append() {} } as HTMLElement, newRun);
+  return { ...bindInput(undefined, keyboard), panel, newRun };
+}
+
+test.each([['KeyN', 'n'], ['KeyN', 'т'], ['', 'N']])('NEW RUN takes %s (%s) from MTI only on the loss screen', (code, key) => {
+  const { handlers, panel, press, newRun } = bindRunOverlay();
+  expect(press(code, key)).toBe(true);
+  expect(handlers.toggleMti).toHaveBeenCalledOnce();
+  expect(newRun).not.toHaveBeenCalled();
+  panel.hidden = false;
+  expect(press(code, key)).toBe(true);
+  expect(newRun).toHaveBeenCalledOnce();
+  expect(handlers.toggleMti).toHaveBeenCalledOnce();
+});
+
+test('NEW RUN ignores modified, repeated, composing and already handled N presses', () => {
+  const { keyboard, panel, press, newRun } = bindRunOverlay();
+  panel.hidden = false;
+  for (const modifier of ['ctrlKey', 'altKey', 'metaKey', 'shiftKey', 'repeat', 'isComposing']) {
+    press('KeyN', 'n', { [modifier]: true });
+  }
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { code: 'KeyN', key: 'n' });
+  event.preventDefault();
+  keyboard.dispatchEvent(event);
+  expect(newRun).not.toHaveBeenCalled();
+});
+
 test('all flight and camera shortcuts keep their physical keys on another layout', () => {
   const { handlers, press } = bindInput();
   for (const [code, key] of [
@@ -254,10 +313,12 @@ test('browser modifier shortcuts and repeated keydown leave game actions untouch
     expect(press('Equal', '+', modifiers)).toBe(false);
     expect(press('Space', ' ', modifiers)).toBe(false);
     expect(press('Digit2', '2', modifiers)).toBe(false);
+    expect(press('KeyL', 'д', modifiers)).toBe(false);
   }
   expect(handlers.zoom).not.toHaveBeenCalled();
   expect(handlers.stop).not.toHaveBeenCalled();
   expect(handlers.fireTube).not.toHaveBeenCalled();
+  expect(handlers.toggleVesselFilter).not.toHaveBeenCalled();
 });
 
 test('Space starts once and releases even when focus moves before keyup', () => {
@@ -290,8 +351,13 @@ test('SALVO respects text fields and native Space on other focused buttons', () 
   expect(input.handlers.endSalvo).toHaveBeenCalledOnce();
 });
 
-test('pointer-focused bridge controls leave Space to SALVO even without a target; keyboard focus and forms keep native activation', () => {
+test.each(['NAV', 'WPN'])('%s uses the visible SALVO after a pointer click and preserves native keyboard focus', station => {
   const input = bindInput();
+  input.button.hidden = station !== 'NAV';
+  input.weapon.hidden = station !== 'WPN';
+  const visible = station === 'NAV' ? input.button : input.weapon;
+  const hidden = station === 'NAV' ? input.weapon : input.button;
+  hidden.disabled = true;
   const radar = { closest: (s: string): object | null => s === 'button' ? radar : null };
   function at(type: string, target: object, props: object = {}) {
     const event = Object.assign(new Event(type, { cancelable: true }), props);
@@ -303,12 +369,16 @@ test('pointer-focused bridge controls leave Space to SALVO even without a target
   at('pointerdown', radar, { button: 0 });
   at('focusin', radar);
   expect(space(radar)).toBe(true);
+  expect(visible.heldClass.has('is-held')).toBe(true);
+  expect(hidden.heldClass.has('is-held')).toBe(false);
   input.release('Space', ' ');
+  expect(visible.heldClass.has('is-held')).toBe(false);
   expect(input.handlers.startSalvo).toHaveBeenCalledOnce();
-  input.button.disabled = true;
+  hidden.disabled = false;
+  visible.disabled = true;
   expect(space(radar)).toBe(true);
   expect(input.handlers.startSalvo).toHaveBeenCalledOnce();
-  input.button.disabled = false;
+  visible.disabled = false;
   input.press('Tab', 'Tab');
   expect(space(radar)).toBe(false);
   const formButton = { closest: (s: string): object | null => s === 'button' || s.includes('form') ? formButton : null };
@@ -316,6 +386,10 @@ test('pointer-focused bridge controls leave Space to SALVO even without a target
   at('focusin', formButton);
   expect(space(formButton)).toBe(false);
   expect(input.handlers.startSalvo).toHaveBeenCalledOnce();
+  expect(space(visible)).toBe(true);
+  input.release('Space', ' ');
+  expect(input.handlers.startSalvo).toHaveBeenCalledTimes(2);
+  expect(input.handlers.endSalvo).toHaveBeenCalledTimes(2);
 });
 
 test('pointer SALVO captures the primary pointer and a completed tap has no second click action', () => {

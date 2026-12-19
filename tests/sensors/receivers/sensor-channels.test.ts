@@ -18,7 +18,7 @@ test('frequent ESM bearings preserve the FCR velocity estimate on a silent trans
     applyOrder(observer, { kind: 'radar', on: true });
     applyOrder(observer, { kind: 'fireControl', on: true });
     applyOrder(observer, { kind: 'radarRange', km: 13000 });
-    for (let i = 0; i < 3; i++) stepEncounter(encounter, 1);
+    for (let i = 0; i < 60; i++) stepEncounter(encounter, 1);
     const track = observer.sensors.contacts.RecordByKey(target.id)!.number;
     applyOrder(observer, { kind: 'lock', track });
     for (let i = 0; i < 120; i++) stepEncounter(encounter, 1);
@@ -40,9 +40,11 @@ function fireControlLook(searchHealth: number, fireControlHealth: number, search
   if (!searchHealth) units.radar.Destroy();
   if (fireControlHealth < 1) units.fireControl.ApplyFault(eUnitStatus.Damaged, () => 3600);
   for (const unit of [units.esm, units.irst, units.pcl]) unit.Destroy();
-  const log = frame(0);
-  fix(log, target.id, target.helm.s, { refinement: 0.02 });
-  owner.sensors.contacts.Integrate(log.Looks, 0, owner.helm.s, () => target.helm.s);
+  for (const time of [-2, -1, 0]) {
+    const log = frame(time);
+    fix(log, target.id, target.helm.s, { refinement: 0.02 });
+    owner.sensors.contacts.Integrate(log.Looks, time, owner.helm.s, () => target.helm.s);
+  }
   const track = owner.sensors.contacts.Records[0];
   applyOrder(owner, { kind: 'fireControl', on: true });
   applyOrder(owner, { kind: 'lock', track: track.number });

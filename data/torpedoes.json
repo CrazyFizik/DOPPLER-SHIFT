@@ -50,7 +50,7 @@
   },
   "arm": {
     "code": "ARM",
-    "law": "pursuit",
+    "law": "proportional",
     "turnFloorFraction": 0,
     "name": "Anti-radiation torpedo, passive seeker",
     "dryMass_kg": 75,

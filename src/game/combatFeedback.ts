@@ -4,6 +4,7 @@ import { eDisarmReason } from '../sim/weapons/enums';
 import { eContactCall } from '../sim/sensors/enums';
 import { ePowerState, eShipLoss, eUnitStatus } from '../sim/ship/enums';
 import { eReport } from './enums';
+import { EquipmentLabels } from './EquipmentLabels';
 import { bearingCall, reportLine, roundCall, trackCall, type ReportLine } from './reports';
 
 export interface CombatFeedbackEntry extends ReportLine {
@@ -71,7 +72,7 @@ function describe(report: CombatReport): ReportLine {
     case 'collateral': return reportLine(eReport.NeutralHit, { w: roundCall(report.weapon) });
     case 'expired': return reportLine(SAFED[report.reason], { w: roundCall(report.weapon) });
     case 'damage': return reportLine(eReport.HullHit, { side: report.side.toUpperCase(), hull: Math.round(report.hull) });
-    case 'casualty': return reportLine(CASUALTY[report.status], { unit: report.unit.toUpperCase() });
+    case 'casualty': return reportLine(CASUALTY[report.status], { unit: EquipmentLabels[report.unit].Code });
     case 'power': {
       const restored = report.state === ePowerState.On;
       const pair = POWER_REPORTS[restored ? report.from : report.state] ?? POWER_REPORTS[ePowerState.Down];

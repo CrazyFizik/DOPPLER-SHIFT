@@ -1,0 +1,44 @@
+.pursuit-range {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0 12px 12px;
+  width: min(292px, 100vw - 16px);
+  max-width: none;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--dim);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 50%);
+}
+
+.pursuit-range::backdrop { background: transparent; }
+.pursuit-range h2 {
+  margin: 0 -12px 10px;
+  padding: 5px 12px;
+  background: var(--box-head);
+  color: var(--phosphor);
+  font: inherit;
+  letter-spacing: .15em;
+  border-bottom: 1px solid var(--box-edge);
+}
+
+.pursuit-range label, .pursuit-range footer { display: flex; align-items: center; gap: 10px; }
+.pursuit-range input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 16px;
+  text-align: right;
+  background: var(--bg);
+  border: 1px solid var(--dim);
+  color: var(--phosphor);
+}
+
+.pursuit-range input:focus { outline: 1px solid var(--accent); }
+.pursuit-range p { margin: 5px 0 10px; font-size: 12px; color: var(--label); }
+.pursuit-range input[aria-invalid="true"], .pursuit-range:has([aria-invalid="true"]) p { color: var(--warn); }
+.pursuit-range button { flex: 1; white-space: nowrap; }
+.pursuit-range button:first-child:enabled { border-color: var(--dim); color: var(--phosphor); }

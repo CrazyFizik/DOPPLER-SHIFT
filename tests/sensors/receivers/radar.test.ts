@@ -3,7 +3,9 @@ import { SIM_DT } from '../../../src/sim/clock';
 import { createRng } from '../../../src/sim/rng';
 import { emptyEnvironment } from '../../../src/sim/ship/encounter';
 import { applyOrder } from '../../../src/sim/ship/spaceShip';
-import { createRadar, stepLockDwell, stepRadar, lockInterval } from '../../../src/sim/sensors/radar';
+import { createRadar, stepLockDwell, stepRadar, lockInterval, rawReturns } from '../../../src/sim/sensors/radar';
+import { LookLog } from '../../../src/sim/sensors/Look';
+import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { detectionProbability, SNR_REF, thresholdFor } from '../../../src/sim/sensors/signature';
 import { searchRange, searchSnrPerM2 } from '../../../src/sim/sensors/radarEquation';
 import { RADARS } from '../../../src/sim/sensors/radarBlueprints';
@@ -35,6 +37,52 @@ test('the search radar equation: 480 kW, 6 m², 150 K, 6 dB, a minute over the w
   // A frame k times longer sees k^(1/4) farther; the coated corvette in profile is 256 m².
   expect(searchRange(wholeSky, 960, 1_000, SNR_REF) / searchRange(wholeSky, 60, 1_000, SNR_REF)).toBeCloseTo(2, 10);
   expect(REFERENCE_RCS).toBeCloseTo(256, 6);
+});
+
+test('a noise excursion cannot give a zero-RCS flare a search plot or invalid display coordinates', () =>
+{
+  const radar = { ...createRadar(), on: true, range_km: 20_000 };
+  const flare = at(2, 2_000, 0, { kind: eObjectKind.Flare, rcs: 0, ir: 1, aspectDependent: false });
+  const log = new LookLog(1);
+  // The first draw is 0.0000715, below Pfa. Noise may paint an anonymous return.
+  const plots = stepRadar(radar, at(1, 0, 0), [flare], emptyEnvironment(), 1, 1, createRng(14056), log);
+  const paint = rawReturns(radar.spec, log.Looks, () => null, [], createRng(1));
+  for (const pos of paint) expect([pos.x, pos.y].every(Number.isFinite)).toBe(true);
+  expect(plots.filter(plot => plot.objectId === flare.id)).toEqual([]);
+  expect(log.Looks.some(look => look.Detected && look.Source === flare.id)).toBe(false);
+});
+
+test('a signal too small for finite inverse SNR cannot overflow the cross-range error', () =>
+{
+  const radar = { ...createRadar(), on: true, range_km: 20_000 };
+  const target = at(2, 2_000, 0, { rcs: 1e-315, aspectDependent: false });
+  const plots = stepRadar(radar, at(1, 0, 0), [target], emptyEnvironment(), 1, 1, createRng(14056));
+  expect(plots.every(plot => Number.isFinite(plot.errCross))).toBe(true);
+  expect(plots.some(plot => plot.objectId === target.id)).toBe(false);
+});
+
+test('only the ship contributes a search hit when a zero-RCS flare shares its cell', () =>
+{
+  const radar = { ...createRadar(), on: true, range_km: 20_000 };
+  const ship = at(2, 2_000, 0);
+  const flare = at(3, 2_000, 0, { kind: eObjectKind.Flare, rcs: 0, ir: 1, aspectDependent: false });
+  const log = new LookLog(1);
+  const plots = stepRadar(radar, at(1, 0, 0), [flare, ship], emptyEnvironment(), 1, 1, createRng(14056), log);
+  const hits = plots.filter(plot => plot.objectId !== null);
+  expect(hits.map(plot => plot.objectId)).toEqual([ship.id]);
+  expect([hits[0].pos.x, hits[0].pos.y, hits[0].range].every(Number.isFinite)).toBe(true);
+  expect(log.Looks.filter(look => look.Detected && look.Source !== null).map(look => look.Source)).toEqual([ship.id]);
+});
+
+test('a target outside the Doppler passband gives a search miss and no folded image', () =>
+{
+  const radar = { ...createRadar(), on: true, range_km: 20_000 };
+  const fast = { vel: { x: 100, y: 0 } };
+  const log = new LookLog(1);
+  stepRadar(radar, at(1, 0, 0), [at(2, 2_000, 0, fast), at(3, 22_000, 0, fast)],
+    emptyEnvironment(), 1, 1, createRng(14056), log, createRng(14056));
+  expect(log.Looks.filter(look => look.Absorbed)).toEqual([]);
+  expect(log.Looks.filter(look => look.Source === 2)).toMatchObject([{ Detected: false, Snr: 0 }]);
 });
 
 test('one receiver frame puts co-channel interference on the emitter bearing and a channel change removes it', () => {
@@ -107,7 +155,7 @@ test('fire control in standby produces no plots; a held contact is the only sour
   expect(observe(null).some(plot => plot.objectId === 3)).toBe(true);
 });
 
-test('the navigation MTI switch filters the search plot even when fire control measures the same contact on the same tick', () => {
+test('one MTI switch filters search and fire control independently on the same tick', () => {
   const own = at(1, 0, 0);
   const target = at(2, 5_000, 0);
   const environment = emptyEnvironment();
@@ -126,10 +174,10 @@ test('the navigation MTI switch filters the search plot even when fire control m
   expect(sample(true, false, true)).toHaveLength(0);
   const fcOnly = sample(false, true, false);
   expect(fcOnly).toHaveLength(1);
-  expect(sample(false, true, true)).toEqual(fcOnly);
+  expect(sample(false, true, true)).toHaveLength(0);
   const both = sample(true, true, false);
   expect(both).toHaveLength(2);
-  expect(sample(true, true, true)).toEqual([both[1]]);
+  expect(sample(true, true, true)).toHaveLength(0);
 });
 
 test('a LOCK searches our estimate of the target, not the target: outside that area nothing answers', () => {

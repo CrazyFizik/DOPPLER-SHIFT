@@ -1,5 +1,9 @@
 import { massBudget, type ShipBlueprint } from '../../sim/blueprints';
+import { solarEscapeExcess } from '../../sim/flight/speedLimit';
 import { CERES } from './tuning';
+
+/** Every route order in the sector is capped at the level's escape ceiling (speedLimit.ts). */
+const CEILING = solarEscapeExcess(CERES.sunMu, CERES.semiMajorAxis, CERES.eccentricity);
 
 /** Fleet planning estimates. The M8 helm still flies the actual journey. */
 export class Passage
@@ -11,10 +15,13 @@ export class Passage
         return bp.thruster.engine.thrust_kN / massBudget(bp).wet / 1000;
     }
 
-    /** Rated full-load acceleration in km/s², applied for e times the reference interval. */
+    /** The level's speed ceiling in km/s. No planned passage may exceed it. */
+    public static get Ceiling(): number { return CEILING; }
+
+    /** Rated full-load acceleration in km/s², applied for e times the reference interval, within the ceiling. */
     public static Speed(bp: ShipBlueprint): number
     {
-        return Passage.Acceleration(bp) * Math.E * CERES.burnScale_s;
+        return Math.min(CEILING, Passage.Acceleration(bp) * Math.E * CERES.burnScale_s);
     }
 
     public static Group(ships: readonly ShipBlueprint[]): number
@@ -52,7 +59,7 @@ export class Passage
     {
         const mass = massBudget(bp);
         const accel = bp.thruster.engine.thrust_kN / (mass.dry + mass.propellant * fuel) / 1000;
-        return 2 * Math.min(speed, Math.sqrt(accel * distance));
+        return 2 * Math.min(speed, CEILING, Math.sqrt(accel * distance));
     }
 
     /** Infinity keeps the M8 time-optimal GO TO uninterrupted. Allow an economical return. */
@@ -68,7 +75,7 @@ export class Passage
     {
         if (distance <= 0) return 0;
         const a = Passage.Acceleration(bp);
-        const peak = Math.min(Math.sqrt(a * distance), speed);
+        const peak = Math.min(Math.sqrt(a * distance), speed, CEILING);
         return Math.ceil(distance / peak + peak / a);
     }
 }

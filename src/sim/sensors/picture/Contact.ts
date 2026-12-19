@@ -1,5 +1,5 @@
 import { length, sub, wrapAngle, type Vec2 } from '../../vec';
-import { eEmitterKind, eTrackMode, eTrackSource, eTrackStatus, type eExistenceModel, eObservationChannel, eSearchStage } from '../enums';
+import { eEmitterKind, eTrackMode, eTrackSource, eTrackStatus, eExistenceModel, eObservationChannel, eSearchStage } from '../enums';
 import type { Look } from '../Look';
 import type { BearingPlot } from '../observation';
 import type { RadarPlot } from '../radar';
@@ -15,6 +15,7 @@ import { RangeEstimate } from './RangeEstimate';
 import type { CooperativeReport, Kinematics, SourceState } from './IContactPicture';
 import { ChannelSighting } from './ChannelSighting';
 import { Existence } from './existence/Existence';
+import { RadarVisits } from './existence/RadarVisits';
 import { ExistenceLaw } from './existence/ExistenceLaw';
 import { SpeedError } from './SpeedError';
 
@@ -89,6 +90,7 @@ export class Contact
 
     private _confirmed = false;
     private _everRanged = false;
+    private _rangeConfirmedAt = -Infinity;
     private _courseKnown = false;
     private _matured = false;
     private _dropped = false;
@@ -214,18 +216,26 @@ export class Contact
     public Take(look: Look, model: eExistenceModel, random: () => number): void
     {
         const sensor = look.Sensor;
+        if (model === eExistenceModel.RadarVisits && sensor !== eTrackSource.Radar) model = eExistenceModel.Sequential;
         const expected = DetectionChances.Of(sensor, look.Snr);
         // Only an echo's amplitude is measured against the threshold (Swerling I).
         const signal = DetectionChances.IsRanged(sensor) ? ExistenceLaw.SignalGain(look.Snr) : 0;
         const channel = this._channels.get(look.Channel);
-        if (channel && channel.Existence.Status !== eTrackStatus.Lost)
-        {
+        // The live FCR has already voted on this dwell. Its gate can follow a new echo
+        // through a split without asking that echo for another three confirmations.
+        const credit = model === eExistenceModel.RadarVisits && look.Channel === eObservationChannel.FireControl
+            && look.Plot && 'lockHits' in look.Plot ? look.Plot.lockHits : undefined;
+        if (credit === undefined && channel?.CanContinue(look.Time))
             channel.Take(look, expected.pd, expected.pfa, signal);
-            return;
+        else
+        {
+            const existence = credit === undefined ? Existence.Create(model, expected.pd, expected.pfa, random, signal)
+                : new RadarVisits(credit);
+            if (channel) channel.Restart(existence, look);
+            else this._channels.set(look.Channel, new ChannelSighting(existence, look));
         }
-        const existence = Existence.Create(model, expected.pd, expected.pfa, random, signal);
-        if (channel) channel.Restart(existence, look);
-        else this._channels.set(look.Channel, new ChannelSighting(existence, look));
+        if (!this._everRanged && model === eExistenceModel.RadarVisits && this._channels.get(look.Channel)?.Confirmed)
+            this._rangeConfirmedAt = look.Time;
     }
 
     /** Whether a range has fixed this contact's estimate. */
@@ -286,6 +296,7 @@ export class Contact
         this._radarRadialAt = -Infinity;
         this._radialMeasured = false;
         this._everRanged = false;
+        this._rangeConfirmedAt = -Infinity;
         this._matured = false;
         this._courseKnown = false;
         this.Refresh(time, this._own);
@@ -334,8 +345,9 @@ export class Contact
         if (this._everRanged)
         {
             const lastHit = Math.max(this._range.LastHit, this._bearing.LastHit);
-            if (rangedHeld) this._courseKnown = this.CourseKnown();
-            if (rangedHeld && this._courseKnown) this._matured = true;
+            // Confirmation earns a fix. A later measurement must earn the course.
+            if (rangedHeld) this._courseKnown = this._range.LastHit > this._rangeConfirmedAt && this.CourseKnown();
+            if (rangedHeld && (this._courseKnown || Number.isFinite(this._rangeConfirmedAt))) this._matured = true;
             if (rangedHeld) this.SetMode(this._courseKnown ? eTrackMode.Tracking : eTrackMode.Acquiring, eTrackStatus.Confirmed);
             else if (!this._matured)
             {
@@ -652,7 +664,8 @@ export class Contact
     {
         if (!this._range.Placed) return false;
         const sigma = this._range.Error.VelocitySigmaAt(this._time, this._range.Noise);
-        return sigma < SENSOR_TUNING.classifier.course * this._range.SourceSpeed || sigma < SENSOR_TUNING.tracker.courseKnownFloor_kms;
+        const limit = Math.max(SENSOR_TUNING.classifier.course * this._range.SourceSpeed, SENSOR_TUNING.tracker.courseKnownFloor_kms);
+        return sigma < limit * (this._courseKnown ? SENSOR_TUNING.tracker.courseReleaseRatio : 1);
     }
 
     /**

@@ -52,7 +52,7 @@ export class CeresFleet
             Label: station.name.toUpperCase() + ' / APPROACH', Reason: 'Watch arrivals and report disturbances.',
             Radius: CERES.area, Weight: 1, Voyage: null, Cause: null, Standing: true,
         };
-        const post = createRng(mix(_run.seed, 7248))() < 0.5 ? 0 : 1;
+        const post = Math.floor(createRng(mix(_run.seed, 7248))() * _deployment.RoyalPosts.length);
         const roster: FleetSlot[] = [];
         if (_deployment.Roster) roster.push(..._deployment.Roster(imperial, _deployment));
         else if (imperial)
@@ -64,12 +64,15 @@ export class CeresFleet
         {
             const ambush = this.Draw(eGroupTemplate.EscortGroup, 7251);
             const watch = this.Draw(eGroupTemplate.EscortGroup, 7252, local);
-            const line = this.Draw(eGroupTemplate.TacticalGroup, 7245 + post, _deployment.RoyalPosts[post]);
+            // Each post keeps its own draw stream. The reserve TG takes the next post round.
+            const streams = [7245, 7246, 7249];
+            const line = this.Draw(eGroupTemplate.TacticalGroup, streams[post], _deployment.RoyalPosts[post]);
+            const spare = (post + 1) % streams.length;
             // The first three slots are mandatory. Only optional trailing hulls can stay behind.
             const places = this._hullLimit - ambush.Designs.length - watch.Designs.length - 1;
             roster.push(ambush, watch, { Designs: [sentinel] },
                 { ...line, Designs: line.Designs.slice(0, Math.max(3, places)) },
-                { ...this.Draw(eGroupTemplate.TacticalGroup, 7246 - post, _deployment.RoyalPosts[1 - post]), Reserve: true },
+                { ...this.Draw(eGroupTemplate.TacticalGroup, streams[spare], _deployment.RoyalPosts[spare]), Reserve: true },
                 { ...this.Draw(eGroupTemplate.EscortGroup, 7247), Reserve: true, Charter: true },
                 { Reserve: true, Designs: [sentinel] });
         }

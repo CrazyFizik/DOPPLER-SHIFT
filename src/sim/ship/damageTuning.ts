@@ -3,7 +3,7 @@ import { eRepairDifficulty } from './enums';
 /** Ship damage and recovery. All durations are simulated seconds. */
 export const DAMAGE_TUNING = {
     quadrant_deg: 45,
-    internalFactor: 0.5,
+    internalFactor: 1,
     damagedOutput: 0.5,
     identificationRate: 0.5,
     damagedFlow: 1.25,

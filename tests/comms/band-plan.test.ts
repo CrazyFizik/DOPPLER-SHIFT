@@ -3,6 +3,7 @@
  */
 import { expect, test } from 'vitest';
 import comms from '../../data/comms.json';
+import { FleetCommand } from '../../src/sim/ai/fleetCommand';
 import { BandPlan } from '../../src/sim/comms/BandPlan';
 import { LinkBudget } from '../../src/sim/comms/LinkBudget';
 import { eCommsNet } from '../../src/sim/comms/enums';
@@ -73,6 +74,21 @@ test('a terminal fault only reduces the outgoing report, then recovers in two st
   expect(b.Model.burstPower_kW).toBe(terminal.burstPower_kW);
   a.AdvanceRepair(30);
   expect(a.Reaches(b, distance)).toBe(true);
+});
+
+test('fleet command loses a distant report at half transmitter power and hears it after repair', () =>
+{
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+  const radio = ship.units.avionics.comms;
+  const command = new FleetCommand(eSide.Blue, { x: 250_000, y: 0 }, () => 0.5);
+  expect(command.hears(ship)).toBe(true);
+  radio.ApplyFault(eUnitStatus.Damaged, () => 30);
+  expect(command.hears(ship)).toBe(false);
+  ship.helm.s.pos = { x: 50_000, y: 0 };
+  expect(command.hears(ship)).toBe(true);
+  ship.helm.s.pos = { x: 0, y: 0 };
+  radio.AdvanceRepair(30);
+  expect(command.hears(ship)).toBe(true);
 });
 
 test('the band plan rejects channels outside the block, overlaps and an empty net', () => {

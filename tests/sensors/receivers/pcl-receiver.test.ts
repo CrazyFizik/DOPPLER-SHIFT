@@ -2,14 +2,15 @@ import { expect, test, vi } from 'vitest';
 import sensorData from '../../../data/sensors.json';
 import { SHIPS } from '../../../src/sim/blueprints';
 import { createRng } from '../../../src/sim/rng';
-import { eSensorUnitKey, eTrackSource, eExistenceModel } from '../../../src/sim/sensors/enums';
+import { eBroadcastRole, eObjectKind, eSensorUnitKey, eTrackSource, eExistenceModel } from '../../../src/sim/sensors/enums';
+import { LookLog } from '../../../src/sim/sensors/Look';
 import { stepEsm, stepPassiveRadar } from '../../../src/sim/sensors/passive';
 import { esmPowerOfEirp } from '../../../src/sim/sensors/radarEquation';
 import { SENSOR_UNITS } from '../../../src/sim/sensors/sensorSuite';
 import { SightingPicture } from '../../../src/sim/sensors/picture/SightingPicture';
 import { fix, frame, point } from '../contacts/sample-looks';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
-import { createEncounter, emptyEnvironment, stepEncounter } from '../../../src/sim/ship/encounter';
+import { beaconIllumination, createEncounter, emptyEnvironment, stepEncounter } from '../../../src/sim/ship/encounter';
 import { eSide } from '../../../src/sim/ship/enums';
 import { createSpaceShip, esmReceiveScale, PlayerHelm, sensorEffectiveness } from '../../../src/sim/ship/spaceShip';
 import { EsmReceiver } from '../../../src/sim/sensors/units/EsmReceiver';
@@ -24,14 +25,31 @@ const zeroNoise = () => 0.25;
 function fixture(picture: ICmsPicture = new SightingPicture(zeroNoise, eExistenceModel.Sequential)) {
   const own = at(1, 0, 0), source = at(2, 2_000, 0, { radar: { power: 1, channel: 0, ...illumination() } });
   const target = at(3, 1_000, 3_000);
-  const log = frame(0);
   const other = point(0, 2_000);
-  fix(log, 2, source, { errRadial: undefined });
-  fix(log, 4, other, { errRadial: undefined });
-  picture.Integrate(log.Looks, 0, own, id => id === 2 ? source : other);
+  for (const time of [-2, -1, 0]) {
+    const log = frame(time);
+    fix(log, 2, source, { errRadial: undefined });
+    fix(log, 4, other, { errRadial: undefined });
+    picture.Integrate(log.Looks, time, own, id => id === 2 ? source : other);
+  }
   expect(picture.Records).toHaveLength(2);
   return { own, source, target, picture };
 }
+
+test('two charted beacons illuminate a ship for PCL without becoming contacts themselves', () =>
+{
+  const own = at(1, 0, 0);
+  const beacon = (id: number, x: number) => at(id, x, 0, {
+    kind: eObjectKind.Beacon, broadcastRole: eBroadcastRole.Nav, rcs: 2.5, aspectDependent: false,
+    radar: { ...beaconIllumination(), channel: 1 },
+  });
+  const ship = at(4, 0, 450);
+  const log = new LookLog(60);
+  const plots = stepPassiveRadar(own, [beacon(2, -300), beacon(3, 300), ship],
+    1, 60, zeroNoise, [], 60, directReceiver, log);
+  expect(plots.map(plot => plot.objectId)).toEqual([ship.id, ship.id]);
+  expect(log.Looks.map(look => look.Source)).toEqual([ship.id, ship.id]);
+});
 
 test('the PCL catalogue owns its direct receiver calibration', () => {
   expect(SENSOR_UNITS.pcl77.directReceiver).toEqual(directReceiver);

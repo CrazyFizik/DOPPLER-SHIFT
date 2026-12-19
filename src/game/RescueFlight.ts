@@ -1,15 +1,13 @@
 import { SIM_DT } from '../sim/clock';
 import { sameGoal, ZERO } from '../sim/flight/flightPilot';
 import { applyOrder, type SpaceShip } from '../sim/ship/spaceShip';
-import { length, sub, type Vec2 } from '../sim/vec';
+import type { Vec2 } from '../sim/vec';
+import { Dock } from './Dock';
 import { eTugPhase } from './enums';
 import { CeresYard } from './ceres/CeresYard';
 import type { Base } from './sectorMap';
 
-const Service = {
-    Alongside_km: 0.5,
-    RelativeSpeed_kms: 0.001,
-} as const;
+const Transfer = new Dock(0.5, 0.001);
 
 /** The emergency auxiliary flies a reported motion fix with the installed two-burn pilot. */
 export class RescueFlight
@@ -28,9 +26,7 @@ export class RescueFlight
 
     public Alongside(pos: Vec2, vel: Vec2): boolean
     {
-        const own = this.Ship.helm.s;
-        return length(sub(own.pos, pos)) <= Service.Alongside_km
-            && length(sub(own.vel, vel)) <= Service.RelativeSpeed_kms;
+        return Transfer.Alongside(this.Ship, pos, vel);
     }
 
     /** An updated fix changes the course only when the caller has manoeuvred. */

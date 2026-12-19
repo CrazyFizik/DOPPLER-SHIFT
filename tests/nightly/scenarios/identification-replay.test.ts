@@ -109,9 +109,9 @@ test('an early category guess is distinct from firm identification and an earned
             frame: Math.ceil(radarFrame(player.sensors.radar)) };
     }
     const search = Measure();
-    // Use the actual frame of this set at the selected range. The reference scan used to
-    // normalise receiver rates can be longer than the whole category decision.
-    const start = search.frame;
+    // Give both runs the same tentative classification before requesting a directed look.
+    expect(search.first).toBeDefined();
+    const start = search.first! + 1;
     const held = Measure(start);
     expect(search.first).toBeLessThan(start);
     expect(held.first).toBe(search.first);

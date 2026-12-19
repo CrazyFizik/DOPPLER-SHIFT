@@ -6,7 +6,7 @@ import type { Order } from '../sim/ship/spaceShip';
 import type { Vec2 } from '../sim/vec';
 import { BearingInk } from './BearingInk';
 import type { ITugMark } from './sector';
-import { eFireControlMode, eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
+import { eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
 
 /**
  * Sensor tracks, own rounds, charted bases and the fleet's rescue ship report have separate
@@ -170,10 +170,7 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
   selected = visibleSelection(view, selected);
   const track = selected?.kind === 'track' ? view.tracks.find(t => t.number === selected.number) : undefined;
   const w = view.weapons;
-  const mode = view.radar.fireControlMode;
-  // A remembered point and a pending selection are insufficient evidence for a green key.
-  const locked = !!track && track.fireControlEligible !== false && view.lock === track.number
-    && (mode === eFireControlMode.Track || mode === eFireControlMode.Illuminate);
+  const locked = !!track && view.lock === track.number && view.radar.fireControlReady;
 
   let state = 'NO TARGET';
   let fireReason = '';

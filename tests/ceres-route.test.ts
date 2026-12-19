@@ -98,6 +98,8 @@ it('rejects the whole transfer on one superseded waypoint or a disabled computer
 
 it('leads a moving berth at the cumulative arrival time and accounts for the route reserve', () => {
   const run = createCeresRun(undefined, 7);
+  // A low tank: two capped legs exceed the reserve.
+  run.duel.player.helm.s.propellant *= 0.05;
   const h = new Astrogation(run);
   h.SelectPoint({ x: -325_000, y: 0 });
   h.Plot(false);

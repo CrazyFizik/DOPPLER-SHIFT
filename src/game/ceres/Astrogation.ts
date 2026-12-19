@@ -140,9 +140,13 @@ export class Astrogation
     public Clear(): void { this._plan.length = 0; }
 
     /** A direct COMM handoff must neither include nor erase a separate ASTRO plan. */
+    /** The order's checkpoints come first, then its destination. */
     public TransferOrder(): void
     {
-        this._pending = [this.OrderMark()];
+        const order = this._run.ceres.Current;
+        const via = (order.Offer.Via ?? []).slice(order.Passed).map((point, i): Mark => ({
+            Point: point, Label: order.Title + ' / CP ' + (order.Passed + i + 1), Order: order.Id, Port: null }));
+        this._pending = [...via, this.OrderMark()];
     }
 
     public Transfer(): boolean
@@ -155,7 +159,8 @@ export class Astrogation
 
     public Cancel(): void { this._pending = null; }
 
-    public Confirm(): boolean
+    /** `viewRadius_km`: the inscribed radius of the plot that confirms the draft (speedLimit.ts). */
+    public Confirm(viewRadius_km?: number): boolean
     {
         if (!this.CanConfirm) return false;
         const target = this.Pending!;
@@ -163,7 +168,7 @@ export class Astrogation
         if (duel.player.helm.keepCourse) duel.playerHelm.push({ kind: 'toggleCourse' });
         for (const [i, mark] of target.Points.entries())
         {
-            duel.playerHelm.push({ kind: i === 0 ? 'goTo' : 'addPoint', point: { ...mark.Point } });
+            duel.playerHelm.push({ kind: i === 0 ? 'goTo' : 'addPoint', point: { ...mark.Point }, viewRadius_km });
         }
         if (this._plan.length === this._pending!.length && this._plan.every((mark, i) => mark === this._pending![i]))
         {
@@ -217,9 +222,14 @@ export class Astrogation
                 const speed = Math.hypot(state.vel.x, state.vel.y);
                 const fuel = state.propellant / bp.propellant.capacity_t;
                 const certified = Number.isFinite(estimate.ticks) && Number.isFinite(estimate.deltaV);
-                seconds += certified ? estimate.ticks * helm.dt
-                    : view.accel > 0 ? Math.ceil(2 * Math.sqrt(d / view.accel) + speed / view.accel) : Infinity;
-                const cost = certified ? estimate.deltaV : Passage.Cost(bp, fuel, d, Infinity) + speed;
+                // A leg the fastest transfer would fly above the level ceiling is flown at it (speedLimit.ts).
+                const ceiling = Passage.Ceiling;
+                const capped = view.accel > 0 && Math.sqrt(view.accel * d) > ceiling;
+                seconds += capped ? Math.ceil(d / ceiling + (ceiling + speed) / view.accel)
+                    : certified ? estimate.ticks * helm.dt
+                        : view.accel > 0 ? Math.ceil(2 * Math.sqrt(d / view.accel) + speed / view.accel) : Infinity;
+                const cost = capped ? 2 * ceiling + speed
+                    : certified ? estimate.deltaV : Passage.Cost(bp, fuel, d, Infinity) + speed;
                 delta += cost;
                 distance += d;
                 const orbit = orbits[i];

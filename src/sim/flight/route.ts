@@ -1,6 +1,7 @@
 import { add, length, normalize, sub, type Vec2 } from '../vec';
 import { endpointRouteVelocity, roundingBound, ZERO, type FlightPilot, type Goal, type RouteView, type VectorView } from './flightPilot';
 import { ePilotKind } from './enums';
+import { limitArrival, type CruiseLeg } from './speedLimit';
 
 // The route owns point order and leg-entry acceleration. Each installed pilot assigns
 // its passage speed from the incoming and outgoing displacements.
@@ -17,10 +18,14 @@ export interface Route {
   legAccel: number | null;
   /** A copy of a flight may share this immutable order until either copy enters a new leg. */
   legOrder?: { index: number; next?: Vec2; stop: boolean; pilot: ePilotKind; goal: Goal };
+  /** Speed limit the order fixed for the whole route, km/s relative to each point (speedLimit.ts). */
+  speedLimit: number;
+  /** The current leg's coast reference under that limit, immutable once made. */
+  cruise: CruiseLeg | null;
 }
 
-export function createRoute(start: Vec2, points: Vec2[]): Route {
-  return { points: [...points], index: 0, start: { ...start }, finished: false, legAccel: null };
+export function createRoute(start: Vec2, points: Vec2[], speedLimit = Infinity): Route {
+  return { points: [...points], index: 0, start: { ...start }, finished: false, legAccel: null, speedLimit, cruise: null };
 }
 
 type RoutePilot = Pick<FlightPilot<VectorView, unknown>, 'kind' | 'routeVelocity'>;
@@ -82,7 +87,7 @@ export function routeGoalForStep(route: Route, pilot: RoutePilot & Pick<FlightPi
       route.index++;
       route.legAccel = accel;
       goal = assignLeg(route, accel, stopAtEnd, pilot, ship);
-    } else if (!stopAtEnd && pilot.hasArrived(ship, goal, dt)) {
+    } else if (!stopAtEnd && pilot.hasArrived(ship, limitArrival(goal, route.speedLimit), dt)) {
       route.finished = true;
       return null;
     }

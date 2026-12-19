@@ -76,6 +76,8 @@ test('TRACK becomes ILLUM at launch and stays red while the opened semi-active s
   const { locker, target, encounter, number } = lockAt(15_000);
   const view = () => shipView(locker, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
   expect(view().radar.fireControlMode).toBe(eFireControlMode.Track);
+  for (let t = 0; t < 120 && !locker.units.avionics.fireControl.HasSolution; t++) stepEncounter(encounter, 1);
+  expect(view().radar.fireControlReady).toBe(true);
   applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
   stepEncounter(encounter, SIM_DT);
   const round = encounter.torpedoes[0];
@@ -127,9 +129,9 @@ function twoBeams(scannerPosition: { x: number; y: number })
     const track = (ship: typeof shooter) => ship.sensors.contacts.RecordByKey(receiver.id)!.number;
     const seen = (ship: typeof shooter) => shipView(receiver, null, time).tracks.find(t =>
         t.number === receiver.sensors.contacts.RecordByKey(ship.id)?.number)!;
-    advance(100);
+    advance(180);
     for (const ship of [shooter, scanner]) applyOrder(ship, { kind: 'lock', track: track(ship) });
-    advance(20);
+    advance(40);
     return { receiver, shooter, scanner, track, seen, advance };
 }
 

@@ -2,6 +2,7 @@ import { type eTrackSource, eTrackStatus } from '../enums';
 import type { Look } from '../Look';
 import { SENSOR_TUNING } from '../tuning';
 import { DetectionChances } from './DetectionChances';
+import { RadarVisits } from './existence/RadarVisits';
 import type { IExistence } from './existence/IExistence';
 
 /** What one channel holds of one source: its existence test and when it last looked and saw. */
@@ -57,6 +58,13 @@ export class ChannelSighting
     public get Confirmed(): boolean
     {
         return this._existence.Status === eTrackStatus.Confirmed;
+    }
+
+    /** After a radar stops looking, a fresh run must earn support. Even a miss would
+     * otherwise refresh the old look time and revive a previously confirmed hold. */
+    public CanContinue(time: number): boolean
+    {
+        return this._existence instanceof RadarVisits ? this.Looking(time) : this._existence.Status !== eTrackStatus.Lost;
     }
 
     /** Reduce a pass's failed checks to one pending decision. A hit on any line overrides it. */
@@ -125,6 +133,10 @@ export class ChannelSighting
     /** Whether it still looks at the source at all, confirmed or not. */
     public Looking(time: number): boolean
     {
-        return this._existence.Status !== eTrackStatus.Lost && time <= this._lastLook + 2 * this._revisit;
+        // The rotating beam crosses between ticks. On the coarsest clock two 82.77 s
+        // sweeps can arrive 166 s apart. Round the whole window once, never each sweep.
+        const window = 2 * this._revisit;
+        const limit = this._existence instanceof RadarVisits ? Math.ceil(window) : window;
+        return this._existence.Status !== eTrackStatus.Lost && time <= this._lastLook + limit;
     }
 }

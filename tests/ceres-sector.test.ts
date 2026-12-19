@@ -74,8 +74,8 @@ describe('Ceres opening', () => {
         expect(Passage.Cost(ship.blueprint, reserve, distanceHome, speed))
           .toBeLessThanOrEqual(Passage.Budget(ship.blueprint, reserve) * CERES.reserveMargin);
         const leg = distance(run.duel.player.helm.s.pos, ship.helm.s.pos);
-        expect(leg).toBeGreaterThanOrEqual(30_000);
-        expect(leg).toBeLessThanOrEqual(60_000);
+        expect(leg).toBeGreaterThanOrEqual(CERES.localRange[0]);
+        expect(leg).toBeLessThanOrEqual(CERES.localRange[1]);
       }
       const order = openMissions(run)[0];
       expect(run.ceres.Current.Duty).toBe(eDuty.Depart);

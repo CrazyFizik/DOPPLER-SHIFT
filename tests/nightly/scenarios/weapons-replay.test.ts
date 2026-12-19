@@ -18,14 +18,11 @@ import { eSide } from '../../../src/sim/ship/enums';
 import { eTrackStatus, eObjectKind, eTrackSource } from '../../../src/sim/sensors/enums';
 
 test('SALVO shows the next occupied tube reloading for 600 game seconds, including when others are ready', () => {
-  const { player, raider, encounter, step, order } = duel();
-  order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  const run = duel();
+  const { player, encounter, step, order } = run;
+  const track = lockAndRefine(run);
   const view = () => shipView(player, null, encounter.tick * SIM_DT).weapons;
   expect(view()).toMatchObject({ tubesReady: 4, nextTubeReadyIn: 0, tubeReadyIn: [0, 0, 0, 0] });
-  const track = raiderTrack(player, raider);
-  order({ kind: 'fireControl', on: true });
-  order({ kind: 'lock', track });
   order({ kind: 'launch', track });
   step(SIM_DT);
   expect(view()).toMatchObject({ tubesReady: 3, nextTubeReadyIn: 600, tubeReadyIn: [600, 0, 0, 0] });
@@ -77,8 +74,9 @@ test('a SARH torpedo rides our LOCK: the target hears the LOCK turn to illuminat
   expect(ownShot.map((event) => event.kind)).toEqual(['launch', 'hit']);
   expect(ownShot[0].text).toContain('T' + String(number).padStart(2, '0'));
   const received = combatFeedback(encounter, raider.id);
-  expect(received.filter((event) => event.kind === 'lock-warning')).toHaveLength(1);
-  expect(received.filter((event) => event.kind === 'launch-warning')).toHaveLength(1);
+  // The hit ends ICW. The transmitter remains on the selected track in STT.
+  expect(received.filter(event => event.kind === 'lock-warning' || event.kind === 'launch-warning')
+    .map(event => event.kind)).toEqual(['lock-warning', 'launch-warning', 'lock-warning']);
   expect(received.filter((event) => event.kind === 'seeker-warning')).toHaveLength(0);
   // The log names the quadrant the burst came from; that quadrant's section took it.
   const side = /^HIT (BOW|PORT|STARBOARD|STERN),/.exec(received.find((event) => event.kind === 'damage')?.text ?? '')?.[1];
@@ -235,12 +233,9 @@ test('a silent launch at 45000 km follows a slow emitter despite shared transver
 });
 
 test('automatic point defence intercepts the incoming torpedo, spends ammunition and preserves the hull', () => {
-  const { player, raider, encounter, step, order } = duel(3_000, SURE_PDS);
-  order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
-  const track = raiderTrack(player, raider);
-  order({ kind: 'fireControl', on: true });
-  order({ kind: 'lock', track });
+  const run = duel(3_000, SURE_PDS);
+  const { player, raider, encounter, step, order } = run;
+  const track = lockAndRefine(run);
   order({ kind: 'launch', track });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
@@ -254,12 +249,9 @@ test('automatic point defence intercepts the incoming torpedo, spends ammunition
 });
 
 test('a chaff cloud in the seeker basket, stronger than the ship, takes the torpedo', () => {
-  const { player, raider, encounter, step, order } = duel();
-  order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
-  const track = raiderTrack(player, raider);
-  order({ kind: 'fireControl', on: true });
-  order({ kind: 'lock', track });
+  const run = duel();
+  const { raider, encounter, step, order } = run;
+  const track = lockAndRefine(run);
   order({ kind: 'launch', track });
   step(1);
   const near = () => Math.hypot(encounter.torpedoes[0].pos.x - raider.helm.s.pos.x, encounter.torpedoes[0].pos.y - raider.helm.s.pos.y);

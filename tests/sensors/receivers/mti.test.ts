@@ -3,7 +3,7 @@ import type { DebrisField } from '../../../src/sim/environment';
 import { createRng } from '../../../src/sim/rng';
 import { eObjectKind, eObservationChannel } from '../../../src/sim/sensors/enums';
 import { LookLog } from '../../../src/sim/sensors/Look';
-import { createRadar, radarFrame, stepRadar } from '../../../src/sim/sensors/radar';
+import { createRadar, radarFrame, stepLockDwell, stepRadar } from '../../../src/sim/sensors/radar';
 import { FIRE_CONTROL, fitRadar, RADARS } from '../../../src/sim/sensors/radarBlueprints';
 import type { Signature } from '../../../src/sim/sensors/signature';
 import { emptyEnvironment } from '../../../src/sim/ship/encounter';
@@ -83,6 +83,59 @@ test('a distinct repeater return and the ship echo can pass the moving-target fi
         const looks = sweep({ ...echo(speed), drfm: [marker] });
         expect(looks.filter(look => look.Detected).map(look => look.Source)).toEqual([id]);
     }
+});
+
+function dwell(target: Signature, options: { observer?: Signature; field?: DebrisField; spec?: typeof mr25; mti?: boolean; others?: Signature[] } = {})
+{
+    const radar = createRadar(0, options.spec ?? mr25);
+    radar.fireControlOn = true;
+    radar.mti = options.mti ?? true;
+    const environment = emptyEnvironment();
+    if (options.field) environment.fields.push(options.field);
+    return stepLockDwell(radar, options.observer ?? at(1, 0, 0), [target, ...options.others ?? []],
+        radar.spec.fireControl.lockInterval_s, createRng(17), target.id, { pos: target.pos, uncertainty: 20 }, 1, undefined, environment);
+}
+
+test('both radars reject the same background drift and use the narrower fitted pulse band', () =>
+{
+    for (const [spec, limit] of [[mr25, .040], [mr30, .034]] as const)
+    {
+        for (const sign of [-1, 1])
+        {
+            const slow = echo(sign * (limit - .001), 2);
+            const fast = echo(sign * limit, 2);
+            expect(sweep(slow, { spec })[0].Detected).toBe(false);
+            expect(dwell(slow, { spec })).toHaveLength(0);
+            expect(dwell(slow, { spec, mti: false })).toHaveLength(1);
+            expect(sweep(fast, { spec })[0].Detected).toBe(true);
+            expect(dwell(fast, { spec })).toHaveLength(1);
+        }
+    }
+    const fc = mr25.fireControl;
+    const narrower = { ...mr25, fireControl: { ...fc, emission: { ...fc.emission, pulse_us: 16 } } };
+    // At 3,000 km every PRF of this artificial long pulse is eclipsed.
+    const clear = { ...echo(.031), pos: { x: 3_003, y: 0 } };
+    expect(sweep(clear, { spec: narrower })[0].Detected).toBe(true);
+    expect(dwell(clear, { spec: narrower, mti: false })).toHaveLength(1);
+    expect(dwell(clear, { spec: narrower })).toHaveLength(1);
+    expect(dwell(echo(0), { spec: mr20 })).toEqual(dwell(echo(0), { spec: mr20, mti: false }));
+});
+
+test('the FCR notch uses the echo bearing for the field, even with own transverse motion', () =>
+{
+    const field = { center: { x: 3_000, y: 800 }, radius_km: 1_000, vel: { x: 0.3, y: -0.1 }, clutterPerFrame: 12 };
+    const observer = at(1, 0, 0, { vel: { x: -4, y: 5 } });
+    expect(dwell(echo(.31), { observer, field })).toHaveLength(0);
+    expect(dwell(echo(.31), { observer })).toHaveLength(1);
+});
+
+test('a suppressed hull, chaff or repeater cannot mask the weaker eligible echo in a dwell', () =>
+{
+    const marker = { key: 1_020_000, range_km: 2, bearing: 0, radial_kms: 0.2 };
+    const chaff = { ...echo(0), kind: eObjectKind.Chaff, id: 9, rcs: 10_000 };
+    expect(dwell(chaff, { others: [echo(.2)] })[0]?.objectId).toBe(2);
+    expect(dwell({ ...echo(0), drfm: [marker] })[0]?.objectId).toBe(marker.key);
+    expect(dwell({ ...echo(-.2), drfm: [marker] })[0]?.objectId).toBe(2);
 });
 
 test('unfiltered clutter across a wide field carries the observer motion along each return bearing', () =>

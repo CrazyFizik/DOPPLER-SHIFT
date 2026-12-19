@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
 import { SHIPS, type ShipBlueprint } from '../../../src/sim/blueprints';
+import { eStreamPurpose } from '../../../src/sim/enums';
+import { SIM_DT } from '../../../src/sim/clock';
 import { createRng } from '../../../src/sim/rng';
 import { eSensorUnitKey, eTrackSource } from '../../../src/sim/sensors/enums';
 import { esmCell, stepEsm } from '../../../src/sim/sensors/passive';
@@ -60,6 +62,32 @@ test.each([
   scene.step();
   expect(scene.heard()).toBe(expected);
   expect(equipmentTransmissions(scene.target)).toEqual(transmitted);
+});
+
+test('ESM shutdown clears existing false bearings between samples and prevents new ones', () =>
+{
+  const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+  const { esm, irst, cms } = ship.units.avionics;
+  irst.SetSwitchedOff(true);
+  const encounter = createEncounter(19, [ship]);
+  // Force one noise excursion on the next receiver visit in an otherwise empty sky.
+  const forceNoise = () =>
+  {
+    let draws = 0;
+    encounter.streams.set(`${ship.id}:${eStreamPurpose.Ghost}`, () => draws++ === 0 ? 0.9999999999 : 0.5);
+    stepEncounter(encounter, 1);
+  };
+  forceNoise();
+  expect(esm.Ghosts.Active).toBe(1);
+  esm.SetSwitchedOff(true);
+  stepEncounter(encounter, SIM_DT);
+  expect(esm.Ghosts.Active).toBe(0);
+  forceNoise();
+  expect(cms.Looks.filter(look => look.Sensor === eTrackSource.Esm)).toEqual([]);
+  expect(esm.Ghosts.Active).toBe(0);
+  esm.SetSwitchedOff(false);
+  forceNoise();
+  expect(esm.Ghosts.Active).toBe(1);
 });
 
 test('receiver damage reduces the intercept rate and power loss stops reception', () => {

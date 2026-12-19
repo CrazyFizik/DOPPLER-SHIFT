@@ -88,6 +88,7 @@ test('the frigate retains its fitted models after launch and accounts for both l
   const track = raiderTrack(player, raider);
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track });
+  step(SENSOR_TUNING.tracker.radarVisits * player.sensors.radar.spec.fireControl.lockInterval_s);
   order({ kind: 'launch', track, tube: 0 });
   order({ kind: 'launch', track, tube: 1 });
   step(SIM_DT);
@@ -109,6 +110,7 @@ test('SALVO fires every ready tube one after another; a tube key fires that tube
   const track = raiderTrack(player, raider);
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track });
+  step(SENSOR_TUNING.tracker.radarVisits * player.sensors.radar.spec.fireControl.lockInterval_s);
   order({ kind: 'launch', track, tube: 2 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
@@ -197,10 +199,12 @@ test('a torpedo whose Δv runs out coasts for fuelOut_s, then disarms and is los
 
 test('a torpedo that burns its last Δv keeps flying until the coast runs out, then disarms', () => {
   const { player, encounter, step } = duel();
-  // An ARM far from every ship, in the infrared terminal phase, drifting across its line of sight:
-  // pure pursuit spends its last 0.1 km/s damping the drift.
+  // A nearby crossing estimate makes PN spend the last 0.1 km/s on a turn.
+  // Keep the real ships outside seeker range so they cannot replace that estimate.
   const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, 0.1);
-  Object.assign(round, { type: 'arm', seekerOn: true, mode: 'infrared', vel: { x: 0, y: 2 } });
+  Object.assign(round, { type: 'arm', seekerOn: true, mode: 'infrared', vel: { x: 4, y: 0 } });
+  round.aim.pos = { x: round.pos.x + 1_000, y: round.pos.y };
+  round.aim.vel = { x: 0, y: 2 };
   step(20);
   expect(round.deltaVLeft).toBe(0);
   const dryAt = round.dryAt!;

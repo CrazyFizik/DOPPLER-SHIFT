@@ -4,7 +4,7 @@ import { vec, type Vec2 } from '../sim/vec';
 
 export interface InputHandlers {
   /** Right click: fly to p. Shift + right click (append): add p to the route. */
-  goTo(p: Vec2, append: boolean): void;
+  goTo(p: Vec2, append: boolean, tryPursuit?: boolean): void;
   /** Left click: select the contact under the pointer, or clear the selection. */
   select(p: Vec2): void;
   /** M/B/P/I/U open dynamics, mass law, pilot, integration and simulation step settings. */
@@ -21,7 +21,7 @@ export interface InputHandlers {
   plotTool(): void;
   /** C: COURSE — the next click on the plot sets the destination. */
   courseTool(): void;
-  /** ;: PURSUE — pursue the selected contact (right click on a contact does the same). */
+  /** ;: edit the hold range. A right-click on a ranged contact starts pursuit immediately. */
   pursue(): void;
   /** The plot tool in use, if any. */
   activeTool(): 'plot' | 'course' | null;
@@ -82,7 +82,7 @@ const SHORTCUT_ALIASES = new Map([
   ['Digit1', '1'], ['Digit2', '2'], ['Digit3', '3'], ['Digit4', '4'], ['Digit5', '5'], ['Digit6', '6'], ['Digit7', '7'], ['Digit8', '8'], ['Digit9', '9'],
   ['Numpad1', '1'], ['Numpad2', '2'], ['Numpad3', '3'], ['Numpad4', '4'], ['Numpad5', '5'], ['Numpad6', '6'], ['Numpad7', '7'], ['Numpad8', '8'], ['Numpad9', '9'],
   ['KeyC', 'c'], ['KeyH', 'h'], ['Space', 'space'], [' ', 'space'], ['KeyV', 'v'], ['KeyM', 'm'], ['KeyB', 'b'], ['KeyP', 'p'], ['KeyI', 'i'], ['KeyK', 'k'], ['KeyR', 'r'], ['KeyX', 'x'],
-  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'], ['KeyQ', 'q'], ['Semicolon', ';'],
+  ['KeyJ', 'j'], ['KeyG', 'g'], ['KeyZ', 'z'], ['KeyF', 'f'], ['KeyN', 'n'], ['KeyL', 'l'], ['KeyE', 'e'], ['KeyT', 't'], ['KeyO', 'o'], ['KeyU', 'u'], ['KeyY', 'y'], ['KeyQ', 'q'], ['Semicolon', ';'],
   ['Equal', '+'], ['Minus', '-'], ['NumpadAdd', '+'], ['NumpadEqual', '+'], ['NumpadSubtract', '-'],
   ['=', '+'], ['−', '-'],
 ]);
@@ -140,7 +140,7 @@ export function attachInput(
   setCam: (c: Camera) => void,
   h: InputHandlers,
   shortcutAvailable: (key: string) => boolean = () => true,
-  salvoButton?: HTMLButtonElement,
+  ...salvoButtons: HTMLButtonElement[]
 ): () => void {
   const commands = commandBindings(h);
   // One gesture at a time. Left click selects (or, with PLOT or COURSE, navigates), right click
@@ -195,7 +195,7 @@ export function attachInput(
     } else if (click && e.button === 0 && tool === 'plot') {
       h.goTo(screenToWorld(getCam(), p), true);
     } else if (click && e.button === 0) h.select(screenToWorld(getCam(), p));
-    else if (click && e.button === 2) h.goTo(screenToWorld(getCam(), p), e.shiftKey);
+    else if (click && e.button === 2) h.goTo(screenToWorld(getCam(), p), e.shiftKey, !e.shiftKey);
   });
 
   function cancelPlotGesture(): void {
@@ -218,43 +218,47 @@ export function attachInput(
 
   // A pointer and the keyboard cannot start overlapping holds. Only the initiating release ends one.
   let salvoSource: number | 'keyboard' | null = null;
-  function beginSalvo(source: number | 'keyboard'): boolean {
-    if (salvoSource !== null || salvoButton?.disabled || !shortcutAvailable('space')) return false;
+  let heldButton: HTMLButtonElement | undefined;
+  function beginSalvo(source: number | 'keyboard', button?: HTMLButtonElement): boolean {
+    if (salvoSource !== null || button?.disabled || !shortcutAvailable('space')) return false;
     salvoSource = source;
-    salvoButton?.classList.add('is-held');
+    heldButton = button;
+    heldButton?.classList.add('is-held');
     h.startSalvo();
     return true;
   }
   function endSalvo(): void {
     if (salvoSource === null) return;
     salvoSource = null;
-    salvoButton?.classList.remove('is-held');
+    heldButton?.classList.remove('is-held');
+    heldButton = undefined;
     h.endSalvo();
   }
   function releasePointer(event: PointerEvent): void {
     if (salvoSource === event.pointerId) endSalvo();
   }
-  if (salvoButton) {
+  for (const salvoButton of salvoButtons) {
     salvoButton.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || !event.isPrimary || !beginSalvo(event.pointerId)) return;
+      if (event.button !== 0 || !event.isPrimary || salvoButton.closest('[hidden]') || !beginSalvo(event.pointerId, salvoButton)) return;
       salvoButton.setPointerCapture(event.pointerId);
     });
     salvoButton.addEventListener('pointercancel', releasePointer);
     salvoButton.addEventListener('lostpointercapture', releasePointer);
-    window.addEventListener('pointerup', releasePointer, true);
-    window.addEventListener('pointercancel', releasePointer, true);
-    window.addEventListener('pointermove', event => {
-      if (!(event.buttons & 1)) releasePointer(event);
-    }, true);
     // Browser pointer clicks follow the already handled down/up pair. Keyboard Enter, assistive
     // technology and .click() use the ordinary zero-detail activation supplied by bindButtons.
     salvoButton.addEventListener('click', event => {
       const pointerClick = 'pointerType' in event && Boolean(event.pointerType);
-      if (!pointerClick && !event.detail && salvoSource === null && !salvoButton.disabled && shortcutAvailable('space')) return;
+      if (!pointerClick && !event.detail && salvoSource === null && !salvoButton.disabled
+        && !salvoButton.closest('[hidden]') && shortcutAvailable('space')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);
   }
+  window.addEventListener('pointerup', releasePointer, true);
+  window.addEventListener('pointercancel', releasePointer, true);
+  window.addEventListener('pointermove', event => {
+    if (!(event.buttons & 1)) releasePointer(event);
+  }, true);
   function cancelInput(): void {
     cancelPlotGesture();
     endSalvo();
@@ -280,7 +284,7 @@ export function attachInput(
   window.addEventListener('blur', cancelInput);
   window.addEventListener('focusin', event => {
     if (event.target !== pointerFocusedButton) pointerFocusedButton = null;
-    if (event.target !== salvoButton) endSalvo();
+    if (event.target !== heldButton) endSalvo();
   });
   const page = canvas.ownerDocument;
   /** A shortcut key pressed its button: the bridge clicks as for a pointer press (audio/combatSounds.ts). */
@@ -300,14 +304,17 @@ export function attachInput(
     const target = e.target as HTMLElement | null;
     if (target?.isContentEditable || target?.closest?.('form, dialog, [role="dialog"], select, input, textarea, [role="textbox"]')) return;
     if (isSpace(e)) {
+      // NAV and WPN have separate controls. A disabled SALVO still owns Space after a pointer click.
+      const salvoButton = salvoButtons.find(button => !button.closest('[hidden]'));
+      if (salvoButtons.length && !salvoButton) return;
       const focusedButton = target?.closest?.('button');
       if (focusedButton && focusedButton !== salvoButton) {
-        if (focusedButton !== pointerFocusedButton || !salvoButton || salvoButton.closest('[hidden]')) return;
+        if (focusedButton !== pointerFocusedButton || !salvoButton) return;
         // Swallow native activation even when FIRE has no eligible contact.
         e.preventDefault();
       }
       if (salvoSource === 'keyboard') e.preventDefault();
-      else if (!e.repeat && beginSalvo('keyboard')) {
+      else if (!e.repeat && beginSalvo('keyboard', salvoButton)) {
         e.preventDefault();
         announceKey();
       }

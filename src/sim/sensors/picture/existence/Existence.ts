@@ -2,6 +2,7 @@ import { eExistenceModel } from '../../enums';
 import { ExistenceLaw } from './ExistenceLaw';
 import { HazardExistence } from './HazardExistence';
 import type { IExistence } from './IExistence';
+import { RadarVisits } from './RadarVisits';
 import { SequentialExistence } from './SequentialExistence';
 
 /** Builds a sighting's existence under the chosen option. */
@@ -12,6 +13,8 @@ export class Existence
     {
         switch (model)
         {
+            case eExistenceModel.RadarVisits:
+                return new RadarVisits(1);
             case eExistenceModel.Sequential:
                 return new SequentialExistence(pd, pfa, signal);
             case eExistenceModel.Hazard:

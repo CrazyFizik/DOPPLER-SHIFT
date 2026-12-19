@@ -3,8 +3,9 @@ import { advanceSectorFrame, blastCountdown, createSectorRun, evacuationCountdow
 import { combatFeedback } from '../src/game/combatFeedback';
 import { eRadioCall, eServiceKind } from '../src/game/enums';
 import { loseShip } from '../src/sim/ship/damage';
-import { shipLost } from '../src/sim/ship/encounter';
+import { encounterTime, shipLost } from '../src/sim/ship/encounter';
 import { eCrewStatus, eShipLoss } from '../src/sim/ship/enums';
+import { shipView } from '../src/sim/ship/view';
 
 test('a lost bow ends the run immediately because no crew remain to evacuate', () => {
   const run = createSectorRun();
@@ -20,6 +21,7 @@ test.each([eShipLoss.Stern, eShipLoss.Split, eShipLoss.Derelict])('%s ends the r
   const { player, encounter } = run.duel;
   encounter.ships = [player];
   encounter.timeTicks = 60 * 7;
+  player.helm.timeTicks = encounter.timeTicks;
   loseShip(player, loss, 7);
   shipLost(encounter, player, loss, 7);
   advanceSectorFrame(run, 1);
@@ -29,6 +31,7 @@ test.each([eShipLoss.Stern, eShipLoss.Split, eShipLoss.Derelict])('%s ends the r
   expect(deadline).toBeGreaterThanOrEqual(7 + 300);
   expect(deadline).toBeLessThanOrEqual(7 + 900);
   expect(evacuationCountdown(run)).toBeCloseTo(deadline - 8, 8);
+  expect(shipView(player, null, encounterTime(encounter)).time).toBe(8);
   expect(run.survived_s).toBe(7);
 
   // Both sides of the scheduled boundary are real sector steps, with no wall-clock dependency.

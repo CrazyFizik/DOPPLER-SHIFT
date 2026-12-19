@@ -60,8 +60,23 @@ export class CeresDesk
         if (answer && ship === this._run.duel.player) this._radio.Display(time, 'HQ', text);
     }
 
+    /** F11 flies a deep duty as a chain of checkpoints, each no farther than the far tier. */
+    private Chain(group: Group, offer: DutyOffer): DutyOffer
+    {
+        const from = this.Fleet.Leader(group)?.helm.s.pos;
+        if (!from || offer.Via || offer.Duty === eDuty.Depart) return offer;
+        const dx = offer.Point.x - from.x;
+        const dy = offer.Point.y - from.y;
+        const legs = Math.ceil(Math.hypot(dx, dy) / CERES.far[1]);
+        if (legs < 2) return offer;
+        const via: { x: number; y: number }[] = [];
+        for (let i = 1; i < legs; i++) via.push({ x: from.x + dx * i / legs, y: from.y + dy * i / legs });
+        return { ...offer, Via: via };
+    }
+
     private Issue(group: Group, offer: DutyOffer, time: number): void
     {
+        if (group === this._run.playerGroup) offer = this.Chain(group, offer);
         const order = this.Fleet.Issue(group, offer, time);
         if (!order) return;
         if (group === this._run.playerGroup)
@@ -72,7 +87,8 @@ export class CeresDesk
                 status: eMissionStatus.Open, reward: order.Duty === eDuty.Return || order.Duty === eDuty.Depart ? 0
                     : order.Watch === CERES.approachWatch ? CERES.approachScore : CERES.scorePerWatch,
                 point: offer.Point, radius_km: offer.Radius, marker: order.Duty.toUpperCase(),
-                route: offer.Duty === eDuty.Survey && offer.From ? [offer.From, offer.Point] : undefined,
+                route: offer.Duty === eDuty.Survey && offer.From ? [offer.From, offer.Point]
+                    : offer.Via ? [...offer.Via, offer.Point] : undefined,
                 detail: offer.Reason + ' ' + order.Detail, held_s: 0,
             });
             this._run.nextMissionId = order.Id + 1;
@@ -423,6 +439,11 @@ export class CeresDesk
             const point = order.Offer.Point;
             const pos = ship.helm.s.pos;
             const inside = Math.hypot(point.x - pos.x, point.y - pos.y) <= order.Offer.Radius;
+            const checkpoint = order.Pass(pos);
+            if (player && checkpoint && this._radio.Connected(ship))
+            {
+                this._radio.Display(time, 'HQ', 'ORDER ' + order.Id + ' / CHECKPOINT ' + checkpoint + ' OF ' + order.Checkpoints);
+            }
             if (order.Duty === eDuty.Depart)
             {
                 order.Depart(pos, ship.helm.s.vel);

@@ -34,6 +34,7 @@ test('SARH leaves only under the LOCK, and the target hears LAUNCH on the illumi
   step(SIM_DT);
   expect(raider.rwr.lock).toBe(true);
   expect(raider.rwr.launch).toBe(false);
+  step(SENSOR_TUNING.tracker.radarVisits * lockInterval(player.sensors.radar) - SIM_DT);
   order({ kind: 'launch', track, tube: 0 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
@@ -144,11 +145,12 @@ test('the LOCK follows the strongest echo in its gate: the beam, the held track 
   };
   const order = (o: Order): void => (player.controller as PlayerHelm).push(o);
   order({ kind: 'radar', on: true });
+  order({ kind: 'radarRange', km: 13_000 });
   step(4 * SENSOR_TUNING.radar.scan_s);
   const number = raiderTrack(player, raider);
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track: number });
-  step(SIM_DT);
+  step(SENSOR_TUNING.tracker.radarVisits * lockInterval(player.sensors.radar));
   order({ kind: 'launch', track: number, tube: 0 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);

@@ -1,4 +1,5 @@
-import type { eHitSide, ePowerState, eSection, eShipLoss, eUnitStatus } from '../ship/enums';
+import type { eHitSide, ePowerState, eShipLoss } from '../ship/enums';
+import type { UnitChange } from '../ship/subsystem';
 import type { eDisarmReason } from './enums';
 import type { eAffiliation, eContactCall } from '../sensors/enums';
 
@@ -12,8 +13,8 @@ export type CombatDetail =
   | { kind: 'collateral'; weapon: number; ship: string }
   /** We were struck from this quadrant (its section took the burst); the hull is at `hull` percent. */
   | { kind: 'damage'; hull: number; side: eHitSide }
-  /** One of our units changed status in a hit: each gets its own report, after the hit's. */
-  | { kind: 'casualty'; unit: string; section: eSection; status: eUnitStatus }
+  /** Each local fault or recovery transition gets its own report. */
+  | ({ kind: 'casualty' } & UnitChange)
   /** Our power changed: a SCRAM or POWER DOWN begins, or the reactor restarts and power returns. */
   | { kind: 'power'; state: ePowerState; from: ePowerState }
   /** Our air reserve fell to DAMAGE_TUNING.airLow. */

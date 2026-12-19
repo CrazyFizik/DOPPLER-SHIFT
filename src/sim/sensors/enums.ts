@@ -215,6 +215,8 @@ export enum eSensorUnitKey {
 export enum eExistenceModel {
   /** A: Wald's sequential test, one roll per look at the channel's revisit. */
   Sequential = 'A',
+  /** B: consecutive radar visits, sequential evidence on other channels. */
+  RadarVisits = 'B',
   /** C: a chain of hits and a run of misses using the events sampled by the receiver. */
   Hazard = 'C',
   /** D: conditional evidence against one threshold drawn per sighting. */

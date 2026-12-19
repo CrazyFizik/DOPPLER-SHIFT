@@ -11,7 +11,7 @@ The jam release uses the ship’s former name, *Kestrel*.
 - **You are a detached captain.** Command gives you one standing order, such as a survey, a patrol, an escort or an interdiction. You choose how to carry it out. Withdrawal or a new objective needs headquarters' approval. Both fleets keep sailing, trading and reinforcing while you work.
 - **Listen first.** ESM hears transmitters and IR sees heat. Both give a bearing without revealing you, but often no range or identity.
 - **Transmitting gives you range and gives you away.** Radar SEARCH and fire control sharpen the picture, and every ship listening hears them. Coasting with the drive cut hides the main plume, but not all of your heat.
-- **Read the shift.** Radial speed shows whether a contact is closing (negative) or opening (positive). It is **RV** on NAV and **Vr** on WPN.
+- **Read the shift.** On NAV and WPN, **RV** shows whether a contact is closing (negative) or opening (positive). **RV EST** means the bridge inferred the radial speed from the track's motion.
 - **The plot is an estimate.** Close ships can merge into one contact until the sensors separate them. A lost bearing fades out over ten game minutes. A remembered identity is not a fresh reply.
 - **Three kinds of torpedo.** SARH homes on the echo of your fire-control radar, which gives the attack away. ARM homes on the target's own emissions and needs a recent ESM or IR bearing. CMD is steered by your CMS and needs a confirmed position.
 - **Defend yourself.** Point defence fires automatically while it has ammunition. **CHAFF** releases radar reflectors and a heat flare to draw a torpedo off.
@@ -22,7 +22,7 @@ The jam release uses the ship’s former name, *Kestrel*.
 ## Your first commission
 
 1. **Leave New Khiva.** COMM opens on your standing order. Choose **PLOT ON NAV**, confirm **GO TO** and fly out through the gate marked 6,000 km from the harbour. Command then sends your next order.
-2. **Plan on ASTRO.** Right-click to start a route and Shift + right-click to add waypoints, then **SEND TO NAV** and confirm there. The amber arc, ETA and propellant reserve are estimates.
+2. **Plan on ASTRO.** Right-click to start a route and Shift + right-click to add waypoints. For a multi-point route, choose **SEND ROUTE TO NAV**, then **CONFIRM ROUTE** on NAV. The amber arc, ETA and propellant reserve are estimates.
 3. **Fly on NAV.** Right-click a destination or add waypoints. **KEEP [K]** flies through the last point; switch it off to arrive at rest, or press **STOP [H]** to brake now.
 4. **Build a contact.** Wait for bearings: magenta for ESM, violet for IR. Switch on **RADAR [R]** when you need range and accept being heard.
 5. **Attack.** Select a contact on NAV or WPN. A green `RDY` key fires a tube; yellow `NO CHN` means the loaded round cannot be guided to that contact. Check the target before you fire, because merged echoes can pull fire control onto another ship.
@@ -45,6 +45,8 @@ Switching to COMM, ASTRO or ENG sets time to ×1. NAV and WPN set ×60, where on
 |---|---|
 | Left-click | Inspect a mark or select a contact |
 | Right-click / Shift + right-click | Set a destination / add a waypoint |
+| Right-click a ranged contact on NAV | Start PURSUE immediately. |
+| `;` or PURSUE | Set the hold range in whole km. Enter confirms and Esc cancels. |
 | WASD, arrows or drag | Pan the chart. **V** follows the ship |
 | + / − or wheel | Zoom the chart or change the scope range |
 | T / C / H / K | PLOT waypoints / COURSE to one point / STOP / KEEP flying through the last point |
@@ -57,6 +59,8 @@ Switching to COMM, ASTRO or ENG sets time to ×1. NAV and WPN set ×60, where on
 | M / B / P / I / U | SETTINGS: flight dynamics, mass law, autopilot, integrator, simulation step |
 
 ## Reading the plot
+
+**PURSUE** closes to 1,000 km or holds the current distance if already closer. Right-clicking the same contact again keeps your chosen range. To change it, select the contact and press **PURSUE**. The dashed ring follows the contact estimate. The crosshair marks the nearest point on that ring. Amber shows a draft and white shows the order in force. M8 matches the contact's velocity and coasts on station. The minimum covers the largest fragment radius aboard. If only a bearing or a search area (DATUM) remains, the ship coasts until the next fix. Losing the track ends pursuit.
 
 | Symbol | Meaning |
 |---|---|

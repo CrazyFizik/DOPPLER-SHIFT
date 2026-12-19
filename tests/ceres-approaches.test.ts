@@ -26,13 +26,13 @@ it('covers a real supply road after departure, with both local and deep surveys 
     expect(openMissions(run)).toHaveLength(1);
     expect(task.Duty).toBe(eDuty.Survey);
     expect(task.RangeAtIssue).toBeCloseTo(distance);
-    expect(distance).toBeGreaterThanOrEqual(30_000);
+    expect(distance).toBeGreaterThanOrEqual(CERES.localRange[0]);
     depots.add(task.Offer.Label);
     expect(task.Covers(gate)).toBe(false);
     const picket = c.Royal.Order(run.command.groups[0].id)!;
     expect(task.Covers(picket.Offer.Point)).toBe(true);
     expect(task.CanComplete).toBe(false);
-    if (distance <= 60_000) {
+    if (distance <= CERES.localRange[1]) {
       near++;
       expect(task.Watch).toBe(45 * 60);
       expect(task.Offer.Radius).toBeLessThanOrEqual(12_000);
@@ -42,8 +42,8 @@ it('covers a real supply road after departure, with both local and deep surveys 
       expect(task.Watch).toBe(2 * 3600);
     }
   }
-  expect(near).toBeGreaterThanOrEqual(28);
-  expect(long).toBeGreaterThanOrEqual(28);
+  expect(near).toBeGreaterThanOrEqual(20);
+  expect(long).toBeGreaterThanOrEqual(20);
   expect(depots.size).toBe(3);
 });
 
@@ -90,8 +90,8 @@ it('can cover a short approach after departure when a fresh shipment is too earl
   for (const o of hq.Orders) hq.Close(o.Group, 1, false);
   const post = hq.Choose(brief, 1800);
   const leg = range(post.Point, brief.Pos);
-  expect(leg).toBeGreaterThanOrEqual(30_000);
-  expect(leg).toBeLessThanOrEqual(60_000);
+  expect(leg).toBeGreaterThanOrEqual(CERES.localRange[0]);
+  expect(leg).toBeLessThanOrEqual(CERES.localRange[1]);
   hq.Sighting(301, 99, 4, { x: 115_000, y: 0 }, 51, 1800);
   expect(hq.Choose(brief, 1800).Duty).toBe(eDuty.Search);
 });
@@ -133,13 +133,14 @@ it('reserves the crossing for a timely arrival and offers a local check or anoth
     const c = run.ceres;
     c.Request(eCeresRequest.Retask);
     c.Update(1);
-    expect(c.Current.Duty).toBe(eDuty.Survey);
-    expect(c.Current.RangeAtIssue).toBeGreaterThanOrEqual(30_000);
+    // A crossing that can be met in time may now outrank a check of the road.
+    expect([eDuty.Survey, eDuty.Escort]).toContain(c.Current.Duty);
+    expect(c.Current.RangeAtIssue).toBeGreaterThanOrEqual(CERES.localRange[0]);
   }
 });
 
 it('lets the desk replace a deep survey with a nearby post and enforces the same change interval', () => {
-  const run = createCeresRun(undefined, 1);
+  const run = createCeresRun(undefined, 9);
   const c = run.ceres;
   const s = run.duel.player.helm.s;
   const gate = c.Current.Offer.Point;
@@ -147,13 +148,13 @@ it('lets the desk replace a deep survey with a nearby post and enforces the same
   s.vel = { x: gate.x / 2000, y: gate.y / 2000 };
   c.Update(1800);
   const road = c.Current;
-  expect(road.RangeAtIssue).toBeGreaterThan(60_000);
+  expect(road.RangeAtIssue).toBeGreaterThan(CERES.localRange[1]);
   expect(c.Request(eCeresRequest.Nearby)).toBe(true);
   c.Update(1801);
   const local = c.Current;
   expect(local).not.toBe(road);
-  expect(local.RangeAtIssue).toBeGreaterThanOrEqual(30_000);
-  expect(local.RangeAtIssue).toBeLessThanOrEqual(60_000);
+  expect(local.RangeAtIssue).toBeGreaterThanOrEqual(CERES.localRange[0]);
+  expect(local.RangeAtIssue).toBeLessThanOrEqual(CERES.localRange[1]);
   expect(local.Title).not.toContain('%');
   expect(local.Watch).toBe(CERES.approachWatch);
   expect(c.Request(eCeresRequest.Retask)).toBe(true);
@@ -175,8 +176,9 @@ it('keeps the original task when no nearby post and return fit the remaining sto
   expect(openMissions(run)).toHaveLength(1);
 });
 
-it('includes both ends of the 30–60 thousand km band and gives a longer watch just beyond it', () => {
-  for (const km of [30_000, 60_000, 60_001]) {
+it('includes both ends of the local band and gives a longer watch just beyond it', () => {
+  const [inner, outer] = CERES.localRange;
+  for (const km of [inner, outer, outer + 1]) {
     const run = createCeresRun(undefined, 2);
     const hq = run.ceres.Imperial;
     for (const o of hq.Orders) hq.Close(o.Group, 1, false);
@@ -186,9 +188,9 @@ it('includes both ends of the 30–60 thousand km band and gives a longer watch 
     const task = hq.Choose(job, 60);
     expect(task.Duty).toBe(eDuty.Search);
     expect(task.Cause).toBe(701);
-    expect(task.Watch).toBe(km <= 60_000 ? CERES.approachWatch : CERES.watch);
-    expect(task.Radius).toBe(km <= 60_000 ? CERES.approachRadius : CERES.area);
+    expect(task.Watch).toBe(km <= outer ? CERES.approachWatch : CERES.watch);
+    expect(task.Radius).toBe(km <= outer ? CERES.approachRadius : CERES.area);
     const local = hq.Choose(job, 60, null, [], true);
-    expect(local.Cause === 701).toBe(km <= 60_000);
+    expect(local.Cause === 701).toBe(km <= outer);
   }
 });

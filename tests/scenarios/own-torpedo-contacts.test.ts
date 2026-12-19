@@ -224,6 +224,8 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(weaponControls({ ...view, tracks: [{ ...track, status: eTrackStatus.Lost }] }, sensor).fireReason).toBe('Track lost');
   view.lock = track.number;
   view.radar.fireControlMode = eFireControlMode.Track;
+  expect(weaponControls(view, sensor).tubeNoChannel[0]).toBe(true);
+  view.radar.fireControlReady = true;
   expect(weaponControls(view, sensor)).toMatchObject({ state: 'TARGET READY', fireReason: '', salvoAllowed: true });
   view.weapons.tubesReady = 0;
   view.weapons.tubeReadyIn = view.weapons.tubeReadyIn.map(() => 100);
@@ -261,7 +263,7 @@ test('a PSV point cannot light either SARH key from position, selection or anoth
 
 test('mixed keys share a count and drop readiness when the public channel changes', () => {
   const view = ownView();
-  const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Illuminate };
+  const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Illuminate, fireControlReady: true };
   const weapons = { ...view.weapons, tubeLoads: ['sarh', 'arm'] as const, tubeReadyIn: [0, 0] };
   const model = { ...view, weapons, radar, tracks: [track], lock: track.number };
   expect(weaponControls(model, sensor)).toMatchObject({ tubeFires: [true, false], readyForTarget: 1 });
@@ -353,8 +355,8 @@ test('an own torpedo card shows its steering law and fuse state; another ship\'s
   expect(field(safe, 'PHASE')).toBe('Terminal, active, APN');
   expect(wpnContactDetails(safe, own)!.fields.find(f => f.label === 'PHASE')?.value).toContain('APN');
   const arm = shipView(ship, null, 42, undefined, [{ ...ours, type: 'arm', mode: eGuidanceMode.Infrared }]);
-  expect(field(arm, 'PHASE')).toBe('infrared, PP');
-  expect(wpnContactDetails(arm, own)!.fields.find(f => f.label === 'PHASE')?.value).toContain('PP');
+  expect(field(arm, 'PHASE')).toBe('infrared, PN');
+  expect(wpnContactDetails(arm, own)!.fields.find(f => f.label === 'PHASE')?.value).toMatch(/\bPN\b/);
   expect(field(view(true), 'FUSE')).toBe('Armed');
   // The enemy round (owner 2, launch 1) is not ours: no card for it.
   expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();

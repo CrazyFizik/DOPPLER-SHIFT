@@ -19,8 +19,7 @@ const weaponFeedback = (encounter: Parameters<typeof combatFeedback>[0], shipId:
 test('an anti-radiation round falls back to infrared, chases a fleeing burning ship and hits', () => {
   const { player, raider, encounter, step } = duel();
   stockPds(raider, 0);
-  // The raider runs away down the torpedo's line with its drive lit; its radar is off. Pure
-  // pursuit wins a tail chase; a crossing target outruns its lag.
+  // The raider runs down the line of sight with its drive lit and its radar off.
   let ordered = false;
   raider.controller = { orders: () => (ordered ? [] : (ordered = true, [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }])) };
   step(30);
@@ -40,7 +39,7 @@ test('an anti-radiation round falls back to infrared, chases a fleeing burning s
     homed ||= encounter.torpedoes.some((torpedo) => torpedo.homing === raider.id);
   }
   expect(homed).toBe(true);
-  expect(laws).toContain('infrared:pursuit');
+  expect(laws).toContain('infrared:proportional');
   // One hit; a burst from astern on the drive may blow its reactor too (a flash in our log).
   const kinds = weaponFeedback(encounter, player.id).map((event) => event.kind);
   expect(kinds.filter((kind) => kind === 'hit')).toHaveLength(1);

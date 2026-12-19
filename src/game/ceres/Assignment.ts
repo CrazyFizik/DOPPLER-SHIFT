@@ -26,6 +26,8 @@ export interface DutyOffer
     readonly Standing?: boolean;
     /** A tactical group returns to its assigned post after answering a local alarm. */
     readonly Resume?: DutyOffer;
+    /** Checkpoints on the way to a deep destination, flown through in order. */
+    readonly Via?: readonly Vec2[];
 }
 
 /** Snapshot at dispatch. The board does not poll live ship positions or casualties. */
@@ -43,6 +45,7 @@ export class Assignment
     private _fix = false;
     private _met = false;
     private _departed = false;
+    private _checkpoint = 0;
 
     public constructor(public readonly Id: number, public readonly Side: eSide, public readonly Group: number,
         public readonly Issued: number, public readonly Offer: DutyOffer, public readonly RangeAtIssue = 0,
@@ -65,6 +68,21 @@ export class Assignment
     }
 
     public get Duty(): eDuty { return this.Offer.Duty; }
+    public get Checkpoints(): number { return this.Offer.Via?.length ?? 0; }
+    public get Passed(): number { return this._checkpoint; }
+
+    /** The furthest checkpoint reached in this tick, counted from 1, or 0. A later one passes the earlier. */
+    public Pass(pos: Vec2): number
+    {
+        const via = this.Offer.Via ?? [];
+        for (let i = via.length - 1; i >= this._checkpoint; i--)
+        {
+            if (Math.hypot(pos.x - via[i].x, pos.y - via[i].y) > CERES.checkpointRadius) continue;
+            this._checkpoint = i + 1;
+            return this._checkpoint;
+        }
+        return 0;
+    }
     public get Seconds(): number { return this._attended; }
     public get Watch(): number { return this.Offer.Watch ?? CERES.watch; }
     public get Covered(): boolean { return !this.Offer.Standing && this.Duty !== eDuty.Depart && this._attended >= this.Watch; }
@@ -161,7 +179,7 @@ export class Assignment
             case eDuty.Patrol:
                 return 'Maintain ' + watch + ' of coverage inside the assigned area. Send COMPLETE to report your watch.';
             default:
-                if (this.Offer.From) return 'Report a contact on the road beyond 30,000 km or watch the circle for ' + watch + '. Then send COMPLETE.';
+                if (this.Offer.From) return 'Report a contact on the marked road or watch the circle for ' + watch + '. Then send COMPLETE.';
                 return 'Observe from inside the circle. Report a fresh contact or spend ' + watch + ' on watch, then send COMPLETE.';
         }
     }

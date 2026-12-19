@@ -83,7 +83,7 @@ function opening(seed: number) {
 it('varies the active TG, EG leaders and voyage phases on repeatable streams', () => {
   const rows = Array.from({ length: 36 }, (_, i) => opening(i + 1));
   expect(new Set(rows.map(r => r.post.designs.length))).toEqual(new Set([3, 4, 5]));
-  expect(new Set(rows.map(r => r.post.port))).toEqual(new Set([eCeresPort.Merv, eCeresPort.Termez, eCeresPort.Crown]));
+  expect(new Set(rows.map(r => r.post.port))).toEqual(new Set([eCeresPort.Merv, eCeresPort.Termez, eCeresPort.Crown, eCeresPort.Khiva]));
   for (const i of [0, 1]) expect(new Set(rows.map(r => r.leaders[i]))).toEqual(new Set(['pike', 'ravenIIB']));
   expect(new Set(rows.map(r => r.schedule.join('/'))).size).toBe(6);
   expect(opening(7)).toEqual(rows[6]);

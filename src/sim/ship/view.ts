@@ -1,6 +1,6 @@
 import { TrackProjection } from './TrackProjection';
 import type { DisplayReading } from '../sensors/InformationLadder';
-import { ewEffectiveness, fireControlEffectiveness, fireControlMode, fireControlTrack, radarEffectiveness, sensorEffectiveness } from './spaceShip';
+import { ewEffectiveness, fireControlEffectiveness, fireControlMode, fireControlTrack, lockedTrack, radarEffectiveness, sensorEffectiveness } from './spaceShip';
 import { radarFrame } from '../sensors/radar';
 import { esmPowerOf, esmReach_km, searchRange } from '../sensors/radarEquation';
 import { irstReach_km, SNR_REF } from '../sensors/signature';
@@ -179,6 +179,8 @@ export interface ShipView extends WorldView {
     fireControlRange_km: number;
     /** Commanded mode; omitted only by legacy hand-built display fixtures. */
     fireControlMode?: eFireControlMode;
+    /** The designated track has a usable FCR solution, including through a short gap. */
+    fireControlReady: boolean;
     /** It supports a semi-active round from launch, including terminal search and reacquisition. */
     illuminating: boolean };
   /** ESM, IR and passive radar work (the shared sensor electronics). */
@@ -261,7 +263,8 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = sh
   const reloading = tubeReadyIn.filter(seconds => seconds > 0);
   const loadedReady = ship.weapons.tubes.filter(tube => tube.loaded && tube.readyAt <= time).length;
   return {
-    ...own, identity: ship.identity, transponderOn: ship.transponder.On,
+    // A wreck's helm stops ticking while the encounter and evacuation continue.
+    ...own, time, identity: ship.identity, transponderOn: ship.transponder.On,
     lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
     power: powerState(ship.units),
     radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
@@ -269,6 +272,7 @@ export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = sh
       sees_km: Math.min(radar.range_km, searchRange(radar.spec, radarFrame(radar), hullRcs(ship.blueprint), SNR_REF, radarEffectiveness(ship))),
       heard_km: esmReach_km(esmPowerOf(radar.spec, false, radarEffectiveness(ship))),
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
+      fireControlReady: radar.lock !== null && !!lockedTrack(ship, radar.lock, time),
       fireControlMode: fcMode, illuminating: fcMode === eFireControlMode.Illuminate },
     esmAvailable: sensorEffectiveness(ship, eSensorUnitKey.Esm) > 0,
     irSeen_km: ownInfrared(ship, snapshot),

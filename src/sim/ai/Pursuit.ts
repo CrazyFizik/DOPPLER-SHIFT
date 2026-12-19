@@ -1,29 +1,22 @@
-// The captain's PURSUE order: close on one of our own tracks until a torpedo we carry would more
-// likely find the target than miss it, then hold that range and match the track's velocity.
-//
-// Everything comes from our own picture, never from truth: the goal is the track's estimate, and
-// the shot's chance is the one the weapons officer weighs (weaponChoice.ts, the seeker's footprint
-// against the track's error). A seduced or drifting track leads the pursuit astray as it would
-// lead a torpedo. The hold range only shrinks: when the track degrades (a jammer, a lost radar)
-// the ship closes again until the shot is good.
+// The captain chooses a radius around a local track. NAV and the helm use the same near-side point.
 import { TICKS_PER_SECOND } from '../clock';
 import { VernierFlight } from '../flight/installed';
-import { eTrackStatus } from '../sensors/enums';
+import { eTrackMode, eTrackStatus } from '../sensors/enums';
 import type { Order, SpaceShip } from '../ship/spaceShip';
 import { shipView, type TrackView } from '../ship/view';
-import { TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
+import { TORPEDO_TYPES } from '../weapons/torpedoBlueprints';
+import type { Vec2 } from '../vec';
 import { TorpedoCatalogue } from '../weapons/TorpedoCatalogue';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { HUNTER_TUNING } from './hunter';
-import { seekerChance } from './weaponChoice';
 
 const Tuning = {
-    /**
-     * The hold point: a shot at even odds. There the weapons officer's own weighing (weaponChoice.ts,
-     * hunter.ts) values firing now (chance × warhead) as much as waiting for a perfect solution
-     * ((1 − chance) × warhead).
-     */
-    ShotChance: 0.5,
+    QuickRange_km: 1_000,
+    HoldFraction: 0.01,
+    MinTolerance_km: 0.4,
+    MaxTolerance_km: 10,
+    Trim_kms: 0.01,
+    Settled_kms: 0.0001,
 } as const;
 
 /** A standing PURSUE order on one track. The player's helm renews it every decision. */
@@ -31,15 +24,38 @@ export class Pursuit
 {
     private readonly _cruise = new Cruise();
     private _next = -Infinity;
-    private _hold: number | null = null;
+    private _holding = false;
+    private _lastVelocity: Vec2 | null = null;
+    private _lastMean: Vec2 | null = null;
     private _ended = false;
 
-    public constructor(private readonly _track: number) { }
-
-    /** The pursued track's display number. */
-    public get Track(): number
+    public constructor(public readonly Track: number, public readonly Range_km: number,
+        public readonly Reference?: number)
     {
-        return this._track;
+        if (!Number.isSafeInteger(Range_km) || Range_km < 1) throw new RangeError('Invalid pursuit range');
+    }
+
+    /** A datum marks a search area. Its last velocity no longer moves the symbol. */
+    public static HasFix(track: TrackView | undefined): track is TrackView & { pos: Vec2 }
+    {
+        return !!track?.pos && track.status !== eTrackStatus.Lost && track.mode !== eTrackMode.Datum;
+    }
+
+    /** Join a close contact at its present range. Repeating a click preserves a captain's explicit order. */
+    public static Quick(ship: SpaceShip, track: TrackView | undefined, current?: Pursuit | null): Pursuit | null
+    {
+        if (!Pursuit.HasFix(track)) return null;
+        if (current && !current.Ended && current.Matches(track)) return current;
+        const pos = ship.helm.s.pos;
+        const separation = Math.hypot(pos.x - track.pos.x, pos.y - track.pos.y);
+        const range = Math.min(Math.round(separation), Tuning.QuickRange_km);
+        return new Pursuit(track.number, Math.max(range, Pursuit.MinimumRange(ship)), track.reference);
+    }
+
+    /** Keep the selected contact even when another symbol reuses its number. */
+    public Matches(track: TrackView): boolean
+    {
+        return track.number === this.Track && (this.Reference === undefined || track.reference === this.Reference);
     }
 
     /** The track is gone from our picture: the order is over. */
@@ -48,10 +64,10 @@ export class Pursuit
         return this._ended;
     }
 
-    /** True once a shot is good: the ship holds the range instead of closing. */
+    /** Within the ordered band and drifting with the target. */
     public get Holding(): boolean
     {
-        return this._hold !== null;
+        return this._holding;
     }
 
     /** This tick's helm orders: a fresh station sample once per decision, nothing in between. */
@@ -61,72 +77,86 @@ export class Pursuit
         if (this._ended || tick < this._next) return [];
         this._next = tick + HUNTER_TUNING.decide_s * TICKS_PER_SECOND;
         const view = shipView(ship, null, tick / TICKS_PER_SECOND, undefined, ship.weapons.rounds);
-        return this.Steer(ship, view.tracks.find((t) => t.number === this._track));
+        return this.Steer(ship, view.tracks.find(t => this.Matches(t)));
     }
 
     /** One decision on what our picture shows of the pursued track now (undefined: no longer held). */
     public Steer(ship: SpaceShip, track: TrackView | undefined): Order[]
     {
         const interval = HUNTER_TUNING.decide_s;
-        if (!track || track.status === eTrackStatus.Lost)
+        if (this._ended) return [];
+        if (!track || !this.Matches(track) || track.status === eTrackStatus.Lost)
         {
             this._ended = true;
+            this._holding = false;
             return [{ kind: 'coast' }];
         }
-        // A bearing-only track has no point to hold: the last sample runs out and the ship coasts.
-        if (!track.pos) return [];
-        const own = ship.helm.s;
-        const dx = own.pos.x - track.pos.x;
-        const dy = own.pos.y - track.pos.y;
-        const range = Math.hypot(dx, dy);
-        if (Pursuit.ShotChance(ship, track, range) >= Tuning.ShotChance) this._hold = Math.min(this._hold ?? range, range);
-        else this._hold = null;
-        const standoff = Math.max(this._hold ?? 0, Pursuit.Floor(ship));
-        const k = range > 0 ? standoff / range : 0;
-        const point = { x: track.pos.x + dx * k, y: track.pos.y + dy * k };
+        if (!Pursuit.HasFix(track))
+        {
+            this._holding = false;
+            this._lastVelocity = null;
+            this._lastMean = null;
+            return this.Coast(ship);
+        }
+        const { pos, vel } = ship.helm.s;
+        const range = this.Distance(ship);
+        const point = Pursuit.Point(pos, track.pos, range);
+        const tolerance = Math.min(Tuning.MaxTolerance_km, Math.max(Tuning.MinTolerance_km, range * Tuning.HoldFraction));
+        const onRange = Math.hypot(pos.x - point.x, pos.y - point.y) <= tolerance;
+        // Average adjacent velocity estimates. Differencing noisy observations as if they
+        // were a formation leader's telemetry can demand a full burn on every update.
+        // Start on the ring assuming zero slip until the first pair of observations.
+        const previous = this._lastVelocity ?? (onRange ? vel : track.vel);
+        const velocity = { x: (track.vel.x + previous.x) / 2, y: (track.vel.y + previous.y) / 2 };
+        // Finish matching a steady velocity. Never demand precision finer than the
+        // change in the filtered measurement, up to the normal coasting threshold.
+        const change = this._lastMean ? Math.hypot(velocity.x - this._lastMean.x, velocity.y - this._lastMean.y) : Infinity;
+        const settling = !this._holding && ship.helm.flight instanceof VernierFlight;
+        const trim = settling ? Math.min(Tuning.Trim_kms, Math.max(Tuning.Settled_kms, change)) : Tuning.Trim_kms;
+        this._lastVelocity = { ...track.vel };
+        this._lastMean = velocity;
+        this._holding = onRange && Math.hypot(vel.x - velocity.x, vel.y - velocity.y) <= trim;
+        if (this._holding) return this.Coast(ship);
         if (ship.helm.flight instanceof VernierFlight)
         {
-            return [{ kind: 'station', leader: -this._track, point, velocity: { ...track.vel }, speed: CRUISE_TUNING.approach_kms, interval }];
+            return [{ kind: 'station', leader: -this.Track, point, velocity, speed: CRUISE_TUNING.approach_kms,
+                interval, followAcceleration: false }];
         }
         // The research models without a vernier drive fly to the hold point and stop there.
         return this._cruise.to(ship, point, CRUISE_TUNING.approach_kms);
     }
 
-    /**
-     * The best chance among the torpedoes aboard that a round fired now finds the target. A round
-     * also has to get there: at its cruise speed less the target's opening rate, within its life.
-     */
-    private static ShotChance(ship: SpaceShip, track: TrackView, range: number): number
+    private Coast(ship: SpaceShip): Order[]
     {
-        const own = ship.helm.s;
-        const opening = range > 0
-            ? ((track.vel.x - own.vel.x) * (track.pos!.x - own.pos.x) + (track.vel.y - own.vel.y) * (track.pos!.y - own.pos.y)) / range : 0;
-        let best = 0;
-        for (const type of TORPEDO_TYPES)
-        {
-            if (Pursuit.Aboard(ship, type) === 0) continue;
-            const spec = TorpedoCatalogue.Get(type, ship.blueprint.tubeSize);
-            const closing = spec.motor.cruise_kms - opening;
-            if (closing <= 0 || range / closing > spec.life_s) continue;
-            best = Math.max(best, seekerChance(type, track, ship));
-        }
-        return best;
+        this._cruise.reset();
+        return ship.helm.orderKind === 'coast' ? [] : [{ kind: 'coast' }];
     }
 
-    private static Aboard(ship: SpaceShip, type: TorpedoType): number
+    public static Point(own: Vec2, target: Vec2, range_km: number): Vec2
     {
-        const weapons = ship.weapons;
-        return weapons.stores[type] + weapons.tubes.filter((tube) => tube.loaded === type).length;
+        const dx = own.x - target.x;
+        const dy = own.y - target.y;
+        const separation = Math.hypot(dx, dy);
+        if (separation === 0) return { x: target.x + range_km, y: target.y };
+        const k = range_km / separation;
+        return { x: target.x + dx * k, y: target.y + dy * k };
     }
 
-    /** Never hold inside the fragment radius of a warhead we carry: it would be lethal to us too. */
-    private static Floor(ship: SpaceShip): number
+    /** A refit may add a larger warhead while the order is active. */
+    public Distance(ship: SpaceShip): number
     {
-        let floor = 0;
+        return Math.max(this.Range_km, Pursuit.MinimumRange(ship));
+    }
+
+    public static MinimumRange(ship: SpaceShip): number
+    {
+        const { stores, tubes } = ship.weapons;
+        let floor = 1;
         for (const type of TORPEDO_TYPES)
         {
+            if (stores[type] <= 0 && !tubes.some(tube => tube.loaded === type)) continue;
             floor = Math.max(floor, TorpedoCatalogue.Get(type, ship.blueprint.tubeSize).warhead.fragmentRadius_km);
         }
-        return floor;
+        return Math.ceil(floor);
     }
 }

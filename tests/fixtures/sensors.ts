@@ -86,6 +86,12 @@ export function setFixtureEstimate(record: ContactRecord, values: Partial<Pick<C
   Object.assign(record, values);
 }
 
+/** Unit tests with synthetic tracks and no sensing pass can supply the receiver's answer explicitly.
+ * Real designation, reach, power, and the launch channel are still checked. */
+export function preparedSolution(ship: SpaceShip): void {
+  vi.spyOn(ship.units.avionics.fireControl, 'HasSolution', 'get').mockReturnValue(true);
+}
+
 /** An already established record for tests of the downstream UI. No second estimate or lifecycle. */
 export function prepareContact(ship: SpaceShip, plot: RadarPlot, time: number): void {
   const data = bridgeFixture(ship);

@@ -1,4 +1,4 @@
-import { prepareContact } from './fixtures/sensors';
+import { prepareContact, preparedSolution } from './fixtures/sensors';
 import { expect, test } from 'vitest';
 import { eReport } from '../src/game/enums';
 import { SIM_DT } from '../src/sim/clock';
@@ -28,7 +28,7 @@ function ship() {
 
 function hit(target: ReturnType<typeof ship>, unit: SubSystem, fault: eUnitStatus.Failure | eUnitStatus.Damaged) {
   unit.ApplyFault(fault, () => 3600);
-  target.lastHit = { unit: unit.spec.systemType, section: unit.spec.section, status: unit.status };
+  target.lastHit = { unit: unit.spec.installationId, section: unit.spec.section, status: unit.status };
   applyUnitConsequences(target);
 }
 
@@ -160,6 +160,7 @@ test('an impaired bay reloads more slowly while an offline bay keeps its magazin
     const track = target.sensors.contacts.Records[0];
     applyOrder(target, { kind: 'fireControl', on: true });
     applyOrder(target, { kind: 'lock', track: track.number });
+    preparedSolution(target);
     applyOrder(target, { kind: 'launch', track: track.number });
     stepEncounter(encounter, SIM_DT);
     const bay = target.units.weapons.bay.effectiveness();
@@ -347,7 +348,7 @@ test('the log reports a SCRAM when it begins and the restart when the reactor is
   for (let i = 0; i < 3; i++) stepEncounter(encounter, 1);
   expect(lines()).toHaveLength(2);
   expect(lines()[1]).toBe(eReport.ReactorOnline);
-  expect(units()).toEqual(['MAIN ENGINE DAMAGED', 'MAIN ENGINE RESTORED']);
+  expect(units()).toEqual(['ENGINE DAMAGED', 'ENGINE RESTORED']);
   target.units.energy.powerPlant.ApplyFault(eUnitStatus.Failure, () => 10);
   applyUnitConsequences(target);
   stepEncounter(encounter, SIM_DT);
@@ -424,8 +425,8 @@ test('the local roll uses pre-hit integrity and partitions [0,p²), [p²,p) and 
   const from = { x: 0, y: 10 };
   applyShipDamage(target, 183, () => 0.9, from);
   const bow = unitsInSection(target.units, eSection.Bow);
-  // I₀ = 366, I = 183, B = 91.5, I′ = 91.5. Only the pre-hit denominator gives p = 1/4.
-  const p = 0.25, threshold = 0.0625;
+  // I₀ = 366, I = 183, B = 91.5, I′ = 91.5. The full pre-hit ratio gives p = 1/2.
+  const p = 0.5, threshold = 0.25;
   const draws = [0, threshold - Number.EPSILON, threshold, p - Number.EPSILON, p,
     ...Array(6).fill(0.99), 0, 0.5, 0.25, 0.75];
   const result = applyShipDamage(target, 183, () => draws.shift()!, from)!;
@@ -439,14 +440,15 @@ test('the local roll uses pre-hit integrity and partitions [0,p²), [p²,p) and 
   expect(target.units.flight.tank.fullRepair_s).toBe(0);
 });
 
-test('a surviving section with B above twice its remaining integrity fails every fitting', () => {
+test('a surviving section fails every fitting once internal damage reaches pre-hit integrity', () => {
   const target = ship();
   const from = { x: 0, y: 10 };
   applyShipDamage(target, 330, () => 0, from);
   const rolls = [0, ...Array(10).fill(1 - Number.EPSILON)];
-  const result = applyShipDamage(target, 100, () => rolls.shift() ?? 0.5, from)!;
+  const result = applyShipDamage(target, 50, () => rolls.shift() ?? 0.5, from)!;
   expect(result.loss).toBeNull();
-  expect(result.internal).toBeGreaterThan(2 * 36);
+  expect(result.internal).toBeGreaterThan(36);
+  expect(result.internal).toBeLessThan(2 * 36);
   expect(result.changed.map(unit => unit.status)).toEqual(Array(10).fill(eUnitStatus.Failure));
 });
 
@@ -601,7 +603,7 @@ test('the drive is a reactor: destroyed, it goes up and takes the ship with it; 
   expect(target.reactorLost).toBe(true);
   expect(target.weapons.destroyed).toBe(true);
   expect(target.loss).toBe('reactor');
-  expect(target.lastHit).toMatchObject({ unit: drive.spec.systemType, section: 'stern', status: 'destroyed' });
+  expect(target.lastHit).toMatchObject({ unit: drive.spec.installationId, section: 'stern', status: 'destroyed' });
   // OFFLINE is not destroyed: an ENG switch never blows the reactor.
   const other = ship();
   toggleUnit(other, other.units.flight.mainEngine);

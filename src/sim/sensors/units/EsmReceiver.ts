@@ -60,6 +60,12 @@ export class EsmReceiver extends SubSystem<UnitSpec & { set: SensorUnitSpec }> i
 
     public Observe(context: SenseContext, _time: number, _dt: number, log: LookLog): void
     {
+        if (context.EsmScale <= 0)
+        {
+            this._ghosts.Clear();
+            this._rwr.radarSignal = false;
+            return;
+        }
         if (!context.SampleEsm)
         {
             return;

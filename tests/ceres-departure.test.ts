@@ -122,6 +122,7 @@ it('accepts a fresh observation on the assigned road but never an unrelated harb
   c.Update(4);
   expect(c.Current).not.toBe(road);
   expect(c.Current.Offer.Point).not.toEqual(point);
-  expect(road.Watch).toBe(CERES.approachWatch);
-  expect(run.score).toBe(CERES.approachScore);
+  const short = road.RangeAtIssue <= CERES.localRange[1];
+  expect(road.Watch).toBe(short ? CERES.approachWatch : CERES.watch);
+  expect(run.score).toBe(short ? CERES.approachScore : CERES.scorePerWatch);
 });

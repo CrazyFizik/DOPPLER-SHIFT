@@ -28,7 +28,8 @@ export class AstroStation
 
     public get Draft(): readonly Vec2[] { return this._draft; }
 
-    public constructor(private readonly _run: SectorRun & { ceres: CeresSector }, private readonly _show: (id: string) => void)
+    public constructor(private readonly _run: SectorRun & { ceres: CeresSector }, private readonly _show: (id: string) => void,
+        private readonly _viewRadius: () => number)
     {
         this._nav = new Astrogation(_run);
         this._root = document.getElementById('station-astrogation')!;
@@ -128,7 +129,7 @@ export class AstroStation
         this._confirm = this._strip.querySelector<HTMLButtonElement>('#nav-accept')!;
         this._confirm.onclick = () =>
         {
-            this._nav.Confirm();
+            this._nav.Confirm(this._viewRadius());
             this.UpdateDraft();
         };
         this._strip.querySelector<HTMLButtonElement>('#nav-cancel')!.onclick = () => this.Cancel();

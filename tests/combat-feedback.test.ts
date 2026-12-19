@@ -1,4 +1,4 @@
-import { bridgeFixture, prepareContact } from './fixtures/sensors';
+import { bridgeFixture, prepareContact, preparedSolution } from './fixtures/sensors';
 import { contact } from './fixtures/hunter';
 import { expect, test, vi } from 'vitest';
 import { combatFeedback } from '../src/game/combatFeedback';
@@ -82,6 +82,7 @@ test('successful launches start at W01 even with a partial magazine and retain t
   // SARH rides the LOCK's illumination: it leaves the tube only at a track under the LOCK.
   applyOrder(ship, { kind: 'fireControl', on: true });
   applyOrder(ship, { kind: 'lock', track });
+  preparedSolution(ship);
   for (const stock of [4, 0, 8]) {
     stockTorpedoes(ship, { sarh: stock, arm: 0 });
     applyOrder(ship, { kind: 'launch', track });
@@ -137,13 +138,13 @@ test('each bridge keeps a bounded chronologically ordered log with stable IDs ac
 test('a hit and every unit it changed are separate lines; a flash on one track is a splash by track number', () => {
   const encounter = createEncounter(1, []);
   reportCombat(encounter.combatReports, 1, 10, { kind: 'damage', hull: 79.6, side: eHitSide.Starboard });
-  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'Flight computer', section: eSection.Bow, status: eUnitStatus.Damaged });
-  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'RCS', section: eSection.Midships, status: eUnitStatus.Offline });
+  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'computer', section: eSection.Bow, status: eUnitStatus.Damaged });
+  reportCombat(encounter.combatReports, 1, 10, { kind: 'casualty', unit: 'rcs', section: eSection.Midships, status: eUnitStatus.Offline });
   reportCombat(encounter.combatReports, 1, 20, { kind: 'blast', bearing: Math.PI / 2, track: 3 });
   reportCombat(encounter.combatReports, 1, 30, { kind: 'blast', bearing: 0 });
   expect(combatFeedback(encounter, 1).map(r => [r.report, r.level, r.text])).toEqual([
     [eReport.HullHit, eReportLevel.Warning, 'HIT STARBOARD, HULL 80%'],
-    [eReport.UnitDamaged, eReportLevel.Caution, 'FLIGHT COMPUTER DAMAGED'],
+    [eReport.UnitDamaged, eReportLevel.Caution, 'FCC DAMAGED'],
     [eReport.UnitOffline, eReportLevel.Warning, 'RCS OFFLINE'],
     [eReport.Splash, eReportLevel.Advisory, 'SPLASH T03, BRG 000'],
     [eReport.Flash, eReportLevel.Caution, 'FLASH 090'],

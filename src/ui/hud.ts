@@ -1,5 +1,6 @@
 import { maxKmPerPx, MIN_KM_PER_PX, type Camera } from '../render/camera';
 import { CHANNEL_NAMES } from '../sim/sensors/radar';
+import { Pursuit } from '../sim/ai/Pursuit';
 import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
@@ -24,7 +25,8 @@ import { contactIdentity } from '../game/contactIdentity';
 import { warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
 import { drawSpectrum, spectrumPeaks, type SpectrumPeak } from '../render/spectrum';
-import { eOrderStatus } from '../sim/flight/enums';
+import { eFuelFeasibility, eOrderStatus } from '../sim/flight/enums';
+import type { FlightState, RouteBudget } from '../sim/ship/flightState';
 import { eCategory, eTrackMode, eTrackStatus, eAssessment } from '../sim/sensors/enums';
 import { eRelation, ePowerState } from '../sim/ship/enums';
 
@@ -41,6 +43,8 @@ export interface HudModel {
   accel: number;
   /** Available acceleration from the main engine alone, km/s². */
   mainAccelMax: number;
+  /** Speed limit an order plotted on this view would carry, km/s. */
+  viewLimit: number;
   /**
    * TV: the velocity the autopilot is taking the ship to, km/s; null while coasting or not yet known.
    * `open`: it lies beyond the preview, so the speed is a bound (at least when speeding up).
@@ -82,12 +86,33 @@ const statusLabel: Record<eOrderStatus, string> = {
   [eOrderStatus.InsufficientDeltaV]: 'INSUFFICIENT ΔV', [eOrderStatus.Unverified]: 'PLAN UNVERIFIED',
 };
 
+/** The forecast meters the combined propellant mass for every engine cycle. */
+export function routeFuelText({ route }: FlightState, budget: RouteBudget | null): string {
+  if (!route || !budget) return '';
+  const issue = budget.firstIssue;
+  if (issue) {
+    if (issue.index === route.index) return ''; // The active leg has its own status line.
+    const reason = issue.feasibility === eFuelFeasibility.InsufficientDeltaV ? 'INSUFFICIENT ΔV' : 'PLAN UNVERIFIED';
+    return `LEG ${issue.index + 1} / ${reason}`;
+  }
+  if (route.points.length < 2 || budget.remainingAtEnd == null) return '';
+  return `EST. AT ROUTE END / ${budget.remainingAtEnd.toFixed(1)} t PROP`;
+}
+
 function clockText(seconds: number): string {
   const s = Math.floor(seconds);
   const hh = String(Math.floor(s / 3600)).padStart(2, '0');
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+/** A bearing alone cannot define the approach point. Do not retarget a reused track number. */
+export function canPursue(view: ShipView, selected: ContactSelection): boolean {
+  if (selected?.kind !== 'track') return false;
+  const track = view.tracks.find(candidate => candidate.number === selected.number);
+  return Pursuit.HasFix(track)
+    && (selected.reference === undefined || selected.reference === track.reference);
 }
 
 export function turnRateText(radiansPerSecond: number): string {
@@ -376,6 +401,7 @@ export function createHud(
     <div class="plot-scale">
       <span>WIDTH <b id="hud-width"></b></span>
       <span>GRID <b id="hud-rings"></b></span>
+      <span title="Speed limit of an order plotted on this view: accelerate and stop within the inscribed circle, never above the escape speed from the Sun at Ceres's orbit">VMAX <b id="hud-vmax"></b></span>
     </div>`;
   panel.innerHTML = `
     <section class="instrument" data-box="nav" aria-labelledby="hud-nav-title">
@@ -409,7 +435,7 @@ export function createHud(
       ${button('h', 'STOP', 'Brake to a stop', 'data-order="stop"')}
       ${button('q', 'COAST', 'Cut the drive and stop the rotation: drift on the present course', 'data-order="coast"')}
       ${button('k', 'KEEP', 'Keep course through the final waypoint instead of stopping on it', 'data-order="course" id="hud-course"')}
-      ${button(';', 'PURSUE', 'Pursue the selected contact: close until a torpedo would likely find it, then hold that range (right click on a contact does the same)', 'data-order="pursue" id="hud-pursue"')}
+      ${button(';', 'PURSUE', 'Set the hold range in kilometres. Right-click a ranged contact to pursue immediately.', 'data-order="pursue" id="hud-pursue"')}
     </div>
     </section>`;
 
@@ -540,6 +566,7 @@ export function createHud(
   const saturation = el('hud-saturation');
   const centerButton = plotTools.querySelector<HTMLButtonElement>('#hud-center')!;
   const plotWidth = el('hud-width');
+  const vmax = el('hud-vmax');
   const rings = el('hud-rings');
   const zoomIn = el('hud-zoom-in');
   const zoomOut = el('hud-zoom-out');
@@ -685,7 +712,7 @@ export function createHud(
       const nav = w.navigationEffectiveness;
       plotButton.disabled = controlsClosed || nav < 1;
       courseToolButton.disabled = controlsClosed || nav < 1;
-      pursueButton.disabled = controlsClosed || nav < 1 || model.selected?.kind !== 'track';
+      pursueButton.disabled = controlsClosed || nav < 1 || !canPursue(w, model.selected);
       stopButton.disabled = controlsClosed || nav === 0;
       courseButton.toggleAttribute('disabled', controlsClosed || nav < 1);
       const fcOffline = !w.radar.fireControlAvailable;
@@ -790,6 +817,7 @@ export function createHud(
       setPressed(centerButton, cam.followOffset !== null);
       setText(plotWidth, formatPlotDistance(cam.widthPx * cam.kmPerPx));
       setText(rings, formatPlotDistance(gridSpacingKm(cam)));
+      setText(vmax, `${model.viewLimit.toFixed(1)} km/s`);
       zoomIn.toggleAttribute('disabled', cam.kmPerPx <= MIN_KM_PER_PX);
       zoomOut.toggleAttribute('disabled', cam.kmPerPx >= maxKmPerPx(cam) * 0.999);
       const speed = length(w.own.vel);

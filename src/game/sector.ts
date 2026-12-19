@@ -17,13 +17,15 @@ import { NameRegistry, sizeTag } from '../sim/shipNames';
 import { massBudget } from '../sim/blueprints';
 import { createRng, mix } from '../sim/rng';
 import { createDefaultFlight, setFlightStep, type FlightState } from '../sim/ship/flightState';
+import { solarEscapeExcess } from '../sim/flight/speedLimit';
+import { CERES } from './ceres/tuning';
 import { FACTIONS, SHIP_TYPES, RANK_VALUE, trackRelation } from '../sim/ship/registry';
 import { ContactAffiliation } from '../sim/sensors/picture/ContactAffiliation';
-import { createSpaceShip, type Controller, type SpaceShip, pdsAmmo, stockPds } from '../sim/ship/spaceShip';
+import { createSpaceShip, type Controller, type SpaceShip, stockPds } from '../sim/ship/spaceShip';
 import { needsRepair, repairShip } from '../sim/ship/damage';
 import { SENSOR_TUNING } from '../sim/sensors/tuning';
 import { fromAngle, add, type Vec2 } from '../sim/vec';
-import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import { Dock } from './Dock';
 import { encounterTime, stepEncounter } from '../sim/ship/encounter';
 import { createOpenDuel, type HunterDuel } from './hunterDuel';
 import { addStationBeacons, sectorEnvironment } from './sandboxScene';
@@ -158,6 +160,8 @@ export const SECTOR_TUNING = {
   collateralFine: 100,
   collateralWarningEvery: 5,
 } as const;
+
+const fixedDock = new Dock(SECTOR_TUNING.dockRadius_km, SECTOR_TUNING.dockSpeed_kms, false);
 
 export interface Mission {
   id: number;
@@ -851,6 +855,7 @@ function createRun(flight: FlightState, seed: number, simulationRate: Simulation
   const t = SECTOR_TUNING;
   const duel = createOpenDuel(flight, sectorEnvironment(mix(seed, 7) % 1_000_000, fields), seed);
   addStationBeacons(duel.encounter.environment, map.bases);
+  duel.encounter.speedCeiling = solarEscapeExcess(CERES.sunMu, CERES.semiMajorAxis, CERES.eccentricity);
   // Recalled Royal groups rally at the Royal base nearest New Khiva.
   const rally = nearestBase(map, t.anchorage, eSide.Red)?.pos ?? fromAngle(map.axis, 70_000);
   const run: SectorRun = {
@@ -876,7 +881,7 @@ export function createCeresRun(flight: FlightState = createDefaultFlight(), seed
   const run = createRun(flight, seed, simulationRate, chart.Map, chart.FieldAnchors);
   setFlightStep(run.duel.player.helm, 1 / simulationRate);
   run.playerGroup = run.imperial.form([run.duel.player], eGroupRole.Hunter, { kind: 'patrol', route: [] });
-  return Object.assign(run, { ceres: new CeresSector(run, chart, outfit, roster) });
+  return Object.assign(run, { ceres: new CeresSector(run, chart, roster) });
 }
 
 /** Fixed opening used by archived scenarios and sensor calibration. */
@@ -909,27 +914,11 @@ function identified(player: SpaceShip, targetId: number): string | undefined {
 function resupply(run: SectorRun): void {
   const t = SECTOR_TUNING;
   const { player } = run.duel;
-  const s = player.helm.s;
-  const docked = distance(s.pos, t.anchorage) < t.dockRadius_km && Math.hypot(s.vel.x, s.vel.y) < t.dockSpeed_kms;
+  const docked = fixedDock.Alongside(player, t.anchorage);
   if (docked && !run.docked) bulletin(run, reportLine(eReport.AlongsideBase));
   run.docked = docked;
   if (!docked) return;
-  const w = player.weapons;
-  // Torpedoes come back one at a time, the type furthest below its loadout first.
-  const aboard = (type: TorpedoType) => w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length;
-  const shortBy = (type: TorpedoType) => aboard(type) - (player.blueprint.loadout[type] ?? 0);
-  const short = TORPEDO_TYPES.filter((type) => shortBy(type) < 0).sort((a, b) => shortBy(a) - shortBy(b))[0];
-  if (short && (run.torpedoClock_s += 1) >= t.resupply.torpedo_s) {
-    run.torpedoClock_s = 0;
-    w.stores[short]++;
-  }
-  if (player.ew.chaff < player.blueprint.ew.decoyKits && (run.chaffClock_s += 1) >= t.resupply.chaff_s) {
-    run.chaffClock_s = 0;
-    player.ew.chaff++;
-  }
-  const pdsFull = player.blueprint.pds.mounts * player.blueprint.pds.magazine_s + player.blueprint.pds.reserve_s;
-  stockPds(player, Math.min(pdsFull, pdsAmmo(player) + t.resupply.pdcPerSecond));
-  s.propellant = Math.min(run.propellantCapacity, s.propellant + run.propellantCapacity * t.resupply.propellantPerSecond);
+  Dock.SupplySecond(player, run, t.resupply);
 }
 
 function close(run: SectorRun, mission: Mission, status: eMissionStatus): void {
@@ -1380,10 +1369,8 @@ function stepRescue(run: SectorRun): void
 
 /** Tenders arrive at their rendezvous and serve Kestrel there. */
 function serve(run: SectorRun): void {
-  const t = SECTOR_TUNING;
   const now = time(run);
   const { player } = run.duel;
-  const s = player.helm.s;
   for (const service of Object.values(run.services)) {
     if (!service) continue;
     if (!service.waiting) {
@@ -1391,30 +1378,12 @@ function serve(run: SectorRun): void {
       service.waiting = true;
       bulletin(run, reportLine(eReport.TenderAtRv, { service: SERVICE_NAMES[service.kind], pos: at(service.point) }));
     }
-    const alongside = distance(s.pos, service.point) < t.dockRadius_km && Math.hypot(s.vel.x, s.vel.y) < t.dockSpeed_kms;
-    if (!alongside) continue;
-    if (service.kind === eServiceKind.Supply) restockFull(run);
+    if (!fixedDock.Alongside(player, service.point)) continue;
+    if (service.kind === eServiceKind.Supply) Dock.Restock(player);
     else repairShip(player);
     delete run.services[service.kind];
     bulletin(run, reportLine(service.kind === eServiceKind.Supply ? eReport.SupplyComplete : eReport.RepairComplete));
   }
-}
-
-/** A supply tender's load: everything back to the loadout at once. */
-function restockFull(run: SectorRun): void {
-  outfit(run.duel.player);
-}
-
-function outfit(player: SpaceShip): void {
-  const w = player.weapons;
-  for (const type of TORPEDO_TYPES) {
-    const aboard = w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length;
-    w.stores[type] += Math.max(0, (player.blueprint.loadout[type] ?? 0) - aboard);
-  }
-  player.ew.chaff = Math.max(player.ew.chaff, player.blueprint.ew.decoyKits);
-  const pds = player.blueprint.pds;
-  stockPds(player, pds.mounts * pds.magazine_s + pds.reserve_s);
-  player.helm.s.propellant = Math.max(player.helm.s.propellant, player.units.flight.tank.spec.capacity_t);
 }
 
 /** Each tender's rendezvous on the NAV plot. New Khiva is on the sector chart (sectorMap.ts). */

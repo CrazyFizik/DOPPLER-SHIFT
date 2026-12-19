@@ -9,7 +9,7 @@ import { createEncounter, emptyEnvironment, stepEncounter } from '../../../src/s
 import { createFlightState } from '../../../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm, type SpaceShip } from '../../../src/sim/ship/spaceShip';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
-import { sub } from '../../../src/sim/vec';
+import { scale, sub } from '../../../src/sim/vec';
 import { frame } from '../../sensors/contacts/sample-looks';
 import { duel } from '../../fixtures/sensors';
 import { eShipRank, eShipType, eShipTypeCode, eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
@@ -43,7 +43,8 @@ function untilTracked(step: (seconds: number) => void, find: () => ContactRecord
 test('a radar contact progresses from ACQ to TRK and IFF names it only when it answers', () => {
   const { player, raider, step, order } = duel();
   order({ kind: 'radar', on: true });
-  // Inspect the first confirmed echo before repeated independent observations refine it.
+  // Keep the same reference target. Three visits at bridge scale earn the first fix.
+  order({ kind: 'radarRange', km: 20_000 });
   step(SCAN);
   let track = player.sensors.contacts.Records.find((t) => t.key === raider.id)!;
   expect(track.status).toBe('confirmed');
@@ -228,19 +229,25 @@ test('only the designated receiver hears fire control on ESM, without range or i
   expect(fcHeard(raider)).toBe(lastHeard);
 });
 
-test('DRFM grows three false tracks next to the raider, silent to IFF, for its active period', () => {
+test.each([true, false])('DRFM images need their own three returns and cannot answer IFF, close pass %s', close => {
   const { player, raider, step, order } = duel();
   order({ kind: 'radar', on: true });
+  // The close pass offers repeated strong returns. The wide sweep sees the
+  // same three repeaters but only one has three consecutive detections.
+  if (close) {
+    raider.helm.s.pos = scale(raider.helm.s.pos, 2_500 / 6_000);
+    order({ kind: 'radarRange', km: 20_000 });
+  }
   raider.ew.drfm.requested = true;
-  step(5 * SCAN);
+  step(raider.blueprint.ew.drfmActive_s);
   const ghosts = player.sensors.contacts.Records.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed);
-  expect(ghosts).toHaveLength(raider.blueprint.ew.drfmGhosts);
+  expect(ghosts).toHaveLength(close ? raider.blueprint.ew.drfmGhosts : 1);
   for (const ghost of ghosts) {
     expect(ghost.iff).toBeNull();
     const offset = sub(ghost.pos!, raider.helm.s.pos);
     expect(Math.hypot(offset.x, offset.y)).toBeLessThan(SENSOR_TUNING.drfm.rangeSpread_km + 1_000);
   }
-  step(raider.blueprint.ew.drfmActive_s + SENSOR_TUNING.tracker.coast_s + 10);
+  step(SENSOR_TUNING.tracker.coast_s + 10);
   expect(raider.ew.drfm.ghosts).toHaveLength(0);
   expect(player.sensors.contacts.Records.filter((t) => t.key >= 1_000_000 && t.status === eTrackStatus.Confirmed)).toHaveLength(0);
 });

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { duel, lockAndRefine, placedRound } from '../../fixtures/weapons';
 import { encounterTime, stepEncounter } from '../../../src/sim/ship/encounter';
 import { createSpaceShip, PlayerHelm, stockPds } from '../../../src/sim/ship/spaceShip';
-import { eHitSide, eSection, eSide } from '../../../src/sim/ship/enums';
+import { eCrewStatus, eHitSide, eSection, eShipLoss, eSide } from '../../../src/sim/ship/enums';
 import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { eStreamPurpose } from '../../../src/sim/enums';
 
@@ -149,7 +149,7 @@ test.each([eObjectKind.Flare, eObjectKind.Chaff, eObjectKind.Asteroid] as const)
   expect(raider.weapons.hull).toBe(100);
 });
 
-test('a successful diffuse chaff pass uses cloud entry and keeps one fuse random draw', () => {
+test('a zero draw trips the fuse at cloud entry and consumes only one draw', () => {
   const { encounter, player, raider, round } = crossing();
   raider.helm.s.pos = { x: 100, y: 0 };
   round.pos = { x: -30, y: 12 };
@@ -165,6 +165,150 @@ test('a successful diffuse chaff pass uses cloud entry and keeps one fuse random
   expect(draws).toBe(1);
   expect(encounter.detonations).toHaveLength(1);
   expect(raider.weapons.hull).toBe(100);
+});
+
+function diffusePass(draw: number, drift = 0) {
+  const trial = crossing();
+  const { encounter, player, raider, round } = trial;
+  raider.helm.s.pos.x = 1_000;
+  round.pos = { x: -30, y: 12 };
+  round.vel.x = 60 + drift;
+  encounter.environment.objects.push({
+    id: 1_000, kind: eObjectKind.Chaff, pos: { x: 0, y: 0 }, vel: { x: drift, y: 0 },
+    rcs: 1, ir: 0, initial: 1, born: -1_000,
+  });
+  encounter.streams.set(`${player.id}:${eStreamPurpose.Fuse}`, () => draw);
+  return trial;
+}
+
+test.each([0, -60])('diffuse chaff counts only the 32 km relative chord at drift %s km/s', drift => {
+  // The chord spans x = -16 to +16. Its fuse probability is 1 - exp(-22 * 32 / (pi * 400)).
+  for (const draw of [0.42, 0.43]) {
+    const { encounter } = diffusePass(draw, drift);
+    stepEncounter(encounter, 1);
+    expect(encounter.detonations).toHaveLength(draw === 0.42 ? 1 : 0);
+  }
+});
+
+test('arming halfway through a chaff cloud leaves 16 km of exposure', () => {
+  for (const draw of [0.24, 0.25]) {
+    const { encounter, round, player } = diffusePass(draw);
+    round.armed = false;
+    player.helm.s.pos = { x: -50, y: 12 };
+    stepEncounter(encounter, 1);
+    expect(encounter.detonations).toHaveLength(draw === 0.24 ? 1 : 0);
+    // The exposure starts at x = 0. The draw trips the fuse after −ln(0.76) × π × 20² / 22 km.
+    if (draw === 0.24) expect(round.pos.x).toBeCloseTo(15.67579597, 7);
+  }
+});
+
+test('a 6 km/s chaff crossing bursts after an earlier hull hit even though the cloud was entered first', () => {
+  const { encounter, player, round } = diffusePass(0.05);
+  encounter.environment.objects[0].expires = 7_289;
+  round.pos.x = -16;
+  round.vel.x = 6;
+  const other = placedRound(encounter, player.id, { x: 992, y: 0 }, 0);
+  other.armed = true;
+  other.launchNumber = 2;
+  other.vel.x = 10;
+  stepEncounter(encounter, 1);
+  expect(encounter.detonations.map(event => event.id)).toEqual([other.id, round.id]);
+  expect(encounter.detonations[0].time).toBeCloseTo(0.3, 10);
+  // Integrate the fading return exp(−(1000 + t) / 3600) at radius 20 km until the draw is reached.
+  expect(encounter.detonations[1].time).toBeCloseTo(0.6447224, 4);
+});
+
+test('the growing edge first reaches the round at the actual crossing time', () => {
+  const { encounter, round } = diffusePass(0);
+  encounter.environment.objects[0].born = -300;
+  round.pos = { x: -12.015, y: 0 };
+  round.vel.x = 6;
+  stepEncounter(encounter, 1);
+  // At half a second both separation and radius are 9.015 km.
+  expect(encounter.detonations[0].time).toBeCloseTo(0.5, 8);
+});
+
+test('the fuse carries exposure through the radius cap without a second roll', () => {
+  // The cloud expands from 19.985 to 20 km in 0.5 s, then holds its radius for the next 0.25 s.
+  const exposure = 22 * 6 / Math.PI * (0.5 / (19.985 * 20) + 0.25 / 400);
+  const { encounter, player, round } = diffusePass(0);
+  encounter.environment.objects[0].born = -19.985 / 0.03;
+  round.pos = { x: -19, y: 0 };
+  round.vel.x = 6;
+  let draws = 0;
+  encounter.streams.set(`${player.id}:${eStreamPurpose.Fuse}`, () => { draws++; return -Math.expm1(-exposure); });
+  stepEncounter(encounter, 1);
+  expect(encounter.detonations[0].time).toBeCloseTo(0.75, 5);
+  expect(draws).toBe(1);
+});
+
+test('a kit released at the end of a step cannot trip a round that already passed its launcher', () => {
+  const { encounter, player, raider, round } = crossing();
+  player.helm.s.pos.x = 0;
+  raider.helm.s.pos.x = 1_000;
+  player.ew.pendingDrops = 1;
+  stepEncounter(encounter, 1);
+  expect(encounter.environment.objects.map(object => object.kind)).toEqual([eObjectKind.Chaff, eObjectKind.Flare]);
+  expect(encounter.torpedoes).toContain(round);
+  expect(encounter.detonations).toEqual([]);
+});
+
+test('a cloud expiring midway through a step contributes only its first 16 km of exposure', () => {
+  // At one tenth of peak strength, half the chord gives a 2.76% burst chance and the full chord 5.45%.
+  for (const draw of [0.02, 0.04]) {
+    const { encounter } = diffusePass(draw);
+    const cloud = encounter.environment.objects[0];
+    cloud.born = -8_288.5;
+    cloud.expires = 0.5;
+    cloud.rcs = 0.1;
+    stepEncounter(encounter, 1);
+    expect(encounter.environment.objects).not.toContain(cloud);
+    expect(encounter.detonations).toHaveLength(draw === 0.02 ? 1 : 0);
+    if (draw === 0.02) expect(encounter.detonations[0].time).toBeLessThan(0.5);
+  }
+});
+
+test('a second overlapping cloud can trip the fuse before the first cloud reaches its draw', () => {
+  const { encounter, player, round } = diffusePass(0);
+  encounter.environment.objects.unshift({ ...encounter.environment.objects[0], id: 1_001, pos: { x: 7, y: 0 } });
+  let draws = 0;
+  encounter.streams.set(`${player.id}:${eStreamPurpose.Fuse}`, () => draws++ === 0 ? 0.4 : 0.05);
+  stepEncounter(encounter, 1);
+  // The first cloud would burst at x ≈ 13.18. The second starts at x = −9.
+  expect(round.pos.x).toBeCloseTo(-9 - Math.log1p(-0.05) * Math.PI * 400 / 22, 7);
+  expect(draws).toBe(2);
+});
+
+test('a diffuse crossing can trip the fuse before it reaches the dense core', () => {
+  for (const draw of [0.1, 0.9]) {
+    const { encounter, round } = diffusePass(draw);
+    round.pos.y = 0;
+    stepEncounter(encounter, 1);
+    const trigger = -20 - Math.log1p(-draw) * Math.PI * 400 / 22;
+    expect(round.pos.x).toBeCloseTo(Math.min(trigger, -5), 7);
+  }
+});
+
+test('a co-moving round and a tangent pass have no diffuse chaff exposure', () => {
+  const coMoving = diffusePass(0, 6);
+  coMoving.round.pos.x = 0;
+  coMoving.round.vel.x = 6;
+  const tangent = diffusePass(0);
+  tangent.round.pos.y = 20;
+  for (const { encounter } of [coMoving, tangent]) {
+    stepEncounter(encounter, 1);
+    expect(encounter.detonations).toHaveLength(0);
+  }
+});
+
+test('a solid object ends diffuse chaff exposure at its proximity entry', () => {
+  // The 8 km from cloud entry to the asteroid fuse sphere give a probability of 0.131.
+  const { encounter, round } = diffusePass(0.2);
+  encounter.environment.objects.push({
+    id: 1_001, kind: eObjectKind.Asteroid, pos: { x: -3, y: 12 }, vel: { x: 0, y: 0 }, rcs: 1, ir: 1,
+  });
+  stepEncounter(encounter, 1);
+  expect(round.pos.x).toBeCloseTo(-8, 10);
 });
 
 test('a pass before arming cannot become a delayed near-miss burst on the next step', () => {
@@ -219,6 +363,47 @@ test.each([1, 1 / 60])('a straight crossing has the same proximity event with dt
   expect(encounter.detonations).toHaveLength(1);
   expect(encounter.detonations[0].time).toBeCloseTo(0.375, 10);
   expect(round.pos.x).toBeCloseTo(-5, 10);
+});
+
+const burstOrders = [1, 1 / 60].flatMap(dt => [{ dt, reversed: false }, { dt, reversed: true }]);
+
+function opposingBursts(dt: number, reversed: boolean, sternX: number) {
+  const { encounter, player, raider, round: stern } = crossing();
+  // Either burst can destroy its section. Only the first one decides the crew's fate.
+  raider.units.hull.structure.SetIntegrityFraction(0.01);
+  stern.pos.x = sternX;
+  stern.vel.x = 5;
+  const bow = placedRound(encounter, player.id, { x: 6, y: 0 }, 0);
+  bow.launchNumber = 2;
+  bow.armed = true;
+  bow.vel.x = -5;
+  if (reversed) encounter.torpedoes.reverse();
+  for (let tick = 0; tick < 1 / dt; tick++) stepEncounter(encounter, dt);
+  const hits = encounter.combatReports.get(player.id)!.filter(event => event.kind === 'hit');
+  return { encounter, raider, stern, bow, hits };
+}
+
+test.each(burstOrders)('an earlier bow hit decides crew loss before a stern hit, dt=$dt reversed=$reversed', ({ dt, reversed }) => {
+  const { encounter, raider, stern, bow, hits } = opposingBursts(dt, reversed, -9);
+  expect(raider.loss).toBe(eShipLoss.Bow);
+  expect(raider.lossAt).toBeCloseTo(0.2, 10);
+  expect(raider.crew.status).toBe(eCrewStatus.Dead);
+  expect(raider.crew.resolvedAt).toBeCloseTo(0.2, 10);
+  expect(raider.crew.evacuationAt).toBeNull();
+  expect(encounter.detonations.map(event => event.id)).toEqual([bow.id, stern.id]);
+  expect(encounter.detonations[0].time).toBeCloseTo(0.2, 10);
+  expect(encounter.detonations[1].time).toBeCloseTo(0.8, 10);
+  expect(hits).toMatchObject([{ weapon: 2 }, { weapon: 1 }]);
+});
+
+test.each(burstOrders)('simultaneous hits resolve by ascending round id, dt=$dt reversed=$reversed', ({ dt, reversed }) => {
+  const { encounter, raider, stern, bow, hits } = opposingBursts(dt, reversed, -6);
+  expect(raider.loss).toBe(eShipLoss.Stern);
+  expect(raider.lossAt).toBeCloseTo(0.2, 10);
+  expect(raider.crew.status).toBe(eCrewStatus.Evacuating);
+  expect(encounter.detonations.map(event => event.id)).toEqual([stern.id, bow.id]);
+  for (const event of encounter.detonations) expect(event.time).toBeCloseTo(0.2, 10);
+  expect(hits).toMatchObject([{ weapon: 1 }, { weapon: 2 }]);
 });
 
 test('a newly launched round cannot fly or arm in the interval before its launch report', () => {

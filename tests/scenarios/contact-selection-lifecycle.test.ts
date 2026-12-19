@@ -92,15 +92,19 @@ describe('contact picture', () =>
     expect(before.recordAge).toBe(lost);
   });
 
-  test('a first ranged update keeps the older bearing selected', () => {
+  test('three range visits confirm the position without replacing the selected bearing', () => {
     const ship = shipWithBearing();
     const picture = ship.sensors.contacts;
     const { number, reference } = picture.Records[0];
     const selected = visibleSelection(shipView(ship, null, 5), { kind: 'track', number });
     expect(selected).toEqual({ kind: 'track', number, reference });
-    const log = frame(10);
-    fix(log, 7, point(1_000), { accuracy_km: 5 });
-    picture.Integrate(log.Looks, 10, OWN, () => point(1_000));
+    for (let t = 8; t <= 10; t++) {
+      const log = frame(t);
+      fix(log, 7, point(1_000), { accuracy_km: 5 });
+      picture.Integrate(log.Looks, t, OWN, () => point(1_000));
+      expect(visibleSelection(shipView(ship, null, t), selected)).toEqual(selected);
+      if (t < 10) expect(picture.Records[0].pos).toBeNull();
+    }
     expect(picture.Records).toHaveLength(1);
     expect(picture.Records[0].pos).not.toBeNull();
     expect(visibleSelection(shipView(ship, null, 10), selected)).toEqual(selected);
@@ -115,10 +119,12 @@ describe('contact picture', () =>
     const older = picture.Records[0];
     const primary = point(1_000);
     const other = point(0, 1_000);
-    const first = frame(10);
-    fix(first, 7, primary);
-    fix(first, 8, other, { snr: 500 });
-    picture.Integrate(first.Looks, 10, OWN, id => id === 7 ? primary : other);
+    for (let t = 8; t <= 10; t++) {
+      const first = frame(t);
+      fix(first, 7, primary);
+      fix(first, 8, other, { snr: 500 });
+      picture.Integrate(first.Looks, t, OWN, id => id === 7 ? primary : other);
+    }
     expect(picture.Records).toHaveLength(2);
     const absorbed = picture.Records[1];
     const selected = visibleSelection(shipView(ship, null, 10), { kind: 'track', number: absorbed.number });

@@ -1,3 +1,4 @@
+import { EquipmentLabels } from '../game/EquipmentLabels';
 import { loadoutMass_t, type ShipBlueprint } from '../sim/blueprints';
 import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
 import { eSensorUnitKey } from '../sim/sensors/enums';
@@ -75,7 +76,8 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
                 ['CAP', `${number.format(capacity)} t`], ['ABOARD', `${number.format(view.own.propellant)} t`],
                 ['PROP', propellant(ship)], ['FILL', capacity > 0 ? percent(view.own.propellant / capacity) : 'EMPTY'],
                 ['LENGTH', `${ship.massGeometry.tankLength_m} m`], ['RADIUS', `${ship.massGeometry.tankRadius_m} m`],
-                ['FEED', unit.effectiveness() > 0 ? 'CONNECTED' : 'ISOLATED'], ['SUPPLIES', 'MAIN + RCS'],
+                ['FEED', unit.effectiveness() > 0 ? 'CONNECTED' : 'ISOLATED'],
+                ['SUPPLIES', `${EquipmentLabels.mainEngine.Code} + ${EquipmentLabels.rcs.Code}`],
                 ['LEAK', `${number.format(leak_tph)} t/h`],
                 ['SUPPLY', docked ? 'BASE' : 'ONBOARD'],
             ];
@@ -84,7 +86,8 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             return [
                 ['NAV', percent(view.navigationEffectiveness)],
                 ['ORDERS', view.navigationEffectiveness === 0 ? 'COAST' : 'FULL'],
-                ['MAIN', percent(owner.helm.mainEffectiveness)], ['RCS', percent(owner.helm.rcsEffectiveness)],
+                [EquipmentLabels.mainEngine.Code, percent(owner.helm.mainEffectiveness)],
+                [EquipmentLabels.rcs.Code, percent(owner.helm.rcsEffectiveness)],
             ];
         case 'powerPlant':
             return [
@@ -125,8 +128,8 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
                 ['FUSION', onOff(view.cmsAvailable)], ['LOCK', view.lock ?? 'NONE'],
                 ['ID RATE', percent(avionics.cms.IdentificationRate)], ['ID SHOW', percent(SENSOR_TUNING.classifier.show)],
                 ['ID FIRM', percent(SENSOR_TUNING.classifier.firm)],
-                ['SRCH PROF', set.profileRange_km > 0 ? km(set.profileRange_km) : '—'],
-                ['FC PROF', set.fireControl.profileRange_km > 0 ? km(set.fireControl.profileRange_km) : '—'],
+                [`${EquipmentLabels.radar.Code} PROF`, set.profileRange_km > 0 ? km(set.profileRange_km) : '—'],
+                [`${EquipmentLabels.fireControl.Code} PROF`, set.fireControl.profileRange_km > 0 ? km(set.fireControl.profileRange_km) : '—'],
             ];
         }
         case eSensorUnitKey.Esm:

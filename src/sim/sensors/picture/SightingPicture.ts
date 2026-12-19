@@ -169,7 +169,7 @@ export class SightingPicture implements ICmsPicture
     public readonly Miss: MissReceiver = (receiver, source, time, snr, revisit) =>
     {
         const channel = this._bySource.get(source)?.Channels.get(receiver);
-        if (!channel || channel.Existence.Status === eTrackStatus.Lost) return;
+        if (!channel?.CanContinue(time)) return;
         channel.Miss(time, snr, revisit);
         this._missed.add(channel);
     };
@@ -234,7 +234,7 @@ export class SightingPicture implements ICmsPicture
         this._roster.Assemble(groups, this._bySource, time);
         // A successful dwell follows its measured return, including a repeater. Only the physical
         // illuminator needs the transmitter's location. Reserve the same echo we will publish.
-        const continuing = directed ?? (held && host && members ? this.SplitLock(host, members, held.PointSource, time) : host);
+        const continuing = directed?.Confirmed ? directed : (held && host && members ? this.SplitLock(host, members, held.PointSource, time) : host);
         const evicted = this._roster.Admit(this._contacts, time, continuing);
         if (evicted) this.Keep(contact => !evicted.has(contact));
         // Route every successful observation to the lifetime that owns this pass, including a split.

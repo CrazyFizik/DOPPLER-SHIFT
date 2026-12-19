@@ -1,3 +1,4 @@
+import { EquipmentLabels } from '../game/EquipmentLabels';
 import { massBudget } from '../sim/blueprints';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import { leakRate, switchable } from '../sim/ship/damage';
@@ -7,7 +8,7 @@ import { HULL_SECTIONS, type SubSystem } from '../sim/ship/subsystem';
 import { unitsInSection } from '../sim/ship/units';
 import type { ShipView } from '../sim/ship/view';
 import { length, toBearingDeg } from '../sim/vec';
-import { createEquipmentCard, effectLabel, firstRepair, modelLabel, sectionDetails, stateLabel, systemNames,
+import { createEquipmentCard, effectLabel, firstRepair, modelLabel, sectionDetails, stateLabel,
     workClock, workLabel, write, type Selection } from './equipmentCard';
 import { turnRateText, type HudModel } from './hud';
 import './engineering.css';
@@ -100,7 +101,7 @@ function damageControl(rail: HTMLElement)
         let jobs = 0;
         if (first) for (const unit of fittings) if (unit.fullRepair_s > 0) jobs++;
         write(active, lost ? 'HALTED' : String(jobs));
-        write(next, first ? `${systemNames[first.spec.installationId]} ${workClock(first.nextRepair_s)}` : '—');
+        write(next, first ? `${EquipmentLabels[first.spec.installationId].Code} ${workClock(first.nextRepair_s)}` : '—');
         active.classList.toggle('warn', lost || !!first);
         next.classList.toggle('warn', !!first);
         const leak_tph = leakRate(ship) * 3600;
@@ -122,13 +123,15 @@ function equipmentRow(unit: SubSystem, select: (item: Selection) => void, toggle
         <button type="button" class="eng-switch"></button>`;
     const [pick, sw] = row.querySelectorAll('button');
     const [name, model, mass, effect, state, time] = pick.children;
-    name.textContent = systemNames[unit.spec.installationId];
+    const system = EquipmentLabels[unit.spec.installationId];
+    name.textContent = system.Code;
     model.textContent = modelLabel(unit);
     mass.textContent = `${number.format(unit.installedMass())} t`;
-    pick.title = `${unit.spec.model} · ${unit.spec.description}`;
+    pick.title = `${system.Name} · ${unit.spec.model}\n${unit.spec.description}`;
     pick.onclick = () => select(unit);
     sw.setAttribute('role', 'switch');
-    sw.setAttribute('aria-label', `${name.textContent} switch`);
+    sw.setAttribute('aria-label', `${system.Code} switch`);
+    sw.title = system.Name;
     sw.onclick = () => toggle(unit);
 
     function update(ship: SpaceShip, selection: Selection)

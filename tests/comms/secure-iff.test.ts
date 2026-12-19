@@ -79,7 +79,7 @@ test('a CMS outage ends current authentication, preserves the last reply and all
   observer.sensors.radar.on = true;
   const world = createEncounter(7, [observer, ally]);
   const reading = () => observer.sensors.contacts.RecordByKey(ally.id)!;
-  const advance = () => { for (let i = 0; i < 120; i++) stepEncounter(world, 1); };
+  const advance = () => { for (let i = 0; i < 180; i++) stepEncounter(world, 1); };
   advance();
   expect(reading().identity).toBe(eStandardIdentity.Friend);
   observer.units.avionics.cms.SetSwitchedOff(true);
@@ -100,7 +100,8 @@ test('a delayed fleet position refreshes the fix without extending a direct IFF 
     const ally = dark(2, eSide.Blue, 1000);
     observer.sensors.radar.on = true;
     const world = createEncounter(7, [observer, ally]);
-    for (let t = 1; t <= 120; t++) stepEncounter(world, 1);
+    const initial = 180;
+    for (let t = 1; t <= initial; t++) stepEncounter(world, 1);
     const row = observer.sensors.contacts.RecordByKey(ally.id)!;
     expect(row.iff?.pennant).toBe(ally.identity.pennant);
     const last = row.replyAt!;
@@ -108,7 +109,7 @@ test('a delayed fleet position refreshes the fix without extending a direct IFF 
     world.ships.pop();
     // The bridge hears an earlier manoeuvre report on the next pass.
     const at = last + limit - 10;
-    for (let t = 121; t <= at; t++) stepEncounter(world, 1);
+    for (let t = initial + 1; t <= at; t++) stepEncounter(world, 1);
     observer.units.avionics.comms.Receive(new FleetReport(eFleetReport.Maneuver, ally.id, at, ally.helm.s.pos, ally.helm.s.vel, null));
     for (let t = at + 1; t <= last + limit; t++) stepEncounter(world, 1);
     expect(row.lastUpdate).toBe(at);
@@ -135,7 +136,7 @@ test.each([1000, 5100])('a silent return at %i km has to fit the old fix even wh
         const owner = observer.sensors.contacts.RecordByKey(ally.id)!;
         return shipView(observer, null, time).tracks.find(t => t.reference === owner.reference)!;
     };
-    const first = advance(120);
+    const first = advance(180);
     expect(first.iff?.pennant).toBe(ally.identity.pennant);
     const checkHistory = (track: typeof first) =>
     {
@@ -165,7 +166,8 @@ test.each([1000, 5100])('a silent return at %i km has to fit the old fix even wh
         expect(silent.identity).not.toBe(eStandardIdentity.Friend);
     }
     ally.units.avionics.comms.SetSwitchedOff(false);
-    const current = advance(120);
+    // Allow the silent challenge to expire and the next sweep to elicit a new reply.
+    const current = advance(SENSOR_TUNING.tracker.sourceRecent_s[eTrackSource.Radar] + shipView(observer).radar.frame_s);
     expect(current.reference).toBe(first.reference);
     expect(current.iff?.pennant).toBe(ally.identity.pennant);
     expect(contactIdentity(current)?.stale).toBe(false);
@@ -217,10 +219,11 @@ test('in an encounter, the secure challenge and answer go out as bursts on the n
   applyOrder(asking, { kind: 'radar', on: true });
   const encounter = createEncounter(5, [asking, answering, listener], emptyEnvironment());
   let heard = false;
-  for (let t = 0; t < 120 && !heard; t++) {
+  const identified = () => asking.sensors.contacts.Records.some(track => track.iff?.name === answering.identity.name);
+  for (let t = 0; t < 240 && (!heard || !identified()); t++) {
     stepEncounter(encounter, 1);
-    heard = listener.sensors.contacts.Records.some((track) => track.emitters?.some((emitter) => emitter.kind === eEmitterKind.Datalink));
+    heard ||= listener.sensors.contacts.Records.some((track) => track.emitters?.some((emitter) => emitter.kind === eEmitterKind.Datalink));
   }
-  expect(asking.sensors.contacts.Records.some((track) => track.iff?.name === answering.identity.name)).toBe(true);
+  expect(identified()).toBe(true);
   expect(heard).toBe(true);
 });

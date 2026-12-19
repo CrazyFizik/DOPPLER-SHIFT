@@ -41,16 +41,17 @@ export function jetIntensity(thrust_kN: number, exhaustVelocity_kms: number, res
 }
 
 /**
- * Applied main and RCS exhaust signatures. Flight telemetry already includes damage and the
- * RCS channel split; torque is signed, translation is a non-negative total bank fraction.
+ * The applied main thrust includes the force loss. The exhaust factor separately accounts for
+ * the damaged engine's lower exhaust velocity. RCS torque is signed and translation is unsigned.
  * Thus turning with the main engine off still emits heat, without inventing a main stern cone.
  * Per-cycle plume responses are explicitly provisional until bandpass spectra are calibrated.
  */
 export function propulsionIntensity(bp: ShipBlueprint,
-  applied: Pick<FlightState, 'thrust' | 'rcsTranslation' | 'rcsTorque'>): { main: number; rcs: number } {
+  applied: Pick<FlightState, 'thrust' | 'exhaustFactor' | 'rcsTranslation' | 'rcsTorque'>): { main: number; rcs: number } {
   const { engine, rcs } = bp.thruster;
+  const exhaustVelocity_kms = engine.exhaustVelocity_kms * applied.exhaustFactor;
   return {
-    main: applied.thrust * jetIntensity(engine.thrust_kN, engine.exhaustVelocity_kms, engine.plumeResponse),
+    main: applied.thrust * jetIntensity(engine.thrust_kN, exhaustVelocity_kms, engine.plumeResponse),
     rcs: (applied.rcsTranslation + Math.abs(applied.rcsTorque)) * jetIntensity(rcs.translationThrust_kN, rcs.exhaustVelocity_kms),
   };
 }

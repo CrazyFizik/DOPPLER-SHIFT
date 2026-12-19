@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { Passage } from '../src/game/ceres/Passage';
 import { Astrogation } from '../src/game/ceres/Astrogation';
 import { eCeresPort, eCeresRequest, eDuty } from '../src/game/ceres/enums';
 import { eShipLoss, eUnitStatus } from '../src/sim/ship/enums';
@@ -74,7 +75,7 @@ it('checks each fitted unit locally. A failed terminal does not disable a workin
   expect(ShipRating.Available(ship)).toBe(0);
 });
 
-it('shows a low reserve on long manual legs without capping the captain’s course', () => {
+it('shows a low reserve on long manual legs and prices them at the level ceiling', () => {
   const run = createCeresRun(undefined, 7);
   const astro = new Astrogation(run);
   expect(astro.Selected.Short).toBe(false);
@@ -83,7 +84,8 @@ it('shows a low reserve on long manual legs without capping the captain’s cour
   expect(astro.Selected.Short).toBe(true);
   astro.Transfer();
   expect(astro.CanConfirm).toBe(true);
-  expect(astro.Pending?.DeltaV).toBeGreaterThan(50);
+  // A capped rest-to-rest leg accelerates to the ceiling and brakes from it.
+  expect(astro.Pending?.DeltaV).toBeCloseTo(2 * Passage.Ceiling, 1);
 });
 
 it('keeps a selected sailing distinct from an arbitrary chart position after settlement', () => {

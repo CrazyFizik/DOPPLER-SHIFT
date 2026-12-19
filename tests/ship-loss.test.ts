@@ -59,6 +59,14 @@ test('a frame that holds keeps the ship; the hull is what the frames hold', () =
   expect(target.units.hull.structure.integrity).toBeCloseTo(target.units.hull.structure.spec.maxIntegrity - frame(target, 'bow') + 1, 6);
 });
 
+test('a burst at the exact ship centre strikes the bow on every heading', () => {
+  for (const heading of [0.2, 0.8, -0.2, -0.8]) {
+    const target = ship();
+    target.helm.s.heading = heading * Math.PI;
+    expect(burst(target, frame(target, 'bow'), { ...target.helm.s.pos })?.loss).toBe(eShipLoss.Bow);
+  }
+});
+
 test('the bow frame at zero takes the crew: a dark hulk that drifts on, nothing goes up', () => {
   const target = ship();
   target.transponder.Switch(true);

@@ -9,6 +9,7 @@ import { allUnits, powerAvailable, unitsFromBlueprint, type ShipUnits } from './
 import type { Vec2 } from '../vec';
 import { TICKS_PER_SECOND } from '../clock';
 import { addRoutePoint, createDefaultFlight, orderCoast, orderRendezvous, orderStation, goToPoint, orderStop, toggleKeepCourse, type FlightState } from './flightState';
+import { orderSpeedLimit } from '../flight/speedLimit';
 import { iffReply, pennantOf, rankOf, type IffReply, type ShipIdentity } from './registry';
 import type { RadarState } from '../sensors/radar';
 import { RadarControls } from '../sensors/units/RadarControls';
@@ -24,16 +25,18 @@ import { DistressBeacon } from '../comms/DistressBeacon';
 import { Transponder } from '../comms/Transponder';
 import { WEAPON_TUNING } from '../weapons/tuning';
 import { requiresIllumination, type Torpedo } from '../weapons/torpedo';
-import { eCrewStatus, ePowerState, eRepairDifficulty, type eShipLoss, eSide, type eSection, eUnitStatus } from './enums';
+import { eCrewStatus, ePowerState, eRepairDifficulty, type eShipLoss, eSide } from './enums';
+import type { UnitChange } from './subsystem';
 import { eFireControlMode, eTrackStatus, eAssessment, type eSensorUnitKey } from '../sensors/enums';
 import { LaunchChannel } from '../weapons/LaunchChannel';
 
 /** What a controller can tell a ship. Player clicks and AI decisions are the same orders. */
 export type Order =
-  | { kind: 'goTo'; point: Vec2 }
+  /** `viewRadius_km`: the inscribed radius of the plot the order came from (speedLimit.ts). */
+  | { kind: 'goTo'; point: Vec2; viewRadius_km?: number }
   | { kind: 'rendezvous'; point: Vec2; velocity: Vec2 }
-  | { kind: 'station'; leader: number; point: Vec2; velocity: Vec2; speed: number; interval: number }
-  | { kind: 'addPoint'; point: Vec2 }
+  | { kind: 'station'; leader: number; point: Vec2; velocity: Vec2; speed: number; interval: number; followAcceleration?: boolean }
+  | { kind: 'addPoint'; point: Vec2; viewRadius_km?: number }
   | { kind: 'stop' }
   | { kind: 'coast' }
   | { kind: 'toggleCourse' }
@@ -77,6 +80,8 @@ export interface ShipWeapons {
   salvo: { track: number; reference: number; nextAt: number; pending: readonly number[] } | null;
   /** Count of accepted launches by this ship, independent of the ammunition on board. */
   totalLaunches: number;
+  /** Time of the last round away. A rejected command spends no salvo interval. */
+  lastLaunch_s: number;
   /**
    * Our own rounds in flight, as the weapons officer follows them (the launch log and the LOCK
    * they ride): the encounter refreshes the list before the captain's orders.
@@ -117,7 +122,7 @@ export interface SpaceShip {
   readonly sensors: { readonly radar: RadarState; readonly irst: IrstMemory; readonly contacts: IContactPicture };
   ew: ShipEw;
   weapons: ShipWeapons;
-  lastHit: { unit: string; section: eSection; status: eUnitStatus } | null;
+  lastHit: UnitChange | null;
   readonly repairDifficulty: eRepairDifficulty;
   /** The ESM receiver's radar warning receiver (a migration seam onto the unit's state). */
   readonly rwr: Rwr;
@@ -162,8 +167,15 @@ const COURSE_ORDERS: ReadonlySet<Order['kind']> = new Set(['goTo', 'rendezvous',
 /** The player's controller: orders from the input wait here for the next tick. */
 export class PlayerHelm implements Controller {
   private queue: Order[] = [];
-  /** The standing order in force, if any. */
-  assist: HelmAssist | null = null;
+  private _assist: HelmAssist | null = null;
+
+  get assist(): HelmAssist | null { return this._assist; }
+
+  /** Supersede earlier navigation commands even when they have not reached the next tick yet. */
+  set assist(value: HelmAssist | null) {
+    if (value) this.queue = this.queue.filter(order => !COURSE_ORDERS.has(order.kind));
+    this._assist = value;
+  }
 
   push(order: Order): void {
     if (COURSE_ORDERS.has(order.kind)) this.assist = null;
@@ -216,7 +228,7 @@ export function createSpaceShip(id: number, registration: ShipRegistration,
     get magazine() {
       return TORPEDO_TYPES.reduce((sum, type) => sum + this.stores[type], 0) + this.tubes.filter((tube) => tube.loaded).length;
     },
-    launches: [], rounds: [], totalLaunches: 0,
+    launches: [], rounds: [], totalLaunches: 0, lastLaunch_s: -Infinity,
     pds: {
       mounts: Array.from({ length: blueprint.pds.mounts }, () => ({ ammo_s: blueprint.pds.magazine_s, reloadUntil: 0 })),
       reserve_s: blueprint.pds.reserve_s,
@@ -290,16 +302,23 @@ export function shipMass(ship: SpaceShip): number {
   return mass;
 }
 
-export function applyOrder(ship: SpaceShip, order: Order, time = ship.helm.timeTicks / TICKS_PER_SECOND): void {
+/**
+ * `speedCeiling`: the level's limit (km/s) for every route order, the extra speed that would carry
+ * a ship out of the Solar System from the primary's orbit.
+ */
+export function applyOrder(ship: SpaceShip, order: Order, time = ship.helm.timeTicks / TICKS_PER_SECOND, speedCeiling = Infinity): void {
   const helm = ship.helm;
   if (ship.weapons.destroyed) return;
   const nav = ship.units.flight.computer.effectiveness();
   if (nav < 1 && (order.kind === 'station' || order.kind === 'rendezvous' || order.kind === 'goTo' || order.kind === 'addPoint' || order.kind === 'toggleCourse')) return;
   if (nav === 0 && order.kind === 'stop') return;
-  if (order.kind === 'goTo') goToPoint(helm, order.point);
+  if (order.kind === 'goTo' || order.kind === 'addPoint') {
+    const limit = orderSpeedLimit(helm.flight.view(helm.s).accel, order.viewRadius_km, speedCeiling);
+    if (order.kind === 'goTo') goToPoint(helm, order.point, limit);
+    else addRoutePoint(helm, order.point, limit);
+  }
   else if (order.kind === 'rendezvous') orderRendezvous(helm, order.point, order.velocity);
-  else if (order.kind === 'station') orderStation(helm, order.leader, order.point, order.velocity, order.speed, order.interval);
-  else if (order.kind === 'addPoint') addRoutePoint(helm, order.point);
+  else if (order.kind === 'station') orderStation(helm, order.leader, order.point, order.velocity, order.speed, order.interval, order.followAcceleration);
   else if (order.kind === 'stop') orderStop(helm);
   else if (order.kind === 'coast') orderCoast(helm);
   else if (order.kind === 'toggleCourse') toggleKeepCourse(helm);
@@ -429,7 +448,8 @@ export function fireControlTrack(ship: SpaceShip, number: number | null, time = 
  */
 export function lockedTrack(ship: SpaceShip, number: number, time = ship.helm.timeTicks / TICKS_PER_SECOND) {
   const radar = ship.sensors.radar;
-  return radar.fireControlOn && radar.lock === number ? fireControlTrack(ship, number, time) : undefined;
+  return radar.fireControlOn && radar.lock === number && ship.units.avionics.fireControl.HasSolution
+    ? fireControlTrack(ship, number, time) : undefined;
 }
 
 /** Commanded RF mode. Whether its beam actually reaches a target is separate physical evidence. */
@@ -437,7 +457,8 @@ export function fireControlMode(ship: SpaceShip, rounds: readonly Torpedo[] = sh
   const radar = ship.sensors.radar;
   if (!radar.fireControlOn || fireControlEffectiveness(ship) <= 0) return eFireControlMode.Off;
   if (!fireControlTrack(ship, radar.lock, time)) return eFireControlMode.Standby;
-  return rounds.some(round => round.ownerId === ship.id && round.trackNumber === radar.lock && requiresIllumination(round))
+  return ship.units.avionics.fireControl.HasSolution && rounds.some(round => round.ownerId === ship.id
+    && round.trackNumber === radar.lock && requiresIllumination(round))
     ? eFireControlMode.Illuminate : eFireControlMode.Track;
 }
 

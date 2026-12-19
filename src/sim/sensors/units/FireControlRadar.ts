@@ -1,7 +1,9 @@
 import { SubSystem, type UnitSpec } from '../../ship/subsystem';
 import { eStreamPurpose } from '../../enums';
-import { lockCell, stepLockDwell } from '../radar';
-import { eObservationChannel } from '../enums';
+import { fireControlVisit, lockCell } from '../radar';
+import { RadarVisits } from '../picture/existence/RadarVisits';
+import { SENSOR_TUNING } from '../tuning';
+import { eObservationChannel, eTrackStatus } from '../enums';
 import type { LookLog } from '../Look';
 import type { ISensor } from './ISensor';
 import type { SenseContext } from './SenseContext';
@@ -17,6 +19,21 @@ export class FireControlRadar extends SubSystem<UnitSpec & { range_km: number }>
     private _lockedTrack: number | null = null;
     private _lockPhase = 0;
     private _illuminated: number | null = null;
+    private _visits = new RadarVisits();
+    private _dwells = 0;
+    private _lastEcho: number | null = null;
+
+    /** A designation steers STT. Only a confirmed sequence of returns supports a weapon. */
+    public get HasSolution(): boolean
+    {
+        return this._visits.Status === eTrackStatus.Confirmed;
+    }
+
+    /** The captain has seen a full acquisition window without a usable solution. */
+    public get AcquisitionFailed(): boolean
+    {
+        return this._dwells >= SENSOR_TUNING.tracker.radarVisits && !this.HasSolution;
+    }
 
     /** The set is armed; it transmits only while holding a track. */
     public get Armed(): boolean
@@ -69,6 +86,9 @@ export class FireControlRadar extends SubSystem<UnitSpec & { range_km: number }>
         this._lockedTrack = track;
         this._lockPhase = 0;
         this._illuminated = null;
+        this._visits = new RadarVisits();
+        this._dwells = 0;
+        this._lastEcho = null;
     }
 
     /**
@@ -89,14 +109,26 @@ export class FireControlRadar extends SubSystem<UnitSpec & { range_km: number }>
 
     /**
      * This tick's LOCK dwell (STT), from the set's own stream: one plot of the held track every lock
-     * interval, while the set and the CMS work (see `stepLockDwell`).
+     * interval, while the set and the CMS work (see `fireControlVisit`).
      */
     public Observe(context: SenseContext, _time: number, dt: number, log: LookLog): void
     {
         const radar = context.Ship.sensors.radar;
         log.Configure(eObservationChannel.FireControl, lockCell(radar));
-        stepLockDwell(radar, context.Own, context.Others, dt, context.Random(eStreamPurpose.FireControl), radar.illuminated,
+        const plot = fireControlVisit(radar, context.Own, context.Others, dt, context.Random(eStreamPurpose.FireControl), radar.illuminated,
             context.AimLock() ?? undefined, context.FireControlEffectiveness, log, context.Environment, context.Bodies);
+        if (plot === undefined) return;
+        this._dwells++;
+        this._visits.Visit(plot !== null);
+        // The beam can keep following a split while the former echo stops contributing fixes.
+        if (this._lastEcho !== null && this._lastEcho !== plot?.objectId)
+            log.Miss(eObservationChannel.FireControl, this._lastEcho, 0, 0);
+        if (plot)
+        {
+            plot.lockHits = this._visits.HitCredit;
+            this._lastEcho = plot.objectId;
+        }
+        else if (this._visits.Status === eTrackStatus.Lost) this._lastEcho = null;
     }
 
     public override copy(): FireControlRadar

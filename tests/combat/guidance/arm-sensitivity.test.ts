@@ -3,6 +3,7 @@ import torpedoData from '../../../data/torpedoes.json';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm, stockPds } from '../../../src/sim/ship/spaceShip';
 import { eSide } from '../../../src/sim/ship/enums';
+import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { RADARS } from '../../../src/sim/sensors/radarBlueprints';
 import { esmPowerOf } from '../../../src/sim/sensors/radarEquation';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
@@ -29,6 +30,24 @@ test.each([500, 1500, 8000, 15000])('ARM retains RF acquisition of a searching c
   stepEncounter(encounter, 1);
   expect(round.mode).toBe(eGuidanceMode.AntiRadiation);
   expect(round.homing).toBe(target.id);
+});
+
+test('ARM skips a beacon at its own position but can follow it one metre ahead', () =>
+{
+    // Hold the seeker still for both observations. The distant radar remains in view.
+    const { target, round, encounter } = searchTarget(8_000);
+    const beacon = {
+        id: encounter.environment.nextId++, kind: eObjectKind.Beacon as const,
+        pos: { ...round.pos }, vel: { x: 0, y: 0 }, rcs: 2.5, ir: 0, channel: 1,
+    };
+    encounter.environment.objects.push(beacon);
+    stepEncounter(encounter, 1);
+    expect(round.mode).toBe(eGuidanceMode.AntiRadiation);
+    expect(round.homing).toBe(target.id);
+
+    beacon.pos.x += 0.001;
+    stepEncounter(encounter, 1);
+    expect(round.homing).toBe(beacon.id);
 });
 
 test('ARM has a finite own receiver boundary, rather than hearing every positive RF emission', () => {

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { eTubeSize } from '../../../src/sim/ship/enums';
-import { eGuidanceMode } from '../../../src/sim/weapons/enums';
+import { eGuidanceLaw, eGuidanceMode } from '../../../src/sim/weapons/enums';
+import { Steering } from '../../../src/sim/weapons/Steering';
 import { guidance, guidanceLaw, type Torpedo } from '../../../src/sim/weapons/torpedo';
 import { TorpedoCatalogue } from '../../../src/sim/weapons/TorpedoCatalogue';
 import { TorpedoFlight } from '../../../src/sim/weapons/TorpedoFlight';
@@ -27,8 +28,9 @@ test('a receiver switch or a command dropout leaves the fitted law in control', 
         const cmd = shot('cmd', size);
         expect(guidanceLaw(sarh)).toBe('augmented');
         expect(guidanceLaw({ ...sarh, seekerOn: true, mode: eGuidanceMode.Active })).toBe('augmented');
-        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.Infrared })).toBe('pursuit');
-        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.AntiRadiation })).toBe('pursuit');
+        expect(guidanceLaw(arm)).toBe(eGuidanceLaw.Proportional);
+        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.Infrared })).toBe(eGuidanceLaw.Proportional);
+        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.AntiRadiation })).toBe(eGuidanceLaw.Proportional);
         expect(guidanceLaw({ ...cmd, mode: eGuidanceMode.Command })).toBe('proportional');
         expect(guidanceLaw(cmd)).toBe('proportional');
     }
@@ -40,19 +42,27 @@ test('the catalogue rejects an unknown steering law at load time', () =>
     expect(() => validateRound('trial.json', 'trial', { ...model, law: 'typo' as typeof model.law })).toThrow(/trial\.law/);
 });
 
-test('pursuit corrects drift in the launch frame and ignores a crossing target’s lead', () =>
+test('pure pursuit damps drift independently of the target bearing rate', () =>
+{
+    for (const rate of [-0.00025, 0.00025])
+    {
+        expect(Steering.Lateral(eGuidanceLaw.Pursuit, 0.02, 8, rate, 0)).toBeCloseTo(-0.004, 10);
+    }
+});
+
+test('ARM leads a crossing on either side regardless of common drift', () =>
 {
     for (const drift of [-4, 0, 4])
     {
         const arm = shot('arm');
         arm.mode = eGuidanceMode.AntiRadiation;
         arm.launchVelocity.y = drift;
-        arm.vel.y = drift + 0.02;
-        arm.aim.vel.y = drift + 2.02;
-        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(-0.004, 10);
-        arm.aim.vel.y = drift - 2;
-        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(-0.004, 10);
         arm.vel.y = drift;
+        arm.aim.vel.y = drift + 2;
+        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(0.008, 10);
+        arm.aim.vel.y = drift - 2;
+        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(-0.008, 10);
+        arm.aim.vel.y = drift;
         expect(guidance(arm, arm.aim, 1).y).toBe(0);
     }
 });
@@ -74,12 +84,14 @@ test('early steering uses the fitted cruise reference without giving the motor e
     {
         const sarh = shot('sarh', size);
         const cmd = shot('cmd', size);
+        const arm = shot('arm', size);
         const { motor } = TorpedoCatalogue.ForRound(sarh);
         const aim = { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 1 } };
-        sarh.vel.x = cmd.vel.x = 0;
+        sarh.vel.x = cmd.vel.x = arm.vel.x = 0;
         const turn = guidance(sarh, aim, 1);
         expect(turn.y).toBeCloseTo(4 * motor.cruise_kms / 8000, 10);
         expect(guidance(cmd, aim, 1).y).toBeCloseTo(4 * 0.5 / 8000, 10);
+        expect(guidance(arm, aim, 1).y).toBeCloseTo(4 * 0.5 / 8000, 10);
         expect(turn.x).toBeGreaterThan(0);
         expect(Math.hypot(turn.x, turn.y)).toBeCloseTo(motor.accel_kms2, 10);
         expect(sarh.vel.x).toBe(0);

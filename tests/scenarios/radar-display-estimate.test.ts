@@ -1,24 +1,45 @@
 import { ContactQueries } from '../../src/sim/sensors/picture/ContactQueries';
+import { cmsPicture } from '../fixtures/sensors';
 import { duel } from '../fixtures/weapons';
 import { expect, test } from 'vitest';
-import { SIM_DT } from '../../src/sim/clock';
+import { createRng } from '../../src/sim/rng';
+import { rawReturns } from '../../src/sim/sensors/radar';
+import { stepEncounter } from '../../src/sim/ship/encounter';
 import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
-import { eTrackStatus } from '../../src/sim/sensors/enums';
+import { eObservationChannel, eTrackStatus } from '../../src/sim/sensors/enums';
 
+test('search paint scatters around the first confirmed estimate, including its error', () =>
+{
+    const { player, raider, encounter, order } = duel();
+    raider.transponder.Switch(false);
+    order({ kind: 'radar', on: true });
+    const picture = cmsPicture(player);
+    const confirmed = () => picture.Records.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed && t.pos);
+    let time = 0;
+    while (time < 4 * SENSOR_TUNING.radar.scan_s && !confirmed())
+    {
+        stepEncounter(encounter, 1);
+        time++;
+    }
+    const estimate = ContactQueries.Position(confirmed()!, time)!;
+    const truth = raider.helm.s.pos;
+    const error = Math.hypot(estimate.x - truth.x, estimate.y - truth.y);
+    expect(error).toBeGreaterThan(10);
+    const looks = player.units.avionics.cms.Looks.filter(look =>
+        look.Detected && look.Channel === eObservationChannel.Search && look.Source === raider.id);
+    expect(looks).toHaveLength(1);
+    expect(player.sensors.radar.afterglow.some(dot => dot.time === time)).toBe(true);
 
-
-test('radar echoes carry the track estimate\'s error: they gather at the symbol, not at the hidden true place', () => {
-  const { player, raider, encounter, step, order } = duel();
-  // An open transponder tells its exact place: the raider runs dark.
-  raider.transponder.Switch(false);
-  order({ kind: 'radar', on: true });
-  step(2 * SENSOR_TUNING.radar.scan_s);
-  const track = player.sensors.contacts.Records.find((t) => t.key === raider.id && t.status !== eTrackStatus.Lost)!;
-  const echo = player.sensors.radar.afterglow.at(-1)!;
-  const truth = raider.helm.s.pos;
-  const estimate = ContactQueries.Position(track, encounter.tick * SIM_DT)!;
-  // The young estimate is off the truth by its first fix's offset.
-  expect(Math.hypot(estimate.x - truth.x, estimate.y - truth.y)).toBeGreaterThan(10);
-  // The latest echo lies by the estimate, off the truth by about the estimate's own error.
-  expect(Math.hypot(echo.pos.x - estimate.x, echo.pos.y - estimate.y)).toBeLessThan(Math.hypot(echo.pos.x - truth.x, echo.pos.y - truth.y));
+    // A single painted dot can land closer to truth by chance. Sample only the display noise.
+    const random = createRng(5);
+    const count = 256;
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < count; i++)
+    {
+        const [dot] = rawReturns(player.sensors.radar.spec, looks, look => picture.EstimateOf(look.Source!, time), [], random);
+        x += dot.x;
+        y += dot.y;
+    }
+    expect(Math.hypot(x / count - estimate.x, y / count - estimate.y)).toBeLessThan(error / 2);
 });

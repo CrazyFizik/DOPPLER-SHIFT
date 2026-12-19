@@ -43,6 +43,9 @@ describe('contact picture', () =>
         expect(rangedTrack(ship, memory.number)).toBeUndefined();
         expect(picture.Records.some(row => row.reference === memory.reference)).toBe(false);
         sample(end + 10, true);
+        sample(end + 20, true);
+        expect(picture.RecordByKey(3)).toBeUndefined();
+        sample(end + 30, true);
         const returned = picture.RecordByKey(3)!;
         expect(returned.reference).toBeGreaterThan(memory.reference);
         expect(picture.Records.some(row => row.reference === memory.reference)).toBe(false);

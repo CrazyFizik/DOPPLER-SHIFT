@@ -1,3 +1,4 @@
+import { EquipmentLabels } from '../game/EquipmentLabels';
 import { DAMAGE_TUNING } from '../sim/ship/damageTuning';
 import type { InstallationId } from '../sim/ship/equipment';
 import { eSection, eUnitStatus } from '../sim/ship/enums';
@@ -8,20 +9,13 @@ import { unitsInSection, type ShipUnits } from '../sim/ship/units';
 import type { ShipView } from '../sim/ship/view';
 import { equipmentReadings, EQUIPMENT_ROWS, type EquipmentReading } from './equipmentReadings';
 
-export const systemNames: Record<InstallationId, string> = {
-    esm: 'ESM', irst: 'IRST', pcl: 'PCL', radar: 'SEARCH RADAR', fireControl: 'FC RADAR',
-    ew: 'EW', computer: 'FLT COMP', cms: 'CMS', habitat: 'HAB', comms: 'COMMS',
-    bay: 'MISSION BAY', pds: 'PDS', rcs: 'RCS', tank: 'FUEL SYS',
-    powerPlant: 'PWR PLANT', mainEngine: 'MAIN ENGINE', structure: 'STRUCTURE',
-};
-
 const modelLabels: Record<string, string> = {
     'Triplex guidance computer': 'TRIPLEX',
     'Separated brine and water tank cells': 'BRINE + WATER CELLS',
     'Fusion reaction-mass and fuel tankage': 'FUSION TANKS',
     'Hot-water vernier cluster': 'HOT-WATER VERNIERS',
     'Hot-hydrogen thruster cluster': 'H₂ THRUSTERS',
-    'Auxiliary fission Brayton plant': 'FISSION BRAYTON',
+    'Ship-service Brayton generator': 'BRAYTON GEN',
     'Bimodal Brayton turbo-alternator': 'BIMODAL BRAYTON',
     'Derated nuclear salt-water drive': 'NSWR',
     '2-tube torpedo launcher': '2-TUBE LAUNCHER',
@@ -126,7 +120,7 @@ export function sectionDetails(ship: SpaceShip, section: eSection)
         ['FRAME', tonnes(frame)], ['FITTINGS', tonnes(installed)],
         ['DAMAGED', impaired], ['FAILURE', failures],
         ['OUTAGES', outages], ['SW OFF', isolated],
-        ['ACTIVE', jobs], ['NEXT SYS', next ? systemNames[next.spec.installationId] : '—'],
+        ['ACTIVE', jobs], ['NEXT SYS', next ? EquipmentLabels[next.spec.installationId].Code : '—'],
     ];
     return { readings, installed, frame, remaining, maximum, count, next, full };
 }
@@ -214,6 +208,7 @@ export function createEquipmentCard(parent: HTMLElement, move: (step: number) =>
             const { maximum, remaining, next } = details;
             status = remaining === 0 ? eUnitStatus.Destroyed : remaining < maximum ? eUnitStatus.Damaged : eUnitStatus.Normal;
             write(name, `${selection.toUpperCase()} SECTION`);
+            if (name.title) name.removeAttribute('title');
             write(field, 'INTEGRITY');
             write(model, `${Math.ceil(remaining)} / ${Math.ceil(maximum)}`);
             write(state, status === eUnitStatus.Normal ? 'INTACT' : status.toUpperCase());
@@ -224,10 +219,11 @@ export function createEquipmentCard(parent: HTMLElement, move: (step: number) =>
         else
         {
             const unit = selection;
-            const spec = unit.spec;
+            const system = EquipmentLabels[unit.spec.installationId];
             const label = stateLabel(unit, ship.units);
             status = unit.status;
-            write(name, systemNames[spec.installationId]);
+            write(name, system.Code);
+            if (name.title !== system.Name) name.title = system.Name;
             write(field, 'MODEL');
             write(model, modelLabel(unit));
             write(state, label);

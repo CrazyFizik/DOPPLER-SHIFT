@@ -42,8 +42,8 @@
       "description": "The turbo-alternator converts heat from the drive reactor into electricity for the ship's equipment."
     },
     "auxiliaryFissionBrayton": {
-      "name": "Auxiliary fission Brayton plant",
-      "description": "An auxiliary fission reactor drives the turbo-alternator while the main drive is idle. The installation includes electrical distribution and ship-service radiators."
+      "name": "Ship-service Brayton generator",
+      "description": "A closed Brayton loop uses heat from the main engine's reactor to generate electricity during thrust and coast. The plant includes power distribution and radiators."
     }
   },
   "bay": {

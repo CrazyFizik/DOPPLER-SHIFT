@@ -29,7 +29,12 @@ export function createRunOverlay(root: HTMLElement, newRun: () => void) {
   root.append(panel);
   panel.querySelector('#run-new')!.addEventListener('click', newRun);
   window.addEventListener('keydown', event => {
-    if (!panel.hidden && (event.key === 'n' || event.key === 'N') && !event.repeat) newRun();
+    if (panel.hidden || event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.code !== 'KeyN' && event.key !== 'n' && event.key !== 'N') return;
+    // The bridge also binds N to MTI. Only the loss screen owns this press.
+    event.preventDefault();
+    newRun();
   });
   let shown = false;
   return (run: SectorRun): void => {

@@ -235,8 +235,10 @@
 #hud-hit[data-kind="hit"], #hud-hit[data-kind="defence"] { --signal-color: #b8ff6a; }
 #hud-hit[data-kind="intercepted"], #hud-hit[data-kind="miss"], #hud-hit[data-kind="expired"] { --signal-color: #ffd36a; }
 #hud-hit[data-kind="collateral"] { --signal-color: #ff9a88; }
-/* Log lines by report level (data/reports.json): WARNING red, CAUTION amber, ADVISORY plain. */
+/* Equipment alerts use the same warning and caution colours as the combat log. */
+#hud-hit[data-kind="casualty"][data-level="warning"],
 #combat-log li[data-level="warning"] { --signal-color: #ff9a88; }
+#hud-hit[data-kind="casualty"][data-level="caution"],
 #combat-log li[data-level="caution"] { --signal-color: #ffd36a; }
 /* A power loss on the banner: REACTOR DOWN red, POWER DOWN orange. */
 #hud-hit[data-power="scram"] { --signal-color: #ff3b30; font-weight: 700; }

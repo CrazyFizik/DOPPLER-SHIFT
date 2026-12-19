@@ -6,7 +6,7 @@ import { allUnits } from '../src/sim/ship/units';
 import { shipView } from '../src/sim/ship/view';
 import { equipmentReadings, EQUIPMENT_ROWS } from '../src/ui/equipmentReadings';
 import { effectLabel, firstRepair, sectionDetails, stateLabel, workClock, workLabel } from '../src/ui/equipmentCard';
-import { applyUnitConsequences, toggleUnit } from '../src/sim/ship/damage';
+import { applyUnitConsequences, stepUnitRepairs, toggleUnit } from '../src/sim/ship/damage';
 
 test('WPN and ENG show only configured families, including an empty line for a spent supply', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint: SHIPS.sentinel }, new PlayerHelm());
@@ -28,8 +28,8 @@ test('the CMS lists the fitted profile limits and marks an absent set', () =>
         const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint }, new PlayerHelm());
         const facts = Object.fromEntries(equipmentReadings(ship.units.avionics.cms, ship, shipView(ship)));
         const display = (km: number) => km ? `${km.toLocaleString('en-US')} km` : '—';
-        expect(facts['SRCH PROF']).toBe(display(blueprint.radar.profileRange_km));
-        expect(facts['FC PROF']).toBe(display(blueprint.radar.fireControl.profileRange_km));
+        expect(facts['NSR PROF']).toBe(display(blueprint.radar.profileRange_km));
+        expect(facts['FCR PROF']).toBe(display(blueprint.radar.fireControl.profileRange_km));
     }
 });
 
@@ -78,6 +78,24 @@ test('ENG shows next transition, parallel completion and halted work separately'
   expect(Object.fromEntries(summary.readings)).toMatchObject({ DAMAGED: 1, FAILURE: 1, ACTIVE: 2, OUTAGES: 1 });
 });
 
+test('NEXT SYS identifies the actual fitting due next, even with two radars in the same section', () =>
+{
+    const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+    const { avionics, energy, flight, weapons } = ship.units;
+    const next = (section: eSection) => Object.fromEntries(sectionDetails(ship, section).readings)['NEXT SYS'];
+    avionics.radar.ApplyFault(eUnitStatus.Damaged, () => 90);
+    avionics.fireControl.ApplyFault(eUnitStatus.Failure, () => 60);
+    expect(next(eSection.Bow)).toBe('FCR');
+    stepUnitRepairs(ship, 60);
+    expect(next(eSection.Bow)).toBe('NSR');
+    flight.computer.ApplyFault(eUnitStatus.Damaged, () => 10);
+    expect(next(eSection.Bow)).toBe('FCC');
+    energy.powerPlant.ApplyFault(eUnitStatus.Failure, () => 30);
+    expect(next(eSection.Stern)).toBe('PWR');
+    weapons.bay.ApplyFault(eUnitStatus.Damaged, () => 40);
+    expect(next(eSection.Midships)).toBe('BAY');
+});
+
 test('ENG separates SCRAM, power loss and local damage', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
   const { flight, energy, avionics } = ship.units;
@@ -108,7 +126,7 @@ test('ENG distinguishes resupply from onboard fuel and reports the leak in both 
   expect(read(false)).toMatchObject({ SUPPLY: 'ONBOARD', LEAK: '8.2 t/h' });
   toggleUnit(ship, tank);
   expect(effectLabel(tank, ship.units)).toBe('LEAK');
-  expect(read(false)).toMatchObject({ FEED: 'ISOLATED', LEAK: '8.2 t/h' });
+  expect(read(false)).toMatchObject({ FEED: 'ISOLATED', LEAK: '8.2 t/h', SUPPLIES: 'ENGINE + RCS' });
   toggleUnit(ship, ship.units.flight.mainEngine);
   expect(effectLabel(tank, ship.units)).toBe('LEAK');
 });
@@ -119,9 +137,9 @@ test('ENG flight computer reports installed authority after tank isolation and r
   const read = () => Object.fromEntries(equipmentReadings(computer, ship, shipView(ship)));
   mainEngine.ApplyFault(eUnitStatus.Damaged, () => 3600);
   applyUnitConsequences(ship);
-  expect(read()).toMatchObject({ MAIN: '50%', RCS: '100%' });
+  expect(read()).toMatchObject({ ENGINE: '50%', RCS: '100%' });
   toggleUnit(ship, tank);
-  expect(read()).toMatchObject({ MAIN: '0%', RCS: '0%' });
+  expect(read()).toMatchObject({ ENGINE: '0%', RCS: '0%' });
   toggleUnit(ship, tank);
-  expect(read()).toMatchObject({ MAIN: '50%', RCS: '100%' });
+  expect(read()).toMatchObject({ ENGINE: '50%', RCS: '100%' });
 });

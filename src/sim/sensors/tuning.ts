@@ -401,6 +401,10 @@ export const SENSOR_TUNING = {
   /** Stern cone closed to ESM and infrared by our own plume while the drive burns. */
   baffle_deg: 30,
   tracker: {
+    /** Consecutive visits to acquire a radar hold or break it. */
+    radarVisits: 3,
+    /** After learning a course, tolerate a wider velocity error before falling back to a fix. */
+    courseReleaseRatio: 1.5,
     /** How long a source counts as recent for the contact, display and source-specific association. */
     sourceRecent_s: { [eTrackSource.Radar]: 120, [eTrackSource.Passive]: 120, [eTrackSource.Esm]: 180, [eTrackSource.Infrared]: 300 },
     /**

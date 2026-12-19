@@ -36,39 +36,75 @@ const phases: Record<eDuelStatus, { label: string; detail: string }> = {
   [eDuelStatus.Disarmed]: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
 };
 
-/** Which report holds the alert banner when several arrive together: the higher wins. */
+/** State changes share a queue. Routine traffic only needs its latest best report. */
+const statePriority = 3;
 const priority = {
-  launch: 0, hit: 3, damage: 3, casualty: 3, intercepted: 2, defence: 2, miss: 2, expired: 2, collateral: 3,
-  'lock-warning': 1, 'launch-warning': 1, blast: 2, 'seeker-warning': 1, power: 3, contact: 0, air: 3, loss: 4,
-  'crew-evacuation-started': 4, 'crew-evacuated': 5, 'crew-dead': 5,
+    launch: 0, contact: 0, 'lock-warning': 0, 'launch-warning': 0, 'seeker-warning': 0,
+    intercepted: 1, defence: 1, miss: 1, expired: 1, blast: 1,
+    hit: 2, damage: 2, collateral: 2,
+    casualty: statePriority, power: statePriority, air: statePriority,
+    loss: 4, 'crew-evacuation-started': 4, 'crew-evacuated': 5, 'crew-dead': 5,
 } satisfies Record<CombatFeedbackEntry['kind'], number>;
 
-/** Hold a report in real time, even if several minutes of ship time pass between glances. */
-export function createBridgeReport() {
-  let lastId = -1;
-  let shownAt = 0;
-  let shown: CombatFeedbackEntry | undefined;
-  let pending: CombatFeedbackEntry | undefined;
-  return (entries: readonly CombatFeedbackEntry[], now: number): CombatFeedbackEntry | undefined => {
-    const last = entries.at(-1);
-    if (last && last.id > lastId) {
-      for (const entry of entries) {
-        if (entry.id <= lastId) continue;
-        if (entry.kind === 'launch' || entry.kind === 'contact' || entry.kind === 'lock-warning' || entry.kind === 'launch-warning' || entry.kind === 'seeker-warning') continue;
-        if (!pending || priority[entry.kind] >= priority[pending.kind]) pending = entry;
-      }
-      lastId = last.id;
+const bannerMs = { urgent: 900, transition: 2000, regular: 4000, hide: 6000 } as const;
+
+/** Display each change once in ship order, even if the combat log rolls over at high warp. */
+class BridgeReportQueue
+{
+    private readonly pending: CombatFeedbackEntry[] = [];
+    private lastId = -1;
+    private shownAt = 0;
+    private shown?: CombatFeedbackEntry;
+
+    public Update(entries: readonly CombatFeedbackEntry[], now: number): CombatFeedbackEntry | undefined
+    {
+        const last = entries.at(-1);
+        if (last && last.id > this.lastId)
+        {
+            for (const entry of entries)
+            {
+                if (entry.id > this.lastId) this.Enqueue(entry);
+            }
+            this.lastId = last.id;
+        }
+
+        const next = this.pending[0];
+        if (next && (!this.shown || now - this.shownAt >= this.HoldTime(this.shown, next)))
+        {
+            this.shown = next;
+            this.pending.shift();
+            this.shownAt = now;
+        }
+        return this.shown;
     }
-    if (pending) {
-      const wait = shown && priority[pending.kind] > priority[shown.kind] ? 900 : 4000;
-      if (!shown || now - shownAt >= wait) {
-        shown = pending;
-        shownAt = now;
-        pending = undefined;
-      }
+
+    private Enqueue(entry: CombatFeedbackEntry): void
+    {
+        const rank = priority[entry.kind];
+        if (!rank) return;
+        const head = this.pending[0];
+        if (head)
+        {
+            const waiting = priority[head.kind];
+            if (rank < waiting) return;
+            // Only loss and crew outcomes can displace queued equipment changes.
+            if (rank > waiting || rank !== statePriority) this.pending.length = 0;
+        }
+        this.pending.push(entry);
     }
-    return shown;
-  };
+
+    private HoldTime(current: CombatFeedbackEntry, next: CombatFeedbackEntry): number
+    {
+        if (priority[next.kind] > priority[current.kind]) return bannerMs.urgent;
+        if (priority[next.kind] === statePriority) return bannerMs.transition;
+        return bannerMs.regular;
+    }
+}
+
+export function createBridgeReport()
+{
+    const queue = new BridgeReportQueue();
+    return (entries: readonly CombatFeedbackEntry[], now: number) => queue.Update(entries, now);
 }
 
 function shipTime(seconds: number): string {
@@ -428,9 +464,10 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       displayedId = current.id;
       alert.hidden = false;
       alert.dataset.kind = current.kind;
+      alert.dataset.level = current.level;
       alert.dataset.power = current.power ?? '';
       alert.textContent = current.text;
-      alertUntil = now + 6000;
+      alertUntil = now + bannerMs.hide;
     }
     if (!alert.hidden && now >= alertUntil) alert.hidden = true;
   }

@@ -12,6 +12,14 @@ import { DAMAGE_TUNING } from './damageTuning';
 /** Schematic order from bow to drive; also used when allocating section frames. */
 export const HULL_SECTIONS = [eSection.Bow, eSection.Midships, eSection.Stern] as const;
 
+/** Damage and recovery identify the installation, independent of its model or bridge label. */
+export interface UnitChange
+{
+    readonly unit: InstallationId;
+    readonly section: eSection;
+    readonly status: eUnitStatus;
+}
+
 export interface UnitSpec {
   /** Stable within a hull; identifies the fitted unit through a fault, repair or copy. */
   installationId: InstallationId;
@@ -19,7 +27,7 @@ export interface UnitSpec {
   modelId: string;
   /** False for an empty mission-equipment slot exposed to older capability callers. */
   fitted?: boolean;
-  /** System type: the unit's role, the same on every hull (MAIN ENGINE, SEARCH RADAR); the damage board's name. */
+  /** Descriptive role shared by models of the same installation. */
   systemType: string;
   /** Model name: the make fitted (Open-cycle gas-core NTR, Mk II), shown beside the name on ENG. */
   model: string;

@@ -202,7 +202,7 @@ export class CeresCommand
             && (b.id >= eCeresPort.Occator || this._market.Stock(b.id) >= (group.Count ?? 1)));
         const active = this.Orders.filter(o => o.Group !== group.Id);
         for (const [id, until] of this._nextApproach) if (time >= until) this._nextApproach.delete(id);
-        const [inner, outer] = CERES.approachRange;
+        const [inner, outer] = CERES.localRange;
         const nearby = (d: number): boolean => d >= inner && d <= outer;
         const offer = (duty: eDuty, port: number, point: Vec2, label: string, reason: string,
             value: number, voyage: number | null = null, cause: number | null = null, demand: number = CERES.observedStrength,
@@ -219,8 +219,9 @@ export class CeresCommand
                 const apart = Math.hypot(order.Offer.Point.x - point.x, order.Offer.Point.y - point.y);
                 const common = order.Offer.Port === port && cause === null && order.Duty !== eDuty.Guard;
                 // A permanent watch cannot replace a mobile group outside its own post.
+                // A survey road that passes the point covers it wholly.
                 const share = order.Offer.Standing ? Math.max(0, 1 - apart / order.Offer.Radius)
-                    : Math.max(common ? 0.6 : 0, 1 - apart / CERES.area);
+                    : order.Covers(point) ? 1 : Math.max(common ? 0.6 : 0, 1 - apart / CERES.area);
                 cover += share * (this._strength.get(order.Group) ?? 0);
             }
             const leg = range(point);
@@ -253,7 +254,11 @@ export class CeresCommand
             // A recently cleared departure already has a group on this road. Coverage
             // of the same harbour by another force does not stand in for its first sweep.
             const marginal = from ? 1 : 0.04 + 0.96 * gain;
-            const weight = value * marginal / (1 + eta / CERES.creditPeriod);
+            // F11's staff weighs flight time at the bridge's pace, routine work hardest. A report, a
+            // booked crossing or a confirmed cargo is worth a longer flight. Other groups weigh it by the day.
+            const routine = duty === eDuty.Survey || duty === eDuty.Patrol || duty === eDuty.Guard || duty === eDuty.Ambush;
+            const pace = group.Direct ? CERES.pace * (routine ? 1 : CERES.eventPace) : CERES.creditPeriod;
+            const weight = value * marginal / (1 + eta / pace);
             options.push({ Duty: duty, Port: port, Point: point, Label: label.toUpperCase(),
                 Reason: reason, Weight: weight, Radius: short ? CERES.approachRadius : CERES.area, Voyage: voyage,
                 Cause: cause, Watch: short ? CERES.approachWatch : CERES.watch, MeetAt: meetAt, From: from });
@@ -268,6 +273,8 @@ export class CeresCommand
                 : 'Check the supply road from ' + bases[Depot].name + '.';
             offer(eDuty.Survey, this.Home, Crossing, label, reason, 5.5,
                 null, null, CERES.observedStrength, undefined, SurveyStart);
+            // The first passage after departure is always this road: it holds the opening ambush.
+            if (options.length) return options[0];
         }
 
         for (const [key, obs] of this._observations)

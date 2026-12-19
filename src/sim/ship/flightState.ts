@@ -6,7 +6,8 @@ import { StationKeeping } from '../flight/vernier/StationKeeping';
 import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal } from '../flight/flightPilot';
 import { createRoute, routeGoal, routeGoalForStep, type Route } from '../flight/route';
 import { rocketBrakingDistance } from '../flight/rocketBrake';
-import { RateLimitedFlight, VernierFlight, brakeAlignmentTicks, createFlight, routeAcceleration, type InstalledFlight } from '../flight/installed';
+import { limitedGoal } from '../flight/speedLimit';
+import { RateLimitedFlight, VernierFlight, brakeAlignmentTicks, halfTurnTicks, createFlight, routeAcceleration, type InstalledFlight } from '../flight/installed';
 import { RollingTrack, type TrackForecast, type TrackPoint } from '../rollingTrack';
 import { add, angleOf, dot, length, normalize, scale, sub, vec, wrapAngle, type Vec2 } from '../vec';
 import type { WorldView } from '../worldView';
@@ -87,13 +88,49 @@ function resetPilot(ship: FlightState): void {
   ship.flight = ship.flight.withPilot(ship.flight.pilot.kind);
 }
 
+/** Rebuild the drive and pilot from the ship's current equipment and settings. */
+function installFlight(ship: FlightState): void
+{
+    ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod,
+        ship.mainEffectiveness, ship.rcsEffectiveness, ship.blueprint, ship.exhaustFactor);
+}
+
+/** Keep the measured hull and the captain's orders when changing dynamics or mass law. */
+export function setFlightModel(ship: FlightState, model: eFlightModelId): void
+{
+    if (ship.model === model) return;
+    // Arrival is credited at the start of a step, while the previous pilot still knows its goal.
+    if (ship.orderKind === 'goTo' && ship.route && ship.flight.pilot.goal)
+    {
+        currentLeg(ship, ship.route);
+    }
+    ship.model = model;
+    installFlight(ship);
+    if (ship.orderKind === 'stop')
+    {
+        planStop(ship);
+        return;
+    }
+    if (ship.station && !(ship.flight instanceof VernierFlight))
+    {
+        // Only verniers can execute a formation sample. The controller remains in charge.
+        orderCoast(ship);
+        return;
+    }
+    invalidatePlan(ship);
+}
+
 /** A changed installed drive rating invalidates the pilot's schedule and its predicted route. */
 export function setFlightEffectiveness(ship: FlightState, main: number, rcs: number, exhaustFactor = 1): void {
   if (main === ship.mainEffectiveness && rcs === ship.rcsEffectiveness && exhaustFactor === ship.exhaustFactor) return;
   ship.mainEffectiveness = main;
   ship.rcsEffectiveness = rcs;
   ship.exhaustFactor = exhaustFactor;
-  ship.flight = createFlight(ship.model, ship.flight.pilot.kind, ship.flight.integrationMethod, main, rcs, ship.blueprint, exhaustFactor);
+  installFlight(ship);
+  if (ship.orderKind === 'stop' && !ship.route && !(ship.flight instanceof VernierFlight)) {
+    planStop(ship);
+    return;
+  }
   if (ship.route) {
     ship.route.legAccel = null;
     ship.route.legOrder = undefined;
@@ -104,11 +141,7 @@ export function setFlightEffectiveness(ship: FlightState, main: number, rcs: num
 /** Hand the current order to another pilot; it plans afresh from where the ship is. */
 export function setPilot(ship: FlightState, kind: ePilotKind): void {
   ship.flight = ship.flight.withPilot(kind);
-  if (ship.route && !ship.route.finished) {
-    ship.route.legAccel = null;
-    ship.route.legOrder = undefined;
-  }
-  ship.version++;
+  invalidatePlan(ship);
 }
 
 /** Keep the measured state and orders; rebuild the same rated model and replan. */
@@ -117,11 +150,17 @@ export function setIntegrationMethod(ship: FlightState, method: eIntegrationMeth
     return;
   }
   ship.flight = ship.flight.withIntegrationMethod(method);
-  if (ship.route && !ship.route.finished) {
-    ship.route.legAccel = null;
-    ship.route.legOrder = undefined;
-  }
-  ship.version++;
+  invalidatePlan(ship);
+}
+
+function invalidatePlan(ship: FlightState): void
+{
+    if (ship.route && !ship.route.finished)
+    {
+        ship.route.legAccel = null;
+        ship.route.legOrder = undefined;
+    }
+    ship.version++;
 }
 
 /** A schedule built on the old time grid cannot be continued on a different step. */
@@ -129,7 +168,7 @@ export function setFlightStep(ship: FlightState, dt: number): void {
   if (ship.dt === dt) return;
   ship.dt = dt;
   if (ship.orderKind === 'stop' && !(ship.flight instanceof VernierFlight) && !ship.route?.finished) {
-    orderStop(ship);
+    planStop(ship);
     return;
   }
   if (ship.rendezvous) resetPilot(ship);
@@ -142,20 +181,25 @@ export function setFlightStep(ship: FlightState, dt: number): void {
 }
 
 /** Click replaces the route with one point and keeps the selected COURSE setting. */
-export function goToPoint(ship: FlightState, p: Vec2): void {
+export function goToPoint(ship: FlightState, p: Vec2, speedLimit = Infinity): void {
   ship.station = null;
   ship.rendezvous = null;
   ship.orderKind = 'goTo';
-  ship.route = createRoute(ship.s.pos, [p]);
+  ship.route = createRoute(ship.s.pos, [p], speedLimit);
   resetPilot(ship);
   ship.version++;
 }
 
 /** Shift+click: append a point; the current last point becomes a pass point. */
-export function addRoutePoint(ship: FlightState, p: Vec2): void {
+export function addRoutePoint(ship: FlightState, p: Vec2, speedLimit = Infinity): void {
   const route = ship.route;
-  if (!route || ship.orderKind === 'stop') return goToPoint(ship, p);
+  if (!route || ship.orderKind === 'stop') return goToPoint(ship, p, speedLimit);
   route.points.push(p);
+  // The newest order's limit applies to the rest of the route; the current leg plans afresh.
+  if (route.speedLimit !== speedLimit) {
+    route.speedLimit = speedLimit;
+    route.cruise = null;
+  }
   if (route.finished) {
     // A reactive COURSE can be acquired upstream of its marker. Appending makes
     // that marker a VIA with a new turn angle, including a possible reversal.
@@ -172,13 +216,15 @@ export function addRoutePoint(ship: FlightState, p: Vec2): void {
 }
 
 /** Drift through the turn, then brake along the track under the installed mass law. */
-function stoppingPoint(ship: FlightState): Vec2 {
+function stoppingPoint(ship: FlightState): Vec2 | null {
   const v = ship.s.vel;
   const speed = length(v);
   const view = ship.flight.view(ship.s);
   const A = view.accel * (1 - THRUST_MARGIN);
-  if (speed === 0 || !(A > 0)) return ship.s.pos;
+  if (speed === 0) return ship.s.pos;
+  if (!(A > 0)) return null;
   const turn = brakeAlignmentTicks(ship.flight, ship.s, scale(v, -1), ship.dt);
+  if (!Number.isFinite(turn)) return null;
   // Default SIE: equal impulses, velocity-first drift, and complete dark alignment ticks.
   const distance = rocketBrakingDistance(speed, A, view.exhaustVelocity ?? Infinity, turn, ship.dt);
   return add(ship.s.pos, scale(v, distance / speed));
@@ -187,12 +233,16 @@ function stoppingPoint(ship: FlightState): Vec2 {
 /** STOP: turn if required, then brake along the current track. */
 export function orderStop(ship: FlightState): void {
   ship.keepCourse = false;
-  if (ship.flight instanceof VernierFlight) {
-    orderCoast(ship);
-  } else {
-    goToPoint(ship, stoppingPoint(ship));
-  }
-  ship.orderKind = 'stop';
+  planStop(ship);
+}
+
+/** Verniers brake directly. Other drives need a reachable stopping point. */
+function planStop(ship: FlightState): void
+{
+    const target = ship.flight instanceof VernierFlight ? null : stoppingPoint(ship);
+    if (target) goToPoint(ship, target);
+    else orderCoast(ship);
+    ship.orderKind = 'stop';
 }
 
 /** K: COURSE on/off — keep course past the last route point, or stop on it. */
@@ -219,6 +269,21 @@ export function orderCoast(ship: FlightState): void {
 
 const stopsAtEnd = (ship: FlightState): boolean => ship.orderKind === 'stop' || !ship.keepCourse;
 
+function currentLeg(ship: FlightState, route: Route): Goal | null
+{
+    const { flight, s, dt } = ship;
+    const goal = routeGoalForStep(route, flight.pilot, routeAcceleration(flight, s), flight.view(s), stopsAtEnd(ship), dt);
+    if (!goal || !Number.isFinite(route.speedLimit)) return goal;
+    const cruiseShip = {
+        pos: s.pos, vel: s.vel, accel: flight.view(s).accel, timeTicks: ship.timeTicks, ticksPerSecond: TICKS_PER_SECOND, dt,
+        alignment: (direction: Vec2) => brakeAlignmentTicks(flight, s, direction, dt) * dt,
+        halfTurn: halfTurnTicks(flight, s, dt) * dt,
+    };
+    const limited = limitedGoal(cruiseShip, goal, route.index, route.speedLimit, route.cruise);
+    route.cruise = limited.cruise;
+    return limited.goal;
+}
+
 /** Meet a coasting ship with zero relative velocity. The pilot keeps its plan for consistent fixes. */
 export function orderRendezvous(ship: FlightState, point: Vec2, velocity: Vec2): void
 {
@@ -231,15 +296,38 @@ export function orderRendezvous(ship: FlightState, point: Vec2, velocity: Vec2):
 }
 
 /** A short-lived formation update. Losing further samples must not leave a drive burning. */
-export function orderStation(ship: FlightState, leader: number, point: Vec2, velocity: Vec2, speed: number, interval: number): void
+export function orderStation(ship: FlightState, leader: number, point: Vec2, velocity: Vec2, speed: number, interval: number,
+    followAcceleration = true): void
 {
     if (!(ship.flight instanceof VernierFlight)) return;
     if (!ship.station) resetPilot(ship);
     ship.rendezvous = null;
-    ship.station = new StationKeeping(leader, { ...point }, { ...velocity }, speed, ship.timeTicks, interval * TICKS_PER_SECOND, ship.station);
+    ship.station = new StationKeeping(leader, { ...point }, { ...velocity }, speed, ship.timeTicks, interval * TICKS_PER_SECOND,
+        followAcceleration ? ship.station : null);
     ship.orderKind = 'station';
     ship.route = null;
     ship.version++;
+}
+
+// The cruise handover can leave a small speed error at the KEEP marker.
+// Credit a forward pass on course between ticks before the pilot plans a return.
+function passedCourse(ship: FlightState, before: Vec2, state: HullState): boolean
+{
+    const route = ship.route;
+    if (!ship.keepCourse || ship.orderKind !== 'goTo' || !route?.cruise || route.finished
+        || route.index !== route.points.length - 1) return false;
+    const goal = route.legOrder?.goal;
+    if (!goal?.arrive) return false;
+    const offset = sub(goal.pos, before);
+    const travel = sub(state.pos, before);
+    const along = dot(offset, goal.arrive);
+    const advance = dot(travel, goal.arrive);
+    if (along < 0 || advance <= 0 || along > advance || dot(state.vel, goal.arrive) <= 0) return false;
+    const miss = sub(offset, scale(travel, along / advance));
+    const dir = normalize(goal.arrive);
+    const tolerance = tolerances(ship.flight.view(state), goal, ship.dt);
+    return length(miss) <= tolerance.pos
+        && Math.abs(state.vel.x * dir.y - state.vel.y * dir.x) <= tolerance.vel;
 }
 
 export function stepFlightState(ship: FlightState, dt = ship.dt): void {
@@ -254,7 +342,7 @@ export function stepFlightState(ship: FlightState, dt = ship.dt): void {
     goal = { pos: add(fix.pos, scale(fix.vel, elapsed)), vel: fix.vel };
   }
   else if (ship.route) {
-    goal = routeGoalForStep(ship.route, ship.flight.pilot, routeAcceleration(ship.flight, before), ship.flight.view(before), stopsAtEnd(ship), dt);
+    goal = currentLeg(ship, ship.route);
   }
   let result;
   if (ship.station && ship.flight instanceof VernierFlight)
@@ -268,6 +356,7 @@ export function stepFlightState(ship: FlightState, dt = ship.dt): void {
     result = ship.flight.step(before, goal, dt);
   }
   const { state, throttle, rcsTranslation, rcsTorque, rcsVector, saturation } = result;
+  if (ship.route && passedCourse(ship, before.pos, state)) ship.route.finished = true;
   ship.s = state;
   ship.thrust = throttle * ship.mainEffectiveness;
   ship.saturation = saturation ?? 0;
@@ -302,7 +391,7 @@ function atFinalStop(ship: FlightState): boolean {
     return ship.flight.stopped(ship.s, ship.dt);
   }
   const r = ship.route;
-  return r !== null && stopsAtEnd(ship) && r.index === r.points.length - 1 && ship.flight.pilot.arrived;
+  return r !== null && stopsAtEnd(ship) && r.index === r.points.length - 1 && !r.cruise?.active && ship.flight.pilot.arrived;
 }
 
 export function createFlightForecast(sampleEvery?: number): RollingTrack<FlightState> {

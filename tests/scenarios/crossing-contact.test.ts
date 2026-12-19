@@ -29,6 +29,7 @@ test('a crossing contact stays selected and ready through repeated fire-control 
     applyOrder(player, { kind: 'radarRange', km: 13000 });
     const encounter = createEncounter(9, [player, other]);
     let selected: ContactSelection = null;
+    let assignedAt = 0;
     let readyAt = 0;
     const gaps: number[] = [];
     // One game second per displayed frame. Keep the initial selection even when the range goes away.
@@ -43,13 +44,18 @@ test('a crossing contact stays selected and ready through repeated fire-control 
             selected = visibleSelection(view, { kind: 'track', number: contact.number });
         }
         const order = radarSelectionOrder(view, selected);
-        if (order) helm.push(order);
+        if (order)
+        {
+            if (order.track !== null) assignedAt ||= time;
+            helm.push(order);
+        }
         const controls = weaponControls(view, selected);
         if (controls.tubeFires[0]) readyAt ||= time;
         else if (readyAt) gaps.push(time);
     }
     expect(readyAt).toBeGreaterThan(0);
-    expect(readyAt).toBeLessThan(60);
+    expect(assignedAt).toBeLessThan(60);
+    expect(readyAt - assignedAt).toBe(3 * lockInterval(player.sensors.radar));
     expect(gaps).toEqual([]);
 
     helm.push({ kind: 'fireControl', on: false });
@@ -92,6 +98,7 @@ test('one shared plot borrows the selected number, then the stronger echo keeps 
     const view = () => shipView(player);
     let selected = visibleSelection(view(), { kind: 'track', number: target.number });
     helm.push(radarSelectionOrder(view(), selected)!);
+    advance(3 * lockInterval(player.sensors.radar));
     const follow = (seconds: number) =>
     {
         for (let i = 0; i < seconds; i++)
@@ -142,7 +149,7 @@ test('an explicit new selection cannot redirect an existing salvo or an earlier 
     const { helm, player, encounter, advance, target, neighbour } = nearbyTracks(200);
     const selected = visibleSelection(shipView(player), { kind: 'track', number: target.number });
     helm.push(radarSelectionOrder(shipView(player), selected)!);
-    advance(1);
+    advance(3 * lockInterval(player.sensors.radar));
     helm.push(salvoOrder(shipView(player), selected)!);
     advance(1);
     expect(player.weapons.salvo?.pending).toEqual([1]);
@@ -167,7 +174,7 @@ test.each([374, 4205])('a chaff return can take the lock at %i km and remains se
     const ship = raiderTrack(player, raider);
     let selected = visibleSelection(shipView(player), { kind: 'track', number: ship });
     order(radarSelectionOrder(shipView(player), selected)!);
-    for (let i = 0; i < 20; i++) stepEncounter(encounter, 1);
+    for (let i = 0; i < 3 * lockInterval(player.sensors.radar); i++) stepEncounter(encounter, 1);
     applyOrder(raider, { kind: 'chaff' });
     for (let i = 0; i < 10; i++)
     {
@@ -201,9 +208,11 @@ test.each([374, 4205])('a chaff return can take the lock at %i km and remains se
     expect(tubeOrder(split, selected, 0)?.track).toBe(decoy.number);
     order({ kind: 'fireControl', on: false });
     stepEncounter(encounter, 1);
+    expect(shipView(player).lock).toBeNull();
+    expect(shipView(player).radar.fireControlReady).toBe(false);
+    // The last narrow fix persists briefly. The next search sweep sees one group.
+    for (let i = 1; i < shipView(player).radar.frame_s; i++) stepEncounter(encounter, 1);
     const off = shipView(player);
-    expect(off.lock).toBeNull();
-    // Without the finer FCR cell the NSR sees a single unresolved group again.
     const merged = player.sensors.contacts.RecordByKey(cloud.id)!;
     expect(merged.number).toBe(raiderTrack(player, raider));
     expect(merged.nContacts).toBeGreaterThan(1);
@@ -218,10 +227,12 @@ test.each([374, 4205])('a chaff return can take the lock at %i km and remains se
 
 test.each([false, true])('an accepted action follows a transfer on the execution tick, salvo %s', salvo =>
 {
-    const { helm, player, encounter, advance, target, neighbour } = nearbyTracks();
+    const { helm, player, small, large, encounter, advance, target, neighbour } = nearbyTracks(200);
     const picked = visibleSelection(shipView(player), { kind: 'track', number: target.number });
     helm.push(radarSelectionOrder(shipView(player), picked)!);
-    advance(lockInterval(player.sensors.radar) - 1);
+    advance(4 * lockInterval(player.sensors.radar) - 1);
+    // A stronger return enters the beam after confirmation and before execution.
+    large.helm.s.pos.x = small.helm.s.pos.x + 10;
     const view = shipView(player);
     expect(view.lock).toBe(target.number);
     const action = salvo ? salvoOrder(view, picked) : tubeOrder(view, picked, 0);
@@ -242,12 +253,15 @@ test.each([false, true])('an accepted action follows a transfer on the execution
 
 test.each([1, 4, 15])('a stronger echo takes the selection without interrupting the available channel (%i ticks/frame)', ticks =>
 {
-    const { helm, player, small, large, advance, target, neighbour } = nearbyTracks();
+    const { helm, player, small, large, advance, target, neighbour } = nearbyTracks(200);
     expect(target.number).not.toBe(neighbour.number);
     let selected = visibleSelection(shipView(player), { kind: 'track', number: target.number });
     const first = radarSelectionOrder(shipView(player), selected);
     expect(first?.track).toBe(target.number);
     helm.push(first!);
+    advance(3 * lockInterval(player.sensors.radar));
+    expect(weaponControls(shipView(player), selected).tubeFires[0]).toBe(true);
+    large.helm.s.pos.x = small.helm.s.pos.x + 10;
     const transfers: number[] = [];
     for (let elapsed = ticks; elapsed <= 160; elapsed += ticks)
     {
@@ -302,10 +316,11 @@ test('a mixed salvo and a direct request both respect the unavailable ARM key on
     player.units.avionics.irst.SetSwitchedOff(true);
     order({ kind: 'radar', on: true });
     order({ kind: 'fireControl', on: true });
+    order({ kind: 'radarRange', km: 13_000 });
     for (let time = 0; time < 120; time++) stepEncounter(encounter, 1);
     const track = raiderTrack(player, raider);
     order({ kind: 'lock', track });
-    stepEncounter(encounter, 1);
+    for (let time = 0; time < 3 * lockInterval(player.sensors.radar); time++) stepEncounter(encounter, 1);
     const selected = { kind: 'track', number: track } as const;
     expect(weaponControls(shipView(player), selected)).toMatchObject({ readyForTarget: 1, tubeFires: [true, false] });
     const group = salvoOrder(shipView(player), selected);
@@ -327,25 +342,27 @@ test('a group action cannot pick up a key which finishes loading after the click
     const { player, raider, encounter, order } = duel();
     order({ kind: 'radar', on: true });
     order({ kind: 'fireControl', on: true });
+    order({ kind: 'radarRange', km: 13_000 });
     for (let time = 0; time < 120; time++) stepEncounter(encounter, 1);
     const track = raiderTrack(player, raider);
     order({ kind: 'lock', track });
-    stepEncounter(encounter, 1);
-    player.weapons.tubes[1].readyAt = 124;
-    player.weapons.tubes[3].readyAt = 126;
+    for (let time = 0; time < 3 * lockInterval(player.sensors.radar); time++) stepEncounter(encounter, 1);
+    const now = encounter.tick;
+    player.weapons.tubes[1].readyAt = now + 3;
+    player.weapons.tubes[3].readyAt = now + 5;
     const selected = { kind: 'track', number: track } as const;
     expect(weaponControls(shipView(player), selected).tubeFires).toEqual([true, false, true, false]);
     const group = salvoOrder(shipView(player), selected)!;
     // One position changes between rendering and order acceptance. Another changes while waiting.
-    player.weapons.tubes[3].readyAt = 121;
+    player.weapons.tubes[3].readyAt = now;
     order(group);
     stepEncounter(encounter, 1);
     expect(player.weapons.totalLaunches).toBe(1);
     expect(shipView(player).weapons.salvo).toBe(true);
     expect(salvoOrder(shipView(player), selected)).toBeNull();
     for (let i = 0; i < WEAPON_TUNING.tubes.salvoInterval_s; i++) stepEncounter(encounter, 1);
-    expect(player.weapons.tubes[1].readyAt).toBe(124);
-    expect(player.weapons.tubes[2].readyAt).toBeGreaterThan(121 + WEAPON_TUNING.tubes.salvoInterval_s);
+    expect(player.weapons.tubes[1].readyAt).toBe(now + 3);
+    expect(player.weapons.tubes[2].readyAt).toBeGreaterThan(now + WEAPON_TUNING.tubes.salvoInterval_s);
     expect(weaponControls(shipView(player), selected).tubeFires).toEqual([false, true, false, true]);
     expect(shipView(player).weapons.salvo).toBe(false);
     for (let i = 0; i < 2 * WEAPON_TUNING.tubes.salvoInterval_s; i++) stepEncounter(encounter, 1);
@@ -356,6 +373,7 @@ test('a direct order consuming the only compatible load cannot leave an empty sa
 {
     const { player, raider, encounter, order } = duel(4000, FOUR_TUBES, SHIPS.burevestnik);
     order({ kind: 'radar', on: true });
+    order({ kind: 'radarRange', km: 13_000 });
     for (let time = 0; time < 120; time++) stepEncounter(encounter, 1);
     const track = raiderTrack(player, raider);
     const selected = { kind: 'track', number: track } as const;
@@ -373,6 +391,7 @@ test('the own card does not label a live bearing lost just because it has no ran
     const { player, raider, encounter, order } = duel(6000, FOUR_TUBES, SHIPS.burevestnik);
     applyOrder(raider, { kind: 'transponder', on: false });
     applyOrder(raider, { kind: 'radar', on: true });
+    order({ kind: 'radarRange', km: 13_000 });
     for (let time = 0; time < 120; time++) stepEncounter(encounter, 1);
     const track = raiderTrack(player, raider);
     expect(player.sensors.contacts.RecordByNumber(track)?.pos).toBeNull();

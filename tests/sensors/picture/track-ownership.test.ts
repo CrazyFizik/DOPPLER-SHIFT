@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { TICKS_PER_SECOND } from '../../../src/sim/clock';
 import { visibleSelection } from '../../../src/game/contactSelection';
 import { eTrackStatus } from '../../../src/sim/sensors/enums';
 import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
@@ -25,10 +26,11 @@ describe('contact picture', () =>
             const log = frame(time);
             const positions = [point(1_000), point(1_000.1), joined ? point(1_000.2) : point(0, 2_000)];
             positions.forEach((state, i) => fix(log, i + 2, state));
-            if (joined) line(log, 4, 0, 0.001, {
+            if (joined && time >= SENSOR_TUNING.tracker.radarVisits) line(log, 4, 0, 0.001, {
                 snr: 100, params: { carrier_GHz: 9.4, prf_kHz: 1, pulse_us: 20, sigma: 0.01 },
             });
             picture.Integrate(log.Looks, time, OWN, id => positions[id - 2]);
+            ship.helm.timeTicks = time * TICKS_PER_SECOND;
             history.Observe(shipView(ship, null, time));
         };
         for (let t = 1; t <= 20; t++) sample(t, true);

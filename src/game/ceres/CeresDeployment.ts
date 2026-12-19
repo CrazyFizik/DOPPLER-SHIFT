@@ -1,7 +1,7 @@
 import type { ShipBlueprint } from '../../sim/blueprints';
 import type { eGroupTemplate } from '../../sim/ai/enums';
 import { createRng, mix } from '../../sim/rng';
-import { add, fromAngle, scale, sub, type Vec2 } from '../../sim/vec';
+import { add, fromAngle, length, normalize, scale, sub, type Vec2 } from '../../sim/vec';
 import type { SectorMap } from '../sectorMap';
 import type { DutyOffer } from './Assignment';
 import type { CeresMarket, Waybill } from './CeresMarket';
@@ -39,12 +39,12 @@ export class CeresDeployment
         const khiva = eCeresPort.Khiva;
         const crown = eCeresPort.Crown;
         const bearing = (from: Vec2, to: Vec2): number => Math.atan2(to.y - from.y, to.x - from.x);
-        this._bearings = [khiva, crown].map(port =>
+        const origins = [khiva, crown].map(port =>
         {
             const approaches = map.lanes.filter(l => l.to === port);
-            const origin = inbound(port)?.Origin ?? map.bases[approaches[Math.floor(random() * approaches.length)].from].pos;
-            return bearing(map.bases[port].pos, origin);
+            return inbound(port)?.Origin ?? map.bases[approaches[Math.floor(random() * approaches.length)].from].pos;
         });
+        this._bearings = [khiva, crown].map(port => bearing(map.bases[port].pos, origins[port]));
 
         // The side with the larger remaining shortage contests first refusal at a free port.
         const difference = gap(khiva) - gap(crown);
@@ -86,12 +86,18 @@ export class CeresDeployment
         };
         const watch = this._patrols[crown];
         const haven = map.bases[crown].pos;
+        // Or it sits deep on the Imperial supply road, where the Khiva lane watch would stand,
+        // and never closer than the deep tier plus its own post offset: beyond the opening ambush.
+        const home = map.bases[khiva].pos;
+        const road = sub(origins[khiva], home);
+        const reach = Math.max(CERES.laneShare * length(road), CERES.deep[0] + CERES.supportRange[1]);
+        const lane = add(home, scale(normalize(road), reach));
         this.RoyalPosts = [
             support(watch.Port, watch.Point, bearing(watch.Point, haven)),
             support(crown, haven, this.Bearing(crown)),
+            support(khiva, lane, bearing(lane, home) + (random() < 0.5 ? 1 : -1) * Math.PI / 2),
         ];
 
-        const home = map.bases[khiva].pos;
         const direction = bearing(home, this._patrols[khiva].Point);
         this.Scout = add(home, fromAngle(direction, CERES.picketRange * (1 + random())));
         // An unescorted inbound sailing still on its first half needs a watch at the supply end.

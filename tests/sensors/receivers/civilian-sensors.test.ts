@@ -17,7 +17,7 @@ test('shared installed drive and hotel loads give the loaded merchant the same p
   const [swift, merchant] = pair();
   expect(radiatorIntensity(merchant.blueprint)).toBe(radiatorIntensity(swift.blueprint));
   for (const thrust of [0, 0.2, 1]) {
-    const applied = { thrust, rcsTranslation: 0, rcsTorque: 0 };
+    const applied = { thrust, exhaustFactor: 1, rcsTranslation: 0, rcsTorque: 0 };
     expect(propulsionIntensity(merchant.blueprint, applied).main)
       .toBe(propulsionIntensity(swift.blueprint, applied).main);
   }

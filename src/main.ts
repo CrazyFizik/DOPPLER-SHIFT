@@ -1,4 +1,4 @@
-import { createFlightForecast, createFlightState, createDefaultFlight, flightDeltaV, flightMassTonnes, routeBudget, setFlightStep, setPilot, setIntegrationMethod, type FlightState } from './sim/ship/flightState';
+import { createFlightForecast, createDefaultFlight, flightDeltaV, flightMassTonnes, routeBudget, setFlightModel, setPilot, setIntegrationMethod, type FlightState } from './sim/ship/flightState';
 import { TORPEDO_TYPES, type TorpedoType } from './sim/weapons/torpedoBlueprints';
 import { attachInput, commandBindings, panDirection, type InputHandlers } from './input/input';
 import { radarSwitchOrders } from './input/bridgeRadar';
@@ -8,6 +8,7 @@ import { drawDistress } from './render/distress';
 import { pickBase, pickContact, radarSelectionOrder, salvoOrder, selectionAfterStep, tubeOrder, visibleSelection, type ContactSelection } from './game/contactSelection';
 import { drawSectorChart } from './render/sectorChart';
 import { drawPlot } from './render/plot';
+import { drawPursuit } from './render/pursuit';
 import { drawPowerLoss } from './render/powerLoss';
 import { drawGuideLines, drawMissionMarks, MISSION_COLOR } from './render/missionMarks';
 import { drawTruth } from './render/truth';
@@ -25,7 +26,7 @@ import { combatFeedback } from './game/combatFeedback';
 import { createCombatSounds } from './audio/combatSounds';
 import type { Order } from './sim/ship/spaceShip';
 import { Pursuit } from './sim/ai/Pursuit';
-import { syncFlightUnits, toggleUnit } from './sim/ship/damage';
+import { toggleUnit } from './sim/ship/damage';
 import { allUnits } from './sim/ship/units';
 import { shipView } from './sim/ship/view';
 import { encounterTime } from './sim/ship/encounter';
@@ -35,56 +36,36 @@ import { SENSOR_TUNING } from './sim/sensors/tuning';
 import { KESTREL_BLUEPRINT } from './sim/blueprints';
 import { advanceClock, createClock, TICKS_PER_SECOND, type SimulationRate } from './sim/clock';
 import { angleOf, length, sub, toBearingDeg, type Vec2 } from './sim/vec';
-import { createHud, type HudModel } from './ui/hud';
+import { canPursue, createHud, routeFuelText, type HudModel } from './ui/hud';
+import { PursuitRange } from './ui/PursuitRange';
 import { RadialDisplay } from './ui/RadialDisplay';
 import { SandboxSettings } from './ui/sandboxSettings';
 import { createBridgeStations } from './ui/bridgeStations';
 import { createSupportStations } from './ui/supportStations';
 import { createWeaponScope } from './render/weaponScope';
 import { MIN_RADAR_RANGE_KM } from './sim/sensors/radar';
-import { type ePilotKind, eFuelFeasibility, eFlightModelId } from './sim/flight/enums';
+import { type ePilotKind, eFlightModelId } from './sim/flight/enums';
+import { orderSpeedLimit } from './sim/flight/speedLimit';
 import type { eIntegrationMethod } from './sim/physics/enums';
 import { ePowerState } from './sim/ship/enums';
 
 const FORECAST_MINUTES = 15;
 const TRACK_STEPS_PER_FRAME = 2400;
 const INITIAL_CHART_WIDTH_KM = 20_000;
-/** Space and the on-screen button use the same repeat interval in real time at either warp. */
-
-let model: eFlightModelId = eFlightModelId.M8;
 
 const canvas = document.getElementById('plot') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-const points = {
-  [eFlightModelId.M1]: createFlightState(eFlightModelId.M1),
-  [eFlightModelId.M2]: createFlightState(eFlightModelId.M2),
-  [eFlightModelId.M3]: createFlightState(eFlightModelId.M3),
-  [eFlightModelId.M4]: createFlightState(eFlightModelId.M4),
-  [eFlightModelId.M5]: createFlightState(eFlightModelId.M5),
-  [eFlightModelId.M6]: createFlightState(eFlightModelId.M6),
-  [eFlightModelId.M7]: createFlightState(eFlightModelId.M7),
-  [eFlightModelId.M8]: createDefaultFlight(),
-};
-// Player helms fly through the last waypoint until the captain selects a stop.
-for (const flight of Object.values(points)) flight.keepCourse = true;
 const clock = createClock();
-const pointForecasts = {
-  [eFlightModelId.M1]: createFlightForecast(),
-  [eFlightModelId.M2]: createFlightForecast(),
-  [eFlightModelId.M3]: createFlightForecast(),
-  [eFlightModelId.M4]: createFlightForecast(),
-  [eFlightModelId.M5]: createFlightForecast(),
-  [eFlightModelId.M6]: createFlightForecast(),
-  [eFlightModelId.M7]: createFlightForecast(),
-  [eFlightModelId.M8]: createFlightForecast(),
-};
+const flightForecast = createFlightForecast();
 // Each page load is a new run: the seed comes from the wall clock here, outside the simulation,
 // unless the address names one (?seed=N) to replay a run. COMM and the loss screen show it.
 const seedParam = Number(new URLSearchParams(location.search).get('seed'));
 const runSeed = Number.isInteger(seedParam) && seedParam > 0 ? seedParam >>> 0 : Date.now() >>> 0;
-const run = createCeresRun(points[model], runSeed);
+const run = createCeresRun(createDefaultFlight(), runSeed);
 const duel = run.duel;
 const { player, encounter } = duel;
+// Fly through the last waypoint until the captain selects a stop.
+player.helm.keepCourse = true;
 
 function issueOrder(order: Order): void {
   if (player.weapons.destroyed) return;
@@ -92,7 +73,7 @@ function issueOrder(order: Order): void {
 }
 
 function ownPosition(): Vec2 {
-  return points[model].s.pos;
+  return player.helm.s.pos;
 }
 let cam: Camera = { center: ownPosition(), kmPerPx: 10, widthPx: 0, heightPx: 0, followOffset: { x: 0, y: 0 },
   maxSpanKm: 2 * run.map.radius_km * (1 + SENSOR_TUNING.radar.displayMargin) };
@@ -109,23 +90,50 @@ function setCourse(p: Vec2): void {
   if (!player.helm.keepCourse) issueOrder({ kind: 'toggleCourse' });
 }
 
-function goTo(p: Vec2, append: boolean): void {
-  astro.Cancel();
-  // A right click (or a COURSE click) on a contact pursues it; anywhere else it sets the course.
-  const contact = append ? null : pickContact(bridgeView, p, SELECT_RADIUS_PX * cam.kmPerPx, selectedContact);
-  if (contact?.kind === 'track') {
-    selectContact(contact);
-    pursue(contact.number);
-    return;
-  }
-  issueOrder({ kind: append ? 'addPoint' : 'goTo', point: p });
+/** Radius of the circle inscribed in the NAV plot, km: an order from it may stop within this view. */
+function viewRadiusKm(): number {
+  return Math.min(cam.widthPx, cam.heightPx) * cam.kmPerPx / 2;
 }
 
-/** PURSUE: close on our track until a torpedo would likely find it, then hold the range. */
-function pursue(track: number): void {
-  if (player.weapons.destroyed || bridgeView.navigationEffectiveness < 1) return;
+function goTo(p: Vec2, append: boolean, tryPursuit = false): void {
+  const contact = tryPursuit ? pickContact(bridgeView, p, SELECT_RADIUS_PX * cam.kmPerPx, selectedContact) : null;
+  if (canPursue(bridgeView, contact)) {
+    selectContact(contact);
+    pursue(true);
+    return;
+  }
   astro.Cancel();
-  duel.playerHelm.assist = new Pursuit(track);
+  issueOrder({ kind: append ? 'addPoint' : 'goTo', point: p, viewRadius_km: viewRadiusKm() });
+}
+
+/** A right-click gives an immediate order. The keypad edits the range before committing. */
+function pursue(quick = false): void
+{
+    if (player.weapons.destroyed || bridgeView.navigationEffectiveness < 1 || selectedContact?.kind !== 'track'
+        || !canPursue(bridgeView, selectedContact)) return;
+    const number = selectedContact.number;
+    const track = bridgeView.tracks.find(candidate => candidate.number === number);
+    if (!track?.pos) return;
+    const current = pursuit();
+    if (quick)
+    {
+        const order = Pursuit.Quick(player, track, current);
+        if (order)
+        {
+            astro.Cancel();
+            duel.playerHelm.assist = order;
+        }
+        return;
+    }
+    const initial = current?.Matches(track) ? current.Distance(player) : length(sub(track.pos, ownPosition()));
+    pursuitRange.Open(number, initial, Pursuit.MinimumRange(player), km =>
+    {
+        const order = new Pursuit(number, km, track.reference);
+        if (player.weapons.destroyed || bridgeView.navigationEffectiveness < 1
+            || !canPursue(bridgeView, { kind: 'track', number, reference: track.reference })) return;
+        astro.Cancel();
+        duel.playerHelm.assist = order;
+    }, track.reference);
 }
 
 /** The PURSUE order in force, if any. */
@@ -135,27 +143,29 @@ function pursuit(): Pursuit | null {
 }
 
 
+function updateFlightSettings(): void
+{
+    const { model, flight } = player.helm;
+    settings.update(model, flight.pilot.kind, flight.integrationMethod);
+}
+
 function selectModel(chosen: eFlightModelId): void {
-  model = chosen;
-  player.helm = points[model];
-  syncFlightUnits(player);
-  cam = followShip(cam, ownPosition());
-  settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
+  setFlightModel(player.helm, chosen);
+  updateFlightSettings();
 }
 
 function selectPilot(kind: ePilotKind): void {
-  setPilot(points[model], kind);
-  settings.update(model, kind, points[model].flight.integrationMethod);
+  setPilot(player.helm, kind);
+  updateFlightSettings();
 }
 
 function selectIntegration(method: eIntegrationMethod): void {
-  setIntegrationMethod(points[model], method);
-  settings.update(model, points[model].flight.pilot.kind, method);
+  setIntegrationMethod(player.helm, method);
+  updateFlightSettings();
 }
 
 function selectSimulationStep(rate: SimulationRate): void {
   setSectorSimulationRate(run, rate);
-  for (const point of Object.values(points)) setFlightStep(point, 1 / rate);
   settings.updateSimulationStep(rate);
 }
 
@@ -218,7 +228,7 @@ const controls: InputHandlers = {
   toggleSpectrumHistory() { hud.toggleSpectrumHistory(); },
   toggleVesselFilter() { hud.toggleVesselFilter(); },
   courseTool() { navTool = navTool === 'course' ? null : 'course'; },
-  pursue() { if (selectedContact?.kind === 'track') pursue(selectedContact.number); },
+  pursue,
   activeTool() { return navTool; },
   clearTool() { navTool = null; },
   stop() { astro.Cancel(); issueOrder({ kind: 'stop' }); },
@@ -252,19 +262,19 @@ const controls: InputHandlers = {
   },
   openModels() {
     cancelPlotGesture();
-    settings.openModels(model, selectModel);
+    settings.openModels(player.helm.model, selectModel);
   },
   openMass() {
     cancelPlotGesture();
-    settings.openMass(model, selectModel);
+    settings.openMass(player.helm.model, selectModel);
   },
   openPilots() {
     cancelPlotGesture();
-    settings.openPilots(model, points[model].flight.pilot.kind, selectPilot);
+    settings.openPilots(player.helm.model, player.helm.flight.pilot.kind, selectPilot);
   },
   openIntegration() {
     cancelPlotGesture();
-    settings.openIntegration(points[model].flight.integrationMethod, selectIntegration);
+    settings.openIntegration(player.helm.flight.integrationMethod, selectIntegration);
   },
   openSimulationStep() {
     cancelPlotGesture();
@@ -284,7 +294,8 @@ const hud = createHud(
   selectContact,
 );
 const settings = new SandboxSettings(document.getElementById('bridge-settings')!, commands, () => cancelPlotGesture());
-settings.update(model, points[model].flight.pilot.kind, points[model].flight.integrationMethod);
+const pursuitRange = new PursuitRange(document.getElementById('hud-pursue') as HTMLButtonElement);
+updateFlightSettings();
 settings.updateSimulationStep(run.simulationRate);
 const effects = createBridgeEffects(document.getElementById('app')!);
 // NEW RUN starts a fresh sector: a replayed seed is dropped from the address.
@@ -316,14 +327,15 @@ const updateLog = createEventLog(document.getElementById('panel')!);
 // The planning desks open at ×1. The local plot and scope resume ×60.
 const stations = createBridgeStations((next) => {
   cancelPlotGesture();
+  pursuitRange.Close();
   clock.warp = next === 'station-navigation' || next === 'station-weapon' ? 60 : 1;
 });
 const astro = new AstroStation(run, id => {
   navTool = null;
   stations.show(id);
-});
+}, viewRadiusKm);
 const cancelPlotGesture = attachInput(canvas, () => cam, (c) => (cam = c), controls, stations.shortcutAvailable,
-  document.querySelector<HTMLButtonElement>('#hud-fire')!);
+  ...document.querySelectorAll<HTMLButtonElement>('button[data-role="fire"]'));
 // COMM opens on the current order at ×1. The captain can read the briefing separately.
 stations.show('station-communication');
 
@@ -344,11 +356,11 @@ resize();
 function pointOrderText(point: FlightState): string {
   const chase = point === player.helm ? pursuit() : null;
   if (chase) {
-    const track = bridgeView.tracks.find((t) => t.number === chase.Track);
+    const track = bridgeView.tracks.find(t => chase.Matches(t));
     const label = `${chase.Holding ? 'HOLD' : 'PURSUE'} T${String(chase.Track).padStart(2, '0')}`;
-    if (!track?.pos) return label;
+    if (!Pursuit.HasFix(track)) return 'PURSUE T' + String(chase.Track).padStart(2, '0') + ' / NO FIX';
     const d = sub(track.pos, point.s.pos);
-    return `${label} / ${pad3(toBearingDeg(angleOf(d)))} / ${length(d).toFixed(0)} km`;
+    return `${label} / SET ${chase.Distance(player)} km / R ${length(d).toFixed(0)} km`;
   }
   if (point.orderKind === 'stop') return 'STOP';
   const r = point.route;
@@ -357,21 +369,6 @@ function pointOrderText(point: FlightState): string {
   const d = sub(r.points[r.index], point.s.pos);
   const leg = r.points.length > 1 ? `ROUTE ${r.index + 1}/${r.points.length} / ` : 'GO TO ';
   return `${leg}${pad3(toBearingDeg(angleOf(d)))} / ${length(d).toFixed(0)} km`;
-}
-
-function routeFuelText(point: FlightState, budget: ReturnType<typeof routeBudget>): string {
-  if (!point.route || !budget) return '';
-  const issue = budget.firstIssue;
-  if (issue) {
-    if (issue.index === point.route.index) return ''; // The active leg has its own status line.
-    const reason = issue.feasibility === eFuelFeasibility.InsufficientDeltaV ? 'INSUFFICIENT ΔV' : 'PLAN UNVERIFIED';
-    return `LEG ${issue.index + 1} / ${reason}`;
-  }
-  if (point.route.points.length < 2 || budget.remainingAtEnd == null) return '';
-  if (point.model === eFlightModelId.M7 || point.model === eFlightModelId.M8) {
-    return `EST. AT ROUTE END / ${budget.remainingAtEnd.toFixed(1)} t H₂`;
-  }
-  return `EST. AT ROUTE END / ${budget.remainingAtEnd.toFixed(1)} t PROP`;
 }
 
 let lastFrame = performance.now();
@@ -409,7 +406,7 @@ function frame(now: number): void {
 
   cam = followShip(cam, ownPosition());
   const horizon = FORECAST_MINUTES * 60 * run.simulationRate;
-  const forecast = pointForecasts[model].updateWithEnd(point, point.version, horizon, TRACK_STEPS_PER_FRAME);
+  const forecast = flightForecast.updateWithEnd(point, point.version, horizon, TRACK_STEPS_PER_FRAME);
   const route = point.route;
   const budget = routeBudget(point, forecast);
   const view = shipView(player, budget, time, encounter.environment, encounter.torpedoes, encounter.snapshot);
@@ -423,6 +420,9 @@ function frame(now: number): void {
   const wantedRange = Math.min(SENSOR_TUNING.radar.maxRange_km, Math.max(MIN_RADAR_RANGE_KM, displayRange));
   if (Math.abs(wantedRange - view.radar.range_km) > 0.02 * view.radar.range_km) issueOrder({ kind: 'radarRange', km: wantedRange });
   if (steps > 0) setSelection(selectionAfterStep(view, selectedContact, bridgeTug));
+  if (pursuitRange.Track !== null && (player.weapons.destroyed || view.navigationEffectiveness < 1
+      || !selectedContact || !pursuitRange.Matches(selectedContact.number, selectedContact.reference)
+      || !canPursue(view, selectedContact))) pursuitRange.Close();
   if (stations.active === 'station-astrogation') astro.Update(time);
   if (stations.active === 'station-navigation') {
     astro.UpdateDraft();
@@ -441,6 +441,13 @@ function frame(now: number): void {
         const services = servicePoints(run);
         drawServicePoints(ctx, cam, services);
         drawTug(ctx, cam, bridgeTug, selectedContact?.kind === 'tug');
+        const chase = pursuit();
+        const editing = pursuitRange.Track !== null;
+        const fix = view.tracks.find(t => editing ? t.number === pursuitRange.Track : chase?.Matches(t));
+        const radius = editing ? pursuitRange.Preview : chase?.Distance(player);
+        if (Pursuit.HasFix(fix) && radius != null) {
+          drawPursuit(ctx, cam, fix.pos, Pursuit.Point(view.own.pos, fix.pos, radius), radius, editing);
+        }
         if (guides) {
           drawGuideLines(ctx, cam, player.helm.s.pos, [
             ...openMissions(run).filter((mission) => mission.point || mission.route?.length)
@@ -468,7 +475,7 @@ function frame(now: number): void {
   }
   const dvFull = flightDeltaV(point, KESTREL_BLUEPRINT.propellant.capacity_t);
   let verniers: HudModel['verniers'];
-  if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
+  if (point.model === eFlightModelId.M7 || point.model === eFlightModelId.M8) {
     verniers = {
       translation: point.rcsTranslation,
       torque: point.rcsTorque,
@@ -484,6 +491,7 @@ function frame(now: number): void {
     routeFuelWarning: !!budget?.firstIssue,
     accel: point.accel,
     mainAccelMax: point.flight.propulsion.accelNow(point.s.propellant),
+    viewLimit: orderSpeedLimit(point.flight.view(point.s).accel, viewRadiusKm(), run.duel.encounter.speedCeiling ?? Infinity),
     targetVelocity: point.orderKind === 'coast' ? null : forecastTargetVelocity(forecast.points, length(point.s.vel), point.dt, forecast.stopped),
     power: point.thrust * point.exhaustFactor * POINT_JET_POWER_GW,
     powerMax: POINT_JET_POWER_GW,

@@ -20,6 +20,8 @@
 import { DecisionClock, SIM_DT } from '../clock';
 import { createRng, mix } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
+import { lockInterval } from '../sensors/radar';
+import { SENSOR_TUNING } from '../sensors/tuning';
 import { ContactAffiliation } from '../sensors/picture/ContactAffiliation';
 import { shipView, type ShipView, type TrackView } from '../ship/view';
 import { launchRequiresIllumination, TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
@@ -32,7 +34,7 @@ import { eFireControlDecision } from './enums';
 import { eGuidanceMode } from '../weapons/enums';
 import type { Vec2 } from '../vec';
 import { type eShipRank, eUnitStatus } from '../ship/enums';
-import { eAffiliation, eCategory, eTrackMode, eTrackSource, eTrackStatus, eBroadcastRole } from '../sensors/enums';
+import { eAffiliation, eCategory, eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
 
 export const HUNTER_TUNING = {
   decide_s: 5,
@@ -77,8 +79,8 @@ export const HUNTER_TUNING = {
   fleetProbe_s: 90,
   /** Mean passive watch before a detached hunter starts searching an unknown contact. */
   search_s: 150,
-  /** Chance per filtered sweep of checking an unresolved contact without MTI for one sweep. */
-  unfilteredSweepChance: 1 / 3,
+  /** Mean seconds of unresolved evidence before one unfiltered check, per captain. */
+  unfiltered_s: { detached: 240, formation: 2_400 },
   /** Dimensionless FC utilities. Every feasible alternative keeps a nonzero chance. */
   fireControl: {
     support: 4,
@@ -222,7 +224,6 @@ interface Decision {
 const range = (d: Decision, t: TrackView): number => (t.pos ? Math.hypot(t.pos.x - d.own.x, t.pos.y - d.own.y) : Infinity);
 
 export class AiCaptain implements Controller {
-  private lastSalvo = -Infinity;
   private escape: Vec2 | null = null;
   private patrolIndex = 0;
   /** The patrol state was entered on this decision (the arrival test waits one decision). */
@@ -239,7 +240,8 @@ export class AiCaptain implements Controller {
   private readonly assessmentSeed: number;
   private readonly deceptionRandom: () => number;
   private readonly mtiRandom: () => number;
-  private reviewMtiAt?: number;
+  private searchSince?: number;
+  private unfilteredUntil = -Infinity;
   private deceptionDraw?: number;
   private readonly weapons: StateMachine<Decision>;
   /** The commander's order beyond the standing patrol, or null. */
@@ -314,32 +316,50 @@ export class AiCaptain implements Controller {
     if (this.fireControlTarget !== null && view.lock !== null) this.fireControlTarget = view.lock;
     this.fireControl.step(d);
     this.fireControlDecided = true;
-    this.reviewMti(d);
+    this.reviewMti(d, inFormation);
     this.weapons.step(d);
     return d.orders;
   }
 
-  /** Check a missing search return without ordering an emission or looking up the object's motion. */
-  private reviewMti(d: Decision): void
+  /** One decision clock covers both receivers and every suspect on this ship. */
+  private reviewMti(d: Decision, inFormation: boolean): void
   {
       if (!d.ship.units.avionics.radar.SupportsMti) return;
       const radar = d.view.radar;
-      if (!radar.on)
+      if (!radar.on || !radar.mti) this.searchSince = undefined;
+      if (!radar.mti)
       {
-          this.reviewMtiAt = undefined;
-          if (!radar.mti) d.orders.push({ kind: 'mti', on: true });
+          if (d.time >= this.unfilteredUntil || (!radar.on && d.view.lock === null))
+          {
+              this.unfilteredUntil = d.time;
+              d.orders.push({ kind: 'mti', on: true });
+          }
           return;
       }
-      this.reviewMtiAt ??= d.time + radar.frame_s;
-      if (d.time < this.reviewMtiAt) return;
-      this.reviewMtiAt = d.time + radar.frame_s;
 
-      const missing = (track: TrackView) => (!track.pos || range(d, track) <= radar.range_km)
-          && (track.status === eTrackStatus.Coasting || !track.sources.includes(eTrackSource.Radar));
-      if (!radar.mti) d.orders.push({ kind: 'mti', on: true });
-      else if ((d.hostile.some(missing) || d.investigate.some(missing))
-          && this.mtiRandom() < HUNTER_TUNING.unfilteredSweepChance)
+      const visits = SENSOR_TUNING.tracker.radarVisits;
+      const lockWindow = visits * lockInterval(d.ship.sensors.radar);
+      let duration = 0;
+      // A coasting estimate, or a hit during our own check, cannot justify another one.
+      const fresh = (track: TrackView) => d.time - track.age > this.unfilteredUntil;
+      if (radar.on && d.time - (this.searchSince ??= d.time) >= radar.frame_s)
       {
+          // A live passive-radar fix already supplies range, even with the R lamp dark.
+          const missing = (track: TrackView) => fresh(track) && (!track.pos || range(d, track) <= radar.range_km)
+              && (!track.pos || track.status === eTrackStatus.Coasting || track.mode === eTrackMode.Passive);
+          if (d.hostile.some(missing) || d.investigate.some(missing)) duration = visits * radar.frame_s;
+      }
+      if (d.view.lock !== null && this.fireControlTarget === d.view.lock
+          && d.ship.units.avionics.fireControl.AcquisitionFailed && d.time - this.unfilteredUntil >= lockWindow
+          && d.tracks.some(track => track.number === d.view.lock && fresh(track)))
+          duration = Math.max(duration, lockWindow);
+
+      if (duration === 0) return;
+      const intervals = HUNTER_TUNING.unfiltered_s;
+      const mean = inFormation ? intervals.formation : intervals.detached;
+      if (this.mtiRandom() < 1 - Math.exp(-HUNTER_TUNING.decide_s / mean))
+      {
+          this.unfilteredUntil = d.time + duration;
           d.orders.push({ kind: 'mti', on: false });
       }
   }
@@ -709,7 +729,7 @@ export class AiCaptain implements Controller {
       const value = tuning.support * seekerChance(round.type, track, d.ship) * (autonomous ? tuning.autonomousSupport : 1);
       weights.set(track.number, (weights.get(track.number) ?? 0) + value);
     }
-    if (d.time - this.lastSalvo > HUNTER_TUNING.salvoInterval_s) {
+    if (d.time - d.ship.weapons.lastLaunch_s > HUNTER_TUNING.salvoInterval_s) {
       const attacks = new Map<number, number>();
       for (const option of fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km)) {
         const spec = TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize);
@@ -721,11 +741,17 @@ export class AiCaptain implements Controller {
     }
     const dark = tuning.dark + (d.threat ? tuning.threatenedDark : 0) + (this.dark(d) ? tuning.escortDark : 0);
     const combat = [...weights.values()].some(weight => weight > 0);
-    const probes = d.investigate.filter(t => reachable.includes(t));
+    // A return seen only with the filter open cannot keep an identification probe
+    // alive on extrapolation alone. Attack and support have their own weights.
+    const probes = d.investigate.filter(t => reachable.includes(t)
+      && (t.status === eTrackStatus.Confirmed || !d.view.radar.mti || d.time - t.age > this.unfilteredUntil));
     const probeTime = d.leading ? HUNTER_TUNING.fleetProbe_s : HUNTER_TUNING.probe_s;
     const probeChance = 1 - Math.exp(-HUNTER_TUNING.decide_s / probeTime);
+    // A failed probe competes like a fresh request at the next reconsideration.
+    // Finish an unfiltered check first. A passive fix alone cannot keep STT busy forever.
+    const persist = !d.ship.units.avionics.fireControl.AcquisitionFailed || d.time < this.unfilteredUntil;
     for (const track of probes) {
-      const value = this.fireControlTarget === track.number ? 1 : tuning.dark * probeChance / (1 - probeChance) / probes.length;
+      const value = persist && this.fireControlTarget === track.number ? 1 : tuning.dark * probeChance / (1 - probeChance) / probes.length;
       weights.set(track.number, (weights.get(track.number) ?? 0) + value);
     }
     const choices: Choice[] = [...weights].filter(([, weight]) => weight > 0)
@@ -755,7 +781,7 @@ export class AiCaptain implements Controller {
       hold: {
         act: (d) => this.setLoaders(d),
         next: (d): Choice[] => {
-          if (d.time - this.lastSalvo <= HUNTER_TUNING.salvoInterval_s) return [];
+          if (d.time - d.ship.weapons.lastLaunch_s <= HUNTER_TUNING.salvoInterval_s) return [];
           if (fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km).length === 0) return [];
           // A shot is possible: the crew works up its solution, a constant chance per decision.
           const ready = 1 - Math.exp(-HUNTER_TUNING.decide_s / this.reaction_s);
@@ -770,7 +796,7 @@ export class AiCaptain implements Controller {
           if (options.length === 0) return [{ to: 'hold', weight: 1 }];
           // Do not queue a semi-active launch on the LOCK this decision is releasing or moving.
           const ready = options.filter((option) => !launchRequiresIllumination(TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize))
-            || (d.view.lock === option.track && this.fireControlTarget === option.track));
+            || (d.view.radar.fireControlReady && d.view.lock === option.track && this.fireControlTarget === option.track));
           if (ready.length === 0) return [{ to: 'aim', weight: 1 }];
           // Waiting can at best turn the best shot now into a perfect one: that is what it is worth.
           const best = options.reduce((a, b) => (b.value > a.value ? b : a));
@@ -786,7 +812,6 @@ export class AiCaptain implements Controller {
           for (const tube of readyTubes(d.ship, d.time, option.type).slice(0, HUNTER_TUNING.salvo)) {
             d.orders.push({ kind: 'launch', track: option.track, tube });
           }
-          this.lastSalvo = d.time;
         },
         next: () => [{ to: 'hold', weight: 1 }],
       },

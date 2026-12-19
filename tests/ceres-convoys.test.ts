@@ -128,7 +128,7 @@ it('commissions a public contractor and refuses a restricted project before allo
     const civilians = run.duel.encounter.ships.filter(s => s.identity.side === eSide.Neutral);
     expect(civilians.map(s => s.blueprint.id).sort()).toEqual(['swift', 'trader', 'trader', 'trader']);
     expect(civilians.every(s => s.blueprint.shipyard === eShipyard.Public)).toBe(true);
-    const yard = new CeresYard(run, run.ceres.Market, () => {});
+    const yard = new CeresYard(run, run.ceres.Market);
     const before = [run.nextShipId, run.nextNeutralHull];
     for (const design of [SHIPS.burevestnik, SHIPS.sentinel, SHIPS.herald])
         expect(() => yard.Commission(eSide.Neutral, design, 0, { x: 0, y: 0 }, new PlayerHelm())).toThrow(/shipyard/);

@@ -79,7 +79,8 @@ export function stepPassiveRadar(own: Signature, others: readonly Signature[], e
     for (const target of others) {
       // Each illuminator lights every target once per its search frame; the receiver needs its
       // integration time to place an echo, so a fast-scanning illuminator does not flood it.
-      if (target === illuminator || random() >= chance) continue;
+      // A charted aid supplies the reference pulse and already has a fixed chart symbol.
+      if (target === illuminator || target.broadcastRole === eBroadcastRole.Nav || random() >= chance) continue;
       // Both legs must be clear: the illuminator lights the target, the target's echo reaches us.
       if (shadowed(bodies, illuminator.pos, target.pos, target.id) || shadowed(bodies, target.pos, own.pos, target.id)) continue;
       const toTarget = length(sub(target.pos, illuminator.pos));

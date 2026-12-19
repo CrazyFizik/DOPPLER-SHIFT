@@ -2,7 +2,8 @@ import { inertialRatingsFromBlueprint, vernierRatingsFromBlueprint, specFromBlue
 import { ConstantMassVernier, VariableMassVernier } from './vernier/dynamics';
 import { createVernierPilot, VernierFlight } from './installedVernier';
 export { VernierFlight } from './installedVernier';
-import { angleOf, type Vec2 } from '../vec';
+import { angleOf, wrapAngle, type Vec2 } from '../vec';
+import { slewTicks } from './attitude';
 import { ZERO, type Goal, type LegEstimate, type VectorView } from './flightPilot';
 import type { HullState, HullStep } from './hull';
 import { inertialCoastTicks } from './inertial/actuator';
@@ -308,12 +309,27 @@ export function createFlight(model: eFlightModelId, kind: ePilotKind,
   throw new RangeError('Unknown flight model: ' + model);
 }
 
+/** Ticks of a half-turn from rest to rest: the flip a main engine needs to reverse its thrust. */
+export function halfTurnTicks(flight: InstalledFlight, state: HullState, dt: number): number {
+  if (flight instanceof RateLimitedFlight) return rateLimitedCoastTicks(flight.propulsion.maxTurnRate, Math.PI, dt);
+  if (flight instanceof InertialFlight || flight instanceof VernierFlight) {
+    const view = flight.view(state);
+    return slewTicks(Math.PI, 0, 0, { accel: view.angularAccel, rate: view.turnRate }, dt);
+  }
+  return 0;
+}
+
 export function brakeAlignmentTicks(flight: InstalledFlight, state: HullState, direction: Vec2, dt: number): number {
   if (flight instanceof RateLimitedFlight) {
     return rateLimitedCoastTicks(flight.propulsion.maxTurnRate, angleOf(direction) - state.heading, dt);
   }
   if (flight instanceof InertialFlight) {
     return inertialCoastTicks(flight.view(state), angleOf(direction), 0, dt);
+  }
+  if (flight instanceof VernierFlight) {
+    // The main engine's slew; translation RCS can push meanwhile, so this bound is conservative.
+    const view = flight.view(state);
+    return slewTicks(wrapAngle(angleOf(direction) - view.heading), view.angVel, 0, { accel: view.angularAccel, rate: view.turnRate }, dt);
   }
   return 0;
 }

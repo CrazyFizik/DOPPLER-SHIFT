@@ -163,6 +163,7 @@ test.each(['pike', undefined])('a close profile of a separate fragment can revea
     const { x, y } = observer.helm.s.pos;
     encounter.environment.objects.push({ id, kind: eObjectKind.Debris, originProject,
         pos: { x: x + 500, y }, vel: { ...observer.helm.s.vel }, rcs: 25, ir: 0 });
+    applyOrder(observer, { kind: 'radarRange', km: 20_000 });
     applyOrder(observer, { kind: 'radar', on: true });
     stepEncounter(encounter, 1);
     const record = () => observer.sensors.contacts.RecordByKey(id);
@@ -500,13 +501,14 @@ test('a tentative pennant stays visible across a shallow dip while the same file
     const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
     const vessel = createSpaceShip(2, { side: eSide.Red, hullNumber: 12, blueprint: SHIPS.sentinel }, new PlayerHelm());
     observer.helm.s.heading = 0;
-    vessel.helm.s.pos = point(500).pos;
+    vessel.helm.s.pos = point(400).pos;
     for (const ship of [observer, vessel])
     {
         applyOrder(ship, { kind: 'transponder', on: false });
         applyOrder(ship, { kind: 'radar', on: true });
     }
-    // This draw crosses the display threshold in both directions before resolving the file.
+    applyOrder(observer, { kind: 'radarRange', km: 1_000 });
+    // Acquire at close range. Widen the sweep so the crew has only passive clues between fixes.
     const encounter = createEncounter(28, [observer, vessel]);
     let proposed: string | undefined;
     let dipped = false;
@@ -515,6 +517,8 @@ test('a tentative pennant stays visible across a shallow dip while the same file
         stepEncounter(encounter, 1);
         const track = observer.sensors.contacts.RecordByKey(vessel.id);
         if (!track?.posterior) continue;
+        if (track.pos && observer.sensors.radar.range_km === 1_000)
+            applyOrder(observer, { kind: 'radarRange', km: 60_000 });
         const support = track.posterior.hull;
         if (!proposed && track.hull)
         {

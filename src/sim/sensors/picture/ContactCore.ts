@@ -2,9 +2,9 @@ import { eExistenceModel } from '../enums';
 import type { ICmsPicture } from './ICmsPicture';
 import { SightingPicture } from './SightingPicture';
 
-/** The game uses existence option A. Tests and comparison tools can select another option. */
+/** Active receivers count visits. Passive channels retain sequential evidence. */
 export const CONTACT_CORE: { Existence: eExistenceModel } = {
-    Existence: eExistenceModel.Sequential,
+    Existence: eExistenceModel.RadarVisits,
 };
 
 /** Builds one observer's contact picture under the selected existence option. */

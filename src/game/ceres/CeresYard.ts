@@ -7,7 +7,7 @@ import { SHIP_TYPES } from '../../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip } from '../../sim/ship/spaceShip';
 import { sizeTag } from '../../sim/shipNames';
 import { needsRepair, repairShip } from '../../sim/ship/damage';
-import { TORPEDO_TYPES } from '../../sim/weapons/torpedoBlueprints';
+import { Dock } from '../Dock';
 import { add, sub, type Vec2 } from '../../sim/vec';
 import type { SectorRun } from '../sector';
 import type { Base } from '../sectorMap';
@@ -24,12 +24,12 @@ export interface YardProgress
 /** Commission and service hulls on the three accounts. The berth must be physically occupied. */
 export class CeresYard
 {
+    private static readonly Berth = new Dock(CERES.stationRadius, CERES.stationSpeed);
     private _nextBlue = 13;
     private readonly _berths = new Map<SpaceShip, { Port: Base; Offset: Vec2 }>();
     private readonly _visits = new Map<number, { Port: number; Since: number }>();
 
-    public constructor(private readonly _run: SectorRun, private readonly _market: CeresMarket,
-        private readonly _outfit: (ship: SpaceShip) => void) {}
+    public constructor(private readonly _run: SectorRun, private readonly _market: CeresMarket) {}
 
     public Room(count: number): boolean
     {
@@ -94,16 +94,12 @@ export class CeresYard
 
     public static Alongside(ship: SpaceShip, port: Base): boolean
     {
-        const s = ship.helm.s;
-        return Math.hypot(s.pos.x - port.pos.x, s.pos.y - port.pos.y) <= CERES.stationRadius
-            && Math.hypot(s.vel.x - (port.velocity?.x ?? 0), s.vel.y - (port.velocity?.y ?? 0)) <= CERES.stationSpeed;
+        return CeresYard.Berth.Alongside(ship, port.pos, port.velocity);
     }
 
     public static NeedsStores(ship: SpaceShip): boolean
     {
-        return CeresYard.Reserve(ship) < 0.995 || needsRepair(ship) || ship.ew.chaff < ship.blueprint.ew.decoyKits
-            || TORPEDO_TYPES.some(t => ship.weapons.stores[t] + ship.weapons.tubes.filter(x => x.loaded === t).length
-                < (ship.blueprint.loadout[t] ?? 0));
+        return needsRepair(ship) || Dock.NeedsStores(ship, CERES.refitReserve);
     }
 
     public Visit(ship: SpaceShip, port: Base, time: number, required: boolean): boolean
@@ -123,7 +119,7 @@ export class CeresYard
         if (required && CeresYard.NeedsStores(ship))
         {
             if (!this._market.Service(port.id, ship.identity.side)) return false;
-            this._outfit(ship);
+            Dock.Restock(ship);
             repairShip(ship);
         }
         this._visits.delete(ship.id);

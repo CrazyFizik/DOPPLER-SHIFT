@@ -1,7 +1,7 @@
 /** Section integrity, local equipment faults and ship loss. Durations use the simulation clock. */
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
-import type { SubSystem } from './subsystem';
+import type { SubSystem, UnitChange } from './subsystem';
 import { allUnits, powerAvailable, unitById, unitsInSection } from './units';
 import type { Vec2 } from '../vec';
 import { SIM_DT } from '../clock';
@@ -63,6 +63,8 @@ export const SECTION_OF_SIDE: Readonly<Record<eHitSide, eSection>> = {
 export function hitSide(ship: SpaceShip, from: Vec2, pose = ship.helm.s): eHitSide {
   const dx = from.x - pose.pos.x;
   const dy = from.y - pose.pos.y;
+  // Rotating a zero vector can produce a signed zero that atan2 reads as astern.
+  if (dx === 0 && dy === 0) return eHitSide.Bow;
   const c = Math.cos(pose.heading);
   const s = Math.sin(pose.heading);
   const theta = Math.atan2(c * dy - s * dx, c * dx + s * dy);
@@ -94,16 +96,9 @@ function drawSide(ship: SpaceShip, random: () => number): eHitSide {
   return random() < 0.5 ? eHitSide.Port : eHitSide.Starboard;
 }
 
-export interface UnitChange
-{
-    unit: string;
-    section: eSection;
-    status: eUnitStatus;
-}
-
 function change(unit: SubSystem, status = unit.status): UnitChange
 {
-    return { unit: unit.spec.systemType, section: unit.spec.section, status };
+    return { unit: unit.spec.installationId, section: unit.spec.section, status };
 }
 
 const NO_CHANGES: readonly UnitChange[] = Object.freeze([]);
@@ -194,7 +189,7 @@ export function applyShipDamage(ship: SpaceShip, points: number, random: () => n
     const changed = p > 0 ? applyInternalDamage(ship, section, p, random) : [];
     const casualty = changed.find(item => item.status === eUnitStatus.Failure) ?? changed[0];
     ship.lastHit = loss === eShipLoss.Reactor ? change(ship.units.flight.mainEngine)
-        : casualty ?? { unit: structure.spec.systemType, section, status: structure.status };
+        : casualty ?? { unit: structure.spec.installationId, section, status: structure.status };
     if (changed.length) applyUnitConsequences(ship);
     return { side, section, structural, internal, changed, loss };
 }

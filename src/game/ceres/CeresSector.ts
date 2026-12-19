@@ -52,8 +52,7 @@ export class CeresSector
     private _review: number = CERES.review;
     private _time = 0;
 
-    public constructor(private readonly _run: SectorRun, public readonly Chart: CeresChart, outfit: (ship: SpaceShip) => void,
-        roster?: CeresRoster)
+    public constructor(private readonly _run: SectorRun, public readonly Chart: CeresChart, roster?: CeresRoster)
     {
         const environment = _run.duel.encounter.environment;
         this._beacons = environment.objects.slice(-_run.map.bases.length);
@@ -64,7 +63,7 @@ export class CeresSector
         this.Move(0);
         this.Radio = new CeresRadio(_run);
         this.Market = new CeresMarket(Chart, _run.seed);
-        this._yard = new CeresYard(_run, this.Market, outfit);
+        this._yard = new CeresYard(_run, this.Market);
         this.Traffic = new CeresTraffic(_run, this.Market, this.Radio, this._yard);
         const road = new KhivaApproach(_run.seed, Chart, this.Market);
         const deployment = new CeresDeployment(_run.seed, _run.map, this.Market, roster);

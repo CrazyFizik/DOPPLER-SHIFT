@@ -50,7 +50,8 @@ describe('fire-control eligibility uses the current track estimate', () => {
     expect(selectedRadarTrack(shipView(ship, null, time), selected)).toBe(expected);
     applyOrder(ship, { kind: 'lock', track: track.number }, time);
     expect(ship.sensors.radar.lock).toBe(expected);
-    expect(lockedTrack(ship, track.number, time)?.number ?? null).toBe(expected);
+    // The order steers the beam. It cannot confirm three dwells on its own.
+    expect(lockedTrack(ship, track.number, time)).toBeUndefined();
     expect(fireControlMode(ship, [], time)).toBe(accepted ? eFireControlMode.Track : eFireControlMode.Standby);
   });
 

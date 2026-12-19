@@ -1,4 +1,4 @@
-import { bridgeFixture, setFixtureEstimate } from '../../fixtures/sensors';
+import { bridgeFixture, preparedSolution, setFixtureEstimate } from '../../fixtures/sensors';
 import { fixture, onWatchDuel, stepHunterDuel, decisions, contact, KESTREL_IFF } from '../../fixtures/hunter';
 import { expect, test } from 'vitest';
 import { AiCaptain, HUNTER_TUNING, engagementChance, legToward } from '../../../src/sim/ai/hunter';
@@ -127,6 +127,7 @@ test('under a seeker warning the captain can escape firing or escape dark', () =
   let fired = 0, dark = 0;
   for (let seed = 1; seed <= 100; seed++) {
     const { ship, captain, patrol } = fixture({ reaction_s: 0, seed });
+    preparedSolution(ship);
     bridgeFixture(ship).tracks = [contact(17, { pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF, lastIff: KESTREL_IFF })];
     ship.rwr.seeker = true;
     const orders = decisions(captain, ship, 2, true);
@@ -178,6 +179,7 @@ test('another salvo at the same contact does not reset LOCK; a dark decision nev
   let launched = 0;
   for (let seed = 1; seed <= 100; seed++) {
     const { ship, captain } = fixture({ reaction_s: 0, seed });
+    preparedSolution(ship);
     bridgeFixture(ship).tracks = [contact(17, { iff: KESTREL_IFF })];
     applyOrder(ship, { kind: 'fireControl', on: true });
     applyOrder(ship, { kind: 'lock', track: 17 });
@@ -242,7 +244,7 @@ test('the captain spares known civilians and allies; the player may fire on anyo
   expect(orders.some(o => o.kind === 'goTo')).toBe(true);
   const view = shipView(ship);
   // Vary affiliation with the same available bridge action in every row.
-  const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Track };
+  const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Track, fireControlReady: true };
   for (const n of [1, 2, 3]) expect(weaponControls({ ...view, radar, lock: n }, { kind: 'track', number: n }).fireReason).toBe('');
   for (const n of [1, 2, 3]) applyOrder(ship, { kind: 'launch', track: n });
   expect(ship.weapons.launches).toEqual([1, 2, 3].map(track => ({ track, reference: 10 + track, tube: null })));
@@ -296,6 +298,7 @@ test('with fire control maintained, the roulette fires a lone shot with its seek
     const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
     const captain = new AiCaptain([{ x: 0, y: 0 }], 0, seed, { reaction_s: 0 });
     const error = 800;
+    preparedSolution(ship);
     bridgeFixture(ship).tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, uncertainty: error, iff: KESTREL_IFF })];
     chance = seekerChance('sarh', shipView(ship, null, 0).tracks[0], ship);
     decisions(captain, ship, 1, true);
@@ -318,6 +321,7 @@ test('a crew needs time for a fire solution: the first salvo comes after a scatt
   const runs = 400;
   for (let seed = 1; seed <= runs; seed++) {
     const { ship, captain } = fixture({ seed });
+    preparedSolution(ship);
     bridgeFixture(ship).tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF, lastIff: KESTREL_IFF })];
     // The weapons work on their own: the helm going out to the target is not what fires.
     for (let decision = 0; decision < 12 * HUNTER_TUNING.reaction_s / HUNTER_TUNING.decide_s; decision++) {
@@ -347,6 +351,8 @@ test('a seeker on a captain in contact: it evades or fights on by chance, and th
   for (let seed = 1; seed <= runs; seed++) {
     // A trial captain (`reaction_s` 0) is in contact at the first decision.
     const { ship, captain } = fixture({ seed, reaction_s: 0 });
+    // Hold weapons on cooldown while testing the helm independently.
+    ship.weapons.lastLaunch_s = 0;
     bridgeFixture(ship).tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
     decisions(captain, ship, 1, true);
     // In contact long enough for a new choice; then the seeker.

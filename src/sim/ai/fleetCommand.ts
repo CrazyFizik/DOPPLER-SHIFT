@@ -133,7 +133,7 @@ export class FleetCommand {
     const terminal = ship.units.avionics.comms;
     if (!terminal.CanLink) return false;
     const distance = Math.hypot(ship.helm.s.pos.x - this.rally.x, ship.helm.s.pos.y - this.rally.y);
-    return LinkBudget.Delivers(terminal.Model, terminal.Band_GHz, distance, BandPlan.Station.gain_dBi, BandPlan.Station.noiseTemperature_K);
+    return LinkBudget.Delivers(terminal.Transmitter, terminal.Band_GHz, distance, BandPlan.Station.gain_dBi, BandPlan.Station.noiseTemperature_K);
   }
 
   /** Whether the command station decodes `ship`'s SOS beacon. */

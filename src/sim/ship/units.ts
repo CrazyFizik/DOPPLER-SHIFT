@@ -46,11 +46,9 @@ export class FlightComputer extends SubSystem {
 }
 
 /**
- * The ship-service generator and radiators, using drive heat or an auxiliary fission reactor.
- * The current damage model retains a shared SCRAM interlock for both arrangements. While the
- * plant is out, every other unit is unpowered and does nothing; only the distress
- * beacon, on its own battery, still calls. The crew restarts it after a hit like any unit; a
- * destroyed plant waits for a tug or a repair tender.
+ * The generator converts heat from the main engine's reactor into ship-service power.
+ * Reactor SCRAM and a local plant outage both stop generation. The distress beacon
+ * has its own battery.
  */
 export class PowerPlant extends SubSystem<UnitSpec & { electric_MW: number }> {
   copy(): PowerPlant {

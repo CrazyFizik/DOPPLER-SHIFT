@@ -16,13 +16,16 @@ import { placedRound } from '../../fixtures/weapons';
 function receiverTrial(supported: boolean, range = 3000) {
   const scene = lockAt(range);
   stockPds(scene.target, 0);
+  for (let t = 0; supported && t < 120 && !scene.locker.units.avionics.fireControl.HasSolution; t++)
+    stepEncounter(scene.encounter, 1);
+  if (supported) expect(scene.locker.units.avionics.fireControl.HasSolution).toBe(true);
   // Receiver tests start with an already refined observation, not the initial track bias.
   const track = scene.locker.sensors.contacts.RecordByNumber(scene.number)!;
   setFixtureEstimate(track, { pos: { ...scene.target.helm.s.pos }, vel: { x: 0, y: 0 } });
   applyOrder(scene.locker, { kind: 'fireControl', on: supported });
   const round = placedRound(scene.encounter, scene.locker.id, { x: range - 500, y: 0 }, 0);
   Object.assign(round, { trackNumber: scene.number, seekerOn: true });
-  round.aim = { pos: { ...scene.target.helm.s.pos }, vel: { x: 0, y: 0 }, time: SIM_DT };
+  round.aim = { pos: { ...scene.target.helm.s.pos }, vel: { x: 0, y: 0 }, time: scene.encounter.tick * SIM_DT };
   return { ...scene, round, step: () => stepEncounter(scene.encounter, SIM_DT) };
 }
 

@@ -42,7 +42,7 @@ export class CeresPanel
         reader.before(this._active);
         reader.after(this._registry);
         const grid = root.querySelector('.comm-requests')!;
-        const local = CERES.approachRange.map(km => km.toLocaleString('en-US')).join('–');
+        const local = CERES.localRange.map(km => km.toLocaleString('en-US')).join('–');
         const requests = [
             [eCeresRequest.Nearby, 'NEARBY', 'Request a local duty ' + local + ' km away.'],
             [eCeresRequest.Retask, 'RETASK', 'Request a different objective. The current order stands until relieved.'],
@@ -138,7 +138,7 @@ export class CeresPanel
         const zone = linked ? sector.AlliedFix : null;
         const gap = zone ? Math.hypot(zone.Point.x - ship.helm.s.pos.x, zone.Point.y - ship.helm.s.pos.y) : Infinity;
         const alert = this._active.querySelector<HTMLElement>('#ceres-alert')!;
-        alert.hidden = departure || current.Duty === eDuty.Return || current.CanComplete || gap > CERES.approachRange[1];
+        alert.hidden = departure || current.Duty === eDuty.Return || current.CanComplete || gap > CERES.localRange[1];
         if (zone && !alert.hidden)
         {
             const km = Math.round(gap).toLocaleString('en-US');

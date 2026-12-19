@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import { bandOf, spectrumPeaks, SPECTRUM_LIVE_S } from '../../src/render/spectrum';
 import type { EmitterEstimate } from '../../src/sim/sensors/emission';
 import { eEmitterKind, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
-import { createDefaultFlight } from '../../src/sim/ship/flightState';
+import { eFlightModelId } from '../../src/sim/flight/enums';
+import { createDefaultFlight, setFlightModel } from '../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../../src/sim/ship/view';
 import { ePowerState, eSide } from '../../src/sim/ship/enums';
@@ -43,8 +44,23 @@ function spectrumScene() {
     number: 7, reference: 42, status: eTrackStatus.Confirmed, pos: null, vel: { x: 0, y: 0 }, radial: 0, sources: [eTrackSource.Esm],
     errAlong: 1, errCross: 1, bearing: 0, origin: { x: 0, y: 0 }, age: 0, uncertainty: 0, mature: false,
   };
-  return { view, track, history: new SpectrumHistory(), selected: { kind: 'track', number: 7, reference: 42 } as const };
+  return { ship, view, track, history: new SpectrumHistory(), selected: { kind: 'track', number: 7, reference: 42 } as const };
 }
+
+test('HIST uses encounter time across a dynamics change even if the helm clock lags', () => {
+  const { ship, track, history } = spectrumScene();
+  function observe(time: number, snr: number) {
+    const received = { ...track, emitters: [heard(eEmitterKind.Radar, 9.6, snr, time)] };
+    history.Observe({ ...shipView(ship, null, time), tracks: [received] });
+  }
+  ship.helm.timeTicks = 50 * 60;
+  observe(50, 100);
+  setFlightModel(ship.helm, eFlightModelId.M7);
+  observe(51, 10);
+  expect(history.Best(track.reference)?.Time).toBe(50);
+  observe(52, 200);
+  expect(history.Best(track.reference)?.Time).toBe(52);
+});
 
 test('the spectrum panel names its contact and says why it is empty', () => {
   const { view, track } = spectrumScene();

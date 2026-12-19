@@ -14,12 +14,12 @@ import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 
 const episode = { Start_s: 2, Lifetime_s: 120, Bearing_rad: Math.PI, Speed_kms: 0.2, Area_m2: 100, DustArea_m2: 1e7 };
 
-function scene(): Environment
+function scene(start = episode.Start_s): Environment
 {
     // Close in: 10 km² of dust at a rock's temperature is faint in the fitted 3–5 µm band.
     const body: SpaceObject = { id: 1000, kind: eObjectKind.Asteroid, pos: { x: 150, y: 0 },
         vel: { x: 0.01, y: 0.02 }, rcs: 1e6, ir: 0, radius_km: 4 };
-    return { objects: [body], fields: [], nextId: 1001, activity: new ActiveAsteroid(body, episode) };
+    return { objects: [body], fields: [], nextId: 1001, activity: new ActiveAsteroid(body, { ...episode, Start_s: start }) };
 }
 
 test.each([sectorEnvironment, sandboxEnvironment])('a generated field schedules one repeatable episode on a drifting rock', generate =>
@@ -93,7 +93,9 @@ test('an episode crossed in one step catches up or expires without a late birth'
 
 test.each([true, false])('a cloud shares one contact history between search (%s) and heat, without radio or a ship label', search =>
 {
-    const sector = scene();
+    // Establish the parent with three sweeps before the plume appears on the same bearing.
+    const start = 15;
+    const sector = scene(start);
     const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
     observer.sensors.radar.on = search;
     observer.sensors.radar.range_km = 3000;
@@ -104,14 +106,14 @@ test.each([true, false])('a cloud shares one contact history between search (%s)
     let selected: ContactSelection = null;
     let shared = false;
     let separated = false;
-    for (let time = 1; time <= 130; time++)
+    for (let time = 1; time <= start + episode.Lifetime_s; time++)
     {
         stepEncounter(encounter, 1);
         for (const look of observer.units.avionics.cms.Looks)
         {
             if (look.Source !== 1001 || !look.Detected) continue;
-            expect(time).toBeGreaterThanOrEqual(episode.Start_s);
-            expect(time).toBeLessThan(episode.Start_s + episode.Lifetime_s);
+            expect(time).toBeGreaterThanOrEqual(start);
+            expect(time).toBeLessThan(start + episode.Lifetime_s);
             seen.add(look.Sensor);
             if (look.Sensor === eTrackSource.Infrared) expect(look.Plot).not.toHaveProperty('spectral', expect.any(String));
         }

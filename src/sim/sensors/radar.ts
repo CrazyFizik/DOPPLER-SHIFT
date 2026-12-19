@@ -5,7 +5,7 @@ import { FIRE_CONTROL, fitRadar, RADARS, type RadarBlueprint } from './radarBlue
 // (unless the MTI notch rejects it, together with whatever moves with the field), "running
 // rabbits" from another radar on our channel, the noise strobe of a jammer, and a DRFM jammer's
 // false targets. Every plot carries its errors; none carries the truth.
-import { clutterToNoise, fieldAt, largeBodies, shadowed, type DebrisField, type Environment, type SpaceObject } from '../environment';
+import { clutterToNoise, fieldAt, largeBodies, shadowed, type Environment, type SpaceObject } from '../environment';
 import { add, angleOf, fromAngle, length, sub, wrapAngle, type Vec2 } from '../vec';
 import { RangedGhostGate, type FalseLaw, type GhostGate } from './GhostSource';
 import {
@@ -33,7 +33,7 @@ export interface RadarState {
   fireControlOn: boolean;
   /** Channel 0–3 (A–D). */
   channel: number;
-  /** Search MTI rejects radial drift against the local background. */
+  /** Both receivers use one MTI switch to reject radial drift against the local background. */
   mti: boolean;
   /** Where the frame's dwell sequence is, radians: directions are served in bearing order. */
   phase: number;
@@ -187,7 +187,7 @@ export function searchDopplerResponse(spec: RadarBlueprint, radial: number): { g
 }
 
 /** Whether the set's MTI can work: only a coherent set sees the Doppler it would notch. */
-function searchMtiOn(radar: RadarState): boolean {
+function mtiOn(radar: RadarState): boolean {
   return radar.mti && radar.spec.processing === eRadarProcessing.Doppler;
 }
 
@@ -211,13 +211,14 @@ export function fireControlRadial(spec: RadarBlueprint, measured: number, truth:
   return measured + Math.round((aim.radial - truth) / span) * span;
 }
 
-/** Whether a LOCK echo from `range_km` is eclipsed on every PRF of the set's schedule: hopping avoids the rest. */
-export function fireControlEclipsed(spec: RadarBlueprint, range_km: number): boolean {
-  const schedule = spec.fireControl.prfSchedule_kHz;
-  if (schedule.length === 0) return false;
-  const pulse_s = spec.fireControl.emission.pulse_us * 1e-6;
-  for (const prf_kHz of schedule) {
-    if (!Waveform.Eclipsed(range_km, prf_kHz * 1e3, pulse_s * prf_kHz * 1e3)) return false;
+/** Hopping can recover an echo only if the same PRF is clear of both eclipse and clutter. */
+export function fireControlEclipsed(spec: RadarBlueprint, range_km: number, fieldOffset_kms?: number): boolean {
+  const fc = spec.fireControl;
+  if (!fc.prfSchedule_kHz.length) return false;
+  for (const kHz of fc.prfSchedule_kHz) {
+    const prf = kHz * 1e3;
+    if (Waveform.Eclipsed(range_km, prf, fc.emission.pulse_us * 1e-6 * prf)) continue;
+    if (fieldOffset_kms === undefined || !inBlindBand(spec, fc.emission.band_GHz, prf, fieldOffset_kms)) return false;
   }
   return true;
 }
@@ -241,6 +242,8 @@ export interface RadarPlot {
   look?: number;
   /** A LOCK dwell's plot: a measurement of its own, apart from the search frame's. */
   lock?: true;
+  /** FCR confirmation carried by the directed gate, including a handover within it. */
+  lockHits?: number;
   /** The hidden object (or DRFM false target) behind the plot, or null for noise and clutter. */
   objectId: number | null;
   /**
@@ -297,17 +300,18 @@ export interface RadarPlot {
  */
 function ghostEchoes(radar: RadarState, own: Signature, others: readonly Signature[], bodies: readonly SpaceObject[], jammers: readonly Signature[],
   from: number, swept: number, blind: number, prf_Hz: number, duty: number, link: (range: number, interference: number) => number, random: () => number,
-  mti: ReturnType<typeof searchMti> | null): RadarPlot[] {
+  mti: EchoFilter | null): RadarPlot[] {
   const spec = radar.spec;
   const threshold = thresholdFor(SENSOR_TUNING.radar.pfa);
   const beam = spec.beamWidth_deg * DEG;
   const out: RadarPlot[] = [];
   const echo = (name: string, range: number, bearing: number, radial: number, snr: number, perRcs: number, fold?: RadarPlot['fold']): void => {
     if (range < blind || range > radar.range_km || Waveform.Eclipsed(range, prf_Hz, duty)) return;
-    if (mti?.(add(own.pos, fromAngle(bearing, range)), radial)) return;
+    if (mti?.(add(own.pos, fromAngle(bearing, range)), radial, range)) return;
     const response = searchDopplerResponse(spec, radial);
-    if (random() >= detectionProbability(snr * response.gain, threshold)) return;
-    const plot = measure(spec, own, null, range, bearing, radial, snr * response.gain, random, perRcs, true, searchVelocityResolution(spec),
+    const received = snr * response.gain;
+    if (!measurable(received) || random() >= detectionProbability(received, threshold)) return;
+    const plot = measure(spec, own, null, range, bearing, radial, received, random, perRcs, true, searchVelocityResolution(spec),
       response.filter_kms);
     plot.ghost = name;
     if (fold) plot.fold = fold;
@@ -362,7 +366,7 @@ export function falseDensity(radar: RadarState, own: Signature, others: readonly
   const range = length(sub(pos, own.pos));
   if (range <= blind || range > radar.range_km) return 0;
   let perScan = t.cells * t.pfa / (2 * Math.PI * (radar.range_km - blind) * range);
-  const field = searchMtiOn(radar) ? null : fieldAt(environment, pos);
+  const field = mtiOn(radar) ? null : fieldAt(environment, pos);
   if (field) perScan += field.clutterPerFrame / (Math.PI * field.radius_km * field.radius_km);
   perScan += strobeDensity(radar, own, others, pos);
   return perScan * radarFrame(radar) / t.scan_s;
@@ -441,6 +445,12 @@ interface Echo {
   merged?: { id: number; snr: number }[];
   /** A DRFM false target's echo. */
   drfm?: true;
+}
+
+/** Noise-only detections have their own sampler. A source needs power to weight a cell and measure its position. */
+function measurable(snr: number): boolean {
+  // Cross-range error includes the product of two terms proportional to 1 / sqrt(SNR).
+  return snr > 0 && Number.isFinite(snr) && Number.isFinite(1 / snr);
 }
 
 /** The search radar's look: its frame and its range, beam and Doppler cell. */
@@ -539,52 +549,33 @@ function falsePlot(spec: RadarBlueprint, own: Signature, range: number, bearing:
   return measure(spec, own, null, range, bearing, radial, thresholdFor(SENSOR_TUNING.radar.pfa), random, perRcs, false);
 }
 
-/**
- * A Doppler filter against clutter: its PRF folds every radial speed into λ·PRF/2, and it
- * cancels whatever folds within `notch_kms` of the clutter's own Doppler.
- */
-interface DopplerFilter { prf_Hz: number; band_GHz: number; notch_kms: number }
-
-/** Search resolves motion within one pulse. Only field clutter also repeats at the RANGE PRF. */
-function searchMti(spec: RadarBlueprint, prf_Hz: number, own: Signature, environment: Environment)
-{
-    const band = spec.emission.band_GHz;
-    const halfShare = spec.mtiNotchShare / 2;
-    const drift = halfShare * searchVelocityResolution(spec);
-    const blind = halfShare * Waveform.RadialSpan_kms(prf_Hz, band);
-    const rest = { x: 0, y: 0 };
-    return (pos: Vec2, radial: number) =>
-    {
-        // Both projections use the echo's line of sight, cancelling the observer's motion.
-        const field = fieldAt(environment, pos);
-        const background = radialVelocity(own, { pos, vel: field?.vel ?? rest });
-        return Math.abs(radial - background) < drift
-            || (field !== null && Waveform.BlindSpeedGap(radial, background, prf_Hz, band) < blind);
-    };
+/** One central notch for a coherent pair. A long FCR dwell improves the reading, not the switch. */
+export function mtiHalfWidth(spec: RadarBlueprint): number {
+  if (spec.processing !== eRadarProcessing.Doppler) return 0;
+  const fc = spec.fireControl;
+  const tracking = fc.range_km > 0 ? Waveform.DopplerResolution_kms(fc.emission.band_GHz, fc.emission.pulse_us * 1e-6) : Infinity;
+  return spec.mtiNotchShare / 2 * Math.min(searchVelocityResolution(spec), tracking);
 }
 
-/** Fire control's Doppler filter at its tracking PRF: the notch is its resolution over the dwell. */
-function fireControlFilter(spec: RadarBlueprint): DopplerFilter | null {
-  const prf_kHz = spec.fireControl.prfSchedule_kHz[0];
-  return prf_kHz === undefined ? null : { prf_Hz: prf_kHz * 1e3, band_GHz: spec.fireControl.emission.band_GHz,
-    notch_kms: fireControlVelocityResolution(spec) };
+function inBlindBand(spec: RadarBlueprint, band: number, prf: number, offset: number): boolean {
+  return Waveform.BlindSpeedGap(offset, 0, prf, band) < spec.mtiNotchShare / 2 * Waveform.RadialSpan_kms(prf, band);
 }
 
-/** Whether `filter` cancels a source at `radial` together with the field's clutter: a blind speed. */
-function blindSpeed(filter: DopplerFilter, own: Signature, field: DebrisField, radial: number): boolean {
-  const clutter = radialVelocity(own, { pos: field.center, vel: field.vel });
-  return Waveform.BlindSpeedGap(radial, clutter, filter.prf_Hz, filter.band_GHz) < filter.notch_kms;
-}
+type EchoFilter = (pos: Vec2, radial: number, range: number) => boolean;
 
-/**
- * Debris masking: a source inside a debris field is looked at against the field's clutter
- * in its resolution cell, C/N. A Doppler filter removes the clutter unless the source sits in one
- * of its blind speeds, where the clutter stays.
- */
-function clutterMasking(spec: Pick<RadarBlueprint, 'rangeResolution_km' | 'beamWidth_deg'>, own: Signature, field: DebrisField, range: number, radial: number,
-  filter: DopplerFilter | null, threshold: number): number {
-  if (filter && !blindSpeed(filter, own, field, radial)) return 0;
-  return clutterToNoise(field, range, spec.rangeResolution_km, spec.beamWidth_deg * DEG, threshold);
+/** Project both velocities on the apparent echo bearing. Only a field has repeating clutter.
+ * Search uses the displayed range. The independent FCR hops through its own PRFs. */
+function echoFilter(radar: RadarState, own: Signature, environment?: Environment, searchPrf?: number): EchoFilter {
+  const spec = radar.spec;
+  const drift = mtiOn(radar) ? mtiHalfWidth(spec) : 0;
+  const rest = { x: 0, y: 0 };
+  return (pos, radial, range) => {
+    const field = drift && environment ? fieldAt(environment, pos) : null;
+    const offset = drift ? radial - radialVelocity(own, { pos, vel: field?.vel ?? rest }) : 0;
+    if (Math.abs(offset) < drift) return true;
+    if (searchPrf !== undefined) return !!field && inBlindBand(spec, spec.emission.band_GHz, searchPrf, offset);
+    return fireControlEclipsed(spec, range, field ? offset : undefined);
+  };
 }
 
 /** The fire-control set's angular acquisition cone: its pencil beam plus the track's ±2σ search. */
@@ -602,14 +593,14 @@ function lockWindow(spec: RadarBlueprint, own: Signature, aim: LockAim)
 }
 
 function strongestReturn(spec: RadarBlueprint, own: Signature, source: Signature, range: number, bearing: number,
-    gate?: ReturnType<typeof lockWindow>)
+    gate?: ReturnType<typeof lockWindow>, reject?: EchoFilter)
 {
     if (gate && Math.abs(wrapAngle(bearing - gate.bearing)) > gate.halfWidth) return null;
     const aim = gate?.aim;
     const radial = radialVelocity(own, source);
     const fc = spec.fireControl;
     const inRange = (r: number) => r >= fc.minRange_km && r <= fc.range_km && (!gate || Math.abs(r - gate.range) <= gate.radius);
-    let best = inRange(range) ? { id: source.id, range, bearing, radial,
+    let best = inRange(range) && !reject?.(source.pos, radial, range) ? { id: source.id, range, bearing, radial,
         strength: crossSection(source, own.pos) * lockVelocityGate(spec, radial, aim),
         miss: aim ? length(sub(source.pos, aim.pos)) : 0 } : null;
     for (const marker of source.drfm ?? [])
@@ -621,7 +612,9 @@ function strongestReturn(spec: RadarBlueprint, own: Signature, source: Signature
         const speed = radial + ghost.radial_kms;
         const strength = source.rcs * lockVelocityGate(spec, speed, aim);
         const at = fromAngle(image.bearing, image.range);
-        const miss = aim ? Math.hypot(own.pos.x + at.x - aim.pos.x, own.pos.y + at.y - aim.pos.y) : 0;
+        const pos = add(own.pos, at);
+        if (reject?.(pos, speed, image.range)) continue;
+        const miss = aim ? length(sub(pos, aim.pos)) : 0;
         if (!best || strength > best.strength || strength === best.strength && miss < best.miss)
             best = { id: ghost.key, ...image, radial: speed, strength, miss };
     }
@@ -640,20 +633,26 @@ function strongestReturn(spec: RadarBlueprint, own: Signature, source: Signature
  * returns go to the one nearest the estimate; no eligible return means empty space.
  */
 export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: readonly Signature[], aim: LockAim): number | null {
-  const gate = lockWindow(spec, own, aim);
-  let best: number | null = null;
+  return lockReturn(spec, own, others, lockWindow(spec, own, aim))?.target.id ?? null;
+}
+
+/** Transmission and reception share the gate. Only the receiver rejects blind echoes. */
+function lockReturn(spec: RadarBlueprint, own: Signature, others: readonly Signature[],
+  gate: ReturnType<typeof lockWindow> | undefined, reject?: EchoFilter, bodies?: readonly SpaceObject[], key?: number) {
+  let best = null;
   let bestPower = -Infinity;
   let bestMiss = Infinity;
   for (const other of others) {
-    if (other.id === own.id || other.ownerId === own.id) continue;
+    if (other.id === own.id || other.ownerId === own.id || (key !== undefined && other.id !== key)) continue;
     const offset = sub(other.pos, own.pos);
     const range = length(offset);
-    const echo = strongestReturn(spec, own, other, range, angleOf(offset), gate);
-    if (!echo) continue;
+    const bearing = angleOf(offset);
+    const echo = strongestReturn(spec, own, other, range, bearing, gate, reject);
+    if (!echo || (bodies?.length && shadowed(bodies, own.pos, other.pos, other.id))) continue;
     const power = echo.strength / Math.max(1, range) ** 4;
     const miss = echo.miss;
     if (power > bestPower || power === bestPower && miss < bestMiss) {
-      best = other.id;
+      best = { target: other, range, bearing, echo };
       bestPower = power;
       bestMiss = miss;
     }
@@ -661,11 +660,7 @@ export function illuminatedObject(spec: RadarBlueprint, own: Signature, others: 
   return best;
 }
 
-/**
- * One tick of the radar's frame: the plots it produces. `lockKey` is the object the LOCK's beam
- * lies on (`illuminatedObject`), `lockAim` the estimate the dwell searches. Search and fire control
- * use their own equipment effectiveness; standalone callers may supply one strength for both.
- */
+/** Search only. The FCR owns a separate dwell clock. */
 export function stepRadar(radar: RadarState, own: Signature, others: readonly Signature[], environment: Environment,
   effectiveness: number, dt: number, random: () => number, log?: LookLog, ghostRandom?: () => number): RadarPlot[] {
   radar.sweep = null;
@@ -694,12 +689,16 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
   radar.phase = wrapAngle(radar.phase + swept);
   radar.sweep = { from, swept, blind_km: blind, range_km: radar.range_km, frame_s: frame, beam: spec.beamWidth_deg * DEG };
   const echoes: Echo[] = [];
+  const admit = (echo: Echo): void => {
+    if (measurable(echo.snr)) echoes.push(echo);
+    else log?.Miss(eObservationChannel.Search, echo.id, 0, echo.bearing);
+  };
   const absorbed: { plot: RadarPlot; merged: { id: number; snr: number }[]; draw: number }[] = [];
   const bodies = largeBodies(environment);
   // The waveform: the PRF that leaves RANGE unambiguous, and the pulse it sends.
   const prf_Hz = Waveform.SearchPrf_Hz(radar.range_km);
   const duty = spec.emission.pulse_us * 1e-6 * prf_Hz;
-  const mti = searchMtiOn(radar) ? searchMti(spec, prf_Hz, own, environment) : null;
+  const mti = mtiOn(radar) ? echoFilter(radar, own, environment, prf_Hz) : null;
   for (const target of others) {
     const dx = target.pos.x - own.pos.x;
     const dy = target.pos.y - own.pos.y;
@@ -712,7 +711,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
     // transmits is eclipsed: no look either way.
     if (shadowed(bodies, own.pos, target.pos, target.id) || Waveform.Eclipsed(range, prf_Hz, duty)) continue;
     const radial = radialVelocity(own, target);
-    const suppressed = mti?.(target.pos, radial);
+    const suppressed = mti?.(target.pos, radial, range);
     if (suppressed) log?.Miss(eObservationChannel.Search, target.id, 0, bearing);
     if (suppressed && !target.drfm) continue;
     // Surviving MTI returns are clear of field clutter. An unfiltered search pays its noise cost.
@@ -722,7 +721,7 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
     const perRcs = link(range, noise);
     // The receiver passes the echo by its Doppler (eRadarProcessing): a filter bank straddles, a
     // wide filter cuts off; beyond the window a fast source fades out.
-    if (!suppressed) echoes.push({ id: target.id, range, bearing, radial, profileQuality: effectiveness / noise,
+    if (!suppressed) admit({ id: target.id, range, bearing, radial, profileQuality: effectiveness / noise,
       snr: perRcs * crossSection(target, own.pos) * searchDopplerResponse(spec, radial).gain, perRcs });
     // A timed point shares the original mark until the display can show the separation.
     if (!target.drfm) continue;
@@ -732,12 +731,12 @@ export function stepRadar(radar: RadarState, own: Signature, others: readonly Si
       const echo = drfmGeometry(range, bearing, ghost);
       if (!echo || echo.range < blind || echo.range > radar.range_km) continue;
       const apparent = radial + ghost.radial_kms;
-      if (mti?.(add(own.pos, fromAngle(echo.bearing, echo.range)), apparent))
+      if (mti?.(add(own.pos, fromAngle(echo.bearing, echo.range)), apparent, echo.range))
       {
           log?.Miss(eObservationChannel.Search, ghost.key, 0, echo.bearing);
           continue;
       }
-      echoes.push({ id: ghost.key, range: echo.range, bearing: echo.bearing, radial: apparent,
+      admit({ id: ghost.key, range: echo.range, bearing: echo.bearing, radial: apparent,
         profileQuality: effectiveness / noise,
         snr: perRcs * target.rcs * searchDopplerResponse(spec, apparent).gain, perRcs, drfm: true });
     }
@@ -883,7 +882,7 @@ export function searchFalseLaws(radar: RadarState, own: Signature, others: reado
   const laws: FalseLaw[] = [];
   laws.push(law(t.cells * t.pfa * perSecond, along(sweep.from + sweep.swept / 2, middle),
     (r) => ({ pos: along(sweep.from + sweep.swept * r(), anyRange(r)), vel: prior(r) })));
-  for (const field of searchMtiOn(radar) ? [] : environment.fields) {
+  for (const field of mtiOn(radar) ? [] : environment.fields) {
     // A field can straddle either edge. Its representative must lie in the visible part,
     // where the background has nonzero density. Sample the full disc and clip each draw once.
     const offset = sub(field.center, own.pos);
@@ -921,12 +920,6 @@ export function searchFalseLaws(radar: RadarState, own: Signature, others: reado
 }
 
 /**
- * The fire-control radar's LOCK (STT): a long dwell on the held track every lock
- * interval, from the fire-control set's own stream. It needs only the fire-control set and the
- * CMS that hands it the track (`fireControlEffectiveness`), not the search radar, and the MTI
- * notch does not filter it.
- */
-/**
  * Where the LOCK dwell looks: the held track's estimate and its uncertainty, km, and its RV and that
  * RV's one-sigma error, km/s, when the track has one: the velocity gate is centred on it.
  */
@@ -956,50 +949,57 @@ function lockVelocityGate(spec: RadarBlueprint, radial: number, aim?: LockAim): 
   return Waveform.PulseMismatch(offset - index * step, pulse_s) / (2 * outer + 1);
 }
 
-export function stepLockDwell(radar: RadarState, own: Signature, others: readonly Signature[], dt: number, random: () => number,
+/** A due visit reports a plot or a miss (null). Time between visits supplies no evidence. */
+export function fireControlVisit(radar: RadarState, own: Signature, others: readonly Signature[], dt: number, random: () => number,
   lockKey: number | null, lockAim?: LockAim, fireControlEffectiveness = 1, log?: LookLog,
-  environment?: Environment, bodies: readonly SpaceObject[] = []): RadarPlot[] {
+  environment?: Environment, bodies: readonly SpaceObject[] = []): RadarPlot | null | undefined {
   const spec = radar.spec;
-  const threshold = thresholdFor(SENSOR_TUNING.radar.pfa);
-  const jammers = others.filter((other) => other.jammer > 0);
-  // The dwell is the fire-control set's own: its transmitter, its antenna's gain and its dwell time
-  // (the track radar equation); it warns the target (RWR).
-  if (radar.fireControlOn && fireControlEffectiveness > 0 && lockKey !== null && spec.fireControl.lockInterval_s > 0) {
-    radar.lockPhase += dt;
-    const interval = Math.max(dt, lockInterval(radar));
-    const target = radar.lockPhase >= interval ? others.find((other) => other.id === lockKey) : undefined;
-    if (target) {
-      radar.lockPhase = Math.min(radar.lockPhase - interval, interval);
-      const offset = sub(target.pos, own.pos);
-      const range = length(offset);
-      const bearing = angleOf(offset);
-      // The dwell searches our estimate of the target, not the target: the pencil beam steps over
-      // the track's ±2σ around it (fire-control acquisition) and the energy is shared among those
-      // beam positions. A target outside that area does not answer.
-      const beam = spec.fireControl.beamWidth_deg * DEG;
-      const gate = lockAim && lockWindow(spec, own, lockAim);
-      const positions = gate ? Math.max(1, 2 * gate.halfWidth / beam - 1) : 1;
-      const fireControl = { ...spec.fireControl, band_GHz: spec.fireControl.emission.band_GHz };
-      // Its own beam, cell and receiver set the collected jammer noise and clutter.
-      // Fire control's Doppler filter rejects clutter outside the notch, as MTI does.
-      const field = environment && environment.fields.length > 0 ? fieldAt(environment, target.pos) : null;
-      const masking = field ? clutterMasking(spec.fireControl, own, field, range, radialVelocity(own, target), fireControlFilter(spec), threshold) : 0;
-      const detail: LinkTerms = { Equipment: 0, Signature: 0, Damage: 0, Interference: 0 };
-      const perRcs = LinkMargin.Track(fireControl, range, fireControlEffectiveness,
-        jammingTowards(fireControl, own.pos, jammers, bearing, beam / 2), masking, positions, detail);
-      const echo = shadowed(bodies, own.pos, target.pos, target.id) ? null
-        : strongestReturn(spec, own, target, range, bearing, gate);
-      const snr = echo && !fireControlEclipsed(spec, echo.range) ? perRcs * echo.strength : 0;
-      if (echo && snr > 0 && random() < detectionProbability(snr, threshold)) {
-        const plot: RadarPlot = { ...measure(spec, own, echo.id, echo.range, echo.bearing, echo.radial, snr, random, perRcs, true,
-          fireControlVelocityResolution(spec), null, spec.fireControl), lock: true, profileQuality: detail.Damage / detail.Interference };
-        if (echo.id !== target.id) plot.ghost = 'drfm';
-        plot.radial = fireControlRadial(spec, plot.radial!, echo.radial, lockAim);
-        log?.Hit(plot);
-        return [plot];
-      }
-      log?.Miss(eObservationChannel.FireControl, echo?.id ?? target.id, snr, echo?.bearing ?? bearing);
-    }
+  const fc = spec.fireControl;
+  if (!radar.fireControlOn || fireControlEffectiveness <= 0 || (!lockAim && lockKey === null) || fc.lockInterval_s <= 0) return;
+  radar.lockPhase += dt;
+  const interval = Math.max(dt, lockInterval(radar));
+  if (radar.lockPhase + 1e-9 < interval) return;
+  radar.lockPhase = Math.max(0, Math.min(radar.lockPhase - interval, interval));
+
+  const gate = lockAim && lockWindow(spec, own, lockAim);
+  const received = lockReturn(spec, own, others, gate, echoFilter(radar, own, environment), bodies, gate ? undefined : lockKey ?? undefined);
+  if (!received) {
+    log?.Miss(eObservationChannel.FireControl, lockKey, 0, gate?.bearing ?? 0);
+    return null;
   }
-  return [];
+  const { target, range, bearing, echo } = received;
+  const threshold = thresholdFor(SENSOR_TUNING.radar.pfa);
+  const beam = fc.beamWidth_deg * DEG;
+  // The pencil beam shares its energy over the estimate's ±2σ acquisition cone.
+  const positions = gate ? Math.max(1, 2 * gate.halfWidth / beam - 1) : 1;
+  const fireControl = { ...fc, band_GHz: fc.emission.band_GHz };
+  const field = environment && !mtiOn(radar) ? fieldAt(environment, target.pos) : null;
+  let masking = 0;
+  if (field) {
+    const background = radialVelocity(own, { pos: target.pos, vel: field.vel });
+    const prf = fc.prfSchedule_kHz[0];
+    if (!prf || Waveform.BlindSpeedGap(echo.radial, background, prf * 1e3, fireControl.band_GHz) < fireControlVelocityResolution(spec))
+      masking = clutterToNoise(field, range, fc.rangeResolution_km, beam, threshold);
+  }
+  const detail: LinkTerms = { Equipment: 0, Signature: 0, Damage: 0, Interference: 0 };
+  const perRcs = LinkMargin.Track(fireControl, range, fireControlEffectiveness,
+    jammingTowards(fireControl, own.pos, others.filter(other => other.jammer > 0), bearing, beam / 2), masking, positions, detail);
+  const echoSnr = perRcs * echo.strength;
+  const snr = measurable(echoSnr) ? echoSnr : 0;
+  if (!snr || random() >= detectionProbability(snr, threshold)) {
+    log?.Miss(eObservationChannel.FireControl, echo.id, snr, echo.bearing);
+    return null;
+  }
+  const plot: RadarPlot = { ...measure(spec, own, echo.id, echo.range, echo.bearing, echo.radial, snr, random, perRcs, true,
+    fireControlVelocityResolution(spec), null, fc), lock: true, profileQuality: detail.Damage / detail.Interference };
+  if (echo.id !== target.id) plot.ghost = 'drfm';
+  plot.radial = fireControlRadial(spec, plot.radial!, echo.radial, lockAim);
+  log?.Hit(plot);
+  return plot;
+}
+
+/** Standalone receiver callers collect only the resulting plots. */
+export function stepLockDwell(...args: Parameters<typeof fireControlVisit>): RadarPlot[] {
+  const plot = fireControlVisit(...args);
+  return plot ? [plot] : [];
 }

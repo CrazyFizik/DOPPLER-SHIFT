@@ -90,8 +90,9 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eTrackSource](sim/sensors/enums.ts) | Bridge source lamps: `R` active radar, `P` passive radar, `E` ESM, `I` infrared. |
 | [eObservationChannel](sim/sensors/enums.ts) | Independent receiver histories for `search`, `fireControl`, `passive`, `esm` and `infrared`. Both active sets contribute to the same `R` lamp. |
 | [eCommsNet](sim/comms/enums.ts) | A block of the communications band plan (`data/comms.json`): `imperial`, `civil`, `royal`. A side reports on its own block; the distress channel is shared. |
+| [eFleetReport](sim/comms/enums.ts) | Terminal report kinds include main engine changes (`maneuver`), fire-control locks (`illuminate`), torpedo launches (`launch`) and equipment changes (`status`). The SOS beacon sends `distress` on the shared channel. |
 | [eSensorUnitKey](sim/sensors/enums.ts) | Installed sensor/processing unit: `cms`, `esm`, `irst`, `pcl`. The search and fire-control radars are separate installations. |
-| [eExistenceModel](sim/sensors/enums.ts) | The Sighting core compares `A` sequential evidence, `C` receiver events in a hit chain and miss run, and `D` evidence against a drawn threshold. |
+| [eExistenceModel](sim/sensors/enums.ts) | The game uses `B` consecutive radar visits and sequential passive evidence. Alternatives are `A` sequential evidence on every channel, `C` receiver events in a hit chain and miss run, and `D` evidence against a drawn threshold. |
 | [eTrackStatus](sim/sensors/enums.ts) | Track lifecycle: `tentative`, `confirmed`, `coasting`, `lost`. |
 | [eTrackMode](sim/sensors/enums.ts) | What supports the estimate: `TEN`, `ACQ`, `TRK`, `BRG`, `PSV`, `DR`, `DATUM`, `LOST`. Mode is derived from measurements and uncertainty, separately from lifecycle status. |
 | [eAffiliation](sim/sensors/enums.ts) | Bridge side labels `FRIEND`, `NEUTRAL` and `ENEMY`. A question mark marks a tentative reading. An attributed attack on an unidentified side reads `HOSTILE`. |
