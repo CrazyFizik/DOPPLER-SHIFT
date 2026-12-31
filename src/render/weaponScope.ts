@@ -9,12 +9,14 @@ import { drawReceiverWarning, drawRwrBearings, ReserveReceiverWarning } from './
 import { ContactLabelLayout } from './ContactLabelLayout';
 import type { ContactSelection } from '../game/contactSelection';
 import type { TubeGlass } from './TubeGlass';
+import { OwnVector, type IOwnMotion } from './OwnVector';
+import { ScopeBezel } from './ScopeBezel';
 
 const FULL_CIRCLE = 2 * Math.PI;
 /** The receiver warning sits this far down the scope canvas: below the header that floats over it, px. */
 const WARNING_TOP_PX = 36;
-/** Room outside the rim for the bearing labels, px. */
-const RIM_MARGIN = 16;
+/** Room outside the rim for the bearings and the course number, px. */
+const RIM_MARGIN = 38;
 /** Top clearance so the 000° bearing label never collides with the floating RANGE control bar at 768p. */
 const TOP_RIM_MARGIN = 40;
 const HEADING_LENGTH_PX = 19;
@@ -65,16 +67,6 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
   }
   ctx.stroke();
 
-  ctx.fillStyle = Palette.Text;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  // True bearings every 30°, clockwise from north (000 at the top), instead of compass letters.
-  ctx.font = Typeface.Of(10);
-  const label = radius + 9;
-  for (let bearing = 0; bearing < 360; bearing += 30) {
-    const angle = bearing * Math.PI / 180;
-    ctx.fillText(String(bearing).padStart(3, '0'), label * Math.sin(angle), -label * Math.cos(angle));
-  }
   ctx.restore();
 }
 
@@ -86,55 +78,12 @@ interface ScopeControls {
   vectors: HTMLButtonElement;
 }
 
-/** The own-ship velocity vector shows where we will be in this many seconds. */
-const OWN_VECTOR_S = 600;
-
-/**
- * The course line, as the heading line of a marine radar. The ordered course shows at once: a
- * bright dashed line from our ship to the rim toward the ordered point. The velocity vector (solid,
- * 10 minutes of travel, a cross-tick at its tip) swings round to it as the drive works, as the
- * delta-v marker does on the plot. Without an order the line follows our velocity.
- */
-function drawCourseLine(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, kmPerPx: number, view: ShipView,
-  ordered: Vec2 | null): void {
-  const v = view.own.vel;
-  const speed = Math.hypot(v.x, v.y);
-  const moving = speed > 1e-4;
-  const toOrder = ordered && { x: ordered.x - view.own.pos.x, y: ordered.y - view.own.pos.y };
-  const courseAngle = toOrder && Math.hypot(toOrder.x, toOrder.y) > 1 ? Math.atan2(toOrder.y, toOrder.x)
-    : moving ? Math.atan2(v.y, v.x) : view.own.heading;
-  ctx.save();
-  ctx.strokeStyle = Palette.Bright;
-  ctx.lineWidth = toOrder ? 1.5 : 1;
-  ctx.globalAlpha = toOrder ? 0.9 : 0.5;
-  ctx.setLineDash(toOrder ? [8, 5] : [2, 4]);
-  ctx.beginPath();
-  ctx.moveTo(center.x, center.y);
-  ctx.lineTo(center.x + radius * Math.cos(courseAngle), center.y - radius * Math.sin(courseAngle));
-  ctx.stroke();
-  const vectorPx = Math.min(radius, speed * OWN_VECTOR_S / kmPerPx);
-  if (moving && vectorPx > 2) {
-    const dx = v.x / speed;
-    const dy = -v.y / speed;
-    const tip = { x: center.x + vectorPx * dx, y: center.y + vectorPx * dy };
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.moveTo(center.x, center.y);
-    ctx.lineTo(tip.x, tip.y);
-    ctx.moveTo(tip.x - 6 * dy, tip.y + 6 * dx);
-    ctx.lineTo(tip.x + 6 * dy, tip.y - 6 * dx);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 export function createWeaponScope(
   canvas: HTMLCanvasElement, { range, zoomIn, zoomOut, echoes, vectors }: ScopeControls,
   glass: TubeGlass,
   selectAt: (p: Vec2, camera: Camera) => void,
-  setCourse: (p: Vec2, camera: Camera) => void = () => {},
+  /** `pace`: the velocity under the pointer, in cruise speeds (OwnVector.Pick). */
+  setCourse: (p: Vec2, camera: Camera, pace: Vec2) => void = () => {},
 ) {
   const ctx = canvas.getContext('2d')!;
   let camera: Camera | null = null;
@@ -199,8 +148,8 @@ export function createWeaponScope(
     if (step !== 0) zoom(step > 0 ? 'out' : 'in');
   }, { passive: false });
 
-  /** The world point under the pointer, if it is inside the scope's circle. */
-  function pointed(event: MouseEvent): Vec2 | null {
+  /** The pointer inside the scope's circle: its offset from the middle, px, and the world point under it. */
+  function pointed(event: MouseEvent): { x: number; y: number; radius: number; world: Vec2 } | null {
     if (!camera) return null;
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
@@ -209,25 +158,27 @@ export function createWeaponScope(
       y: (event.clientY - rect.top) * camera.heightPx / rect.height,
     };
     const radius = scopeRadius(camera.widthPx, camera.heightPx);
-    return Math.hypot(point.x - camera.widthPx / 2, point.y - camera.heightPx / 2) <= radius ? screenToWorld(camera, point) : null;
+    const x = point.x - camera.widthPx / 2;
+    const y = point.y - camera.heightPx / 2;
+    return Math.hypot(x, y) <= radius ? { x, y, radius, world: screenToWorld(camera, point) } : null;
   }
   canvas.addEventListener('click', (event) => {
     if (event.button !== 0 || !camera) return;
-    const world = pointed(event);
-    if (world) selectAt(world, camera);
+    const at = pointed(event);
+    if (at) selectAt(at.world, camera);
   });
-  // Right-click on a ranged contact starts pursuit; on empty space steers toward that point without flipping KEEP.
+  // Right-click on a ranged contact starts pursuit. On empty space it sets course and speed: TV ends under the pointer.
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     if (!camera) return;
-    const world = pointed(event);
-    if (world) setCourse(world, camera);
+    const at = pointed(event);
+    if (at) setCourse(at.world, camera, OwnVector.Pick(at.x, at.y, at.radius));
   });
 
   return {
     zoom,
     /** `now`: the wall clock, ms. `running`: the dashes of a threat bearing run towards us. */
-    draw(view: ShipView, selected: ContactSelection, now: number, running: boolean, ordered: Vec2 | null = null,
+    draw(view: ShipView, selected: ContactSelection, now: number, running: boolean, motion: IOwnMotion,
         overlay?: (context: CanvasRenderingContext2D, camera: Camera, radius: number, labels: ContactLabelLayout) => void): void {
       const { width, height } = canvas.getBoundingClientRect();
       const radius = scopeRadius(width, height);
@@ -260,12 +211,11 @@ export function createWeaponScope(
       ctx.beginPath();
       ctx.arc(center.x, center.y, radius, 0, FULL_CIRCLE);
       ctx.clip();
-      const kmPerPx = camera.kmPerPx;
       const labels = new ContactLabelLayout(camera, WARNING_TOP_PX, radius);
       labels.ReserveHeading(center, view.own.heading, HEADING_LENGTH_PX);
       ReserveReceiverWarning(ctx, labels, view, width, WARNING_TOP_PX);
       drawTracks(ctx, camera, view, selected, { ...layers, fans: false, labels }, () => {
-        drawCourseLine(ctx, center, radius, kmPerPx, view, ordered);
+        OwnVector.Draw(ctx, center, radius, view.own, motion);
         drawRwrBearings(ctx, center, view, radius, running ? now : undefined);
         ctx.save();
         ctx.translate(center.x, center.y);
@@ -281,6 +231,7 @@ export function createWeaponScope(
       });
       overlay?.(ctx, camera, radius, labels);
       ctx.restore();
+      new ScopeBezel(center, radius).Draw(ctx, view, motion, width, height);
       // Top right, clear of the RADAR / ECHOES / VECTORS keys and below the floating header.
       drawReceiverWarning(ctx, view, width, WARNING_TOP_PX);
       glass.Finish(ctx, width, height, now);

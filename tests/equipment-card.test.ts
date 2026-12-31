@@ -205,6 +205,10 @@ test('the equipment card shows pack stock, the safe interval and the independent
     const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
     const facts = () => Object.fromEntries(equipmentReadings(ship.Cmee, ship, shipView(ship)));
     expect(facts()).toMatchObject({ PACKS: '16 / 16', STATE: 'READY', 'PER SIDE': 4, RCS: '320 M²' });
+    expect(facts()).toMatchObject({
+        'CHAFF LIFE': ship.blueprint.cmee.chaffLife_s + ' S',
+        'FLARE LIFE': ship.blueprint.cmee.flareLife_s + ' S',
+    });
     ship.ApplyOrder({ kind: 'chaff' });
     expect(facts()).toMatchObject({ PACKS: '15 / 16', STATE: 'BUSY', 'READY IN': '18 S' });
     toggleUnit(ship, ship.Cmee);

@@ -8,11 +8,12 @@ import { stepEncounter } from '../../src/sim/ship/encounter';
 import { duel } from '../fixtures/weapons';
 
 test('a chaff cloud blooms within seconds, then disperses to a tenth at the end of its life', () => {
-  const { bloom_s, dispersal_s, life_s } = SensorTuning.chaff;
-  expect(chaffEnvelope(0)).toBe(0);
-  expect(chaffEnvelope(5 * bloom_s)).toBeGreaterThan(0.99);
-  expect(chaffEnvelope(dispersal_s)).toBeCloseTo(Math.exp(-1), 3);
-  expect(chaffEnvelope(life_s)).toBeCloseTo(SensorTuning.classifier.faded, 3);
+  const life = SHIPS.burevestnik.cmee.chaffLife_s;
+  expect(chaffEnvelope(0, life)).toBe(0);
+  const age = 5 * SensorTuning.chaff.bloom_s;
+  expect(chaffEnvelope(age, life)).toBeCloseTo((1 - Math.exp(-5)) * 0.1 ** (age / life), 6);
+  expect(chaffEnvelope(life / 2, life)).toBeCloseTo(Math.sqrt(0.1), 6);
+  expect(chaffEnvelope(life, life)).toBeCloseTo(SensorTuning.classifier.faded, 6);
 });
 
 test('each CMEE sets its own cloud peak independent of hull and heading', () =>
@@ -37,7 +38,7 @@ test('successive charges keep their rated peak and independent bloom times as th
 {
     const { player, encounter, order } = duel(4205, SHIPS.swift, SHIPS.burevestnik);
     const stock = player.Cmee.Packs;
-    const { charges, interval_s, rcs_m2 } = player.blueprint.cmee;
+    const { charges, interval_s, rcs_m2, chaffLife_s } = player.blueprint.cmee;
     const period = (charges + 1) * interval_s;
     for (const heading of [0, Math.PI / 2, Math.PI])
     {
@@ -53,7 +54,7 @@ test('successive charges keep their rated peak and independent bloom times as th
         const born = period * Math.floor(i / charges) + interval_s * (1 + i % charges);
         expect(cloud.born).toBe(born);
         expect(cloud.initial).toBe(rcs_m2);
-        expect(cloud.rcs).toBeCloseTo(rcs_m2 * chaffEnvelope(3 * period - born), 8);
+        expect(cloud.rcs).toBeCloseTo(rcs_m2 * chaffEnvelope(3 * period - born, chaffLife_s), 8);
     }
 });
 

@@ -25,10 +25,12 @@ import type { IEchoTransfer } from '../../sensors/units/Cms';
 import type { RoundTelemetry } from '../../weapons/reports/RoundReadout';
 import { WEAPON_TUNING } from '../../weapons/tuning';
 import { orderSpeedLimit } from '../../flight/speedLimit';
+import { clampLength } from '../../flight/flightPilot';
+import { designAcceleration } from '../../blueprints';
 import { eCrewStatus, ePowerState, eRepairDifficulty, eShipLoss } from '../enums';
 import { type ShipIdentity, rankOf, pennantOf } from '../registry';
 import { copyUnits, unitsFromBlueprint, type ShipUnits } from '../units';
-import { cloneHelm, addRoutePoint, orderCoast, orderRendezvous, orderStation, goToPoint, orderStop, toggleKeepCourse, type FlightState } from '../flightState';
+import { cloneHelm, addRoutePoint, orderCoast, orderCourse, orderRendezvous, orderStation, goToPoint, orderStop, toggleKeepCourse, type FlightState } from '../flightState';
 import { applyShipDamage, applyUnitConsequences, type HitResult } from '../damage';
 import type { Vec2 } from '../../vec';
 import type { UnitChange } from '../subsystem';
@@ -352,13 +354,18 @@ export class SpaceShip implements IVessel
         const helm = this._helm;
         if (this.Destroyed) return;
         const nav = this.units.flight.computer.effectiveness();
-        if (nav < 1 && (order.kind === 'station' || order.kind === 'rendezvous' || order.kind === 'goTo' || order.kind === 'addPoint' || order.kind === 'toggleCourse')) return;
+        if (nav < 1 && (order.kind === 'station' || order.kind === 'rendezvous' || order.kind === 'goTo' || order.kind === 'addPoint' || order.kind === 'course' || order.kind === 'toggleCourse')) return;
         if (nav === 0 && order.kind === 'stop') return;
         if (order.kind === 'goTo' || order.kind === 'addPoint')
         {
             const limit = orderSpeedLimit(helm.flight.view(helm.s).accel, order.viewRadius_km, cruise_km);
             if (order.kind === 'goTo') goToPoint(helm, order.point, limit);
             else addRoutePoint(helm, order.point, limit);
+        }
+        else if (order.kind === 'course')
+        {
+            // No order is faster than the cruise speed of the design. A weak engine only takes longer.
+            orderCourse(helm, clampLength(order.velocity, orderSpeedLimit(designAcceleration(this.blueprint), undefined, cruise_km)));
         }
         else if (order.kind === 'rendezvous') orderRendezvous(helm, order.point, order.velocity);
         else if (order.kind === 'station') orderStation(helm, order.leader, order.point, order.velocity, order.speed, order.interval, order.followAcceleration);

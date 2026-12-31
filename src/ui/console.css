@@ -193,10 +193,10 @@ button kbd { margin-left: 4px; color: var(--dim); font-size: 11px; }
 .scope-tools > * { pointer-events: auto; }
 #weapon-scope {
   grid-row: 1;
-  /* Centred in its box with an even gap above and below: the header floats over the corners. */
-  width: min(100cqw - 24px, 100cqh - 24px);
-  height: auto;
-  aspect-ratio: 1;
+  /* An even gap above and below: the header floats over the upper corners, the lower ones carry readouts. */
+  width: 100cqw;
+  height: calc(100cqh - 24px);
+  aspect-ratio: auto;
   margin: 0;
 }
 

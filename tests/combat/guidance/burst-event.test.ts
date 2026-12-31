@@ -261,6 +261,18 @@ test('arming halfway through a chaff cloud leaves 16 km of exposure', () => {
   }
 });
 
+test('the same crossing responds to the cloud lifetime fitted by its own dispenser', () =>
+{
+    // At 1,000 seconds, the 32 km chord gives about 16% and 27% respectively.
+    for (const [life, bursts] of [[2_000, 0], [4_000, 1]])
+    {
+        const { encounter } = diffusePass(0.2);
+        encounter.environment.objects[0].expires = life - 1_000;
+        stepEncounter(encounter, 1);
+        expect(encounter.detonations).toHaveLength(bursts);
+    }
+});
+
 test('a 6 km/s chaff crossing bursts after an earlier hull hit even though the cloud was entered first', () => {
   const { encounter, player, round } = diffusePass(0.05, 0, { x: -16, speed: 6 });
   encounter.environment.objects[0].expires = 7_289;

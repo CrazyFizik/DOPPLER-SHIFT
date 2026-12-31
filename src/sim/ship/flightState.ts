@@ -7,6 +7,7 @@ import { goalFrame, minimumDeltaV, tolerances, THRUST_MARGIN, ZERO, type Goal, t
 import { createRoute, routeGoal, routeGoalForStep, type Route } from '../flight/route';
 import { advanceBrake, brakeBurns, brakingDrift } from '../flight/rocketBrake';
 import { cruiseControl } from '../flight/speedLimit';
+import { CourseHold } from '../flight/CourseHold';
 import { RateLimitedFlight, VernierFlight, brakeAlignmentTicks, halfTurnTicks, createFlight, routeAcceleration, type InstalledFlight } from '../flight/installed';
 import { RollingTrack, type TrackForecast, type TrackPoint } from '../rollingTrack';
 import { add, angleOf, dot, length, normalize, scale, sub, vec, wrapAngle, type Vec2 } from '../vec';
@@ -21,7 +22,9 @@ export interface FlightState {
   flight: InstalledFlight;
   s: HullState;
   route: Route | null;
-  orderKind: 'coast' | 'goTo' | 'stop' | 'station' | 'rendezvous';
+  orderKind: 'coast' | 'goTo' | 'stop' | 'course' | 'station' | 'rendezvous';
+  /** The velocity of a 'course' order, km/s. */
+  course: Vec2 | null;
   station: StationKeeping | null;
   /** Last reported moving fix. Forecasts advance it on their own clock. */
   rendezvous: { pos: Vec2; vel: Vec2; timeTicks: number } | null;
@@ -63,6 +66,7 @@ export function createFlightState(model: eFlightModelId = eFlightModelId.M1, pil
     s,
     route: null,
     orderKind: 'coast',
+    course: null,
     station: null,
     rendezvous: null,
     keepCourse: false,
@@ -211,10 +215,11 @@ export function setFlightStep(ship: FlightState, dt: number): void {
   ship.version++;
 }
 
-function replaceRoute(ship: FlightState, order: 'goTo' | 'stop' | 'coast', route: Route | null): void
+function replaceRoute(ship: FlightState, order: 'goTo' | 'stop' | 'course' | 'coast', route: Route | null, course: Vec2 | null = null): void
 {
     ship.station = null;
     ship.rendezvous = null;
+    ship.course = course;
     ship.orderKind = order;
     ship.route = route;
     resetPilot(ship);
@@ -299,6 +304,12 @@ export function toggleKeepCourse(ship: FlightState): void {
   ship.version++;
 }
 
+/** Course and speed: change to this velocity and keep it. */
+export function orderCourse(ship: FlightState, velocity: Vec2): void
+{
+    replaceRoute(ship, 'course', null, { ...velocity });
+}
+
 /** COAST: drop the route, drive off. */
 export function orderCoast(ship: FlightState): void
 {
@@ -331,6 +342,7 @@ export function orderRendezvous(ship: FlightState, point: Vec2, velocity: Vec2):
     if (!ship.rendezvous) resetPilot(ship);
     ship.station = null;
     ship.route = null;
+    ship.course = null;
     ship.orderKind = 'rendezvous';
     ship.rendezvous = { pos: { ...point }, vel: { ...velocity }, timeTicks: ship.timeTicks };
     ship.version++;
@@ -347,6 +359,7 @@ export function orderStation(ship: FlightState, leader: number, point: Vec2, vel
         followAcceleration ? ship.station : null);
     ship.orderKind = 'station';
     ship.route = null;
+    ship.course = null;
     ship.version++;
 }
 
@@ -402,6 +415,9 @@ export function stepFlightState(ship: FlightState, dt = ship.dt): void {
   }
   else if (ship.orderKind === 'stop' && ship.flight instanceof VernierFlight) {
     result = ship.flight.brake(before, dt);
+  } else if (ship.course) {
+    const view = ship.flight.view(before);
+    result = ship.flight.step(before, CourseHold.Goal(view, ship.course), dt, CourseHold.Control(view, ship.course, dt));
   } else {
     result = ship.flight.step(before, goal, dt, ship.route?.cruise);
   }
@@ -460,6 +476,12 @@ function atFinalStop(ship: FlightState): boolean {
   return r !== null && stopsAtEnd(ship) && r.index === r.points.length - 1 && !r.cruise?.active && ship.flight.pilot.arrived;
 }
 
+/** The ship flies the ordered course at the ordered speed. */
+export function courseReached(ship: FlightState): boolean
+{
+    return ship.course !== null && CourseHold.Reached(ship.flight.view(ship.s), ship.course, ship.dt);
+}
+
 export function createFlightForecast(sampleEvery?: number): RollingTrack<FlightState> {
   return new RollingTrack<FlightState>({
     clone: copyShip,
@@ -510,10 +532,26 @@ export interface RouteBudget {
 
 const budgets = new WeakMap<FlightState, { version: number; index: number; dry: boolean; budget: RouteBudget }>();
 
+/** A course order needs the difference of the two velocities and nothing more. */
+function courseBudget(ship: FlightState, course: Vec2, end?: FlightState): RouteBudget | null
+{
+    if (courseReached(ship)) return null;
+    const { flight, s } = ship;
+    const available = flight instanceof VernierFlight ? flight.translationBudget(s) : flight.propulsion.deltaVLeft(s.propellant);
+    if (length(sub(course, s.vel)) > available)
+    {
+        const issue = eFuelFeasibility.InsufficientDeltaV;
+        return { current: issue, firstIssue: { index: 0, feasibility: issue }, remainingAtEnd: null };
+    }
+    const remainingAtEnd = end && courseReached(end) ? end.s.propellant : null;
+    return { current: eFuelFeasibility.Feasible, firstIssue: null, remainingAtEnd };
+}
+
 /** Mixed-efficiency thrusters and unscheduled feedback use the separately flown preview.
  * A scheduled single-engine leg can instead price its chosen impulse analytically. */
 export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightState>): RouteBudget | null {
   if (ship.station || ship.rendezvous) return null;
+  if (ship.course) return courseBudget(ship, ship.course, forecast?.end);
   if (ship.flight instanceof VernierFlight || !ship.flight.pilot.schedulesArrival) {
     if (ship.orderKind === 'coast' || atFinalStop(ship) || ship.route?.finished) return null;
     const end = forecast?.end;
@@ -611,7 +649,7 @@ export function routeBudget(ship: FlightState, forecast?: TrackForecast<FlightSt
 
 /** Project the flight into the telemetry shared by the plot and HUD. */
 export function flightWorldView(ship: FlightState, budget = routeBudget(ship)): WorldView {
-  const done = ship.route?.finished || atFinalStop(ship);
+  const done = ship.route?.finished || atFinalStop(ship) || courseReached(ship);
   const noPropellant = ship.orderKind !== 'coast' && !hasFlightPropellant(ship.s);
   let status: eOrderStatus = eOrderStatus.Active;
   if (done) status = eOrderStatus.Done;

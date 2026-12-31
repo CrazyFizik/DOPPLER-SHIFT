@@ -328,11 +328,10 @@ test('a kit fades from release: the flare over its life, the chaff blooms and di
   expect(kitRcs).toBe(player.blueprint.cmee.rcs_m2);
   expect(reflector.rcs).toBeLessThan(kitRcs);
   expect(flare.ir).toBe(SensorTuning.flare.ir);
-  const flareLife = SensorTuning.flare.life_s;
-  const chaffLife = SensorTuning.chaff.life_s;
+  const { flareLife_s: flareLife, chaffLife_s: chaffLife } = player.blueprint.cmee;
   step(flareLife / 2);
   expect(flare.ir).toBeCloseTo(SensorTuning.flare.ir / 2, 6);
-  expect(reflector.rcs).toBeCloseTo(kitRcs * chaffEnvelope(encounter.tick * SIM_DT - reflector.born!), 6);
+  expect(reflector.rcs).toBeCloseTo(kitRcs * chaffEnvelope(encounter.tick * SIM_DT - reflector.born!, chaffLife), 6);
   expect(reflector.rcs).toBeGreaterThan(kitRcs * SensorTuning.classifier.faded);
   expect(flare.vel).toEqual(flareVelocity);
   expect(flare.pos.x).toBeCloseTo(release.x + flareVelocity.x * flareLife / 2, 6);

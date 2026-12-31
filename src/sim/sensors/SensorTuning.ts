@@ -11,8 +11,6 @@ import { TransmitterPower } from './TransmitterPower';
 const IrPixel_deg = 6;
 /** The star-field calibration of the IRST's reach was made for a 1° pixel (see ir.rangeRef_km). */
 const IrCalibrationPixel_deg = 1;
-/** A chaff cloud's dispersal time, s (see chaff). */
-const ChaffDispersal_s = 3_600;
 
 /** IFF interrogator and transponder peak power, kW: the burst power of the ship's comms terminal (comms.json). */
 const IffPeak_kW = 80;
@@ -415,11 +413,11 @@ export const SensorTuning = {
     /**
      * Each cloud starts with the CMEE model rating, independent of the launching hull.
      * RadarSim's bloom-and-dispersal envelope models dipoles spreading over more resolution cells.
-     * Remove the cloud when its return fades to a tenth of the original peak.
+     * The CMEE fit sets the time to one tenth of the original rating and the companion flare's life.
      */
-    chaff: { bloom_s: 1, dispersal_s: ChaffDispersal_s, life_s: Math.round(ChaffDispersal_s * Math.LN10) },
+    chaff: { bloom_s: 1 },
     /** The companion flare fades linearly from release. Its heat can attract ARM's IR receiver. */
-    flare: { ir: 1.2, life_s: 900 },
+    flare: { ir: 1.2 },
     /**
      * Chaff as a cloud of dipoles: its radius grows at `bloom_kms` up to `maxRadius_km` around the
      * kit's core, which drifts at the eject speed. The receiver weighs the signal at the core.

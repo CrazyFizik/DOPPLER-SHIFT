@@ -55,11 +55,11 @@ export interface Environment {
   nextId: number;
 }
 
-/** A chaff cloud's share of its peak cross-section at `age_s`: bloom, then dispersal (SensorTuning.chaff). */
-export function chaffEnvelope(age_s: number): number {
-  const { bloom_s, dispersal_s } = SensorTuning.chaff;
-  const age = Math.max(0, age_s);
-  return (1 - Math.exp(-age / bloom_s)) * Math.exp(-age / dispersal_s);
+/** The fitted lifetime spans one decade of decay after the initial bloom. */
+export function chaffEnvelope(age_s: number, life_s: number): number
+{
+    const age = Math.max(0, age_s);
+    return (1 - Math.exp(-age / SensorTuning.chaff.bloom_s)) * Math.exp(-Math.LN10 * age / life_s);
 }
 
 /** Object ids of the environment start here, well above ship ids. */
@@ -72,7 +72,7 @@ export function stepEnvironment(environment: Environment, time: number, dt: numb
     object.pos = add(object.pos, scale(object.vel, dt));
     if (object.expires !== undefined && object.born !== undefined && object.initial !== undefined) {
       // A decoy fades from release: chaff's radar return blooms and disperses, a flare's heat burns down.
-      if (object.kind === eObjectKind.Chaff) object.rcs = object.initial * chaffEnvelope(time - object.born);
+      if (object.kind === eObjectKind.Chaff) object.rcs = object.initial * chaffEnvelope(time - object.born, object.expires - object.born);
       else object.ir = object.initial * (object.expires - time) / (object.expires - object.born);
     }
   }

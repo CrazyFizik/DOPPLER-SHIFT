@@ -1,7 +1,7 @@
 import { Palette } from './game/Palette';
 import { BridgeCues } from './game/BridgeCues';
 import { eStandardIdentity } from './sim/sensors/enums';
-import { createFlightForecast, createDefaultFlight, flightDeltaV, flightMassTonnes, routeBudget, setFlightModel, setPilot, setIntegrationMethod, type FlightState } from './sim/ship/flightState';
+import { courseReached, createFlightForecast, createDefaultFlight, flightDeltaV, flightMassTonnes, routeBudget, setFlightModel, setPilot, setIntegrationMethod, type FlightState } from './sim/ship/flightState';
 import { TORPEDO_TYPES } from './sim/weapons/catalog/TorpedoCatalogue';
 import type { TorpedoType } from './sim/weapons/catalog/TorpedoBlueprint';
 import { attachInput, commandBindings, panDirection, type InputHandlers } from './input/input';
@@ -22,6 +22,7 @@ import { flightTrackExtension, forecastTargetVelocity } from './game/plotForecas
 import { AstroStation } from './ui/AstroStation';
 import { AstroPlot } from './render/AstroPlot';
 import { CERES } from './game/ceres/tuning';
+import { Passage } from './game/ceres/Passage';
 import { advanceSectorFrame, blastCountdown, evacuationCountdown, createCeresRun, openMissions, radioCall, requestService, sendSos, servicePoints, setSectorSimulationRate, tugMark } from './game/sector';
 import { createRunOverlay } from './ui/runOverlay';
 import { createBridgeEffects } from './ui/effects';
@@ -42,7 +43,7 @@ import { SensorTuning } from './sim/sensors/SensorTuning';
 
 import { KESTREL_BLUEPRINT } from './sim/blueprints';
 import { AdvanceFrameClock, createClock, TICKS_PER_SECOND, type SimulationRate } from './sim/clock';
-import { angleOf, length, sub, toBearingDeg, type Vec2 } from './sim/vec';
+import { angleOf, length, scale, sub, toBearingDeg, type Vec2 } from './sim/vec';
 import { canPursue, createHud, routeFuelText, type HudModel } from './ui/hud';
 import { PursuitRange } from './ui/PursuitRange';
 import { RadialDisplay } from './ui/RadialDisplay';
@@ -50,6 +51,7 @@ import { SandboxSettings } from './ui/sandboxSettings';
 import { createBridgeStations } from './ui/bridgeStations';
 import { createSupportStations } from './ui/supportStations';
 import { createWeaponScope } from './render/weaponScope';
+import { OwnVector } from './render/OwnVector';
 import { RadarControls } from './sim/sensors/units/RadarControls';
 import { type ePilotKind, eFlightModelId } from './sim/flight/enums';
 import { orderSpeedLimit } from './sim/flight/speedLimit';
@@ -91,8 +93,13 @@ const engine = KESTREL_BLUEPRINT.thruster.engine;
 /** Jet power of the point models' drive at full thrust, F·Ve/2 (kN·km/s = MW → GW). */
 const POINT_JET_POWER_GW = engine.thrust_kN * engine.exhaustVelocity_kms / 2000;
 
-/** WPN scope right-click: pursue a ranged contact under the pointer, or steer to a point without changing KEEP. */
-function setCourse(p: Vec2, camera: Camera): void {
+/** The cruise speed of our ship, km/s: the limit of every order and the middle ring of the WPN scope. */
+function cruiseSpeed(): number {
+  return Passage.Ceiling(player.blueprint);
+}
+
+/** WPN scope right-click: pursue a ranged contact under the pointer, or set course and speed. Our own symbol is STOP. */
+function setCourse(p: Vec2, camera: Camera, pace: Vec2): void {
   const contact = pickContact(bridgeView, p, SELECT_RADIUS_PX * camera.kmPerPx, selectedContact);
   if (canPursue(bridgeView, contact)) {
     selectContact(contact);
@@ -100,7 +107,7 @@ function setCourse(p: Vec2, camera: Camera): void {
     return;
   }
   astro.Cancel();
-  issueOrder({ kind: 'goTo', point: p });
+  issueOrder(length(pace) > 0 ? { kind: 'course', velocity: scale(pace, cruiseSpeed()) } : { kind: 'stop' });
 }
 
 /** Radius of the circle inscribed in the NAV plot, km: an order from it may stop within this view. */
@@ -397,6 +404,10 @@ function pointOrderText(point: FlightState): string {
     return `${label} / SET ${chase.Distance(player)} km / R ${length(d).toFixed(0)} km`;
   }
   if (point.orderKind === 'stop') return 'STOP';
+  if (point.course) {
+    const course = `${pad3(toBearingDeg(angleOf(point.course)))} / ${length(point.course).toFixed(2)} km/s`;
+    return `${courseReached(point) ? 'KEEP COURSE' : 'COURSE'} ${course}`;
+  }
   const r = point.route;
   if (!r) return 'COAST';
   if (r.finished) return `KEEP COURSE ${pad3(toBearingDeg(angleOf(point.s.vel)))}`;
@@ -468,6 +479,9 @@ function frame(now: number): void {
   // While correcting a late KEEP turn the last marker is already astern.
   const route = point.route?.cruise?.rejoining ? { ...point.route, finished: true } : point.route;
   const budget = routeBudget(point, forecast);
+  // A course order names its velocity. Any other order shows it in the flown preview.
+  const targetVelocity = point.course ? { velocity: point.course, speedingUp: length(point.course) > length(point.s.vel), open: false }
+    : point.orderKind === 'coast' ? null : forecastTargetVelocity(forecast.points, length(point.s.vel), point.dt, forecast.stopped);
   const view = shipView(player, budget, time, encounter.environment, encounter.snapshot);
   radialDisplay.Update(view.tracks);
   if (!view.cmsAvailable) needsDesignation = true;
@@ -541,7 +555,9 @@ function frame(now: number): void {
       glass.Finish(ctx, cam.widthPx, cam.heightPx, now);
     }
   } else if (stations.active === 'station-weapon') {
-    scope.draw(view, selectedContact, now, HIT_EFFECTS.running, route && !route.finished ? route.points[route.index] : null,
+    const ordered = point.course ? angleOf(point.course) : route && !route.finished ? OwnVector.Toward(point.s.pos, route.points[route.index]) : null;
+    scope.draw(view, selectedContact, now, HIT_EFFECTS.running,
+      { ordered, target: targetVelocity?.velocity ?? null, cruise: cruiseSpeed(), deltaV: flightDeltaV(point) },
       (scopeContext, camera, radius, labels) => effects.drawBursts(scopeContext, camera, now, radius, 0, labels));
   }
   const dvFull = flightDeltaV(point, KESTREL_BLUEPRINT.propellant.capacity_t);
@@ -563,7 +579,7 @@ function frame(now: number): void {
     accel: point.accel,
     mainAccelMax: point.flight.propulsion.accelNow(point.s.propellant),
     viewLimit: orderSpeedLimit(point.flight.view(point.s).accel, viewRadiusKm(), run.duel.encounter.cruiseDistance_km ?? Infinity),
-    targetVelocity: point.orderKind === 'coast' ? null : forecastTargetVelocity(forecast.points, length(point.s.vel), point.dt, forecast.stopped),
+    targetVelocity,
     power: point.thrust * point.exhaustFactor * POINT_JET_POWER_GW,
     powerMax: POINT_JET_POWER_GW,
     course: point.keepCourse,

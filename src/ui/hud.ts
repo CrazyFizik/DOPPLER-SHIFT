@@ -8,6 +8,7 @@ import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
 import { RCS_CHANNEL_SHARE } from '../sim/flight/vernier/dynamics';
 import { angleOf, length, sub, toBearingDeg, type Vec2 } from '../sim/vec';
+import { FuelReserve } from '../game/FuelReserve';
 
 import { identityLabel } from '../sim/ship/registry';
 import { ContactSymbol } from '../game/ContactSymbol';
@@ -901,9 +902,8 @@ export function createHud(
       setText(dv, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} KM/S`);
       const verniers = model.verniers;
       const percent = 100 * w.own.propellant / w.propellantCapacity;
-      // Under half the tank: Δv shows yellow; empty: red (the way home is an SOS).
-      dv.classList.toggle('warn', percent > 0 && percent < 50);
-      dv.classList.toggle('alarm', percent === 0);
+      dv.classList.toggle('warn', FuelReserve.Low(w));
+      dv.classList.toggle('alarm', FuelReserve.Empty(w));
       let fill = percent.toFixed(1) + ' %';
       rcs.hidden = verniers === undefined;
       if (verniers) {

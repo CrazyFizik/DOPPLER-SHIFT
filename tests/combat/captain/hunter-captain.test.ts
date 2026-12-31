@@ -4,7 +4,7 @@ import { RoundReadout } from '../../../src/sim/weapons/reports/RoundReadout';
 import { bridgeFixture, preparedSolution, setFixtureEstimate } from '../../fixtures/sensors';
 import { fixture, onWatchDuel, stepHunterDuel, decisions, contact, KESTREL_IFF } from '../../fixtures/hunter';
 import { expect, test, vi } from 'vitest';
-import { AiCaptain, HUNTER_TUNING, engagementChance, legToward } from '../../../src/sim/ai/hunter';
+import { AiCaptain, HUNTER_TUNING, engagementChance, legToward, packChance } from '../../../src/sim/ai/hunter';
 import { seekerChance } from '../../../src/sim/ai/weaponChoice';
 import { SIM_DT } from '../../../src/sim/clock';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
@@ -121,7 +121,69 @@ test('leaders and wings take fewer risks on the same uncertain contact, and only
   expect(wing.probes).toBeLessThan(hunter.probes);
 });
 
-test('a seeker warning takes one scripted escape leg and the EW suite even without a ranged contact', () => {
+test.each([1, SIM_DT])('a single ICW alarm gets a helm decision and one independent pack choice at dt=%s', dt =>
+{
+    const runs = 256;
+    let escapes = 0;
+    let packs = 0;
+    for (let seed = 1; seed <= runs; ++seed)
+    {
+        const { captain, ship } = fixture({ seed });
+        ship.rwr.launch = true;
+        const orders = captain.orders(ship, dt);
+        const evading = orders.some(o => o.kind === 'jammer' && o.on);
+        const fired = orders.some(o => o.kind === 'chaff');
+        if (evading) ++escapes;
+        if (fired) ++packs;
+        if (fired && !evading) throw new Error('Released outside evasion');
+        for (let i = 1; i < HUNTER_TUNING.decide_s / dt; ++i)
+        {
+            const interim = captain.orders(ship, dt);
+            if (interim.some(o => o.kind === 'chaff' || o.kind === 'jammer')) throw new Error('Alarm rerolled between decisions');
+        }
+    }
+    expect(escapes / runs).toBeGreaterThan(0.5);
+    expect(escapes / runs).toBeLessThan(0.7);
+    const p = HUNTER_TUNING.packChance;
+    expect(packs).toBeGreaterThan(0);
+    expect(Math.abs(packs / escapes - p)).toBeLessThan(3 * Math.sqrt(p * (1 - p) / escapes));
+});
+
+test('the last actual charge sets both ends of the recovery curve, including an aborted pack', () =>
+{
+    const { ship } = fixture();
+    const blueprint = { ...ship.blueprint, cmee: { ...ship.blueprint.cmee, flareLife_s: 12, chaffLife_s: 52 } };
+    const hull = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint }, new PlayerHelm());
+    const world = createEncounter(21, [hull]);
+    const advance = (seconds: number) => { for (let i = 0; i < seconds; ++i) world.Step(1); };
+    const unit = hull.Cmee;
+    const full = HUNTER_TUNING.packChance;
+    expect(full).toBe(0.125);
+    expect(packChance(unit)).toBe(full);
+    hull.ApplyOrder({ kind: 'chaff' });
+    expect(packChance(unit)).toBe(0);
+    advance(4);
+    unit.Abort();
+    advance(12);
+    expect(unit.Ready).toBe(true);
+    expect(packChance(unit)).toBe(0);
+    const copy = world.Clone();
+    for (const fraction of [5 / 32, 0.5, 27 / 32, 1, 1])
+    {
+        advance(10);
+        for (let tick = 0; tick < 10 / SIM_DT; ++tick) copy.Step(SIM_DT);
+        expect(packChance(unit)).toBeCloseTo(full * fraction, 8);
+        expect(packChance(copy.ships[0].Cmee)).toBeCloseTo(full * fraction, 8);
+    }
+    unit.SetSwitchedOff(true);
+    expect(packChance(unit)).toBe(0);
+    unit.SetSwitchedOff(false);
+    hull.ApplyOrder({ kind: 'chaff' });
+    unit.Abort();
+    expect(packChance(unit)).toBe(full);
+});
+
+test('a seeker warning can prompt one scripted escape leg and EW while the captain saves the pack', () => {
   const { ship, captain, patrol } = fixture();
   for (const order of captain.orders(ship)) applyOrder(ship, order);
   ship.rwr.seeker = true;
@@ -133,8 +195,8 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
     }
   }
   expect(orders.filter(o => o.kind === 'goTo')).toEqual([{ kind: 'goTo', point: patrol[2] }]);
-  // A sustained alarm gets one CMEE pack alongside the jammer and DRFM.
-  expect(orders.filter(o => o.kind === 'chaff')).toHaveLength(1);
+  // This captain declines the pack. The decision stands while the warning continues.
+  expect(orders.filter(o => o.kind === 'chaff')).toHaveLength(0);
   expect(orders.some(o => o.kind === 'drfm')).toBe(true);
   expect(ship.ew.jammer).toBe(true);
   ship.rwr.seeker = false;
@@ -225,7 +287,7 @@ test('another salvo at the same contact does not reset LOCK; a dark decision nev
 });
 
 test('a damaged captain releases one CMEE pack for a sustained alarm', () => {
-  const { ship } = fixture();
+  const { ship } = fixture({ seed: 12 });
   const encounter = createEncounter(1, [ship]);
   ship.units.hull.structure.SetIntegrityFraction(40 / ship.units.hull.structure.spec.maxIntegrity);
   const initial = ship.Cmee.Packs;
@@ -238,6 +300,60 @@ test('a damaged captain releases one CMEE pack for a sustained alarm', () => {
   expect(ship.Cmee.Packs).toBe(initial - 1);
   expect(encounter.environment.objects.map(object => object.kind)).toEqual(
     Array.from({ length: ship.blueprint.cmee.charges }, () => ['chaff', 'flare']).flat());
+});
+
+test('reacquiring illumination can restart the escape without firing through a previous flare', () =>
+{
+    const { ship } = fixture({ seed: 12 });
+    const world = createEncounter(37, [ship]);
+    const initial = ship.Cmee.Packs;
+    const illuminate = (alarm: boolean, seconds: number) =>
+    {
+        for (let t = 0; t < seconds; ++t)
+        {
+            ship.rwr.launch = alarm;
+            world.Step(1);
+        }
+    };
+    illuminate(true, 20);
+    expect(ship.Cmee.Packs).toBe(initial - 1);
+    expect(ship.Cmee.Ready).toBe(true);
+    illuminate(false, 105);
+    expect(ship.ew.jammer).toBe(false);
+    illuminate(true, 30);
+    expect(ship.ew.jammer).toBe(true);
+    expect(ship.Cmee.Packs).toBe(initial - 1);
+    // The player's manual command is limited only by the hardware cycle.
+    ship.ApplyOrder({ kind: 'chaff' });
+    expect(ship.Cmee.Packs).toBe(initial - 2);
+});
+
+test('a continuation preserves the next pack decision without sharing the draw', () =>
+{
+    const { ship, captain } = fixture({ seed: 18 });
+    const blueprint = { ...ship.blueprint, cmee: { ...ship.blueprint.cmee, flareLife_s: 12, chaffLife_s: 52 } };
+    const vessel = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint }, captain);
+    const world = createEncounter(41, [vessel]);
+    const stock = vessel.Cmee.Packs;
+    const alarm = (run: typeof world, active: boolean, seconds: number) =>
+    {
+        for (let t = 0; t < seconds; ++t)
+        {
+            run.ships[0].rwr.launch = active;
+            run.Step(1);
+        }
+    };
+    alarm(world, true, 20);
+    expect(vessel.Cmee.Packs).toBe(stock - 1);
+    const branch = world.Clone();
+    for (const run of [world, branch])
+    {
+        alarm(run, false, 140);
+        expect(packChance(run.ships[0].Cmee)).toBe(HUNTER_TUNING.packChance);
+        alarm(run, true, 40);
+        expect(run.ships[0].ew.jammer).toBe(true);
+        expect(run.ships[0].Cmee.Packs).toBe(stock - 1);
+    }
 });
 
 test('a friendly signed track moving quickly past a silent patrol leaves its orders intact', () => {
@@ -594,7 +710,7 @@ test('an identified public design with an unknown operator still merits a closer
 });
 
 test('a captain evades and deploys countermeasures on radar-detected inbound ordnance without RWR', () => {
-  const { ship, captain } = fixture({ reaction_s: 0 });
+  const { ship, captain } = fixture({ reaction_s: 0, seed: 12 });
   const distant = {
     reference: 91, number: 9, rangeHeld: true, measuredAt: 0, validUntil: 20,
     centre: { x: 4_000, y: 0 }, range: 4_000, bearing: 0, uncertainty: 10, radial: -4,
@@ -618,7 +734,7 @@ test('a captain evades and deploys countermeasures on radar-detected inbound ord
 
 test('a standalone captain without a patrol route jinks perpendicular to an inbound threat', () => {
   const { ship } = fixture({ reaction_s: 0 });
-  const captain = new AiCaptain([], 0, 17);
+  const captain = new AiCaptain([], 0, 6);
   vi.spyOn(ship.Cms, 'Defence', 'get').mockReturnValue([{
     reference: 92, number: 10, rangeHeld: true, measuredAt: 0, validUntil: 20,
     centre: { x: 600, y: 0 }, range: 600, bearing: 0, uncertainty: 5, radial: -5,

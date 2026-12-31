@@ -8,7 +8,7 @@ export class ChaffPass
 {
     private constructor(public readonly Entry: number, public readonly Id: number,
         private readonly _until: number, private readonly _age_s: number, private readonly _dt: number,
-        private readonly _strength: number | null, private readonly _travel_km: number) {}
+        private readonly _travel_km: number, private readonly _strength: number, private readonly _life_s?: number) {}
 
     public static Trace(object: SpaceObject, start: Vec2, end: Vec2, time: number, dt: number,
         from: number, until: number, core_km: number): ChaffPass | null
@@ -47,10 +47,10 @@ export class ChaffPass
             if (entry >= exit) return null;
         }
         // Timed kits follow the same envelope as the sensor return. Fixed reflectors keep their given strength.
-        const strength = object.expires !== undefined && object.initial !== undefined
-            ? null : object.initial ? object.rcs / object.initial : 1;
-        if (strength !== null && strength <= 0) return null;
-        return new ChaffPass(entry, object.id, exit, age, dt, strength, Math.sqrt(cap.travelSquared));
+        const life = object.expires !== undefined && object.initial !== undefined ? object.expires - object.born : undefined;
+        const strength = life === undefined && object.initial ? object.rcs / object.initial : 1;
+        if (strength <= 0) return null;
+        return new ChaffPass(entry, object.id, exit, age, dt, Math.sqrt(cap.travelSquared), strength, life);
     }
 
     /** Invert the integrated hazard for one draw, including any transition to the radius cap. */
@@ -96,6 +96,7 @@ export class ChaffPass
         const cloud = SensorTuning.chaffCloud;
         const age = this._age_s + fraction * this._dt;
         const radius = Math.min(cloud.maxRadius_km, cloud.bloom_kms * age);
-        return cloud.fuseDensity * this._travel_km * (this._strength ?? chaffEnvelope(age)) / (Math.PI * radius * radius);
+        const strength = this._life_s === undefined ? this._strength : chaffEnvelope(age, this._life_s);
+        return cloud.fuseDensity * this._travel_km * strength / (Math.PI * radius * radius);
     }
 }

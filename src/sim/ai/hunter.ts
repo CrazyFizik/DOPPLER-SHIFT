@@ -3,8 +3,8 @@
 //
 // The captain is three probabilistic state machines (stateMachine/machine.ts) stepped together on
 // each decision:
-//   HELM     patrol ⇄ contact; a seeker on us sends a ship with no target to evade, while one in
-//            contact chooses: evade (`evade`) or fight on. A captain with a post
+//   HELM     patrol ⇄ contact. An alarm offers evasion against the current course of action.
+//            Entering evasion offers one independent pack decision. A captain with a post
 //            (a patrol group's route circle) feels its pull (`postPull`): it goes out to a target
 //            at a rate that falls with the target's distance from the post, and breaks off at a
 //            rate that grows with its own. Every helm choice stands for `dwell_s` before it is
@@ -78,11 +78,10 @@ export const HUNTER_TUNING = {
    * 1 − exp(−decide_s / reaction_s), so reaction times scatter widely from ship to ship.
    */
   reaction_s: 300,
-  /**
-   * A seeker on us while in contact: the chance the captain evades (EW suite, escape leg) rather
-   * than fights on. Slightly more cautious than bold.
-   */
+  /** Chance of choosing an escape leg at an eligible helm decision under threat. */
   evade: 0.6,
+  /** Chance of spending a pack on entry to evasion once the last cloud has dispersed. */
+  packChance: 0.125,
   /** A helm choice stands this long before it is weighed again, s: long enough to act on it. */
   dwell_s: 120,
   /**
@@ -118,7 +117,7 @@ export const HUNTER_TUNING = {
   /** A patrol waypoint counts as reached within this distance. */
   reached_km: 20,
   /**
-   * Radar-detected inbound ordnance inside this range triggers evasion and countermeasures even
+   * Radar-detected inbound ordnance inside this range permits evasion and countermeasures even
    * without an active RWR warning (silent CMD or passive ARM rounds).
    */
   inboundAlert_km: 1_500,
@@ -157,6 +156,18 @@ export function engagementChance(track: TrackView, reading: ContactAffiliation, 
 export function fightWill(aboard: number, full: number): number
 {
     return full > 0 ? 1 - Math.exp(-((aboard / full / HUNTER_TUNING.lowStock) ** 2)) : 0;
+}
+
+/** Hold while any flare from the last pack burns. Recover smoothly until the last cloud expires. */
+export function packChance(unit: SpaceShip['Cmee']): number
+{
+    if (!unit.Ready) return 0;
+    const { flareLife_s, chaffLife_s } = unit.spec.set;
+    const age = unit.SinceRelease_s;
+    if (age <= flareLife_s) return 0;
+    if (age >= chaffLife_s) return HUNTER_TUNING.packChance;
+    const x = (age - flareLife_s) / (chaffLife_s - flareLife_s);
+    return HUNTER_TUNING.packChance * x * x * (3 - 2 * x);
 }
 
 /** The chance that a captain spends an anti-radiation round on a contact, by the `quality` of its bearing and the `ships` sailing together. */
@@ -289,6 +300,7 @@ export class AiCaptain implements Controller {
   private readonly random: () => number;
   private readonly assessmentSeed: number;
   private readonly deceptionRandom: () => number;
+  private readonly packRandom: () => number;
   private readonly mtiRandom: () => number;
   private readonly channelRandom: () => number;
   private readonly nerveRandom: () => number;
@@ -336,6 +348,7 @@ export class AiCaptain implements Controller {
       this.random = cloneRng(source.random);
       this.assessmentSeed = source.assessmentSeed;
       this.deceptionRandom = cloneRng(source.deceptionRandom);
+      this.packRandom = cloneRng(source.packRandom);
       this.mtiRandom = cloneRng(source.mtiRandom);
       this.channelRandom = cloneRng(source.channelRandom);
       this.nerveRandom = cloneRng(source.nerveRandom);
@@ -374,6 +387,7 @@ export class AiCaptain implements Controller {
     this.random = createRng(seed);
     this.assessmentSeed = mix(seed, 0x4944);
     this.deceptionRandom = createRng(mix(seed, 0x4557));
+    this.packRandom = createRng(mix(seed, 0x434d)); // CM, independent of helm and ejection directions.
     this.mtiRandom = createRng(mix(seed, 0x4d5449));
     this.channelRandom = createRng(mix(seed, 0x4348));
     this.nerveRandom = createRng(mix(seed, 0x4e56));
@@ -527,12 +541,14 @@ export class AiCaptain implements Controller {
   private helmStates(): Record<string, State<Decision>> {
     // A seeker, an illuminating radar, or radar-detected inbound ordnance / PDS fire: a round is homing either way.
     const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch || d.inbound !== undefined || d.ship.Pds.Firing;
-    // Out of patrol or an order: a seeker sends the ship to evade; a target draws it into contact
-    // at the post's rate (`engage`), and otherwise it follows its order, if it has one. Staying
-    // put with nothing to weigh is no choice at all (no spin).
+    // A declined escape must still lead to a valid state if the previous order or target is gone.
+    const evadeOr = (to: string): Choice[] => [
+        { to: 'evade', weight: HUNTER_TUNING.evade },
+        { to, weight: 1 - HUNTER_TUNING.evade, data: to === 'contact' ? 'fight' : undefined },
+    ];
     const out = (from: 'patrol' | 'order') => (d: Decision): Choice[] => {
-      if (seeker(d)) return [{ to: 'evade', weight: 1 }];
       const away = this.order ? 'order' : 'patrol';
+      if (seeker(d)) return evadeOr(away);
       if (!d.target) return away === from ? [] : [{ to: away, weight: 1 }];
       const go = this.engage(d, d.target.pos!);
       if (this.fights(d)) return [{ to: 'contact', weight: go }, { to: away, weight: 1 - go }];
@@ -613,15 +629,17 @@ export class AiCaptain implements Controller {
       },
       contact: {
         next: (d) => {
-          // The target is gone (lost, or no longer held as a position): a seeker still on us is
-          // escaped, otherwise the patrol resumes.
-          if (!d.target) return [{ to: seeker(d) ? 'evade' : 'patrol', weight: 1 }];
+          if (!d.target) return seeker(d) ? evadeOr('patrol') : [{ to: 'patrol', weight: 1 }];
           // Every choice is weighed again only after the last one has stood `dwell_s`.
           if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
           // Fight or flight. Fighting on re-enters contact (a choice with data), so it too stands
           // that long.
-          if (!this.fights(d)) return [{ to: seeker(d) ? 'evade' : this.led() ? 'order' : 'withdraw', weight: 1 }];
-          if (seeker(d)) return [{ to: 'evade', weight: HUNTER_TUNING.evade }, { to: 'contact', weight: 1 - HUNTER_TUNING.evade, data: 'fight' }];
+          if (!this.fights(d))
+          {
+              const away = this.led() ? 'order' : 'withdraw';
+              return seeker(d) ? evadeOr(away) : [{ to: away, weight: 1 }];
+          }
+          if (seeker(d)) return evadeOr('contact');
           // Away from its post the captain breaks off at the rate (1 − w(own)) / `dwell_s`: never
           // inside the post, about once a dwell well beyond a torpedo shot's reach.
           const back = 1 - Math.exp(-HUNTER_TUNING.decide_s * (1 - this.pull(d, d.own)) / HUNTER_TUNING.dwell_s);
@@ -647,7 +665,7 @@ export class AiCaptain implements Controller {
         },
       },
       evade: {
-        // One decoy pack per alarm, a jammer and an escape leg. DRFM follows the current warning.
+        // A sustained alarm cannot reroll the pack decision. DRFM follows the current warning.
         next: (d) => {
           // The escape runs at least `dwell_s`, and on while a seeker is on us.
           if (seeker(d) || d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
@@ -656,7 +674,8 @@ export class AiCaptain implements Controller {
         },
         enter: (d) => {
           this.helmSince = d.time;
-          if (d.ship.Cmee.Ready) d.orders.push({ kind: 'chaff' });
+          const chance = packChance(d.ship.Cmee);
+          if (chance > 0 && this.packRandom() < chance) d.orders.push({ kind: 'chaff' });
           if (this.patrol.length > 0) this.escape = this.patrol[(this.patrolIndex + 1) % this.patrol.length];
           else
           {
@@ -678,8 +697,8 @@ export class AiCaptain implements Controller {
       // No will to fight this enemy: pass it at a distance and go on.
       withdraw: {
         next: (d) => {
-          if (seeker(d)) return [{ to: 'evade', weight: 1 }];
           const away = this.order ? 'order' : 'patrol';
+          if (seeker(d)) return evadeOr(d.target ? 'withdraw' : away);
           if (!d.target) return [{ to: away, weight: 1 }];
           if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
           if (this.fights(d)) return [{ to: 'contact', weight: 1 }];

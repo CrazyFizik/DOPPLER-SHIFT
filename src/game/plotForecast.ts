@@ -43,7 +43,9 @@ const SPEED_READOUT_KMS = 0.0005;
  * TV, the velocity the autopilot is taking the ship to, read from the flown preview (the same
  * hull and pilot flown ahead tick by tick, so it holds for every pilot and order): the velocity at
  * the highest speed ahead if that is faster than now, otherwise at the lowest (a STOP's zero, a
- * slower COURSE). Velocities come from consecutive preview positions. Null until the preview is ready.
+ * slower COURSE). A turn at cruising speed loses speed and regains it: TV is then the speed regained
+ * on the new course, not the slowest moment of the turn. Velocities come from consecutive preview
+ * positions. Null until the preview is ready.
  * `open`: the speed still changes at the end of a preview that has not reached its stop (it runs a
  * fixed time ahead), so the ship goes on past it: TV is then a bound, "at least" or "at most".
  */
@@ -51,15 +53,21 @@ export function forecastTargetVelocity(points: readonly TrackPoint[], current: n
   { velocity: Vec2; speedingUp: boolean; open: boolean } | null {
   let fastest: { velocity: Vec2; at: number } | null = null;
   let slowest: { velocity: Vec2; at: number } | null = null;
+  /** The highest speed after the slowest moment. */
+  let regained: { velocity: Vec2; at: number } | null = null;
   for (let i = 1; i < points.length; i++) {
     const seconds = (points[i].tick - points[i - 1].tick) * dt;
     if (seconds <= 0) continue;
     const velocity = scale(sub(points[i].pos, points[i - 1].pos), 1 / seconds);
     if (!fastest || length(velocity) > length(fastest.velocity)) fastest = { velocity, at: i };
-    if (!slowest || length(velocity) < length(slowest.velocity)) slowest = { velocity, at: i };
+    if (!slowest || length(velocity) < length(slowest.velocity)) {
+      slowest = { velocity, at: i };
+      regained = null;
+    } else if (!regained || length(velocity) > length(regained.velocity)) regained = { velocity, at: i };
   }
   if (!fastest || !slowest) return null;
   const speedingUp = length(fastest.velocity) > current + SPEED_READOUT_KMS;
-  const pick = speedingUp ? fastest : slowest;
+  const back = regained && length(regained.velocity) >= current - SPEED_READOUT_KMS ? regained : slowest;
+  const pick = speedingUp ? fastest : back;
   return { velocity: pick.velocity, speedingUp, open: !complete && pick.at === points.length - 1 };
 }

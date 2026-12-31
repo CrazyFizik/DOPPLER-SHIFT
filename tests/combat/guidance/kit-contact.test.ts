@@ -40,12 +40,12 @@ test('the brighter companion flare retains its full fifteen minute burn', () =>
     expect(encounter.environment.objects).toContain(cloud);
 });
 
-test('a cloud and its flare are two contacts at most, and each keeps its number for an hour and a half', () => {
+test('a cloud and its flare keep their numbers through both expirations without creating extra tracks', () => {
   const { encounter, player, cloud, flare } = release();
   const records = new Map<string, Set<number>>();
   const measured = new Set<eObservationChannel>();
   let maximum = 0;
-  for (let t = 2; t <= 5500; t++) {
+  for (let t = 2; t <= 5_500; t++) {
     encounter.Step(1);
     for (const look of player.Cms.Looks) if (look.Detected) measured.add(look.Channel);
     const rows = shipView(player).tracks;
@@ -60,6 +60,7 @@ test('a cloud and its flare are two contacts at most, and each keeps its number 
     }
   }
   expect(measured.has(eObservationChannel.Infrared)).toBe(true);
+  expect(encounter.environment.objects).not.toContain(cloud);
   expect(measured.has(eObservationChannel.Search)).toBe(true);
   expect(maximum).toBeLessThanOrEqual(2);
   expect(records.has(String(cloud.id))).toBe(true);

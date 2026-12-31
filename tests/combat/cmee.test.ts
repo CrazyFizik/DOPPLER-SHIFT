@@ -141,9 +141,33 @@ test('the four ejector ratings cover all eight designs independently of EW fit',
     }
 });
 
-test('the CMEE catalogue rejects an unsafe cycle, an asymmetric pack and an empty magazine', () =>
+test.each([1, SIM_DT])('each charge uses the fitted lifetimes for its heat and radar return at dt=%s', dt =>
+{
+    const bp = SHIPS.burevestnik;
+    const { ship, world, step, unit } = rig(dt, { ...bp, cmee: { ...bp.cmee, flareLife_s: 10, chaffLife_s: 40 } });
+    ship.ApplyOrder({ kind: 'chaff' });
+    step(4);
+    unit.Abort();
+    const [first, heat, second, nextHeat] = world.environment.objects;
+    expect([first.expires, heat.expires, second.expires, nextHeat.expires]).toEqual([42, 12, 44, 14]);
+    step(3);
+    expect(heat.ir).toBeCloseTo(heat.initial! / 2);
+    step(5);
+    expect(world.environment.objects).not.toContain(heat);
+    expect(world.environment.objects).toContain(nextHeat);
+    step(10);
+    expect(first.rcs / first.initial!).toBeCloseTo(Math.sqrt(0.1), 6);
+    step(20);
+    expect(world.environment.objects).toEqual([second]);
+    step(2);
+    expect(world.environment.objects).toHaveLength(0);
+});
+
+test('the CMEE catalogue rejects an unsafe cycle, an asymmetric pack, an empty magazine and invalid lifetimes', () =>
 {
     for (const invalid of [{ charges: 3 }, { charges: 5 }, { charges: 10 }, { interval_s: 0 },
+        { flareLife_s: 0 }, { chaffLife_s: -1 }, { flareLife_s: 2.5 }, { chaffLife_s: 1.5 },
+        { flareLife_s: 10, chaffLife_s: 10 }, { flareLife_s: 11, chaffLife_s: 10 },
         { interval_s: 0.5 }, { packs: 0 }, { rcs_m2: 0 }, { eject_kms: -1 }, { mass_t: 0 }])
     {
         expect(() => ReadCmeeBlueprints({ test: { ...catalogue.standard, ...invalid } })).toThrow('cmee.json');

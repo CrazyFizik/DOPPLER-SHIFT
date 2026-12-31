@@ -14,6 +14,7 @@ export class CountermeasureEjectionEquipment extends SubSystem<Mount>
 {
     private _packs: number;
     private _ticks = 0;
+    private _ticksSinceRelease = Infinity;
     private _slots: number[] = [];
 
     public constructor(spec: Mount)
@@ -27,6 +28,8 @@ export class CountermeasureEjectionEquipment extends SubSystem<Mount>
     public get Busy(): boolean { return this._ticks > 0; }
     public get Ready(): boolean { return this._packs > 0 && !this.Busy && this.effectiveness() > 0; }
     public get ReadyIn_s(): number { return this._ticks / TICKS_PER_SECOND + this._slots.length * this.spec.set.interval_s; }
+    /** Age of the last pair actually ejected, even after a power loss or change of captain. */
+    public get SinceRelease_s(): number { return this._ticksSinceRelease / TICKS_PER_SECOND; }
 
     public Supply(packs: number): void
     {
@@ -51,6 +54,7 @@ export class CountermeasureEjectionEquipment extends SubSystem<Mount>
 
     public Advance(field: Environment, ship: Pose, time: number, dt: number, random: () => number): void
     {
+        this._ticksSinceRelease += dt * TICKS_PER_SECOND;
         if (!this.Busy) return;
         const drive = this.effectiveness();
         if (!drive) return this.Abort();
@@ -70,10 +74,11 @@ export class CountermeasureEjectionEquipment extends SubSystem<Mount>
         const velocity = add(ship.vel, fromAngle(angle, set.eject_kms * drive));
         const release = (): Pick<SpaceObject, 'id' | 'born' | 'pos' | 'vel'> => ({ id: field.nextId++, born: time, pos: { ...ship.pos }, vel: { ...velocity } });
         const cloud = release();
-        const { chaff, flare } = SensorTuning;
+        const { flare } = SensorTuning;
+        this._ticksSinceRelease = 0;
         field.objects.push(
-            { ...cloud, kind: eObjectKind.Chaff, rcs: 0, ir: 0, initial: set.rcs_m2, expires: time + chaff.life_s },
-            { ...release(), kind: eObjectKind.Flare, reflectorId: cloud.id, rcs: 0, ir: flare.ir, initial: flare.ir, expires: time + flare.life_s },
+            { ...cloud, kind: eObjectKind.Chaff, rcs: 0, ir: 0, initial: set.rcs_m2, expires: time + set.chaffLife_s },
+            { ...release(), kind: eObjectKind.Flare, reflectorId: cloud.id, rcs: 0, ir: flare.ir, initial: flare.ir, expires: time + set.flareLife_s },
         );
     }
 
@@ -82,6 +87,7 @@ export class CountermeasureEjectionEquipment extends SubSystem<Mount>
         const copy = this.copyStateTo(new CountermeasureEjectionEquipment(this.spec));
         copy._packs = this._packs;
         copy._ticks = this._ticks;
+        copy._ticksSinceRelease = this._ticksSinceRelease;
         copy._slots = [...this._slots];
         return copy;
     }

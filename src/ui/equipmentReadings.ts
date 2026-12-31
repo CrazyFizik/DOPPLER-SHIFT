@@ -222,6 +222,7 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             return [
                 ['PACKS', `${cmee.packs} / ${set.packs}`], ['STATE', !cmee.available ? 'OFFLINE' : cmee.busy ? 'BUSY' : cmee.packs ? 'READY' : 'EMPTY'],
                 ['PER PACK', set.charges], ['PER SIDE', set.charges / 2],
+                ['CHAFF LIFE', `${set.chaffLife_s} S`], ['FLARE LIFE', `${set.flareLife_s} S`],
                 ['RCS', `${number.format(set.rcs_m2)} M²`], ['EJECT', `${number.format(set.eject_kms * unit.effectiveness() * 1000)} M/S`],
                 ['INTERVAL', `${set.interval_s} S`], ['READY IN', `${Math.ceil(cmee.readyIn_s)} S`],
             ];

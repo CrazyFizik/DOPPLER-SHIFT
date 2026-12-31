@@ -18,6 +18,8 @@ export type Order =
   /** `viewRadius_km`: the inscribed radius of the plot the order came from (speedLimit.ts). */
   | { kind: 'goTo'; point: Vec2; viewRadius_km?: number }
   | { kind: 'rendezvous'; point: Vec2; velocity: Vec2 }
+  /** Course and speed: change to this velocity, km/s, and keep it. */
+  | { kind: 'course'; velocity: Vec2 }
   | { kind: 'station'; leader: number; point: Vec2; velocity: Vec2; speed: number; interval: number; followAcceleration?: boolean }
   | { kind: 'addPoint'; point: Vec2; viewRadius_km?: number }
   | { kind: 'stop' }
@@ -64,7 +66,7 @@ export interface HelmAssist {
 }
 
 /** Orders that set a new course: each replaces a standing order. */
-const COURSE_ORDERS: ReadonlySet<Order['kind']> = new Set(['goTo', 'rendezvous', 'addPoint', 'stop', 'coast']);
+const COURSE_ORDERS: ReadonlySet<Order['kind']> = new Set(['goTo', 'rendezvous', 'addPoint', 'course', 'stop', 'coast']);
 
 /** The player's controller: orders from the input wait here for the next tick. */
 export class PlayerHelm implements Controller {

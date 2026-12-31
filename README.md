@@ -36,7 +36,8 @@ Use **×1** or **×60** to change speed. **SFX** and **HIT SOUNDS** on COM share
 | NAV, MAP | Drag | WASD or arrows on NAV | Pan the chart. |
 | NAV | CENTER SHIP | V | Follow your ship. Pan to release it. |
 | NAV | OBJ / LANES | O for OBJ | Toggle lines to objectives or show trade lanes and orbits. |
-| NAV, WPN | Right-click empty space | — | Fly to that point immediately. |
+| NAV | Right-click empty space | — | Fly to that point immediately. |
+| WPN | Right-click empty space | — | Set course and speed. The middle ring is cruise speed, half of it is half speed, our own symbol is STOP. The ship keeps the course. |
 | NAV | COURSE | C | Set a destination with the next left-click. |
 | NAV | PLOT | T | Add a waypoint with each left-click. Shift+right-click also appends a point. |
 | NAV | KEEP | K | Fly through the final point. Switch off to arrive at rest. |

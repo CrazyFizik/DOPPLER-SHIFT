@@ -89,7 +89,7 @@ export function stepSpace(encounter: Encounter, time: number, dt: number): Space
   }
   stepEnvironment(environment, time, dt);
   for (const ship of encounter.ships) {
-    if (ship.Cmee.Busy) ship.Cmee.Advance(environment, ship.helm.s, time, dt, streamFor(encounter, ship.id, eStreamPurpose.Cmee));
+    ship.Cmee.Advance(environment, ship.helm.s, time, dt, streamFor(encounter, ship.id, eStreamPurpose.Cmee));
     const drfm = ship.ew.drfm;
     const suite = ewSuite(ship);
     if (drfm.requested && time >= drfm.ready && suite.drfmGhosts > 0) {

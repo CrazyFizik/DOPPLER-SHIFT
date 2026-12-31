@@ -96,6 +96,11 @@ test('TV is the velocity the flown preview reaches: at its peak when speeding up
   expect(tv(track([2, 2, 2]), 2)).toBeCloseTo(2, 9);
   // Turning back: it brakes to a halt, then speeds up past its present speed: the peak.
   expect(tv(track([1, 0, 1, 2, 3]), 2)).toBeCloseTo(3, 9);
+  // A turn at cruising speed: the speed regained on the new course, not the slowest moment of the turn.
+  const turn = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 1 }, { x: 3, y: 3 }, { x: 3, y: 5 }].map((pos, i) => ({ tick: 60 * i, pos }));
+  expect(forecastTargetVelocity(turn, 2, SIM_DT)?.velocity).toEqual({ x: 0, y: 2 });
+  // Slower on the new course: still the lowest speed ahead.
+  expect(tv(track([2, 1, 1.5]), 2)).toBeCloseTo(1, 9);
   // The vector, for ENG's X / Y: a ship flying north-east at 3 / 4 km/s.
   expect(forecastTargetVelocity([{ tick: 0, pos: { x: 0, y: 0 } }, { tick: 60, pos: { x: 3, y: 4 } }], 5, SIM_DT)?.velocity).toEqual({ x: 3, y: 4 });
   // Still speeding up where a preview that has not ended stops: the peak lies beyond, TV is "at least".

@@ -75,12 +75,12 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
   sensorControls.append(ewKeys);
 
   // Each tactical station: the plot or scope, then two columns. The inner one, next to the
-  // instrument, is our own ship: own ship, helm, warnings, EW, point defence and the log. The outer one is the fight from
+  // instrument, is our own ship: helm, warnings, EW, point defence and the log. On WPN the scope itself carries the helm. The outer one is the fight from
   // the top down: weapon control, the selected target, and the contacts to pick from.
   const LAYOUT: Record<string, { inner: string[]; outer: string[] }> = {
     'station-navigation': { inner: ['nav', 'helm', 'rwr', 'sensors', 'log'], outer: ['weapon', 'target', 'contacts'] },
     // NAV's WEAPON CONTROL and WPN's WEAPONS are separate panels: WEAPONS has a loader per tube.
-    'station-weapon': { inner: ['nav', 'rwr', 'sensors', 'pds', 'spectrum', 'log'], outer: ['weapons', 'target', 'contacts'] },
+    'station-weapon': { inner: ['rwr', 'sensors', 'pds', 'spectrum', 'log'], outer: ['weapons', 'target', 'contacts'] },
   };
   const boxes = new Map([...document.querySelectorAll<HTMLElement>('[data-box]')].map(box => [box.dataset.box!, box]));
   const columns = new Map<HTMLElement, { inner: HTMLElement; outer: HTMLElement }>();
