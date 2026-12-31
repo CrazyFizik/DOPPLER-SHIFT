@@ -1,9 +1,11 @@
-import type { RadarState } from '../sim/sensors/radar';
+import type { IRadarState } from '../sim/sensors/units/RadarControls';
 import type { Order } from '../sim/ship/spaceShip';
 
-/** RADAR switches the search and fire-control radars together, on every station: on unless both
- *  already transmit. Fire control then locks the selected ranged track by itself. */
-export function radarSwitchOrders(radar: Pick<RadarState, 'on' | 'fireControlOn'>): Order[] {
-  const on = !(radar.on && radar.fireControlOn);
+/** With both sets available one key arms the pair. A lone active transmitter must always be stoppable. */
+export function radarSwitchOrders(radar: Pick<IRadarState, 'on' | 'fireControlOn'> & {
+  available?: boolean; fireControlAvailable?: boolean;
+}): Order[] {
+  const partial = radar.available === false || radar.fireControlAvailable === false;
+  const on = partial ? !(radar.on || radar.fireControlOn) : !(radar.on && radar.fireControlOn);
   return [{ kind: 'radar', on }, { kind: 'fireControl', on }];
 }

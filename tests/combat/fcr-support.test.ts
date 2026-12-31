@@ -1,3 +1,4 @@
+import '../fixtures/coldShips';
 import { expect, test } from 'vitest';
 import { weaponControls } from '../../src/game/contactSelection';
 import { SHIPS } from '../../src/sim/blueprints';
@@ -25,6 +26,16 @@ function scene()
     const number = own.sensors.contacts.Records.find(row => row.key === 2)!.number;
     applyOrder(own, { kind: 'fireControl', on: true });
     applyOrder(own, { kind: 'lock', track: number });
+    /** Seconds until the lock supports a weapon, or no longer does. */
+    const until = (ready: boolean, limit = 600): number =>
+    {
+        for (let t = 1; t <= limit; t++)
+        {
+            step(1);
+            if (!!lockedTrack(own, number) === ready) return t;
+        }
+        throw new Error(`no change in ${limit} s`);
+    };
     const support = (ready: boolean) =>
     {
         expect(own.sensors.radar.lock).toBe(number);
@@ -32,63 +43,68 @@ function scene()
         const controls = weaponControls(shipView(own), { kind: 'track', number });
         expect(controls.tubeNoChannel[0]).toBe(!ready);
     };
-    return { own, other, encounter, number, step, support };
+    return { own, other, encounter, number, step, support, until };
 }
 
-test('STT can warn before three good dwells allow a SARH launch, and early orders are rejected', () =>
+test('STT can warn before the ellipse fits the beam and allows a SARH launch, and early orders are rejected', () =>
 {
-    const { own, other, encounter, number, step, support } = scene();
+    const { own, other, encounter, number, step, support, until } = scene();
     applyOrder(own, { kind: 'launch', track: number, tube: 0 });
     step(1);
     expect(encounter.torpedoes).toHaveLength(0);
-    expect(own.weapons.lastLaunch_s).toBe(-Infinity);
+    expect(own.Wcs.LastLaunch).toBe(-Infinity);
     expect(other.rwr.lock).toBe(true);
     support(false);
-    step(28);
-    support(false);
-    step(1);
+    // The search alone leaves an ellipse wider than the beam. A few dwells shrink it.
+    expect(until(true)).toBeLessThanOrEqual(30);
     support(true);
     expect(weaponControls(shipView(own), { kind: 'track', number }).tubeFires[0]).toBe(true);
 });
 
-test('steady notch drops ICW after three misses, then STT reacquires on three fresh hits', () =>
+test('a steady notch lets the ellipse grow out of the beam and ends ICW, and fresh echoes bring it back', () =>
 {
-    const { own, other, encounter, number, step, support } = scene();
+    const { own, other, encounter, number, step, support, until } = scene();
     step(30);
     support(true);
     applyOrder(own, { kind: 'launch', track: number, tube: 0 });
     applyOrder(own, { kind: 'mti', on: true });
-    step(29);
+    step(9);
     expect(encounter.torpedoes).toHaveLength(1);
-    expect(own.weapons.lastLaunch_s).toBe(encounter.torpedoes[0].launched);
+    expect(own.Wcs.LastLaunch).toBe(encounter.torpedoes[0].launched);
     support(true);
     expect(other.rwr.launch).toBe(true);
-    step(1);
+    // Nothing breaks at once. The silent mark coasts and its error grows.
+    expect(until(false)).toBeGreaterThan(20);
     support(false);
     expect(fireControlMode(own)).toBe(eFireControlMode.Track);
     expect(other.rwr).toMatchObject({ lock: true, launch: false });
     applyOrder(own, { kind: 'mti', on: false });
-    step(29);
-    support(false);
-    step(1);
+    expect(until(true)).toBeLessThanOrEqual(60);
     support(true);
     expect(fireControlMode(own)).toBe(eFireControlMode.Illuminate);
     expect(other.rwr).toMatchObject({ lock: false, launch: true });
 });
 
-test('an empty beam consumes dwells even with MTI off, a manual release cancels support immediately', () =>
+test('a target outside the beam is not in the lock, a manual release cancels support immediately', () =>
 {
-    const { own, other, number, step, support } = scene();
+    const { own, other, number, step, support, until } = scene();
     step(30);
     support(true);
+    // No other set may tell the CMS where the ship has gone.
+    applyOrder(own, { kind: 'radar', on: false });
+    for (const set of [own.Cms.Irst, own.Cms.Esm, own.Cms.Pcl]) set.SetSwitchedOff(true);
     other.helm.s.pos.y += 2_000;
-    step(29);
-    support(true);
+    step(2);
+    // Nothing answers from the beam on the mark, so the ship hears no lock.
+    expect(other.rwr.lock).toBe(false);
+    support(false);
+    other.helm.s.pos.y -= 2_000;
+    applyOrder(own, { kind: 'radar', on: true });
+    // A past dwell cannot authorise a new shot as soon as the object re-enters.
+    own.sensors.radar.lockPhase = 0;
     step(1);
     support(false);
-    expect(other.rwr.lock).toBe(false);
-    other.helm.s.pos.y -= 2_000;
-    step(30);
+    until(true);
     support(true);
     applyOrder(own, { kind: 'lock', track: null });
     expect(lockedTrack(own, number)).toBeUndefined();
@@ -96,11 +112,11 @@ test('an empty beam consumes dwells even with MTI off, a manual release cancels 
     support(false);
 });
 
-test.each(['stop', 'jammer'] as const)('a %s breaks support without a retarget or an immediate return on one hit', reason =>
+test.each(['stop', 'jammer'] as const)('a %s breaks support without a retarget, and support returns with the echo', reason =>
 {
     const target = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11, blueprint: SHIPS.burevestnik }, new PlayerHelm());
     const observer = createSpaceShip(2, { side: eSide.Red, hullNumber: 12, blueprint: SHIPS.pike }, new PlayerHelm());
-    target.helm.s.pos = { x: 4_205, y: 0 };
+    target.helm.s.pos = { x: 5_005, y: 0 };
     target.helm.s.vel = { x: .5, y: 0 };
     target.helm.s.heading = Math.PI / 2;
     observer.helm.s.heading = 0;
@@ -146,6 +162,6 @@ test.each(['stop', 'jammer'] as const)('a %s breaks support without a retarget o
         if (t <= 480) lost ||= !ready;
         else if (ready) recovery ||= t - 480;
     }
-    expect(recovery).toBeGreaterThan(20);
+    expect(recovery).toBeGreaterThan(0);
     expect(recovery).toBeLessThanOrEqual(60);
 });

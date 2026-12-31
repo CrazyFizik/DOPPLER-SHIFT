@@ -1,19 +1,64 @@
 // Short production/control regressions extracted unchanged from the nightly flight matrices.
 // Production M8/Euler/1 s arrival and forecast checks also remain in starting-fleet-flight and blueprint-flight.
 import { expect, test } from 'vitest';
-import { KESTREL } from '../src/sim/blueprints';
+import { KESTREL, SHIPS } from '../src/sim/blueprints';
 import { SIM_DT } from '../src/sim/clock';
 import { createRoute, routeGoal } from '../src/sim/flight/route';
 import { atGoal, copyGoal, FLOAT32_EPSILON, sameGoal, tolerances } from '../src/sim/flight/flightPilot';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
+import { PILOT_KINDS } from '../src/sim/flight/installed';
 import {
   addRoutePoint, createDefaultFlight, createFlightForecast, createFlightState, flightDeltaV, flightMassTonnes,
-  flightMaxAccel, flightWorldView, goToPoint, orderCoast, orderStop, routeBudget, setPilot, stepFlightState,
+  flightMaxAccel, flightWorldView, goToPoint, orderCoast, orderStop, routeBudget, setFlightStep, setPilot, stepFlightState,
   toggleKeepCourse, type FlightState,
 } from '../src/sim/ship/flightState';
-import { deg, length, sub, vec } from '../src/sim/vec';
+import { deg, fromAngle, length, sub, vec } from '../src/sim/vec';
 
 const dt = SIM_DT;
+
+test.each([eFlightModelId.M7, eFlightModelId.M8])(
+    '%s Reactive holds the braking bearing after correcting a small pointing error', model =>
+{
+    const ship = createFlightState(model, ePilotKind.Reactive, undefined, SHIPS.burevestnik);
+    setFlightStep(ship, 1);
+    const speed = 3.5;
+    const skew = deg(0.5);
+    ship.s.heading = Math.PI - skew;
+    ship.s.vel = vec(speed, 0);
+    // Near the half-authority stopping curve, a trim can momentarily point
+    // forward even though the following main-engine burn is still retrograde.
+    const distance = speed ** 2 / ship.flight.view(ship.s).accel + 0.75 * speed * ship.dt;
+    const point = vec(distance, 0);
+    goToPoint(ship, point);
+    let rotation = 0;
+    for (let tick = 0; tick < 2_000 && !ship.flight.pilot.arrived; tick++)
+    {
+        stepFlightState(ship);
+        rotation += Math.abs(ship.s.angVel) * ship.dt;
+    }
+    expect(ship.flight.pilot.arrived).toBe(true);
+    expect(atGoal(ship.flight.view(ship.s), { pos: point }, ship.dt)).toBe(true);
+    expect(rotation).toBeCloseTo(skew, 9);
+    expect(ship.s.angVel).toBe(0);
+});
+
+test.each([eFlightModelId.M5, eFlightModelId.M6, eFlightModelId.M7, eFlightModelId.M8])(
+    '%s ZEM can track the last change of force bearing on its first promised VIA approach', model =>
+{
+    const ship = createFlightState(model, ePilotKind.Zem, undefined, SHIPS.sentinel);
+    setFlightStep(ship, 1);
+    const flight = ship.flight;
+    let state = ship.s;
+    state.heading = deg(161);
+    // The continuous peak in angular acceleration is beyond the final burn.
+    // The last pair of discrete turns is still inside it and must fit the hull.
+    const goal = { pos: vec(250, 0), arrive: fromAngle(deg(-1)), via: true };
+    const eta = flight.estimate(state, goal, ship.dt).ticks;
+    expect(eta).toBeGreaterThan(0);
+    expect(eta).toBeLessThan(3_000);
+    for (let tick = 0; tick < eta; tick++) state = flight.step(state, goal, ship.dt).state;
+    expect(atGoal(flight.view(state), goal, ship.dt)).toBe(true);
+});
 
 
 function flyOrder(ship: FlightState, limitSeconds: number): void {
@@ -79,6 +124,28 @@ test('goal identity includes the waypoint completion mode', () => {
   expect(sameGoal(endpoint, via, 0)).toBe(false);
   expect(sameGoal(copyGoal(via), via, 0)).toBe(true);
   expect(sameGoal(endpoint, { ...endpoint, via: false }, 0)).toBe(true);
+});
+
+test.each(Object.values(eFlightModelId))('%s holds a fixed destination after reporting arrival', model =>
+{
+  for (const pilot of PILOT_KINDS)
+  {
+    const ship = createFlightState(model, pilot);
+    setFlightStep(ship, 1);
+    const goal = { pos: vec(0, 0) };
+    // A moving ship can be inside both point tolerances for a few ticks.
+    const tolerance = tolerances(ship.flight.view(ship.s), goal, ship.dt);
+    ship.s.vel = vec(tolerance.vel / 2, 0);
+    ship.s.heading = Math.PI;
+    goToPoint(ship, goal.pos);
+    for (let i = 0; i < 200 && !ship.flight.pilot.arrived; i++) stepFlightState(ship);
+    expect(ship.flight.pilot.arrived, pilot).toBe(true);
+    expect(ship.s.vel, pilot).toEqual(vec(0, 0));
+    const position = ship.s.pos;
+    for (let i = 0; i < 200; i++) stepFlightState(ship);
+    expect(ship.s.pos, pilot).toEqual(position);
+    expect(ship.flight.pilot.arrived, pilot).toBe(true);
+  }
 });
 
 test('tolerances are two float32 roundings of the largest magnitude in play', () => {

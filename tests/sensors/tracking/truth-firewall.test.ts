@@ -7,11 +7,11 @@ import { expect, test } from 'vitest';
 
 /** Every simulation source, as text. */
 const SOURCES = import.meta.glob('../../../src/sim/**/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-// The contact owns its private source attribution.
-const PICTURE = '../../../src/sim/sensors/picture/';
-const KEEPERS = new Set([`${PICTURE}Contact.ts`]);
-/** The contact layer: the picture and its contracts. */
-const LAYER = [PICTURE];
+const SENSORS = '../../../src/sim/sensors/';
+// The publisher owns the private source attribution of its row.
+const KEEPERS = new Set([`${SENSORS}contact/ContactPublisher.ts`]);
+/** The contact layer: the contracts and the core behind them. */
+const LAYER = [`${SENSORS}picture/`, `${SENSORS}contact/`];
 
 test('no simulation code reads a track\'s truth tag', () => {
   const reads: string[] = [];

@@ -1,29 +1,42 @@
+import { direction } from '../fixtures/guidance';
 import { expect, test, vi } from 'vitest';
 import { createDefaultFlight } from '../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../../src/sim/ship/view';
 import { trackRelation } from '../../src/sim/ship/registry';
-import type { Torpedo } from '../../src/sim/weapons/torpedo';
-import { emitterOnBearing, pickContact, selectedRadarTrack, visibleSelection, weaponControls } from '../../src/game/contactSelection';
+import { Torpedo } from '../../src/sim/weapons/torpedo/Torpedo';
+import { RoundReadout } from '../../src/sim/weapons/reports/RoundReadout';
+import type { RoundState } from '../../src/sim/weapons/torpedo/RoundState';
+import { emitterOnBearing, pickContact, salvoOrder, selectedRadarTrack, visibleSelection, weaponControls } from '../../src/game/contactSelection';
 import { contactRows } from '../../src/ui/hud';
 import { drawTracks } from '../../src/render/tracks';
 import { navContactDetails } from '../../src/ui/navContactCard';
 import { wpnContactDetails } from '../../src/ui/wpnContactCard';
-import { eTubeSize, eShipType, eShipTypeCode, eSide, eRelation } from '../../src/sim/ship/enums';
-import { eFireControlMode, eTrackMode, eTrackStatus, eTrackSource } from '../../src/sim/sensors/enums';
-import { eGuidanceMode } from '../../src/sim/weapons/enums';
+import { eTubeSize, eShipType, eShipTypeCode, eSide } from '../../src/sim/ship/enums';
+import { eEmitterKind, eStandardIdentity, eFireControlMode, eTrackMode, eTrackStatus, eTrackSource } from '../../src/sim/sensors/enums';
+import { eFixSource, eGuidanceMode, eGuidanceState, eLaunchReason, eRoundFormat, eThrustPhase } from '../../src/sim/weapons/enums';
 
-function munition(id: number, ownerId: number, launchNumber: number): Torpedo {
+function munition(id: number, ownerId: number, launchNumber: number): RoundState {
   return {
-    id, ownerId, launchNumber, pos: { x: 100, y: 50 }, vel: { x: 2, y: 0 },
-    trackNumber: 99, launched: 30, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 7, homing: 77, seekerOn: true, type: 'sarh', size: eTubeSize.Standard, mode: eGuidanceMode.Active, closest: null, burning: false,
-    aim: { pos: { x: 200, y: 80 }, vel: { x: 0, y: 0 }, time: 30 },
+    format: eRoundFormat.Split, id, ownerId, launchNumber, pos: { x: 100, y: 50 }, vel: { x: 2, y: 0 },
+    trackNumber: 99, launched: 30, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 7, homing: 77, seekerOn: true, type: 'dual', size: eTubeSize.Standard, mode: eGuidanceMode.Active, closest: null, burning: false,
+    aim: direction(Math.atan2(30, 100), 30),
   };
+}
+
+function commandRound(): RoundState {
+  return { ...munition(7, 1, 2), type: 'cmd', homing: null, seekerOn: false,
+    aim: { pos: { x: 200, y: 80 }, vel: { x: 0, y: 0 }, time: 30 } };
+}
+
+function readTelemetry(ship: ReturnType<typeof createSpaceShip>, round: RoundState) {
+  ship.PublishTelemetry([RoundReadout.Capture(Torpedo.Restore(round))]);
+  return shipView(ship, null, 42);
 }
 
 function ownView(round = munition(7, 1, 2)) {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  return shipView(ship, null, 42, undefined, [round, munition(8, 2, 1)]);
+  return readTelemetry(ship, round);
 }
 
 test('datalink reports a stable own launch number and flight age, without disclosing an enemy or a hidden target', () => {
@@ -43,28 +56,29 @@ const sensor = { kind: 'track', number: 2 } as const;
 const own = { kind: 'ownTorpedo', number: 2 } as const;
 
 test.each([
-  [7, false, 'COAST 7.00 km/s'],
-  [3.42, true, 'BURN 3.42 km/s'],
-  [0.003, false, 'COAST <0.01 km/s'],
-  [0, true, 'DRY 0.00 km/s'],
+  [7, false, 'COAST 7.00 KM/S'],
+  [3.42, true, 'TURN 3.42 KM/S'],
+  [0.003, false, 'COAST <0.01 KM/S'],
+  [0, true, 'DRY 0.00 KM/S'],
 ] as const)('own Δv of %f is distinct from receiver state and visible without changing the selection', (deltaVLeft, burning, label) =>
 {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
   const round = munition(7, 1, 2);
   Object.assign(round, { type: 'arm', mode: eGuidanceMode.Infrared, homing: null, deltaVLeft, burning });
-  const view = shipView(ship, null, 42, undefined, [round]);
+  const view = readTelemetry(ship, round);
   expect(view.torpedoes[0]).toMatchObject({ deltaVLeft, burning });
   for (const station of ['navigation', 'weapon'] as const)
   {
     const fields = (station === 'navigation' ? navContactDetails : wpnContactDetails)(view, own)!.fields;
-    expect(fields.length).toBeLessThanOrEqual(station === 'navigation' ? 10 : 13);
+    expect(fields.length).toBeLessThanOrEqual(station === 'navigation' ? 11 : 15);
     expect(fields.find(f => f.label === 'ΔV')?.value).toBe(label);
-    expect(fields.find(f => f.label === 'PHASE')?.value).toMatch(/^search/i);
+    expect(fields.find(f => f.label === 'PHASE')?.value).toBe(station === 'navigation' ? 'INIT SEARCH PPN' : 'INIT PPN');
+    if (station === 'weapon') expect(fields.find(f => f.label === 'HEAD')?.value).toBe('SEARCH');
     expect(contactRows(view, station).find(row => row.selection.kind === 'ownTorpedo')?.identification).toContain(label);
   }
 });
 
-test('NAV shows only the track, identity and measured range while WEAPON keeps five readings for the same contacts', () => {
+test('NAV shows the track, identity, bearing and measured range while WEAPON keeps five readings for the same contacts', () => {
   const view = ownView();
   const ranged = { ...track, pos: { x: view.own.pos.x + 100, y: view.own.pos.y } };
   const ray = { ...track, number: 7, status: eTrackStatus.Tentative as const, pos: null, bearing: Math.PI / 2, sources: [eTrackSource.Esm] as const };
@@ -72,10 +86,10 @@ test('NAV shows only the track, identity and measured range while WEAPON keeps f
   const observed = { ...view, tracks: [ranged, ray, rawEcho] };
   const nav = contactRows(observed, 'navigation');
   const weapon = contactRows(observed);
-  expect(nav.map(row => row.selection)).toEqual([sensor, own, { kind: 'track', number: 7 }]);
+  expect(nav.map(row => row.selection)).toEqual([own, sensor, { kind: 'track', number: 7 }]);
   expect(nav.map(row => row.selection)).toEqual(weapon.map(row => row.selection));
   expect(nav.map(row => row.cells)).toEqual([
-    ['T02 ', '—', '100 km'], ['W02', 'OWN', expect.stringMatching(/^\d[\d,]* km$/)], ['T07?', '—', '—'],
+    ['W02', 'OWN', expect.stringMatching(/^\d{3}°$/), expect.stringMatching(/^\d[\d,]*$/)], ['T02 ', '—', '090°', '100'], ['T07?', '—', '000°', '—'],
   ]);
   expect(weapon.every(row => row.cells.length === 5)).toBe(true);
   // A placeholder zero without precision is unknown. A measured zero remains a real reading.
@@ -86,9 +100,9 @@ test('NAV shows only the track, identity and measured range while WEAPON keeps f
 
 test('the display distinguishes a neutral reply, a remembered pennant and an unidentified contact', () => {
   const civilian = { name: 'Relay Tender', shipType: eShipType.Corvette, prefix: eShipTypeCode.FS, pennant: 'F31', side: eSide.Neutral } as const;
-  expect(trackRelation(eSide.Blue, { iff: civilian })).toBe(eRelation.Neutral);
-  expect(trackRelation(eSide.Blue, { iff: null, lastIff: civilian })).toBe(eRelation.Neutral);
-  expect(trackRelation(eSide.Blue, { iff: null })).toBe('unknown');
+  expect(trackRelation(eSide.Blue, { iff: civilian })).toBe(eStandardIdentity.Neutral);
+  expect(trackRelation(eSide.Blue, { iff: null, lastIff: civilian })).toBe(eStandardIdentity.Neutral);
+  expect(trackRelation(eSide.Blue, { iff: null })).toBe(eStandardIdentity.Unknown);
 });
 
 test('both kinds of contact can share a number, and an expired own contact clears without selecting its namesake', () => {
@@ -128,7 +142,7 @@ test('a bearing can be inspected along its centre line without acquiring a range
 
 test('echo and vector switches control their own paint while the contact symbol stays visible', () => {
   const view = { ...ownView(), torpedoes: [], plots: [{ pos: { x: 20, y: 20 }, age: 3 }],
-    tracks: [{ ...track, pos: { x: 150, y: 50 }, vel: { x: 1, y: 0 } }] };
+    tracks: [{ ...track, pos: { x: 150, y: 50 }, vel: { x: 1, y: 0 }, velocitySigma: 0.01 }] };
   const cam = { center: { x: 0, y: 0 }, widthPx: 400, heightPx: 200, kmPerPx: 10, followOffset: null };
   const ctx = { save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, stroke() {},
     createRadialGradient() { return { addColorStop() {} }; }, translate() {},
@@ -207,7 +221,7 @@ test('selected bearing stays a labelled line across a panned view, with no point
 
 test('actions reflect current track quality, radar and weapon readiness', () => {
   const view = { ...ownView(), tracks: [track] };
-  expect(weaponControls(view, sensor)).toMatchObject({ state: 'NO CHANNEL', salvoAllowed: false });
+  expect(weaponControls(view, sensor)).toMatchObject({ state: 'TARGET READY', tubeFires: [false, true] });
   expect(selectedRadarTrack(view, sensor)).toBeNull();
   view.radar.on = true;
   expect(selectedRadarTrack(view, sensor)).toBeNull();
@@ -221,7 +235,7 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(selectedRadarTrack({ ...view, radar: { ...view.radar, fireControlRange_km: 10 } }, sensor)).toBeNull();
   expect(weaponControls({ ...view, weapons: { ...view.weapons, bayEffectiveness: 0 } }, sensor).fireReason).toBe('Weapon bay offline');
   expect(weaponControls({ ...view, tracks: [{ ...track, pos: null }] }, sensor).fireReason).toMatch(/^No range/);
-  expect(weaponControls({ ...view, tracks: [{ ...track, status: eTrackStatus.Lost }] }, sensor).fireReason).toBe('Track lost');
+  expect(weaponControls({ ...view, tracks: [{ ...track, status: eTrackStatus.Lost }] }, sensor).tubeFires).toEqual([false, true]);
   view.lock = track.number;
   view.radar.fireControlMode = eFireControlMode.Track;
   expect(weaponControls(view, sensor).tubeNoChannel[0]).toBe(true);
@@ -232,8 +246,8 @@ test('actions reflect current track quality, radar and weapon readiness', () => 
   expect(weaponControls(view, sensor)).toMatchObject({ fireReason: 'Tubes reloading', salvoAllowed: false, state: 'LOADING' });
   view.weapons.magazine = 0;
   expect(weaponControls(view, sensor)).toMatchObject({ fireReason: 'Magazine empty', salvoAllowed: false });
-  view.weapons.destroyed = true;
-  expect(weaponControls(view, sensor).fireReason).toBe('Ship offline');
+  const lost = { ...view, shipStatus: { ...view.shipStatus, destroyed: true } };
+  expect(weaponControls(lost, sensor).fireReason).toBe('Ship offline');
 });
 
 test('a loaded tube reports an unavailable channel on an unusable selection, not on an empty bridge', () => {
@@ -253,7 +267,7 @@ test('a PSV point cannot light either SARH key from position, selection or anoth
   const weapons = { ...view.weapons, tubeLoads: ['sarh', 'sarh'] as const, tubeReadyIn: [0, 0] };
   const radar = { ...view.radar, on: true, fireControlOn: true, fireControlMode: eFireControlMode.Track };
   const model = { ...view, weapons, radar, tracks: [contact], lock: track.number };
-  const unavailable = { state: 'NO CHANNEL', salvoAllowed: false, tubeFires: [false, false], readyForTarget: 0 };
+  const unavailable = { state: 'NO LCK', salvoAllowed: false, tubeFires: [false, false], readyForTarget: 0 };
   expect(weaponControls({ ...model, lock: null }, sensor)).toMatchObject(unavailable);
   expect(weaponControls({ ...model, lock: 3 }, sensor)).toMatchObject(unavailable);
   expect(weaponControls({ ...model, tracks: [{ ...contact, fireControlEligible: false }] }, sensor)).toMatchObject(unavailable);
@@ -261,14 +275,15 @@ test('a PSV point cannot light either SARH key from position, selection or anoth
   expect(weaponControls(model, { ...sensor, reference: 42 })).toMatchObject({ salvoAllowed: false, state: 'NO TARGET' });
 });
 
-test('mixed keys share a count and drop readiness when the public channel changes', () => {
+test('the ARM key stays ready through RF and IR gaps while SARH follows the lock', () => {
   const view = ownView();
   const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Illuminate, fireControlReady: true };
   const weapons = { ...view.weapons, tubeLoads: ['sarh', 'arm'] as const, tubeReadyIn: [0, 0] };
   const model = { ...view, weapons, radar, tracks: [track], lock: track.number };
-  expect(weaponControls(model, sensor)).toMatchObject({ tubeFires: [true, false], readyForTarget: 1 });
+  expect(weaponControls(model, sensor)).toMatchObject({ tubeFires: [true, true], readyForTarget: 2 });
   for (const source of [eTrackSource.Esm, eTrackSource.Infrared]) {
-    const tracks = [{ ...track, sources: [source] }];
+    const tracks = [{ ...track, sources: [source], activeInfrared: source === eTrackSource.Infrared,
+      activeEmitters: source === eTrackSource.Esm ? [eEmitterKind.FireControl] : [] }];
     expect(weaponControls({ ...model, tracks }, sensor)).toMatchObject({ tubeFires: [true, true], readyForTarget: 2 });
     expect(weaponControls({ ...model, tracks, lock: null }, sensor)).toMatchObject({ tubeFires: [false, true], readyForTarget: 1 });
   }
@@ -277,24 +292,44 @@ test('mixed keys share a count and drop readiness when the public channel change
   const empty = { ...weapons, tubeLoads: [null, 'arm'] as const, tubeLoaders: ['sarh', 'arm'] as const,
     stores: { ...weapons.stores, sarh: 0 } };
   expect(weaponControls({ ...model, weapons: empty }, sensor))
-    .toMatchObject({ state: 'NO CHANNEL', tubeNoChannel: [false, true], loading: false, salvoAllowed: false });
+    .toMatchObject({ state: 'TARGET READY', tubeNoChannel: [false, false], loading: false, salvoAllowed: true });
   expect(weaponControls({ ...model, weapons: { ...empty, stores: { ...empty.stores, sarh: 1 } } }, sensor))
-    .toMatchObject({ state: 'LOADING', tubeNoChannel: [false, true], loading: true, salvoAllowed: false });
+    .toMatchObject({ state: 'TARGET READY', tubeNoChannel: [false, false], loading: true, salvoAllowed: true });
 });
 
-test('CMD needs a confirmed position and a working CMS even without a fire control lock', () => {
+test('CMD with LP needs a point while ARM can search along a retained bearing', () => {
   const view = ownView();
   const weapons = { ...view.weapons, tubeLoads: ['cmd', 'arm'] as const, tubeReadyIn: [0, 0] };
   const model = { ...view, weapons, tracks: [track], lock: null };
-  expect(weaponControls(model, sensor).tubeFires).toEqual([true, false]);
-  expect(weaponControls({ ...model, cmsAvailable: false }, sensor).tubeFires).toEqual([false, false]);
-  const heard = { ...track, pos: null, sources: [eTrackSource.Esm] };
-  expect(weaponControls({ ...model, tracks: [heard] }, sensor).tubeFires).toEqual([false, true]);
+  expect(weaponControls(model, sensor).tubeFires).toEqual([true, true]);
+  expect(weaponControls({ ...model, cmsAvailable: false }, sensor))
+    .toMatchObject({ tubeFires: [false, false], state: 'NO CMS' });
+  const heard = { ...track, mode: eTrackMode.Bearing, pos: null, activeEmitters: [eEmitterKind.Radar], sources: [eTrackSource.Esm] };
+  const mixed = { ...model, tracks: [heard] };
+  expect(weaponControls(mixed, sensor)).toMatchObject({
+    state: 'TARGET READY', tubeFires: [false, true], readyForTarget: 1,
+    channelReasons: [eLaunchReason.NoRange, eLaunchReason.Ready],
+  });
+  expect(salvoOrder(mixed, sensor)?.ready).toEqual([false, true]);
+  const dark = { ...heard, activeEmitters: [] };
+  const remembered = { ...dark, status: eTrackStatus.Coasting, sources: [] };
+  for (const row of [dark, remembered, { ...dark, status: eTrackStatus.Tentative }]) {
+    expect(weaponControls({ ...model, tracks: [row] }, sensor)).toMatchObject({
+      state: 'TARGET READY', tubeFires: [false, true], channelReasons: [eLaunchReason.NoRange, eLaunchReason.Ready],
+    });
+  }
+  const blocked = { ...weapons, tubeLoads: ['cmd', 'sarh'] as const };
+  expect(weaponControls({ ...model, weapons: blocked, tracks: [remembered] }, sensor))
+    .toMatchObject({ state: 'NO CHANNEL', channelReasons: [eLaunchReason.NoRange, eLaunchReason.NoContact] });
+  for (const invalid of [{ ...remembered, bearing: NaN }, { ...remembered, bearingAvailable: false },
+    { ...remembered, status: eTrackStatus.Lost }, { ...remembered, mode: eTrackMode.Lost }]) {
+    expect(weaponControls({ ...model, tracks: [invalid] }, sensor).salvoAllowed).toBe(false);
+  }
 });
 
 test('a bearing takes only the rounds that can home along it: ARM, never SARH', () => {
   const view = ownView();
-  const heard = { ...track, pos: null, sources: [eTrackSource.Esm] as TrackView['sources'] };
+  const heard = { ...track, pos: null, activeEmitters: [eEmitterKind.Radar], sources: [eTrackSource.Esm] as TrackView['sources'] };
   const weapons = { ...view.weapons, tubeLoads: ['sarh', 'sarh', 'arm', 'arm'] as const, tubeReadyIn: [0, 0, 0, 0], tubesReady: 4 };
   // A transmitter heard by ESM: only the anti-radiation rounds can home on it.
   const controls = weaponControls({ ...view, tracks: [heard], weapons }, sensor);
@@ -304,11 +339,11 @@ test('a bearing takes only the rounds that can home along it: ARM, never SARH', 
   expect(controls.tubeNoChannel).toEqual([true, true, false, false]);
   const sarhOnly = { ...weapons, tubeLoads: ['sarh', 'sarh', 'sarh', 'sarh'] as const };
   expect(weaponControls({ ...view, tracks: [heard], weapons: sarhOnly }, sensor)).toMatchObject({
-    state: 'NO CHANNEL', salvoAllowed: false,
+    state: 'NO RNG', fireReason: expect.stringMatching(/position/), salvoAllowed: false,
   });
   // ARM can home on the plume using infrared. SARH has no infrared mode.
-  const plume = { ...heard, sources: [eTrackSource.Infrared] as TrackView['sources'] };
-  expect(weaponControls({ ...view, tracks: [plume], weapons: sarhOnly }, sensor)).toMatchObject({ state: 'NO CHANNEL', salvoAllowed: false });
+  const plume = { ...heard, activeEmitters: [], activeInfrared: true, sources: [eTrackSource.Infrared] as TrackView['sources'] };
+  expect(weaponControls({ ...view, tracks: [plume], weapons: sarhOnly }, sensor)).toMatchObject({ state: 'NO RNG', salvoAllowed: false });
   const mixed = weaponControls({ ...view, tracks: [plume], weapons }, sensor);
   expect(mixed.tubeFires).toEqual([false, false, true, true]);
   expect(mixed.tubeNoChannel).toEqual([true, true, false, false]);
@@ -334,56 +369,139 @@ test('a click on a radar warning bearing selects the emitter we hold on that bea
   expect(emitterOnBearing(warned, bearing + 0.5)).toBeNull();
 });
 
-test('a dead-reckoned contact (coasting) cannot be fired on: no sensor holds it', () => {
+test('a dead-reckoned contact gives the radar tubes no launch channel', () => {
   const view = ownView();
+  const weapons = { ...view.weapons, tubeLoads: ['sarh', 'sarh'] as const };
   const remembered = { ...track, status: eTrackStatus.Coasting as const, mode: eTrackMode.DeadReckoning };
-  expect(weaponControls({ ...view, tracks: [remembered] }, sensor)).toMatchObject({
+  expect(weaponControls({ ...view, weapons, tracks: [remembered] }, sensor)).toMatchObject({
     fireReason: expect.stringMatching(/^Dead reckoning/), salvoAllowed: false,
   });
+});
+
+test.each([eTrackMode.DeadReckoning, eTrackMode.Datum])('CMD and ARM can fire at a coasting %s point, only ARM after loss', mode =>
+{
+    const view = ownView();
+    const weapons = { ...view.weapons, tubeLoads: ['cmd', 'arm', 'sarh'] as const, tubeReadyIn: [0, 0, 0] };
+    const stale = { ...track, status: eTrackStatus.Coasting, mode, sources: [eTrackSource.Esm] };
+    const model = { ...view, weapons, tracks: [stale], lock: track.number, radar: { ...view.radar, fireControlReady: true } };
+    expect(weaponControls(model, sensor)).toMatchObject({
+        state: 'TARGET READY', fireReason: '', tubeFires: [true, true, false], readyForTarget: 2,
+    });
+    expect(weaponControls({ ...model, cmsAvailable: false }, sensor).salvoAllowed).toBe(false);
+    const lost = { ...model, tracks: [{ ...stale, status: eTrackStatus.Lost, mode: eTrackMode.Lost }] };
+    expect(salvoOrder(lost, sensor)?.ready).toEqual([false, true, false]);
+    expect(weaponControls({ ...lost, weapons: { ...weapons, tubeLoads: ['cmd', 'sarh'] as const } }, sensor))
+        .toMatchObject({ state: 'TRACK UNAVAILABLE', fireReason: 'Track lost', salvoAllowed: false });
 });
 
 test('an own torpedo card shows its steering law and fuse state; another ship\'s rounds have no card', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   const ours = munition(7, 1, 2);
-  const view = (armed: boolean) => shipView(ship, null, 42, undefined, [{ ...ours, armed }, { ...munition(8, 2, 1), armed: true }]);
+  const enemy = RoundReadout.Capture(Torpedo.Restore(munition(8, 2, 1)));
+  expect(() => ship.PublishTelemetry([RoundReadout.Capture(Torpedo.Restore(ours)), enemy])).toThrow(/Foreign telemetry/);
+  const view = (armed: boolean) => readTelemetry(ship, { ...ours, armed });
   const safe = view(false);
   expect(safe.torpedoes).toHaveLength(1);
-  expect(safe.torpedoes[0]).toMatchObject({ launchNumber: 2, law: 'augmented', armed: false });
+  expect(safe.torpedoes[0]).toMatchObject({ launchNumber: 2, law: 'trueProportional', armed: false });
   const field = (v: ReturnType<typeof view>, label: string) =>
     navContactDetails(v, { kind: 'ownTorpedo', number: 2 })?.fields.find((f) => f.label === label)?.value;
-  expect(field(safe, 'FUSE')).toBe('Safe');
-  expect(field(safe, 'PHASE')).toBe('Terminal, active, APN');
-  expect(wpnContactDetails(safe, own)!.fields.find(f => f.label === 'PHASE')?.value).toContain('APN');
-  const arm = shipView(ship, null, 42, undefined, [{ ...ours, type: 'arm', mode: eGuidanceMode.Infrared }]);
-  expect(field(arm, 'PHASE')).toBe('infrared, PN');
-  expect(wpnContactDetails(arm, own)!.fields.find(f => f.label === 'PHASE')?.value).toMatch(/\bPN\b/);
-  expect(field(view(true), 'FUSE')).toBe('Armed');
+  expect(field(safe, 'FUSE')).toBe('SAFE');
+  expect(field(safe, 'PHASE')).toBe('INIT ARH TPN');
+  expect(wpnContactDetails(safe, own)!.fields.find(f => f.label === 'PHASE')?.value).toContain('TPN');
+  const arm = readTelemetry(ship, { ...ours, type: 'arm', mode: eGuidanceMode.Infrared });
+  expect(field(arm, 'PHASE')).toBe('INIT IR PPN');
+  expect(wpnContactDetails(arm, own)!.fields.find(f => f.label === 'PHASE')?.value).toBe('INIT PPN');
+  expect(field(view(true), 'FUSE')).toBe('ARMED');
   // The enemy round (owner 2, launch 1) is not ours: no card for it.
   expect(navContactDetails(view(true), { kind: 'ownTorpedo', number: 1 })).toBeFalsy();
+});
+
+test.each([
+    ['sarh', eGuidanceMode.SemiActive, 'SARH', 'SARH'],
+    ['dual', eGuidanceMode.SemiActive, 'DUAL', 'SARH'],
+    ['dual', eGuidanceMode.Active, 'DUAL', 'ARH'],
+] as const)('the %s family is distinct from the %s receiver on both cards', (type, mode, family, channel) =>
+{
+    const round = { ...munition(7, 1, 2), type, mode };
+    for (const homing of [null, 88])
+    {
+        const model = ownView({ ...round, homing });
+        const nav = navContactDetails(model, own)!.fields;
+        const wpn = wpnContactDetails(model, own)!.fields;
+        for (const fields of [nav, wpn]) expect(fields.find(f => f.label === 'CLS')?.value).toContain(family);
+        const head = homing === null ? channel + ' SEARCH' : channel;
+        expect(wpn.find(f => f.label === 'HEAD')?.value).toBe(head);
+        expect(nav.find(f => f.label === 'PHASE')?.value).toContain(head);
+    }
+});
+
+test('the head can be in memory while the ship still supports the computer during boost', () =>
+{
+    const round = { ...munition(7, 1, 2), armed: true, mode: eGuidanceMode.SemiActive, seekerAcquired: true, homing: null,
+        aim: direction(0, 30), burning: true,
+        thrustPhase: eThrustPhase.Boost, guidanceState: eGuidanceState.Track, lastSource: eFixSource.Ship };
+    const model = ownView(round);
+    const card = wpnContactDetails(model, own)!;
+    expect(card.fields).toHaveLength(15);
+    const values = Object.fromEntries(card.fields.map(f => [f.label, f.value]));
+    expect(values).toMatchObject({ TYP: 'OWN TORPEDO', PHASE: 'MID TPN', HEAD: 'SARH MEM', GUIDE: 'SHIP TRK', FUSE: 'ARMED', ΔV: 'BOOST 7.00 KM/S' });
+    const nav = navContactDetails(model, own)!.fields;
+    expect(nav.find(f => f.label === 'PHASE')?.value).toBe('MID SARH MEM TPN');
+    const local = ownView({ ...round, mode: eGuidanceMode.Active, aim: { ...round.aim, close: true }, lastSource: eFixSource.Receiver, homing: 88, thrustPhase: eThrustPhase.Sprint });
+    const rows = wpnContactDetails(local, own)!.fields;
+    expect(Object.fromEntries(rows.map(f => [f.label, f.value]))).toMatchObject({
+        PHASE: 'TERM TPN', HEAD: 'ARH', GUIDE: 'HEAD TRK', ΔV: 'SPRINT 7.00 KM/S',
+    });
+    expect(local.torpedoes[0]).not.toHaveProperty('homing');
+    expect(local.torpedoes[0]).not.toHaveProperty('virtualHoming');
+});
+
+test('command guidance distinguishes a maintained range from ship bearings without revealing the source', () =>
+{
+    for (const rangeHeld of [true, false])
+    {
+        const model = ownView({ ...commandRound(), armed: true,
+            mode: eGuidanceMode.Command, lastSource: eFixSource.Ship, guidanceState: eGuidanceState.Track,
+            lastUpdate: 30, sourceTime: 30, rangedAt: rangeHeld ? 30 : 26, rangeHeld });
+        const fields = wpnContactDetails(model, own)!.fields;
+        expect(fields.find(f => f.label === 'LINK')?.value).toBe('00:12');
+        expect(fields.find(f => f.label === 'AGE')?.value).toBe(rangeHeld ? '00:12 / 00:12' : '00:12 / 00:16');
+        expect(fields.find(f => f.label === 'GUIDE')?.value).toBe(rangeHeld ? 'CMD TRK' : 'CMD PSV');
+        expect(fields.find(f => f.label === 'PHASE')?.value).toBe(rangeHeld ? 'TERM LP' : 'MID LP');
+    }
 });
 
 test('CMD telemetry distinguishes command loss from autonomous search on both stations', () => {
   const selection = { kind: 'ownTorpedo', number: 2 } as const;
   for (const mode of [eGuidanceMode.Command, null]) {
-    const model = ownView({ ...munition(7, 1, 2), type: 'cmd', size: eTubeSize.Heavy, homing: null, mode });
+    const model = ownView({ ...commandRound(), size: eTubeSize.Heavy, mode });
     const nav = navContactDetails(model, selection)!.fields;
     const wpn = wpnContactDetails(model, selection)!.fields;
-    expect(nav.find(row => row.label === 'PHASE')?.value).toBe(mode ? 'Command, PN' : 'Command lost, PN');
-    expect(wpn.find(row => row.label === 'PHASE')?.value).toBe(mode ? 'CMD PN' : 'NO CMD PN');
+    expect(nav.find(row => row.label === 'PHASE')?.value).toBe(mode ? 'INIT CMD LP' : 'INIT NO CMD LP');
+    expect(wpn.find(row => row.label === 'PHASE')?.value).toBe('INIT LP');
+    expect(wpn.find(row => row.label === 'HEAD')?.value).toBe('NONE');
+    expect(wpn.find(row => row.label === 'GUIDE')?.value).toBe(mode ? 'CUE' : 'NO CMD');
+    expect(wpn.find(row => row.label === 'TYP')?.value).toBe('OWN TORPEDO');
     expect(wpn.find(row => row.label === 'CLS')?.value).toBe('CMD-3');
   }
 });
 
-test('a click on the faint line of a PSV contact (held by a bearing) selects it, up to the contact', () => {
+test('a CMD round waiting after its last point reports that it needs a position', () => {
+  const model = ownView({ ...commandRound(), mode: null,
+    guidanceState: eGuidanceState.Waiting, lastSource: eFixSource.Ship });
+  const fields = wpnContactDetails(model, { kind: 'ownTorpedo', number: 2 })!.fields;
+  expect(fields.find(field => field.label === 'GUIDE')?.value).toBe('WAIT POS');
+  expect(fields.find(field => field.label === 'HEAD')?.value).toBe('NONE');
+});
+
+test('a contact with a place is selected at its place: no line leads to it', () => {
   const view = ownView();
   const at = view.own.pos;
   const held = { ...track, number: 40, mode: eTrackMode.Passive, pos: { x: at.x + 3_000, y: at.y }, sources: [eTrackSource.Infrared] as TrackView['sources'] };
   const firm = { ...track, number: 41, mode: eTrackMode.Tracking, pos: { x: at.x, y: at.y + 3_000 } };
   const plot = { ...view, torpedoes: [], tracks: [held, firm] };
-  // On the PSV line, halfway out: the contact.
-  expect(pickContact(plot, { x: at.x + 1_500, y: at.y + 3 }, 20)).toEqual({ kind: 'track', number: 40 });
-  // Beyond the contact the line ends; a tracked contact draws no line at all.
-  expect(pickContact(plot, { x: at.x + 4_500, y: at.y + 3 }, 20)).toBeNull();
+  expect(pickContact(plot, { x: at.x + 3_005, y: at.y + 3 }, 20)).toEqual({ kind: 'track', number: 40 });
+  expect(pickContact(plot, { x: at.x + 1_500, y: at.y + 3 }, 20)).toBeNull();
   expect(pickContact(plot, { x: at.x + 3, y: at.y + 1_500 }, 20)).toBeNull();
 });
 

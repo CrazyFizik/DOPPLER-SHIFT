@@ -1,11 +1,12 @@
 /** Section integrity, local equipment faults and ship loss. Durations use the simulation clock. */
+import { VesselSection } from '../VesselSection';
 import { orderCoast, setFlightEffectiveness } from './flightState';
 import type { SpaceShip } from './spaceShip';
-import type { SubSystem, UnitChange } from './subsystem';
+import { HULL_SECTIONS, type SubSystem, type UnitChange } from './subsystem';
 import { allUnits, powerAvailable, unitById, unitsInSection } from './units';
 import type { Vec2 } from '../vec';
 import { SIM_DT } from '../clock';
-import { eCrewStatus, eHitSide, eSection, eShipLoss, eUnitStatus } from './enums';
+import { eHitSide, eSection, eShipLoss, eUnitStatus } from './enums';
 import { DAMAGE_TUNING } from './damageTuning';
 
 export { DAMAGE_TUNING };
@@ -13,31 +14,30 @@ export { DAMAGE_TUNING };
 export function syncFlightUnits(ship: SpaceShip): void
 {
     const { computer, tank, mainEngine, rcs } = ship.units.flight;
-    const intact = !ship.weapons.destroyed;
+    const intact = !ship.Destroyed;
     if ((!intact || !computer.effectiveness()) && ship.helm.orderKind !== 'coast') orderCoast(ship.helm);
     const fed = intact && tank.effectiveness() > 0;
     // At the same throttle a damaged engine draws more propellant for less thrust.
     // F = flow × Ve. Install the same Ve in flight, fuel budgets and route forecasts.
     const exhaust = mainEngine.status === eUnitStatus.Damaged
-        ? DAMAGE_TUNING.damagedOutput / DAMAGE_TUNING.damagedFlow : 1;
+        ? DAMAGE_TUNING.damagedThrust / DAMAGE_TUNING.damagedFlow : 1;
     setFlightEffectiveness(ship.helm, fed ? mainEngine.effectiveness() : 0, fed ? rcs.effectiveness() : 0, exhaust);
 }
 
 /** A tender restores structure as well as the installations. Leave operator switches alone. */
 export function repairShip(ship: SpaceShip): void
 {
-    if (ship.weapons.destroyed) return;
+    if (ship.Destroyed) return;
     for (const unit of allUnits(ship.units)) unit.Restore();
-    ship.air = 1;
-    ship.airLossRate = 0;
+    ship.SetAirReserve(1, 0);
     applyUnitConsequences(ship);
 }
 
 export function needsRepair(ship: SpaceShip): boolean
 {
-    if (ship.weapons.destroyed) return false;
+    if (ship.Destroyed) return false;
     return ship.units.hull.structure.status === eUnitStatus.Damaged || ship.air < 1 || ship.airLossRate > 0
-        || allUnits(ship.units).some(unit => unit.destroyed || unit.fullRepair_s > 0);
+        || allUnits(ship.units).some(unit => unit.destroyed || unit.worn);
 }
 
 export function sectionMax(ship: SpaceShip, section: eSection): number
@@ -76,16 +76,14 @@ export function hitSide(ship: SpaceShip, from: Vec2, pose = ship.helm.s): eHitSi
 
 /**
  * Without a burst point (a test, a scripted hit), the side is drawn by each section's share of
- * the frame, and a beam hit by an even toss.
+ * the integrity, and a beam hit by an even toss.
  */
 function drawSide(ship: SpaceShip, random: () => number): eHitSide {
-  const shares = ship.units.hull.structure.spec.sectionShare;
-  // The validated layout supplies these keys; retain its order for deterministic damage rolls.
-  const sections = Object.keys(shares) as eSection[];
-  let roll = random();
-  let section = sections[sections.length - 1];
-  for (const candidate of sections) {
-    roll -= shares[candidate] ?? 0;
+  const { maxIntegrity, sectionIntegrity } = ship.units.hull.structure.spec;
+  let roll = random() * maxIntegrity;
+  let section: eSection = HULL_SECTIONS[HULL_SECTIONS.length - 1];
+  for (const candidate of HULL_SECTIONS) {
+    roll -= sectionIntegrity[candidate];
     if (roll <= 0) {
       section = candidate;
       break;
@@ -103,18 +101,16 @@ function change(unit: SubSystem, status = unit.status): UnitChange
 
 const NO_CHANGES: readonly UnitChange[] = Object.freeze([]);
 
-/** Simultaneous on all fittings, sequential within one. Report both boundaries on a long tick. */
+/** Simultaneous on all fittings. A repaired unit runs again, DAMAGED until a yard or a repair ship restores it. */
 export function stepUnitRepairs(ship: SpaceShip, dt: number): readonly UnitChange[]
 {
-    if (ship.weapons.destroyed || dt <= 0) return NO_CHANGES;
+    if (ship.Destroyed || dt <= 0) return NO_CHANGES;
     let changes: UnitChange[] | undefined;
     for (const unit of allUnits(ship.units))
     {
-        if (unit.nextRepair_s <= 0) continue;
-        const failed = unit.restart_s > 0;
+        if (unit.repair_s <= 0) continue;
         unit.AdvanceRepair(dt);
-        if (failed && unit.restart_s === 0) (changes ??= []).push(change(unit, eUnitStatus.Damaged));
-        if (unit.restore_s === 0) (changes ??= []).push(change(unit, eUnitStatus.Normal));
+        if (unit.repair_s === 0) (changes ??= []).push(change(unit));
     }
     if (!changes) return NO_CHANGES;
     applyUnitConsequences(ship);
@@ -123,7 +119,7 @@ export function stepUnitRepairs(ship: SpaceShip, dt: number): readonly UnitChang
 
 export function switchable(ship: SpaceShip, unit: SubSystem): boolean
 {
-    return !ship.weapons.destroyed && !unit.destroyed && !unit.restart_s
+    return !ship.Destroyed && !unit.destroyed && !unit.repair_s
         && unit !== ship.units.hull.structure && unitById(ship.units, unit.spec.installationId) === unit;
 }
 
@@ -147,24 +143,16 @@ export interface HitResult
 /** One common exposure, one independent event draw per local fitting. Sample work afterwards. */
 function applyInternalDamage(ship: SpaceShip, section: eSection, p: number, random: () => number): UnitChange[]
 {
-    // A fraction p of the affected fittings fail outright.
-    const failureThreshold = p * p;
-    const events: { unit: SubSystem; fault: eUnitStatus.Failure | eUnitStatus.Damaged }[] = [];
-    for (const unit of unitsInSection(ship.units, section))
-    {
-        if (unit === ship.units.hull.structure || unit.destroyed) continue;
-        const roll = random();
-        if (roll < p) events.push({ unit, fault: roll < failureThreshold ? eUnitStatus.Failure : eUnitStatus.Damaged });
-    }
-
+    const fittings = unitsInSection(ship.units, section).filter(unit => unit !== ship.units.hull.structure && !unit.destroyed);
+    const events = VesselSection.Faults(fittings, p, random);
     const { min, max } = DAMAGE_TUNING.repair_s;
     const factor = DAMAGE_TUNING.repairFactor[ship.repairDifficulty];
     const increment = () => factor * (min + random() * (max - min));
     const changed: UnitChange[] = [];
-    for (const { unit, fault } of events)
+    for (const { unit, grave } of events)
     {
         const before = unit.status;
-        unit.ApplyFault(fault, increment);
+        unit.ApplyFault(grave ? increment() + increment() : increment());
         if (unit.status !== before) changed.push(change(unit));
     }
     return changed;
@@ -174,22 +162,17 @@ function applyInternalDamage(ship: SpaceShip, section: eSection, p: number, rand
 export function applyShipDamage(ship: SpaceShip, points: number, random: () => number, from?: Vec2,
     time = ship.helm.timeTicks * SIM_DT, pose = ship.helm.s): HitResult | null
 {
-    if (ship.weapons.destroyed || !(points > 0)) return null;
+    if (ship.Destroyed || !(points > 0)) return null;
     const structure = ship.units.hull.structure;
     const side = from ? hitSide(ship, from, pose) : drawSide(ship, random);
     const section = SECTION_OF_SIDE[side];
-    const integrityBefore = structure.sections[section] ?? 0;
-    const structural = structure.AbsorbHit(section, points, random());
-    const internal = Math.max(0, points - structural);
-
+    const { structural, internal, failureProbability } = structure.TakeHit(section, points, random());
     const loss = lossOf(ship, section);
     if (loss) loseShip(ship, loss, time);
-    const p = !loss && integrityBefore > 0
-        ? Math.min(1, DAMAGE_TUNING.internalFactor * internal / integrityBefore) : 0;
-    const changed = p > 0 ? applyInternalDamage(ship, section, p, random) : [];
+    const changed = !loss && failureProbability > 0 ? applyInternalDamage(ship, section, failureProbability, random) : [];
     const casualty = changed.find(item => item.status === eUnitStatus.Failure) ?? changed[0];
-    ship.lastHit = loss === eShipLoss.Reactor ? change(ship.units.flight.mainEngine)
-        : casualty ?? { unit: structure.spec.installationId, section, status: structure.status };
+    ship.RecordHit(loss === eShipLoss.Reactor ? change(ship.units.flight.mainEngine)
+        : casualty ?? { unit: structure.spec.installationId, section, status: structure.status });
     if (changed.length) applyUnitConsequences(ship);
     return { side, section, structural, internal, changed, loss };
 }
@@ -207,30 +190,17 @@ function lossOf(ship: SpaceShip, section: eSection): eShipLoss | null
  * encounter plays the rest: the blast, the fragments, the countdowns.
  */
 export function loseShip(ship: SpaceShip, loss: eShipLoss, time = ship.helm.timeTicks * SIM_DT): void {
-  if (ship.loss !== null) return;
-  const structure = ship.units.hull.structure;
-  structure.Destroy();
-  ship.loss = loss;
-  ship.lossAt = time;
-  if (ship.crew.status === eCrewStatus.Aboard) {
-    const fatal = loss === eShipLoss.Reactor || loss === eShipLoss.Bow;
-    ship.crew.status = fatal ? eCrewStatus.Dead : eCrewStatus.Evacuating;
-    ship.crew.resolvedAt = fatal ? time : null;
-  }
-  if (loss === eShipLoss.Reactor) ship.reactorLost = true;
-  ship.transponder.Switch(false);
-  ship.beacon.Switch(false);
-  applyUnitConsequences(ship);
+  ship.Lose(loss, time);
 }
 
 /** A lasting effect of damage this tick, for the bridge's log. */
 export type ShipEffect = { kind: 'airLow' } | { kind: 'loss'; loss: eShipLoss };
 
-/** A damaged tank leaks even while coasting or deliberately switched off. */
+/** A struck tank leaks until it is restored: under repair, while coasting and when switched off. */
 export function leakRate(ship: SpaceShip): number
 {
     const tank = ship.units.flight.tank;
-    return tank.status === eUnitStatus.Damaged ? DAMAGE_TUNING.leakPerHour * tank.spec.capacity_t / 3_600 : 0;
+    return tank.worn && !tank.destroyed ? DAMAGE_TUNING.leakPerHour * tank.spec.capacity_t / 3_600 : 0;
 }
 
 /** Signed fraction per second. A sealed ship cannot lose air from a habitat fault alone. */
@@ -243,14 +213,13 @@ const NO_EFFECTS: readonly ShipEffect[] = Object.freeze([]);
 
 export function stepShipEffects(ship: SpaceShip, time: number, dt: number): readonly ShipEffect[]
 {
-    if (ship.weapons.destroyed || dt <= 0) return NO_EFFECTS;
-    const tank = ship.units.flight.tank;
-    const leak = leakRate(ship) * Math.min(tank.restore_s, dt);
+    if (ship.Destroyed || dt <= 0) return NO_EFFECTS;
+    const leak = leakRate(ship) * dt;
     if (leak > 0) ship.helm.s.propellant = Math.max(0, ship.helm.s.propellant - leak);
     const before = ship.air;
     if (before >= 1 && ship.airLossRate === 0) return NO_EFFECTS;
     const rate = airDrain(ship);
-    ship.air = before <= 0 ? 0 : Math.min(1, Math.max(0, before - rate * dt));
+    ship.SetAirReserve(before <= 0 ? 0 : before - rate * dt);
     if (ship.air > DAMAGE_TUNING.airLow) return NO_EFFECTS;
     const effects: ShipEffect[] = [];
     if (before > DAMAGE_TUNING.airLow) effects.push({ kind: 'airLow' });
@@ -266,20 +235,25 @@ export function stepShipEffects(ship: SpaceShip, time: number, dt: number): read
 /** What the units' state means for the ship's switches: a unit that is out takes its modes down. */
 export function applyUnitConsequences(ship: SpaceShip): void {
   const { avionics } = ship.units;
-  const lost = ship.weapons.destroyed;
+  const lost = ship.Destroyed;
   // The ship-service plant and shared SCRAM interlock feed every powered unit: a shutdown or
-  // lost plant disables them. The frame needs no power, and the distress beacon has its own
-  // battery, so an SOS still answers.
+  // lost plant disables them. The frame needs no power. The transponder and the distress beacon
+  // share a battery of their own: a power loss leaves both as the captain set them.
   const powered = !lost && powerAvailable(ship.units);
   for (const unit of allUnits(ship.units)) {
     unit.powered = powered || unit === ship.units.hull.structure;
   }
-  if (!powered && !ship.beacon.On) ship.transponder.Switch(false);
   // The search and fire-control radars are separate units: each failure takes down only its own.
-  // The fire-control radar also needs the CMS, which hands it the track.
+  // A failed CMS drops reception and automatic tracking. An already radiating aerial can keep its bearing.
   if (lost || avionics.radar.effectiveness() === 0) avionics.radar.SetOn(false);
-  if (lost || avionics.fireControl.effectiveness() === 0 || avionics.cms.effectiveness() === 0) avionics.fireControl.Disarm();
-  // The jammer belongs to the EW suite: only that unit takes it down.
+  if (lost || avionics.fireControl.effectiveness() === 0) avionics.fireControl.Disarm();
+  if (lost || avionics.cms.effectiveness() === 0) ship.StopReception();
+  if (ship.Cmee.Busy && !ship.Cmee.effectiveness()) ship.Cmee.Abort();
+  // The jammer and repeater belong to the EW suite: power loss drops jamming, failure aborts DRFM.
   if (lost || avionics.ew.effectiveness() === 0) ship.ew.jammer = false;
+  if (lost || avionics.ew.status === eUnitStatus.Failure || avionics.ew.status === eUnitStatus.Destroyed) {
+    ship.ew.drfm.ghosts = [];
+    ship.ew.drfm.until = 0;
+  }
   syncFlightUnits(ship);
 }

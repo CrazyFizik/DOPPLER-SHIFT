@@ -4,69 +4,58 @@ import { ePastEstimate } from './enums';
 // distances in km, accelerations in km/s².
 
 interface GuidanceTuning {
-  lostLifetime_s: number;
-  fuelOut_s: number;
   pursuitTime_s: number;
-  minimumClosing_kms: number;
   accelerationTau_s: number;
   pastEstimate: ePastEstimate;
   pastCheck_km: number;
   navigationConstant: number;
-  finalBurnRange_km: number;
-  midcourseReserve: number;
-  terminalReserve: number;
-  bearingAim_km: number;
 }
 
 /** Shared guidance settings keep configurable enum fields open to every declared member. */
 const GUIDANCE_TUNING: Readonly<GuidanceTuning> = {
-  /**
-   * A torpedo that held a target and lost it disarms and is lost if it has no fresh fix in this
-   * time, s: its life runs from the last fix, not from the launch. Half an hour covers a target
-   * that cuts its drive for a long coast and burns again, and keeps a round that lost its target
-   * from drifting across the sector indefinitely.
-   */
-  lostLifetime_s: 1800,
-  /**
-   * A torpedo whose Δv is spent coasts this long, its fuse still armed, then disarms, s: a round
-   * that spent its last Δv on terminal corrections still reaches a target it is closing on.
-   */
-  fuelOut_s: 120,
   /** Pure pursuit damps drift across the bearing in the launch frame. */
   pursuitTime_s: 5,
-  /** Keep some steering authority while separation is still increasing. */
-  minimumClosing_kms: 0.5,
   /** Time constant for smoothing changes in the reported velocity, in game seconds. */
   accelerationTau_s: 8,
-  /** A round past its estimate with no target in its seeker (ePastEstimate). */
+  /** Response after a supported CMD pass (ePastEstimate). */
   pastEstimate: ePastEstimate.Seek,
   /** Only evaluate a pass in the immediate vicinity of the estimate. */
   pastCheck_km: 200,
-  /** Proportional navigation constant. */
+  /** Default dimensionless gain for a PN computer without an override. */
   navigationConstant: 4,
-  /** All fitted motors switch budgets at this estimated distance, independent of receiver state. */
-  finalBurnRange_km: 3000,
-  /** Shares protected from optional acceleration. Corrections can still spend the reserve. */
-  midcourseReserve: 0.3,
-  terminalReserve: 0.15,
-  /** A torpedo fired at a bearing-only contact first aims this far along the bearing, km. */
-  bearingAim_km: 20_000,
 };
 
 export const WEAPON_TUNING = {
-  /** Torpedo guidance shared by every type (each type's numbers: torpedoBlueprints.ts). */
+  /** Shared flight deadlines in game seconds. Sensor updates never extend them. */
+  lifetime: {
+    /** Four hours from release, including unpowered flight and search. */
+    TTL_max_s: 14_400,
+    /** Ten minutes of drift once all propellant is spent. */
+    TTL_s: 600,
+  },
+  /** Common flight settings. TorpedoAssembly resolves each model from its fitted parts. */
   guidance: GUIDANCE_TUNING,
+  /** Nominal damage compares equal impact speeds on an S1 SARH scale. */
+  assembly: {
+    gravity_kms2: 0.00980665,
+    /** A straight departure from relative rest leaves the same Δv to cancel the gained speed. */
+    defaultApproachFraction: 0.5,
+    fragmentShare: 0.5,
+    referenceDamage: 100,
+    referenceSpeed_kms: 7,
+    dispersionSpeed_kms: 1.5,
+  },
   /**
-   * The fuse arms once the round is first this many of its fragment radii from its launcher (or
-   * the launcher is gone), and stays armed: its own burst cannot reach the ship that fired it.
+   * Arm at this many fragment radii from the moving launcher or when it is gone.
+   * Arming latches. The launcher can take fragments at the inclusive edge or on a return pass.
    */
   fuse: { armMargin: 1 },
   /**
-   * Torpedo tubes (how many: the ship blueprint): loading one takes `reload_s`; a salvo fires the
-   * ready tubes `salvoInterval_s` apart: half a game minute (half a second at x60), so the rounds
-   * string out along the track and the target's point defence meets them one at a time.
+   * A tube takes reload_s to refill. Each ship spaces all releases by salvoInterval_s,
+   * one game minute (one second at x60), including rapid key presses and AI orders.
+   * Different flight profiles can still cross after launch.
    */
-  tubes: { reload_s: 600, salvoInterval_s: 30 },
+  tubes: { reload_s: 600, salvoInterval_s: 60 },
   /**
    * A drive that goes up leaves `min`-`max` small fragments, each `rcsShare` of the hull's radar
    * cross-section, flung out fast (`spread_kms`, one sigma). Nothing else of the ship remains. In
@@ -76,6 +65,6 @@ export const WEAPON_TUNING = {
   fragments: { min: 10, max: 20, rcsShare: 0.02, spread_kms: 1, life_s: 86_400 },
   /** A hull broken in the middle: the stern piece, `rcsShare` of the cross-section, parts at `parting_kms`. */
   sternPiece: { rcsShare: 0.4, parting_kms: 0.02 },
-  /** Hull readouts are in percent of the structure's hit points (its full-load mass, t). */
+  /** Hull readouts express remaining section points as a percentage of the original frame total. */
   hull: { points: 100 },
 } as const;

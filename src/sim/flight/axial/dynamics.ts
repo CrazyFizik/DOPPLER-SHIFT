@@ -25,6 +25,8 @@ interface DriveRatings {
   exhaustVelocity: number;
   /** rad/s */
   maxTurnRate: number;
+  /** km/s². Commanded ceiling on main-drive acceleration; the drive's capability stays in `thrust`. */
+  accelLimit?: number;
 }
 
 /** M3 isolates the cost of pointing an axial engine. The nose slews at a bounded rate and the
@@ -51,7 +53,7 @@ export class ConstantMassAxial extends FlightModel<AxialState, AxialCommand> {
     if (propellant <= 0) {
       return 0;
     }
-    return this.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -63,7 +65,9 @@ export class ConstantMassAxial extends FlightModel<AxialState, AxialCommand> {
   }
 
   step(state: AxialState, command: AxialCommand, dt: number): FlightStep<AxialState> {
-    return stepAxial(state, command, dt, this.maxTurnRate, this.fullFlow, this.massLaw, this.ratings.exhaustVelocity, this.integrationMethod);
+    // The acceleration ceiling caps the flow at the entry mass.
+    const flowLimit = Math.min(this.fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.ratings.exhaustVelocity);
+    return stepAxial(state, command, dt, this.maxTurnRate, this.fullFlow, flowLimit, this.massLaw, this.ratings.exhaustVelocity, this.integrationMethod);
   }
 }
 
@@ -93,7 +97,7 @@ export class VariableMassAxial extends FlightModel<AxialState, AxialCommand> {
     if (propellant <= 0) {
       return 0;
     }
-    return this.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -105,17 +109,19 @@ export class VariableMassAxial extends FlightModel<AxialState, AxialCommand> {
   }
 
   step(state: AxialState, command: AxialCommand, dt: number): FlightStep<AxialState> {
-    return stepAxial(state, command, dt, this.maxTurnRate, this.fullFlow, this.massLaw, this.ratings.exhaustVelocity, this.integrationMethod);
+    // The acceleration ceiling caps the flow at the entry mass.
+    const flowLimit = Math.min(this.fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.ratings.exhaustVelocity);
+    return stepAxial(state, command, dt, this.maxTurnRate, this.fullFlow, flowLimit, this.massLaw, this.ratings.exhaustVelocity, this.integrationMethod);
   }
 }
 
 /** Compatibility composition. Pointing, ignition and saturation belong to the actuator;
  * the physics kernel receives only the executed turn and main-nozzle flow. */
 function stepAxial(
-  state: AxialState, command: AxialCommand, dt: number, maxTurnRate: number, fullFlow: number, massLaw: MassLaw,
+  state: AxialState, command: AxialCommand, dt: number, maxTurnRate: number, fullFlow: number, flowLimit: number, massLaw: MassLaw,
   exhaustVelocity: number, method: eIntegrationMethod,
 ): FlightStep<AxialState> {
-  const { actuation, saturation } = allocateAxialActuation(state, command, dt, maxTurnRate, fullFlow, massLaw, exhaustVelocity);
+  const { actuation, saturation } = allocateAxialActuation(state, command, dt, maxTurnRate, flowLimit, massLaw, exhaustVelocity);
   const next = stepAxialPhysics(state, actuation, dt, massLaw, method);
   let throttle = 0;
   if (next.fuelUsed > 0) {

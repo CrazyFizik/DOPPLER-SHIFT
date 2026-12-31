@@ -18,14 +18,13 @@ import { FLOAT32_EPSILON } from './flightPilot';
 //      below by its mirrored envelope. Blends remain feasible. Their trapezoidal angle sums
 //      gain the endpoint correction (c−1/2)·dt·(ω_N−ω_0), giving the exact reachable interval
 //      for the selected discrete rule. Reachability includes equivalent angles e+2πk.
-//      Apply the first step of the blend for the requested feasible horizon, or the shortest
-//      reachable horizon; its remaining rates form a feasible tail from the next state.
+//      For a booked turn follow a constant middle rate clipped by the two ramps.
+//      For immediate tracking blend the envelopes at the earliest possible endpoint.
 //
-// These helpers certify endpoint alignment, not permission to ignite. The legacy ticks
-// convention counts N−1 steps before that endpoint step. Callers own the force sample and
-// ignition policy: SIE thrust uses the entry bearing, so completing a slew at this tick's
-// endpoint prepares a later burn. M5/M6 adapt that horizon in their actuator helpers;
-// M7/M8 allocate main/RCS forces separately. Physical kernels perform the actual propagation.
+// Endpoint solvers count N−1 steps before the final step. The shared entry queries
+// count all N steps when a turn is required and zero when the nozzle can fire now.
+// SIE thrust uses the entry bearing. M7/M8 can translate on jets during a main-drive
+// slew. The physical kernels perform the actual propagation.
 // The hull sets authority limits. Angle and rate comparisons allow numerical roundoff.
 
 export interface AttitudeLimits {
@@ -35,6 +34,50 @@ export interface AttitudeLimits {
   rate: number;
   /** Weight of the exit rate in the angular position update; defaults to the trapezoidal 1/2. */
   positionWeight?: number;
+}
+
+interface AttitudeView
+{
+    heading: number;
+    angVel: number;
+    angularAccel: number;
+    turnRate: number;
+}
+
+/** Both torque-limited families use velocity-first attitude dynamics. */
+export function entryAttitudeLimits(view: AttitudeView): AttitudeLimits
+{
+    return { accel: view.angularAccel, rate: view.turnRate, positionWeight: 1 };
+}
+
+/** The nozzle samples the entry bearing. Already on target, it can fire
+ * while matching the requested rate. Otherwise finish the slew in the
+ * preceding dark ticks. The angular helper counts the last tick separately. */
+export function alignsAtEntry(view: AttitudeView, target: number, spin: number | undefined, wait: number, dt: number): boolean
+{
+    const limits = entryAttitudeLimits(view);
+    if (wait === 0)
+    {
+        return attitudeOnBearing(view.heading, target, limits, dt)
+            && (spin === undefined || Math.abs(view.angVel - spin) <= limits.accel * dt);
+    }
+    return attitudeAlignsIn(view.heading, view.angVel, target, spin, wait - 1, limits, dt);
+}
+
+export function coastTicksToEntry(view: AttitudeView, target: number, spin: number | undefined, dt: number): number
+{
+    if (alignsAtEntry(view, target, spin, 0, dt)) return 0;
+    return attitudeCoastTicks(view.heading, view.angVel, target, spin, entryAttitudeLimits(view), dt) + 1;
+}
+
+/** Continuous rest-to-rest slew in seconds. A rate-only hull has unbounded angular acceleration. */
+export function turnTime(angle: number, rate: number, alpha: number): number
+{
+    if (!angle) return 0;
+    if (!(rate > 0 && alpha > 0)) return Infinity;
+    if (!Number.isFinite(alpha)) return angle / rate;
+    const peak = Math.min(Math.sqrt(angle * alpha), rate);
+    return angle / peak + peak / alpha;
 }
 
 function positionWeight(limits: AttitudeLimits): number {
@@ -61,15 +104,18 @@ function longestSlew(limits: AttitudeLimits, dt: number): number {
   return (Math.PI / limits.rate + limits.rate / limits.accel) / dt + 2;
 }
 
-/** A computed slew can accumulate one wrapped-heading rounding per tick. Bound its use for
- * declaring alignment by the game's float32 resolution of one tick of angular control. */
 function tickRate(limits: AttitudeLimits, dt: number): number {
   return Math.min(limits.rate, limits.accel * dt);
 }
 
+/** One wrapped-coordinate rounding per sample, capped by half a float32
+ * spacing of a heading increment at the peak of a rest-to-rest half turn.
+ * A stored bearing sums many O(rate * dt) increments. The resolution of
+ * one angular impulse (O(alpha * dt^2)) belongs to the rate test below. */
 function headingRoundoff(limits: AttitudeLimits, dt: number): number {
   const accumulated = longestSlew(limits, dt) * Math.PI * Number.EPSILON;
-  const tickResolution = FLOAT32_EPSILON * tickRate(limits, dt) * dt / 2;
+  const peak = Math.min(limits.rate, Math.sqrt(Math.PI * limits.accel));
+  const tickResolution = FLOAT32_EPSILON * peak * dt / 2;
   return Math.min(accumulated, tickResolution);
 }
 
@@ -110,7 +156,7 @@ function envelopeSum(initialRate: number, targetRate: number, ticks: number, rat
   const firstFallTick = Math.max(lastRiseTick + 1, Math.min(ticks + 1, Math.ceil(fallStart)));
   const risingSum = lineSum(initialRate, rateStep, 0, lastRiseTick);
   const cappedSum = cap * Math.max(0, firstFallTick - lastRiseTick - 1);
-  const fallingSum = lineSum(targetRate + ticks * rateStep, -rateStep, firstFallTick, ticks);
+  const fallingSum = lineSum(targetRate, rateStep, 0, ticks - firstFallTick);
   return risingSum + cappedSum + fallingSum;
 }
 
@@ -235,7 +281,7 @@ function alignNow(angleError: number, angularVelocity: number, spin: number | un
   const slack = headingRoundoff(limits, dt);
   const weight = positionWeight(limits);
   if (limits.rate * dt + slack >= revolution - Math.abs(angleError)) {
-    // The endpoint rate w' fixes the travelled angle to (w+w')dt/2. This also works on a
+    // The two rate samples and position weight fix the travelled angle. This also works on a
     // coarse tick where the nose can cross the angle seam more than once.
     const rateStep = limits.accel * dt;
     let low = Math.max(-limits.rate, angularVelocity - rateStep);
@@ -251,23 +297,36 @@ function alignNow(angleError: number, angularVelocity: number, spin: number | un
     }
     angleError = angle;
   }
-  const angularAcceleration = (angleError - angularVelocity * dt) / (weight * dt * dt);
+  const impulse = limits.accel * dt;
+  const low = Math.max(-limits.rate, angularVelocity - impulse);
+  const high = Math.min(limits.rate, angularVelocity + impulse);
+  if (low > high) return null;
+  // End a slew at its requested rate when the integrated angle already
+  // fits. Once tracking at that rate, resolve the actual bearing error.
+  // Holding a small bias through a long axial burn accumulates transverse
+  // velocity. The alignment tolerance only certifies entry for ignition.
+  if (spin !== undefined && angularVelocity !== spin)
+  {
+      const bounded = Math.max(low, Math.min(high, spin));
+      const turn = angularDisplacement(angularVelocity, bounded, dt, limits);
+      if (Math.abs(spin - bounded) <= rateRoundoff(limits, dt) && Math.abs(angleError - turn) <= slack)
+      {
+          return { angVel: bounded, turn, aligned: true };
+      }
+  }
   let next = (angleError / dt - (1 - weight) * angularVelocity) / weight;
   if (weight === 0.5) {
     next = (2 * angleError) / dt - angularVelocity;
   }
-  const accelerationSlack = slack / (weight * dt * dt);
-  const rateSlack = slack / (weight * dt);
-  if (Math.abs(angularAcceleration) > limits.accel + accelerationSlack) {
+  next = Math.max(low, Math.min(high, next));
+  const turn = angularDisplacement(angularVelocity, next, dt, limits);
+  if (Math.abs(angleError - turn) > slack) {
     return null;
   }
-  if (Math.abs(next) > limits.rate + rateSlack) {
+  if (spin !== undefined && Math.abs(next - spin) > weight * impulse + rateRoundoff(limits, dt)) {
     return null;
   }
-  if (spin !== undefined && Math.abs(next - spin) > weight * limits.accel * dt + rateSlack) {
-    return null;
-  }
-  return { angVel: Math.max(-limits.rate, Math.min(limits.rate, next)), turn: angleError, aligned: true };
+  return { angVel: next, turn, aligned: true };
 }
 
 function clampRate(rate: number, limits: AttitudeLimits): number {
@@ -398,6 +457,41 @@ export function attitudeTurnsIn(angle: number, spinIn: number, spinOut: number |
   return angleInTicks(wrapAngle(angle), clampRate(spinIn, limits), terminalRate(spinOut, limits), ticks + 1, limits, dt) !== null;
 }
 
+/** The next rate must be reachable from the current rate and still allow
+ * the requested final rate in the remaining steps. */
+function firstRateInterval(initial: number, terminal: number, slots: number, step: number, rate: number): [number, number]
+{
+    return [
+        Math.max(initial - step, -rate, terminal - slots * step),
+        Math.min(initial + step, rate, terminal + slots * step),
+    ];
+}
+
+/**
+ * First rate on a bounded ramp, constant rate and final ramp. Pick a level
+ * p and clamp it at each node to the interval allowed by both end rates.
+ * When p is feasible at node 1, the initial ramp cannot clip it later.
+ * Relative to the terminal rate the remaining sum is then
+ *   sign(p-b) * sum(j=1..N-1) min(|p-b|, j*q),  q = alpha * dt.
+ * Its breakpoints k*q have area q*k*(2*N-1-k)/2. Invert the smaller
+ * quadratic root, then the linear interval. If p lies outside node 1's
+ * interval the first rate is that interval's corresponding endpoint.
+ */
+function scheduledRate(angle: number, initial: number, terminal: number, count: number, limits: AttitudeLimits, dt: number): number
+{
+    if (count === 1) return terminal;
+    const step = limits.accel * dt;
+    const slots = count - 1;
+    const [lower, upper] = firstRateInterval(initial, terminal, slots, step, limits.rate);
+    const debt = angle / dt - count * terminal - (1 - positionWeight(limits)) * (initial - terminal);
+    const area = Math.abs(debt) / step;
+    const centre = slots + 0.5;
+    const root = 2 * area / (centre + Math.sqrt(Math.max(0, centre * centre - 2 * area)));
+    const k = Math.min(slots - 1, Math.floor(root));
+    const level = terminal + Math.sign(debt) * (Math.abs(debt) - step * k * (k + 1) / 2) / (slots - k);
+    return Math.max(lower, Math.min(upper, level));
+}
+
 /**
  * One tick toward `target` (or, without a target, a rate-damping hold). `ticks` is how many dark
  * ticks the pilot plans before the burn: the nose lines up on exactly that tick when it can.
@@ -421,27 +515,24 @@ export function attitudeStep(heading: number, angVel: number, target: number | n
     }
   }
   const targetRate = terminalRate(spin, limits);
-  let tickCount = ticks + 1;
-  let angle = null;
   if (ticks > 0) {
-    angle = angleInTicks(angleError, angVel, targetRate, tickCount, limits, dt);
-  }
-  if (angle === null) {
-    const fastest = fastestHeadingSlew(angleError, angVel, targetRate, limits, dt);
-    if (!Number.isFinite(fastest.ticks)) {
-      return { angVel, turn: angVel * dt, aligned: false };
+    const count = ticks + 1;
+    const angle = angleInTicks(angleError, angVel, targetRate, count, limits, dt);
+    if (angle !== null) {
+      const next = scheduledRate(angle, angVel, targetRate, count, limits, dt);
+      return { angVel: next, turn: angularDisplacement(angVel, next, dt, limits), aligned: false };
     }
-    angle = fastest.angle;
-    tickCount = fastest.ticks;
   }
-  const rateStep = limits.accel * dt;
-  const [low, up] = reach(angVel, targetRate, tickCount, limits, dt);
-  let share = 1;
-  if (up > low) {
-    share = Math.max(0, Math.min(1, (angle - low) / (up - low)));
+  // With no feasible deadline, track the current bearing at the first
+  // reachable tick. Interpolation spends fractional tick slack across
+  // the whole slew, softening the first kick of a moving reference.
+  const fastest = fastestHeadingSlew(angleError, angVel, targetRate, limits, dt);
+  if (!Number.isFinite(fastest.ticks)) {
+    return { angVel, turn: angVel * dt, aligned: false };
   }
-  const upper = Math.min(angVel + rateStep, limits.rate, targetRate + (tickCount - 1) * rateStep);
-  const lower = Math.max(angVel - rateStep, -limits.rate, targetRate - (tickCount - 1) * rateStep);
+  const [low, up] = reach(angVel, targetRate, fastest.ticks, limits, dt);
+  const share = up > low ? Math.max(0, Math.min(1, (fastest.angle - low) / (up - low))) : 1;
+  const [lower, upper] = firstRateInterval(angVel, targetRate, fastest.ticks - 1, limits.accel * dt, limits.rate);
   const next = lower + share * (upper - lower);
   return { angVel: next, turn: angularDisplacement(angVel, next, dt, limits), aligned: false };
 }

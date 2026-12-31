@@ -64,7 +64,8 @@ test('a funded long STOP still ends at its marker after 15 minutes of simulated 
 
 test('a powered vernier STOP beyond the preview does not draw a ballistic ray until cutoff', function () {
   const ship = createFlightState(eFlightModelId.M8);
-  ship.s.vel = vec(4, 0);
+  // Twice the speed the commanded acceleration can cancel inside the 900 s preview.
+  ship.s.vel = vec(2 * ship.accelLimit * 900, 0);
   ship.s.heading = Math.PI;
   orderStop(ship);
   const track = createFlightForecast();

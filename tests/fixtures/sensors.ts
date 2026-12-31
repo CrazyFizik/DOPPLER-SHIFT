@@ -3,37 +3,36 @@ import { ContactCalls } from '../../src/sim/sensors/picture/ContactCalls';
 import { vi } from 'vitest';
 import { contact } from './hunter';
 import type { ContactRecord } from '../../src/sim/sensors/picture/ContactRecord';
-import type { RadarPlot } from '../../src/sim/sensors/radar';
+import type { IRadarPlot } from '../../src/sim/sensors/radar/RadarEcho';
 import { SIM_DT } from '../../src/sim/clock';
 import { createEncounter, stepEncounter, type Encounter } from '../../src/sim/ship/encounter';
 import { createFlightState } from '../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type Order, type SpaceShip } from '../../src/sim/ship/spaceShip';
-import type { Signature } from '../../src/sim/sensors/signature';
-import { searchSolidAngle, type Illumination } from '../../src/sim/sensors/radarEquation';
-import { RADARS } from '../../src/sim/sensors/radarBlueprints';
-import { hullRcs } from '../../src/sim/sensors/classifier';
+import { type ISignature, Signature } from '../../src/sim/sensors/signals/Signature';
+import { RadarEquation, type IIllumination } from '../../src/sim/sensors/radar/RadarEquation';
+import { RadarBlueprints } from '../../src/sim/sensors/catalog/RadarBlueprints';
 import { KESTREL_BLUEPRINT } from '../../src/sim/blueprints';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
 import { eSide } from '../../src/sim/ship/enums';
 import { eObjectKind, eEmitterKind } from '../../src/sim/sensors/enums';
 import { eFlightModelId, ePilotKind } from '../../src/sim/flight/enums';
 
 /** Kestrel's cross-section in profile, m²: the reference target of the sensor tests. */
-export const REFERENCE_RCS = hullRcs(KESTREL_BLUEPRINT);
+export const REFERENCE_RCS = Signature.HullRcs(KESTREL_BLUEPRINT);
 
 /** The corvette search set's illumination at `power` × its average power, on a full frame. */
-export const illumination = (power = 1, frame_s: number = SENSOR_TUNING.radar.scan_s): Illumination => ({
-  power_W: power * RADARS.mr25.averagePower_kW * 1_000, solidAngle_sr: searchSolidAngle(RADARS.mr25), frame_s,
-  band_GHz: RADARS.mr25.emission.band_GHz,
+export const illumination = (power = 1, frame_s: number = SensorTuning.radar.scan_s): IIllumination => ({
+  power_W: power * RadarBlueprints.Search.nsr400L.averagePower_kW * 1_000, solidAngle_sr: RadarEquation.SearchSolidAngle(RadarBlueprints.Search.nsr400L), frame_s,
+  band_GHz: RadarBlueprints.Search.nsr400L.emission.band_GHz,
 });
 
-export const at = (id: number, x: number, y: number, extra: Partial<Signature> = {}): Signature => ({
+export const at = (id: number, x: number, y: number, extra: Partial<ISignature> = {}): ISignature => ({
   id, kind: eObjectKind.Ship, pos: { x, y }, vel: { x: 0, y: 0 }, heading: Math.PI / 2, rcs: REFERENCE_RCS, aspectDependent: true, ir: 0,
   throttle: 0, radar: null, jammer: 0, drfm: null, ...extra,
 });
 
 /** A search radar on the air, as ESM hears it: the reference corvette set at `power`. */
-export const searching = (power = 1): Partial<Signature> => ({
+export const searching = (power = 1): Partial<ISignature> => ({
   radar: { power, channel: 0, ...illumination(power) },
   transmissions: [{ kind: eEmitterKind.Radar, power, params: { carrier_GHz: 9.4, prf_kHz: 1.2, pulse_us: 20 } }],
 });
@@ -93,7 +92,7 @@ export function preparedSolution(ship: SpaceShip): void {
 }
 
 /** An already established record for tests of the downstream UI. No second estimate or lifecycle. */
-export function prepareContact(ship: SpaceShip, plot: RadarPlot, time: number): void {
+export function prepareContact(ship: SpaceShip, plot: IRadarPlot, time: number): void {
   const data = bridgeFixture(ship);
   const previous = data.tracks.find(t => t.key === plot.objectId);
   const uncertainty = Math.hypot(plot.errAlong, plot.errCross);

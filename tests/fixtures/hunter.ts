@@ -1,3 +1,4 @@
+import { prepareBay } from './bay';
 import { KESTREL_BLUEPRINT } from '../../src/sim/blueprints';
 import { sandboxEnvironment } from '../../src/game/sandboxScene';
 import { AiCaptain, HUNTER_TUNING } from '../../src/sim/ai/hunter';
@@ -16,14 +17,7 @@ export function fixture(options: { reaction_s?: number; seed?: number } = {}) {
   // Loader and salvo rules are tested on a four-tube corvette, whatever the current design carries.
   const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: { ...KESTREL_BLUEPRINT, tubes: 4, loadout: { sarh: 10, arm: 6 } } }, captain);
   // SARH in every tube to start, the magazine adjusted (a ship sails with the types in turn).
-  for (const tube of ship.weapons.tubes) {
-    if (tube.loaded === 'arm') {
-      ship.weapons.stores.arm++;
-      ship.weapons.stores.sarh--;
-    }
-    tube.load = 'sarh';
-    tube.loaded = 'sarh';
-  }
+  prepareBay(ship, ship.Bay.Tubes.map(() => ({ load: 'sarh', loaded: 'sarh', readyAt: 0 })));
   return { patrol, ship, captain };
 }
 

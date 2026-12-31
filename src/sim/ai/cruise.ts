@@ -29,6 +29,13 @@ export class Cruise {
   target: Vec2 | null = null;
   phase: 'boost' | 'coast' | 'brake' = 'boost';
 
+  Clone(): Cruise {
+    const copy = new Cruise();
+    copy.target = this.target && { ...this.target };
+    copy.phase = this.phase;
+    return copy;
+  }
+
   /** Forget the leg (the next `to` starts a new one). */
   reset(): void {
     this.target = null;

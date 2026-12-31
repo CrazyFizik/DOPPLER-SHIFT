@@ -1,6 +1,6 @@
 import { hasRadialEstimate } from '../game/contactSelection';
 import { eTrackMode, eTrackStatus } from '../sim/sensors/enums';
-import { InformationLadder, type DisplayReading } from '../sim/sensors/InformationLadder';
+import { InformationLadder, type IDisplayReading } from '../sim/sensors/InformationLadder';
 import type { TrackView } from '../sim/ship/view';
 
 /** One bridge. Only the last visible frame can lend a graduation to the same contact lifetime. */
@@ -22,7 +22,7 @@ export class RadialDisplay
             if (track.reference !== undefined && track.radialDisplay) this._previous.set(track.reference, track);
     }
 
-    public static Read(track: TrackView, k: number, held?: DisplayReading | null): DisplayReading | null
+    public static Read(track: TrackView, k: number, held?: IDisplayReading | null): IDisplayReading | null
     {
         if (track.mode === eTrackMode.Datum || track.status === eTrackStatus.Lost || !hasRadialEstimate(track)
             || track.radialSigma === undefined) return null;

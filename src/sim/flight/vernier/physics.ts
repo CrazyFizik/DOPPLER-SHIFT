@@ -28,6 +28,8 @@ export interface VernierRatings {
   /** N m, whole installed rotation rating before the bank split. */
   maxTorque: number;
   maxTurnRate: number;
+  /** km/s². Commanded ceiling on main-drive acceleration; the drive's capability stays in `thrust`. */
+  accelLimit?: number;
 }
 
 /** Equal installed RCS halves serve translation and rotation. */

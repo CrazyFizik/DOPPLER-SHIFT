@@ -1,5 +1,8 @@
+import { direction } from './fixtures/guidance';
+import { placedRound } from './fixtures/weapons';
+import { Torpedo } from '../src/sim/weapons/torpedo/Torpedo';
 import { expect, test } from 'vitest';
-import { type SpaceShip, pdsAmmo, stockPds, stockTorpedoes } from '../src/sim/ship/spaceShip';
+import { createSpaceShip, PlayerHelm, type SpaceShip } from '../src/sim/ship/spaceShip';
 import { SECTOR_DEBRIS } from '../src/game/sandboxScene';
 import { advanceSectorFrame, createSectorRun as createRun, openMission, openMissions, radioCall, radioTimers, requestService, SECTOR_TUNING, sendSos, servicePoints, setSectorSimulationRate, tugMark } from '../src/game/sector';
 import { SIM_DT, TICKS_PER_SECOND } from '../src/sim/clock';
@@ -12,6 +15,7 @@ import { eGroupRole, eGroupTemplate } from '../src/sim/ai/enums';
 import { eObjectKind } from '../src/sim/sensors/enums';
 import { COMMAND_TUNING } from '../src/sim/ai/fleetCommand';
 import { encounterTime } from '../src/sim/ship/encounter';
+import { wear } from './fixtures/faults';
 
 const SECOND = Math.round(1 / SIM_DT);
 const createSectorRun = (flight?: Parameters<typeof createRun>[0], seed?: number) => createRun(flight, seed, TICKS_PER_SECOND);
@@ -65,7 +69,7 @@ test.each([1, 4, 7, 19, 33, 101])('seed %s keeps the opening clear of the base a
   const mark = openMissions(run)[0].point!;
   const zone = run.orders.find(order => order.kind === eMissionKind.Hunt)!;
   const near = (from: { x: number; y: number }) => Math.hypot(zone.point!.x - from.x, zone.point!.y - from.y) - zone.radius_km!;
-  // No Royal ship or patrol leg within the quiet radius of New Khiva.
+  // No Earth ship or patrol leg within the quiet radius of New Khiva.
   for (const ship of run.duel.encounter.ships.filter(ship => ship.identity.side === eSide.Red)) {
     expect(Math.hypot(ship.helm.s.pos.x, ship.helm.s.pos.y)).toBeGreaterThan(SECTOR_TUNING.baseSafe_km);
   }
@@ -156,7 +160,7 @@ test('clearing the first zone ends the round; the next round offers more tasks o
   expect(openMissions(run).filter(mission => ['hunt', 'destroy'].includes(mission.kind))).toHaveLength(2);
 });
 
-test('a Royal ship in distress calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
+test('an Earth ship in distress calls SOS on the open radio: captains answer it and Kestrel hears it', () => {
   const run = createSectorRun(undefined, 5);
   const boat = run.duel.encounter.ships.find(ship => ship.identity.shipType === eShipType.PatrolBoat)!;
   // Far from New Khiva, so the searcher has no guard ship in sight to attack instead.
@@ -231,13 +235,13 @@ test('a civilian destroyed costs a fine; a destroyed Kestrel ends the run', () =
 
 test('New Khiva replaces a missing CMD without overfilling the loaded families', () => {
   const run = createSectorRun();
-  const { weapons } = run.duel.player;
-  expect(weapons.stores.cmd).toBe(8);
-  weapons.stores.cmd--;
+  const { Bay: bay } = run.duel.player;
+  expect(bay.Stores.cmd).toBe(8);
+  bay.Issue({ ...run.duel.player.blueprint.loadout, cmd: 7 });
   run.torpedoClock_s = SECTOR_TUNING.resupply.torpedo_s - 1;
   advanceSectorFrame(run, SECOND);
-  expect(weapons.stores).toEqual({ sarh: 15, cmd: 8, arm: 7 });
-  expect(weapons.magazine).toBe(32);
+  expect(bay.Stores).toEqual({ sarh: 0, dual: 15, cmd: 8, arm: 7 });
+  expect(bay.Total).toBe(32);
 });
 
 test('Kestrel restocks only while slow at the anchorage', () => {
@@ -245,14 +249,14 @@ test('Kestrel restocks only while slow at the anchorage', () => {
   const { player } = run.duel;
   player.helm.s.pos = { x: 0, y: 0 };
   player.helm.s.vel = { x: 0, y: 0 };
-  stockTorpedoes(player, { sarh: 0, arm: 0 });
-  stockPds(player, 0);
+  player.Bay.Issue({});
+  player.Pds.Issue(0);
   advanceSectorFrame(run, SECOND);
   expect(run.docked).toBe(true);
   run.torpedoClock_s = SECTOR_TUNING.resupply.torpedo_s - 1;
   advanceSectorFrame(run, SECOND);
-  expect(player.weapons.magazine).toBe(1);
-  expect(pdsAmmo(player)).toBeGreaterThan(0);
+  expect(player.Bay.Total).toBe(1);
+  expect(player.Pds.Total).toBeGreaterThan(0);
   player.helm.s.vel = { x: 5, y: 0 };
   advanceSectorFrame(run, SECOND);
   expect(run.docked).toBe(false);
@@ -263,7 +267,7 @@ test.each([1, TICKS_PER_SECOND] as const)('base supply offsets a continuing tank
   setSectorSimulationRate(run, rate);
   const { player } = run.duel;
   const { tank } = player.units.flight;
-  tank.ApplyFault(eUnitStatus.Damaged, () => 1800);
+  wear(tank);
   const full = run.propellantCapacity;
   advanceSectorFrame(run, rate);
   expect(run.docked).toBe(true);
@@ -271,8 +275,23 @@ test.each([1, TICKS_PER_SECOND] as const)('base supply offsets a continuing tank
   player.helm.s.pos = { x: SECTOR_TUNING.anchorage.x + SECTOR_TUNING.dockRadius_km + 1, y: SECTOR_TUNING.anchorage.y };
   advanceSectorFrame(run, 30 * rate);
   expect(run.docked).toBe(false);
-  expect(player.helm.s.propellant).toBeCloseTo(full - 8.2 * 30 / 3600, 7);
-  expect(tank.restore_s).toBe(1769);
+  // A damaged tank leaks 1% of its capacity an hour.
+  expect(player.helm.s.propellant).toBeCloseTo(full - 0.01 * full * 30 / 3600, 7);
+  expect(tank.status).toBe('damaged');
+});
+
+test('the incident and fleet fine agree on a friendly hit', () => {
+  const run = createRun();
+  const { encounter, player } = run.duel;
+  const friend = createSpaceShip(990, { side: player.identity.side, hullNumber: 99 }, new PlayerHelm());
+  encounter.Join(friend);
+  friend.helm.s.pos = { x: -50_000, y: -50_000 };
+  friend.helm.s.vel = { x: 0, y: 0 };
+  placedRound(encounter, player.id, { x: -50_003, y: -50_000 }, 0, { armed: true });
+  advanceSectorFrame(run, 1);
+  expect(combatFeedback(encounter, player.id).map(entry => entry.text)).toContain('W01 HIT FRIENDLY');
+  expect(run.bulletins.find(line => line.report === eReport.Fined)?.text).toMatch(/^FLEET: FINE \d+, W01 HIT FRIENDLY$/);
+  expect(run.collateralHits).toBe(1);
 });
 
 test('a burst that strikes a neutral is logged and fined; every fifth such strike brings a warning letter', () => {
@@ -284,12 +303,12 @@ test('a burst that strikes a neutral is logged and fined; every fifth such strik
   const strike = (n: number) => {
     // An armed, spent round of ours 3 km from the trader: its fuse bursts at once.
     const at = trader.helm.s.pos;
-    encounter.torpedoes.push({
-      id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: n, trackNumber: 99, type: 'sarh', size: eTubeSize.Standard, mode: null, closest: null,
+    encounter.AddRounds(Torpedo.Restore({
+      id: encounter.AllocateRoundId(), ownerId: player.id, launchNumber: n, trackNumber: 99, type: 'dual', size: eTubeSize.Standard, mode: null, closest: null,
       pos: { x: at.x + 3, y: at.y }, vel: { ...trader.helm.s.vel }, launchVelocity: { ...trader.helm.s.vel }, deltaVLeft: 0, homing: null, seekerOn: false, burning: false,
-      aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: 0 }, launched: 0, armed: true,
-    });
-    trader.weapons.hull = 100;
+      aim: direction(Math.PI), launched: 0, armed: true,
+    }));
+    trader.units.hull.structure.SetIntegrityFraction(100 / 100);
     advanceSectorFrame(run, SECOND);
   };
   strike(1);
@@ -331,22 +350,23 @@ test('a supply tender meets Kestrel on the way to the anchorage, later the farth
   expect(near.services.supply).toBeUndefined();
   expect(near.bulletins.at(-1)!.report).toBe(eReport.ComeAlongside);
   // It arrives; Kestrel, 1,000 km off, is not served until she holds slow inside the dock radius.
-  stockTorpedoes(player, { sarh: 0, arm: 0 });
-  stockPds(player, 0);
-  player.ew.chaff = 0;
+  player.Bay.Issue({});
+  player.Pds.Issue(0);
+  player.ApplyOrder({ kind: 'chaff' });
+  expect(player.Cmee.Missing).toBe(1);
   player.helm.s.propellant /= 2;
   service.due_s = now(run);
   advanceSectorFrame(run, SECOND);
   expect(run.services.supply?.waiting).toBe(true);
-  expect(player.weapons.stores.sarh).toBe(0);
+  expect(player.Bay.Stores.dual).toBe(0);
   player.helm.s.pos = { ...service.point };
   player.helm.s.vel = { x: 0, y: 0 };
   advanceSectorFrame(run, SECOND);
   expect(run.services.supply).toBeUndefined();
-  expect(player.weapons.stores).toEqual(player.blueprint.loadout);
-  expect(player.weapons.magazine).toBe(32);
-  expect(player.ew.chaff).toBe(player.blueprint.ew.decoyKits);
-  expect(pdsAmmo(player)).toBeGreaterThan(0);
+  expect(player.Bay.Stores).toEqual({ sarh: 0, ...player.blueprint.loadout });
+  expect(player.Bay.Total).toBe(32);
+  expect(player.Cmee.Packs).toBe(player.blueprint.cmee.packs);
+  expect(player.Pds.Total).toBeGreaterThan(0);
   expect(player.helm.s.propellant).toBeCloseTo(run.propellantCapacity, 0);
   expect(run.bulletins.at(-1)!.report).toBe(eReport.SupplyComplete);
 });
@@ -357,8 +377,8 @@ test('a repair tender takes longer than a supply run and restores the hull and e
   const { player } = run.duel;
   player.helm.s.pos = { x: 5_000, y: 0 };
   player.helm.s.vel = { x: 0, y: 0 };
-  player.weapons.hull = 40;
-  player.units.avionics.radar.ApplyFault(eUnitStatus.Failure, () => 3600);
+  player.units.hull.structure.SetIntegrityFraction(40 / 100);
+  player.units.avionics.radar.ApplyFault(3600);
   requestService(run, eServiceKind.Supply);
   requestService(run, eServiceKind.Repair);
   expect(t.service.repair.prep_s).toBeGreaterThan(t.service.supply.prep_s);
@@ -367,7 +387,7 @@ test('a repair tender takes longer than a supply run and restores the hull and e
   player.helm.s.pos = { ...run.services.repair!.point };
   advanceSectorFrame(run, SECOND);
   expect(run.services.repair).toBeUndefined();
-  expect(player.weapons.hull).toBe(100);
+  expect(player.Hull).toBe(100);
   expect(player.units.avionics.radar.status).toBe('normal');
   // The supply tender is still on its way.
   expect(run.services.supply?.waiting).toBe(false);
@@ -437,7 +457,7 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
   expect(tugMark(run)!.label).toMatch(/^TUG REPAIR \d+ MIN$/);
   expect(tugMark(run)!.pos).toEqual(tugShip.helm.s.pos);
   expect(drive.destroyed).toBe(true);
-  run.duel.encounter.timeTicks = (run.tug!.RepairUntil_s - 1) * SECOND;
+  run.duel.encounter.RestoreClock((run.tug!.RepairUntil_s - 1) * SECOND);
   advanceSectorFrame(run, SECOND);
   expect(drive.status).toBe(eUnitStatus.Normal);
   expect(run.bulletins.at(-1)!.report).toBe(eReport.TugRepairComplete);
@@ -457,7 +477,7 @@ test('an SOS beacon gives Kestrel away and brings a tug that catches her drift a
   expect(run.duel.encounter.ships.some((ship) => ship.identity.name === 'Tug Bogatyr')).toBe(false);
 });
 
-test('a Royal ship that is only hit, not in distress, reports on the closed channel and sends no SOS', () => {
+test('an Earth ship that is only hit, not in distress, reports on the closed channel and sends no SOS', () => {
   const run = createSectorRun(undefined, 5);
   const boat = run.duel.encounter.ships.find(ship => ship.identity.shipType === eShipType.PatrolBoat)!;
   advanceSectorFrame(run, SECOND);
@@ -468,7 +488,7 @@ test('a Royal ship that is only hit, not in distress, reports on the closed chan
   expect(run.bulletins.some(entry => entry.kind === 'sos')).toBe(false);
 });
 
-test('New Khiva keeps a stationary garrison of Imperial corvettes', () => {
+test('New Khiva keeps a stationary garrison of Martian corvettes', () => {
   const run = createSectorRun(undefined, 3);
   const guard = run.duel.encounter.ships.filter(ship => ship.identity.side === eSide.Blue && ship !== run.duel.player);
   expect(guard).toHaveLength(SECTOR_TUNING.guard.ships);
@@ -476,11 +496,11 @@ test('New Khiva keeps a stationary garrison of Imperial corvettes', () => {
     expect(Math.hypot(ship.helm.s.pos.x - SECTOR_TUNING.anchorage.x, ship.helm.s.pos.y - SECTOR_TUNING.anchorage.y)).toBeLessThan(SECTOR_TUNING.guard.radius_km + 2 * SECTOR_TUNING.formationSpacing_km);
     expect(ship.identity.name.startsWith(run.duel.player.identity.name)).toBe(false);
   }
-  const group = run.imperial.groupOf(guard[0].id)!;
+  const group = run.republic.groupOf(guard[0].id)!;
   expect(group.role).toBe(eGroupRole.Patrol);
   expect(group.template).toBe(eGroupTemplate.Garrison);
   expect(group.members).toEqual(guard.map(ship => ship.id));
-  expect(run.imperial.groupOf(run.duel.player.id)).toBe(run.playerGroup);
+  expect(run.republic.groupOf(run.duel.player.id)).toBe(run.playerGroup);
   const berths = guard.map(ship => ({ ...ship.helm.s.pos }));
   advanceSectorFrame(run, 3 * SECOND);
   expect(guard.map(ship => ship.helm.s.pos)).toEqual(berths);
@@ -516,7 +536,7 @@ test('Kestrel calls on the fleet net as an AI captain does, and Fleet Command or
   const run = createSectorRun(undefined, 2);
   const player = run.duel.player;
   const lines = () => run.bulletins.map(line => line.text);
-  // READY with no fresh enemy report: a datum search round her, as a COMM task.
+  // READY with no fresh enemy report: a datum search round her, as a COM task.
   expect(radioCall(run, eRadioCall.Ready)).toBe(true);
   advanceSectorFrame(run, SECOND);
   expect(lines()).toContain(`${player.identity.name.toUpperCase()}: READY (0, 0)`);
@@ -524,7 +544,7 @@ test('Kestrel calls on the fleet net as an AI captain does, and Fleet Command or
   const search = openMissions(run).find(mission => mission.kind === eMissionKind.Patrol)!;
   expect(search.route).toHaveLength(COMMAND_TUNING.searchPoints + 1);
   // Patrolling, she is a free hunter: a contact on the net sends her to attack it.
-  run.imperial.intercepts.push({ kind: 'contact', from: 999, time: 1, pos: { x: 5_000, y: 0 }, uncertainty: 10, track: 1 });
+  run.republic.intercepts.push({ kind: 'contact', from: 999, time: 1, pos: { x: 5_000, y: 0 }, uncertainty: 10, track: 1 });
   advanceSectorFrame(run, SECOND);
   expect(openMissions(run).some(mission => mission.kind === eMissionKind.Patrol)).toBe(false);
   const attack = openMissions(run).find(mission => mission.kind === eMissionKind.Attack)!;
@@ -536,8 +556,7 @@ test('Kestrel calls on the fleet net as an AI captain does, and Fleet Command or
   // CONTACT needs a selected track with a position.
   expect(radioCall(run, eRadioCall.Contact, null)).toBe(false);
   // Out of torpedoes: recalled home. Arriving there completes the RTB.
-  for (const type of Object.keys(player.weapons.stores) as (keyof typeof player.weapons.stores)[]) player.weapons.stores[type] = 0;
-  for (const tube of player.weapons.tubes) tube.loaded = null;
+  player.Bay.Issue({});
   expect(radioCall(run, eRadioCall.Winchester)).toBe(true);
   advanceSectorFrame(run, SECOND);
   expect(lines()).toContain(`FLEET: ${player.identity.name.toUpperCase()}, RTB`);
@@ -546,7 +565,7 @@ test('Kestrel calls on the fleet net as an AI captain does, and Fleet Command or
   expect(run.missions.find(mission => mission.kind === eMissionKind.Rtb)?.status).toBe('done');
 });
 
-test('the opening patrol lies toward the nearest Royal outpost, its home', () => {
+test('the opening patrol lies toward the nearest Earth outpost, its home', () => {
   for (const seed of [1, 4, 11, 23]) {
     const run = createSectorRun(undefined, seed);
     const outpost = run.map.bases.filter(base => base.side === eSide.Red)
@@ -557,12 +576,12 @@ test('the opening patrol lies toward the nearest Royal outpost, its home', () =>
   }
 });
 
-test('a Royal garrison wakes in place and returns to the chart when the player leaves', () => {
+test('an Earth garrison wakes in place and returns to the chart when the player leaves', () => {
   const run = createSectorRun(undefined, 4);
   const g = SECTOR_TUNING.garrison;
   const base = run.map.bases.find(b => b.side === eSide.Red && b.garrison.length > 0 && b.kind === 'outpost')!;
   const before = base.garrison.map(group => group.length);
-  // No garrison at the start: every Royal base lies beyond the wake distance of New Khiva.
+  // No garrison at the start: every Earth base lies beyond the wake distance of New Khiva.
   advanceSectorFrame(run, SECOND);
   expect(run.garrisons).toHaveLength(0);
   const toBase = Math.atan2(base.pos.y, base.pos.x);

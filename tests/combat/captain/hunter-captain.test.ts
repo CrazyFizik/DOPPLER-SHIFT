@@ -1,6 +1,9 @@
+import '../../fixtures/coldShips';
+import { prepareBay, setTube } from '../../fixtures/bay';
+import { RoundReadout } from '../../../src/sim/weapons/reports/RoundReadout';
 import { bridgeFixture, preparedSolution, setFixtureEstimate } from '../../fixtures/sensors';
 import { fixture, onWatchDuel, stepHunterDuel, decisions, contact, KESTREL_IFF } from '../../fixtures/hunter';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { AiCaptain, HUNTER_TUNING, engagementChance, legToward } from '../../../src/sim/ai/hunter';
 import { seekerChance } from '../../../src/sim/ai/weaponChoice';
 import { SIM_DT } from '../../../src/sim/clock';
@@ -10,11 +13,26 @@ import { applyOrder, createSpaceShip, PlayerHelm, type Order } from '../../../sr
 import { ContactAffiliation } from '../../../src/sim/sensors/picture/ContactAffiliation';
 import { shipView } from '../../../src/sim/ship/view';
 import { weaponControls } from '../../../src/game/contactSelection';
-import { eShipTypeCode, eSide, eShipType, eStandardIdentity } from '../../../src/sim/ship/enums';
-import { eCategory, eTrackSource, eEmitterKind, eBroadcastRole, eFireControlMode } from '../../../src/sim/sensors/enums';
+import { eShipTypeCode, eSide, eShipType } from '../../../src/sim/ship/enums';
+import { eStandardIdentity, eCategory, eClosureSource, eDefenceReason, eTrackSource, eEmitterKind, eBroadcastRole, eFireControlMode } from '../../../src/sim/sensors/enums';
 import { placedRound } from '../../fixtures/weapons';
 
 
+
+test('a captain withdraws the old report and stops issuing combat orders on total CMS loss', () =>
+{
+    const { ship, captain } = fixture({ reaction_s: 0 });
+    bridgeFixture(ship).tracks = [contact(17, { pos: { x: 10_000, y: 0 }, radial: -2, iff: KESTREL_IFF })];
+    decisions(captain, ship, 1, true);
+    expect(captain.takeReports().some(report => report.kind === 'contact')).toBe(true);
+    expect(shipView(ship).lock).toBe(17);
+    ship.Cms.SetSwitchedOff(true);
+    const orders = decisions(captain, ship, 3, true);
+    expect(captain.engaged).toBe(false);
+    expect(shipView(ship).tracks).toEqual([]);
+    expect(orders.filter(order => ['launch', 'salvo', 'lock', 'fireControl', 'pursue'].includes(order.kind))).toEqual([]);
+    expect(captain.takeReports().map(report => report.kind)).toEqual(['lost']);
+});
 
 test('IFF outranks closer anonymous returns; loss clears the contact order and restores patrol', () => {
   // A trial captain goes out to its target at once (`reaction_s` 0): the choice of target is tested.
@@ -23,7 +41,7 @@ test('IFF outranks closer anonymous returns; loss clears the contact order and r
     iff: { name: 'Kestrel', shipType: eShipType.Corvette, prefix: eShipTypeCode.FS, pennant: 'F11', side: eSide.Blue } });
   bridgeFixture(ship).tracks = [contact(18, {}), known];
   const orders = captain.orders(ship);
-  expect(orders.filter(order => order.kind === 'lock')).toEqual([{ kind: 'lock', track: 17 }]);
+  expect(orders.filter(order => order.kind === 'lock')).toEqual([{ kind: 'lock', track: 17, reference: known.reference }]);
   for (const order of orders) applyOrder(ship, order);
   expect(shipView(ship).radar.fireControlOn).toBe(true);
   expect(shipView(ship).lock).toBe(17);
@@ -60,17 +78,22 @@ test('hunters listen first on an anonymous bearing while a formation searches fr
   expect(searches(true, 1)).toBe(64);
 });
 
-test('a tentative friendly or civilian operator alone rarely costs a hunter its silence', () => {
-  for (const idSide of [eSide.Red, eSide.Neutral]) {
-    let emissions = 0;
+test('hunters treat weak evidence for a neutral operator like any unknown', () => {
+  const probes = (idSide?: eSide, sideSure = false) => {
+    const emissions: number[] = [];
     for (let seed = 1; seed <= 32; seed++) {
       const { ship, captain } = fixture({ seed });
-      bridgeFixture(ship).tracks = [contact(5, { idSide, sideSure: false, identity: eStandardIdentity.Unknown })];
+      bridgeFixture(ship).tracks = [contact(5, { idSide, sideSure, identity: eStandardIdentity.Unknown })];
       const orders = decisions(captain, ship, 120, true);
-      if (orders.some(o => (o.kind === 'fireControl' || o.kind === 'radar') && o.on)) emissions++;
+      if (orders.some(o => (o.kind === 'fireControl' || o.kind === 'radar') && o.on)) emissions.push(seed);
     }
-    expect(emissions).toBeLessThan(2);
-  }
+    return emissions;
+  };
+  const unknown = probes();
+  expect(unknown.length).toBeGreaterThan(20);
+  expect(probes(eSide.Neutral)).toEqual(unknown);
+  expect(probes(eSide.Neutral, true).length).toBeLessThan(2);
+  expect(probes(eSide.Red).length).toBeLessThan(2);
 });
 
 test('leaders and wings take fewer risks on the same uncertain contact, and only the leader routinely probes', () => {
@@ -110,7 +133,7 @@ test('a seeker warning takes one scripted escape leg and the EW suite even witho
     }
   }
   expect(orders.filter(o => o.kind === 'goTo')).toEqual([{ kind: 'goTo', point: patrol[2] }]);
-  // One decoy kit per alarm, the jammer and the DRFM: the suite answers a seeker.
+  // A sustained alarm gets one CMEE pack alongside the jammer and DRFM.
   expect(orders.filter(o => o.kind === 'chaff')).toHaveLength(1);
   expect(orders.some(o => o.kind === 'drfm')).toBe(true);
   expect(ship.ew.jammer).toBe(true);
@@ -142,19 +165,19 @@ test('under a seeker warning the captain can escape firing or escape dark', () =
   expect(dark).toBeGreaterThan(0);
 });
 
-test('support, target change and going dark all remain possible; rounds and threats change only their weights', () => {
-  const sample = (support: boolean, threat: boolean) => {
+test('DUAL support, transfer and silence remain weighted choices after an alarm', () => {
+  // Hold the contact error where correlated single-FOV capture gives moderate weight. Also retain a poorly located contact.
+  const sample = (support: boolean, threat: boolean, error = 200) => {
     const counts = { keep: 0, change: 0, dark: 0 };
     for (let seed = 1; seed <= 400; seed++) {
       const { ship, captain } = fixture({ reaction_s: 0, seed });
       bridgeFixture(ship).tracks = [
-        contact(17, { pos: { x: 10_000, y: 0 }, uncertainty: Math.sqrt(2 * 500 ** 2), iff: KESTREL_IFF }),
+        contact(17, { pos: { x: 10_000, y: 0 }, uncertainty: error, iff: KESTREL_IFF }),
         contact(18, { pos: { x: 3_000, y: 0 }, iff: { ...KESTREL_IFF, pennant: 'F12' } }),
       ];
       const encounter = createEncounter(1, [ship]);
-      const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 10);
-      Object.assign(round, { trackNumber: 17, seekerOn: true, homing: null });
-      ship.weapons.rounds = support ? [round] : [];
+      const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 5, { type: 'dual', trackNumber: 17, seekerOn: true });
+      ship.PublishTelemetry(support ? [RoundReadout.Capture(round)] : []);
       ship.rwr.seeker = threat;
       for (const order of captain.orders(ship)) applyOrder(ship, order);
       if (ship.sensors.radar.lock === 17) counts.keep++;
@@ -167,6 +190,10 @@ test('support, target change and going dark all remain possible; rounds and thre
     return counts;
   };
   const unsupported = sample(false, false), supported = sample(true, false), threatened = sample(true, true);
+  // The lit footprint spans the approach, so test a genuinely poor bearing at this range.
+  const blurred = sample(true, false, Math.hypot(2500, 2500));
+  expect(blurred.change).toBeGreaterThan(blurred.keep);
+  expect(blurred.keep).toBeLessThan(supported.keep);
   expect(supported.keep).toBeGreaterThan(unsupported.keep);
   expect(supported.keep).toBeGreaterThan(supported.change);
   expect(supported.change).toBeGreaterThan(0);
@@ -184,9 +211,8 @@ test('another salvo at the same contact does not reset LOCK; a dark decision nev
     applyOrder(ship, { kind: 'fireControl', on: true });
     applyOrder(ship, { kind: 'lock', track: 17 });
     const encounter = createEncounter(1, [ship]);
-    const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 10);
-    round.trackNumber = 17;
-    ship.weapons.rounds = [round];
+    const round = placedRound(encounter, ship.id, { x: 1_000, y: 0 }, 5, { type: 'sarh', trackNumber: 17 });
+    ship.PublishTelemetry([RoundReadout.Capture(round)]);
     for (let decision = 0; decision < 2; decision++) {
       const orders = decisions(captain, ship, 1, true);
       if (!orders.some(order => order.kind === 'launch')) continue;
@@ -198,19 +224,20 @@ test('another salvo at the same contact does not reset LOCK; a dark decision nev
   expect(launched).toBeGreaterThan(80);
 });
 
-test('a damaged captain releases one paired kit for a sustained alarm', () => {
+test('a damaged captain releases one CMEE pack for a sustained alarm', () => {
   const { ship } = fixture();
   const encounter = createEncounter(1, [ship]);
   ship.units.hull.structure.SetIntegrityFraction(40 / ship.units.hull.structure.spec.maxIntegrity);
-  const initial = ship.ew.chaff;
+  const initial = ship.Cmee.Packs;
   for (let i = 0; i < 180 / SIM_DT; i++) {
     ship.rwr.seeker = true;
     stepEncounter(encounter, SIM_DT);
-    if (i === 0) expect(encounter.environment.objects.map(object => object.kind)).toEqual(['chaff', 'flare']);
+    if (i === 0) expect(encounter.environment.objects).toHaveLength(0);
   }
-  // One kit for the whole alarm: its chaff and flare both still drift (a flare lasts 900 s).
-  expect(ship.ew.chaff).toBe(initial - 1);
-  expect(encounter.environment.objects.map(object => object.kind)).toEqual(['chaff', 'flare']);
+  // A sustained warning must not drain the magazine after the post-release guard.
+  expect(ship.Cmee.Packs).toBe(initial - 1);
+  expect(encounter.environment.objects.map(object => object.kind)).toEqual(
+    Array.from({ length: ship.blueprint.cmee.charges }, () => ['chaff', 'flare']).flat());
 });
 
 test('a friendly signed track moving quickly past a silent patrol leaves its orders intact', () => {
@@ -222,14 +249,14 @@ test('a friendly signed track moving quickly past a silent patrol leaves its ord
 
 test('fixed navigation broadcasts are charted, not contacts, and provoke no SEARCH', () => {
   const duel = onWatchDuel();
-  const magazine = duel.raider.weapons.magazine;
+  const magazine = duel.raider.Bay.Total;
   duel.playerHelm.push({ kind: 'transponder', on: false });
   for (let i = 0; i < 40 / SIM_DT; ++i) stepHunterDuel(duel);
   for (const ship of [duel.player, duel.raider]) {
     expect(shipView(ship, null, duel.encounter.tick * SIM_DT).tracks.some(track => track.broadcastRole === eBroadcastRole.Nav)).toBe(false);
   }
   expect(duel.raider.sensors.radar.on).toBe(false);
-  expect(duel.raider.weapons.magazine).toBe(magazine);
+  expect(duel.raider.Bay.Total).toBe(magazine);
 });
 
 test('the captain spares known civilians and allies; the player may fire on anyone', () => {
@@ -247,13 +274,13 @@ test('the captain spares known civilians and allies; the player may fire on anyo
   const radar = { ...view.radar, fireControlOn: true, fireControlMode: eFireControlMode.Track, fireControlReady: true };
   for (const n of [1, 2, 3]) expect(weaponControls({ ...view, radar, lock: n }, { kind: 'track', number: n }).fireReason).toBe('');
   for (const n of [1, 2, 3]) applyOrder(ship, { kind: 'launch', track: n });
-  expect(ship.weapons.launches).toEqual([1, 2, 3].map(track => ({ track, reference: 10 + track, tube: null })));
+  expect(ship.Wcs.Launches).toEqual([1, 2, 3].map(track => ({ track, reference: 10 + track, tube: null })));
 });
 
 test('the captain fires an ARM at a hostile radar or jammer heard only on ESM, from the tube that holds it', () => {
   for (const emitter of [eEmitterKind.Radar, eEmitterKind.Jammer] as const) {
     const { ship, captain } = fixture({ reaction_s: 0 });
-    ship.weapons.tubes[3] = { load: 'arm', loaded: 'arm', readyAt: 0 };
+    setTube(ship, 3, { load: 'arm', loaded: 'arm', readyAt: 0 });
     const target = contact(9, { pos: null, sources: [eTrackSource.Esm], emitter, errCross: 0.2 * Math.PI / 180, iff: KESTREL_IFF });
     bridgeFixture(ship).tracks = [target];
     const orders: Order[] = [];
@@ -263,33 +290,32 @@ test('the captain fires an ARM at a hostile radar or jammer heard only on ESM, f
       orders.push(...captain.orders(ship));
     }
     const launches = orders.filter(order => order.kind === 'launch');
-    expect(launches).toEqual([{ kind: 'launch', track: 9, tube: 3 }]);
+    expect(launches).toEqual([{ kind: 'launch', track: 9, reference: target.reference, tube: 3 }]);
   }
 });
 
 test('a silent contact draws no ARM, and a SARH needs a range', () => {
   const { ship, captain } = fixture();
-  ship.weapons.tubes[3] = { load: 'arm', loaded: 'arm', readyAt: 0 };
+  setTube(ship, 3, { load: 'arm', loaded: 'arm', readyAt: 0 });
   bridgeFixture(ship).tracks = [contact(9, { pos: null, sources: [eTrackSource.Infrared], errCross: 0.2 * Math.PI / 180, iff: KESTREL_IFF })];
   expect(captain.orders(ship).some(order => order.kind === 'launch')).toBe(false);
 });
 
 test('out of contact the captain shares its tubes by the mix aboard; in contact it never unloads a torpedo', () => {
   const { ship, captain } = fixture();
-  ship.weapons.stores = { sarh: 2, arm: 6, cmd: 0 };
+  prepareBay(ship, ship.Bay.Tubes, { sarh: 2, arm: 6, cmd: 0 });
   // Aboard: 6 SARH (4 in the tubes) and 6 ARM: two tubes each.
   const orders = captain.orders(ship).filter(order => order.kind === 'tubeLoad');
   expect(orders).toEqual([{ kind: 'tubeLoad', tube: 2, type: 'arm' }, { kind: 'tubeLoad', tube: 3, type: 'arm' }]);
 
   const engaged = fixture();
-  engaged.ship.weapons.stores = { sarh: 2, arm: 6, cmd: 0 };
+  prepareBay(engaged.ship, engaged.ship.Bay.Tubes, { sarh: 2, arm: 6, cmd: 0 });
   bridgeFixture(engaged.ship).tracks = [contact(17, { key: -15, pos: { x: 30_000, y: 0 }, iff: KESTREL_IFF })];
   expect(engaged.captain.orders(engaged.ship).some(order => order.kind === 'tubeLoad')).toBe(false);
 });
 
 test('with fire control maintained, the roulette fires a lone shot with its seeker chance', () => {
-  // A SARH track with an 800 km error: the only shot, fired with the chance the shot model gives
-  // it (weaponChoice.seekerChance), whatever that is.
+  // A moderately uncertain track keeps both outcomes common enough to test the draw.
   let fired = 0;
   let chance = 0;
   let eligible = 0;
@@ -297,7 +323,8 @@ test('with fire control maintained, the roulette fires a lone shot with its seek
   for (let seed = 1; seed <= runs; seed++) {
     const ship = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), new PlayerHelm());
     const captain = new AiCaptain([{ x: 0, y: 0 }], 0, seed, { reaction_s: 0 });
-    const error = 800;
+    ship.Bay.Issue({ sarh: 1 });
+    const error = 300;
     preparedSolution(ship);
     bridgeFixture(ship).tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, uncertainty: error, iff: KESTREL_IFF })];
     chance = seekerChance('sarh', shipView(ship, null, 0).tracks[0], ship);
@@ -314,6 +341,36 @@ test('with fire control maintained, the roulette fires a lone shot with its seek
   expect(eligible).toBeGreaterThan(0.7 * runs);
   expect(fired / eligible).toBeGreaterThan(chance - 0.08);
   expect(fired / eligible).toBeLessThan(chance + 0.08);
+});
+
+test('a prospective SARH lock cannot force a low-quality CMD shot', () =>
+{
+    const attempts = 128;
+    const launches = (errCross: number) =>
+    {
+        let fired = 0;
+        for (let seed = 1; seed <= attempts; seed++)
+        {
+            const { ship, captain } = fixture({ seed, reaction_s: 0 });
+            prepareBay(ship, ship.Bay.Tubes.map((tube, i) => i ? tube : { load: 'cmd', loaded: 'cmd', readyAt: 0 }),
+                { sarh: 6, cmd: 2, arm: 0 });
+            bridgeFixture(ship).tracks = [contact(17, {
+                key: -15, iff: KESTREL_IFF, errCross, uncertainty: Math.hypot(1, errCross), rangeHeld: true, rangePeriod: 10,
+            })];
+            // The beam can be ordered, but there have been no illumination returns yet.
+            const orders = decisions(captain, ship, 2, true);
+            for (const order of orders) if (order.kind === 'launch')
+            {
+                expect(order.tube).toBe(0);
+                fired++;
+            }
+        }
+        return fired;
+    };
+    const broad = launches(50), precise = launches(1);
+    expect(broad).toBeGreaterThan(0);
+    expect(broad).toBeLessThan(attempts / 3);
+    expect(precise).toBeGreaterThan(2 * attempts / 3);
 });
 
 test('a crew needs time for a fire solution: the first salvo comes after a scattered delay, not at once', () => {
@@ -352,7 +409,7 @@ test('a seeker on a captain in contact: it evades or fights on by chance, and th
     // A trial captain (`reaction_s` 0) is in contact at the first decision.
     const { ship, captain } = fixture({ seed, reaction_s: 0 });
     // Hold weapons on cooldown while testing the helm independently.
-    ship.weapons.lastLaunch_s = 0;
+    vi.spyOn(ship, 'Wcs', 'get').mockReturnValue(Object.freeze({ ...ship.Wcs, LastLaunch: 0 }));
     bridgeFixture(ship).tracks = [contact(17, { key: -15, pos: { x: 3_000, y: 0 }, iff: KESTREL_IFF })];
     decisions(captain, ship, 1, true);
     // In contact long enough for a new choice; then the seeker.
@@ -406,17 +463,17 @@ test('willingness to engage uses the observer’s estimates and distinguishes an
   const ordered = [
     chance(eStandardIdentity.AssumedFriend, eSide.Red),
     chance(eStandardIdentity.Neutral, eSide.Neutral),
-    chance(eStandardIdentity.Unknown, eSide.Neutral),
     chance(eStandardIdentity.Unknown),
     chance(eStandardIdentity.Suspect, eSide.Blue),
-    chance(eStandardIdentity.Unknown, undefined, true),
     chance(eStandardIdentity.Hostile, eSide.Blue),
   ];
   expect(ordered[0]).toBeGreaterThan(0);
   for (let i = 1; i < ordered.length; i++) expect(ordered[i]).toBeGreaterThan(ordered[i - 1]);
   expect(ordered.at(-1)).toBeGreaterThan(0.98);
   expect(ordered.at(-1)).toBeLessThan(1);
-  expect(chance(eStandardIdentity.Neutral, eSide.Neutral, true)).toBeGreaterThan(ordered[0]);
+  for (const identity of Object.values(eStandardIdentity)) {
+    if (identity !== eStandardIdentity.Friend) expect(chance(identity, undefined, true)).toBe(ordered.at(-1));
+  }
   const cloud = { ...hold, inert: true, category: eCategory.Decoy };
   expect(engagementChance(cloud, new ContactAffiliation(cloud, eSide.Red), false)).toBe(0);
 });
@@ -460,7 +517,7 @@ test('DRFM weighs the observed source once per sustained lock and revises the de
     expect(counts[3]).toBeGreaterThan(235);
 });
 
-test('a friendly beam cannot suppress a second warning or trigger DRFM through the evade state', () =>
+test('friendly ICW permits self-protection without overriding another warning', () =>
 {
     const { ship, patrol } = fixture();
     bridgeFixture(ship).tracks = [
@@ -469,7 +526,7 @@ test('a friendly beam cannot suppress a second warning or trigger DRFM through t
     ];
     ship.rwr.launch = true;
     ship.rwr.launchBearings = [0];
-    let unknown = 0;
+    let friendly = 0;
     let enemy = 0;
     let unattributedAttack = 0;
     for (let seed = 1; seed <= 128; seed++)
@@ -482,15 +539,15 @@ test('a friendly beam cannot suppress a second warning or trigger DRFM through t
         ship.rwr.launchReferences = [];
         if (responds()) unattributedAttack++;
         ship.rwr.launchReferences = [31];
-        expect(responds()).toBe(false);
+        const selfProtection = responds();
+        if (selfProtection) friendly++;
         ship.rwr.lock = true;
         ship.rwr.lockBearings = [Math.PI / 2];
-        if (responds()) unknown++;
+        expect(responds()).toBe(selfProtection);
         ship.rwr.lockReferences = [35];
         if (responds()) enemy++;
     }
-    expect(unknown).toBeGreaterThan(0);
-    expect(unknown).toBeLessThan(40);
+    expect(friendly).toBe(unattributedAttack);
     expect(unattributedAttack).toBeGreaterThan(95);
     expect(enemy).toBeGreaterThan(115);
 });
@@ -534,4 +591,43 @@ test('an identified public design with an unknown operator still merits a closer
   const orders = decisions(captain, ship, 200, true);
   expect(orders.some(o => o.kind === 'lock' && o.track === 6)).toBe(true);
   expect(orders.some(o => o.kind === 'launch')).toBe(false);
+});
+
+test('a captain evades and deploys countermeasures on radar-detected inbound ordnance without RWR', () => {
+  const { ship, captain } = fixture({ reaction_s: 0 });
+  const distant = {
+    reference: 91, number: 9, rangeHeld: true, measuredAt: 0, validUntil: 20,
+    centre: { x: 4_000, y: 0 }, range: 4_000, bearing: 0, uncertainty: 10, radial: -4,
+    category: eCategory.Ordnance, identity: eStandardIdentity.Unknown,
+    closure: eClosureSource.Doppler, reason: eDefenceReason.Inbound,
+  };
+  const defence = vi.spyOn(ship.Cms, 'Defence', 'get').mockReturnValue([distant]);
+  // Beyond inboundAlert_km, do not waste decoys early.
+  let orders = decisions(captain, ship, 2, true);
+  expect(orders.some(o => o.kind === 'chaff')).toBe(false);
+  expect(ship.ew.jammer).toBe(false);
+
+  // Inside inboundAlert_km with zero RWR warning (silent CMD or passive ARM): evade, drop chaff/flare and jam, no blind DRFM.
+  defence.mockReturnValue([{ ...distant, centre: { x: 800, y: 0 }, range: 800 }]);
+  orders = decisions(captain, ship, 2, true);
+  expect(orders.filter(o => o.kind === 'chaff')).toHaveLength(1);
+  expect(orders.some(o => o.kind === 'drfm')).toBe(false);
+  expect(ship.ew.jammer).toBe(true);
+  expect(captain.engaged).toBe(true);
+});
+
+test('a standalone captain without a patrol route jinks perpendicular to an inbound threat', () => {
+  const { ship } = fixture({ reaction_s: 0 });
+  const captain = new AiCaptain([], 0, 17);
+  vi.spyOn(ship.Cms, 'Defence', 'get').mockReturnValue([{
+    reference: 92, number: 10, rangeHeld: true, measuredAt: 0, validUntil: 20,
+    centre: { x: 600, y: 0 }, range: 600, bearing: 0, uncertainty: 5, radial: -5,
+    category: eCategory.Ordnance, identity: eStandardIdentity.Unknown,
+    closure: eClosureSource.Doppler, reason: eDefenceReason.Inbound,
+  }]);
+  const orders = decisions(captain, ship, 1, true);
+  const move = orders.find((o): o is Extract<Order, { kind: 'goTo' }> => o.kind === 'goTo');
+  expect(move).toBeDefined();
+  expect(Math.abs(move!.point.x - ship.helm.s.pos.x)).toBeLessThan(1e-6);
+  expect(Math.abs(move!.point.y - ship.helm.s.pos.y)).toBeCloseTo(HUNTER_TUNING.leg_km, 4);
 });

@@ -1,13 +1,13 @@
-import type { ContactSelection } from '../game/contactSelection';
+import { CmsTuning } from '../sim/sensors/units/CmsTuning';
+import { visibleSelection, type ContactSelection } from '../game/contactSelection';
 import { ContactReadout, type IContactField } from './ContactReadout';
 import { contactIdentity } from '../game/contactIdentity';
 import { CONTACT_COLORS } from '../render/tracks';
-import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
-import { commandOnly } from '../sim/weapons/torpedoBlueprints';
+import { TorpedoCatalogue } from '../sim/weapons/catalog/TorpedoCatalogue';
 import { ContactSymbol } from '../game/ContactSymbol';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, length, sub, toBearingDeg } from '../sim/vec';
-import { eGuidanceMode } from '../sim/weapons/enums';
+import { InformationLadder } from '../sim/sensors/InformationLadder';
 import { eTrackMode } from '../sim/sensors/enums';
 
 /*
@@ -18,7 +18,6 @@ import { eTrackMode } from '../sim/sensors/enums';
  */
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const SEEKERS = { [eGuidanceMode.SemiActive]: 'SARH', [eGuidanceMode.Active]: 'ARH', [eGuidanceMode.AntiRadiation]: 'ARM', [eGuidanceMode.Infrared]: 'IR', [eGuidanceMode.Command]: 'CMD' } as const satisfies Record<eGuidanceMode, string>;
 
 export type WpnReadout = IContactField;
 
@@ -27,16 +26,17 @@ function bearing(angle: number): string {
 }
 
 /** The card always shows this many rows, a contact's rows written over them, so the box never jumps. */
-export const WPN_CARD_ROWS = 13;
+export const WPN_CARD_ROWS = 15;
 /** The card with nothing selected: a contact's rows, every value blank. */
-const BLANK: WpnReadout[] = ['NAME', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD'].map((label) => ({ label, value: '—' }));
+const BLANK: WpnReadout[] = ['NAME', 'TYP', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'TQ', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD'].map((label) => ({ label, value: '—' }));
 BLANK.push(ContactReadout.Channels());
 
 /** Signed radial velocity: minus closes, plus opens. */
-const radialSpeed = (radial: number) => `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)} km/s`;
+const radialSpeed = (radial: number) => `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)} KM/S`;
 
 /** The WPN card's rows for the selection, or null when nothing observable is selected. */
-export function wpnContactDetails(view: ShipView, selected: ContactSelection): { id: string; description: string; color: string; fields: WpnReadout[] } | null {
+export function wpnContactDetails(view: ShipView, selection: ContactSelection): { id: string; description: string; color: string; fields: WpnReadout[] } | null {
+  const selected = selection?.kind === 'track' ? visibleSelection(view, selection) : selection;
   // Charted bases and the fleet rescue report carry no weapon solution.
   if (!selected || selected.kind === 'base' || selected.kind === 'tug') return null;
   const id = String(selected.number).padStart(2, '0');
@@ -47,24 +47,25 @@ export function wpnContactDetails(view: ShipView, selected: ContactSelection): {
     const range = length(offset);
     const relative = sub(own.vel, view.own.vel);
     const model = TorpedoCatalogue.ForRound(own);
-    const receiver = !own.tracking || own.mode === null ? 'SEARCH' : SEEKERS[own.mode];
-    const phase = commandOnly(model) ? (own.mode === null ? 'NO CMD' : 'CMD')
-      : !model.midcourse ? receiver : own.seekerOn ? `TERM ${receiver}` : 'MID';
     const fields: WpnReadout[] = [
+      { label: 'TYP', value: 'OWN TORPEDO' },
       { label: 'CLS', value: model.code.toUpperCase() },
-      { label: 'LINK', value: 'OWN' },
+      ContactReadout.Support(own, view.time),
+      ContactReadout.Evidence(own, view.time),
       { label: 'BRG', value: bearing(angleOf(offset)) },
-      { label: 'RNG', value: `${kilometres.format(range)} km` },
+      { label: 'RNG', value: `${kilometres.format(range)} KM` },
       // Its range rate from us, as a contact's RV.
       { label: 'RV', value: range > 0 ? radialSpeed((offset.x * relative.x + offset.y * relative.y) / range) : '—' },
       { label: 'TGT', value: `T${String(own.targetTrack).padStart(2, '0')}${own.trackAvailable ? '' : ' LOST'}` },
       { label: 'FLT', value: ContactReadout.Duration(own.flightTime) },
       { label: 'ΔV', value: ContactReadout.Drive(own) },
-      { label: 'PHASE', value: `${phase} ${ContactReadout.Law[own.law]}` },
+      { label: 'PHASE', value: `${ContactReadout.Navigation[own.navigationPhase]} ${ContactReadout.Law[own.law]}` },
+      { label: 'HEAD', value: ContactReadout.Head(own) },
+      { label: 'GUIDE', value: ContactReadout.Guidance(own) },
       { label: 'FUSE', value: own.armed ? 'ARMED' : 'SAFE' },
-      { label: 'SPD', value: `${length(own.vel).toFixed(2)} km/s` },
+      { label: 'SPD', value: `${length(own.vel).toFixed(2)} KM/S` },
     ];
-    return { id: `W${id}`, description: `Own torpedo W${id}`, color: CONTACT_COLORS.ownTorpedo, fields };
+    return { id: `W${id}`, description: `Own torpedo W${id}`, color: CONTACT_COLORS.OwnTorpedo, fields };
   }
 
   const track = view.tracks.find((t) => t.number === selected.number);
@@ -79,16 +80,27 @@ export function wpnContactDetails(view: ShipView, selected: ContactSelection): {
   // wears the contact's colour, so an unnamed hostile would read 'UNKNOWN' in red.
   const fields: WpnReadout[] = [
     { label: 'NAME', stale: named?.stale ?? false, value: name.toUpperCase(), title: named?.description },
-    { label: 'CLS', ...ContactReadout.ClassLabel(track, true) },
+    { label: 'TYP', ...ContactReadout.TypeLabel(track) },
+    { label: 'CLS', ...ContactReadout.ProjectLabel(track) },
     { label: 'IFF', value: symbol.Iff },
     { label: 'BRG', value: reading.Bearing, title: reading.BearingTitle },
     { label: 'RNG', value: reading.DistanceLabel, title: reading.RangeTitle },
   ];
   // Every row stays on the card, a dash while it has no reading.
-  // The firing solution's quality: the one-sigma position error, growing while the track coasts.
-  const error = track.uncertainty;
-  fields.push({ label: 'ERR', value: !offset || !Number.isFinite(error) || error < 0 ? '—'
-    : error > 0 && error < 1 ? '<1 km' : `±${kilometres.format(error)} km` });
+  // The radius the ship is within, as wide as the ellipse on the plot.
+  const error = CmsTuning.ErrorSigmas * track.uncertainty;
+  const degrees = CmsTuning.ErrorSigmas * track.errCross * 180 / Math.PI;
+  const line = !offset && track.mode === eTrackMode.Bearing && Number.isFinite(degrees);
+  fields.push({ label: 'ERR', value: line ? (degrees > 0 && degrees < .1 ? '<0.1°' : `±${degrees.toFixed(1)}°`)
+    : !offset || !Number.isFinite(error) || error < 0 || track.mode === eTrackMode.Lost ? '—'
+    : error > 0 && error < 1 ? '<1 KM' : `±${kilometres.format(error)} KM` });
+  const quality = track.quality;
+  const rounded = quality?.toFixed(2);
+  const readingTq = rounded === '1.00' && quality !== 1 ? '>0.99'
+    : rounded === '0.00' && quality !== 0 ? '<0.01' : rounded ?? '—';
+  const detail = quality?.toFixed(4);
+  fields.push({ label: 'TQ', value: readingTq,
+    title: detail === '0.0000' && quality !== 0 ? '<0.0001' : detail });
   fields.push({ label: reading.Radial !== '—' && track.radialEstimated ? 'RV EST' : 'RV', value: reading.RadialLabel });
   const moving = !!offset && track.mature && !datum;
   fields.push({ label: 'CRS', value: reading.Course });
@@ -99,16 +111,17 @@ export function wpnContactDetails(view: ShipView, selected: ContactSelection): {
   if (offset && moving) {
     const relative = sub(track.vel, view.own.vel);
     const rate = relative.x * relative.x + relative.y * relative.y;
-    const tcpa = rate > 0 ? -(offset.x * relative.x + offset.y * relative.y) / rate : 0;
+    const resolved = rate > 0 && InformationLadder.Speed(Math.sqrt(rate), track.velocitySigma) !== null;
+    const tcpa = resolved ? -(offset.x * relative.x + offset.y * relative.y) / rate : 0;
     if (tcpa > 0) {
-      cpa = `${kilometres.format(length({ x: offset.x + relative.x * tcpa, y: offset.y + relative.y * tcpa }))} km`;
+      cpa = `${kilometres.format(length({ x: offset.x + relative.x * tcpa, y: offset.y + relative.y * tcpa }))} KM`;
       tcpaText = ContactReadout.Duration(tcpa);
     }
   }
   fields.push({ label: 'CPA', value: cpa }, { label: 'TCPA', value: tcpaText });
   fields.push({ label: 'LCD', value: ContactReadout.Lifecycle(track) });
   fields.push(ContactReadout.Channels(view, track));
-  return { id: `${symbol.Mark} T${id}`, description: `${symbol.Iff} contact T${id}`, color: CONTACT_COLORS[symbol.Relation], fields };
+  return { id: `${symbol.Mark} T${id}`, description: `${symbol.Iff} contact T${id}`, color: symbol.Color, fields };
 }
 
 /** The WPN card's DOM: live values as text, rows reused between ticks so the box never jumps. */
@@ -146,7 +159,14 @@ export function createWpnContactCard(badge: HTMLElement) {
       for (const [i, { row, label, value }] of lines.entries()) {
         const field: WpnReadout = fields[i] ?? { label: '', value: '' };
         row.classList.toggle('wpn-contact-stale', !!field.stale);
+        const band = field.label === 'BRG' ? 'kinematics' : field.label === 'LCD' ? 'state' : '';
+        if ((row.dataset.band ?? '') !== band) {
+          if (band) row.dataset.band = band;
+          else delete row.dataset.band;
+        }
         if (label.textContent !== field.label) label.textContent = field.label;
+        const labelTip = ContactReadout.FieldDescriptions[field.label] ?? '';
+        if (label.title !== labelTip) label.title = labelTip;
         if (value.title !== (field.title ?? '')) value.title = field.title ?? '';
         if (field.lamps) {
           if (value.childElementCount !== field.lamps.length) {

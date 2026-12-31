@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { massBudget, SHIPS } from '../src/sim/blueprints';
+import { blueprintSummary, massBudget, SHIPS } from '../src/sim/blueprints';
 import { electricalBudget } from '../src/sim/ship/electricalBudget';
 import { allUnits, unitsFromBlueprint } from '../src/sim/ship/units';
 import { ePropulsionCycle } from '../src/sim/ship/enums';
@@ -7,27 +7,25 @@ import { ePropulsionCycle } from '../src/sim/ship/enums';
 const comparisonIds = ['swift', 'pike', 'ravenIIB', 'burevestnik', 'sentinel'] as const;
 
 describe('five propulsion comparison designs', () => {
-  it('fits three propulsion families with a common patrol drive', () => {
-    expect(new Set(comparisonIds.map((id) => SHIPS[id].thruster.engine.id)).size).toBe(4);
+  it('fits three propulsion families, each patrol design with its own drive', () => {
+    expect(new Set(comparisonIds.map((id) => SHIPS[id].thruster.engine.id)).size).toBe(5);
     expect(new Set(comparisonIds.map((id) => SHIPS[id].thruster.engine.cycle)).size).toBe(3);
   });
 
-  it('Raven shares the Pelican platform and trades freight for endurance', () =>
+  it('Raven shares the merchant fittings and trades freight for acceleration', () =>
   {
-    const raven = SHIPS.pike, pelican = SHIPS.trader;
+    const raven = SHIPS.pike, hardy = SHIPS.trader;
     const units = unitsFromBlueprint(raven);
-    expect(raven.thruster.engine).toBe(SHIPS.swift.thruster.engine);
-    expect(raven.thruster.engine).toBe(pelican.thruster.engine);
-    expect(raven.powerPlant).toEqual(pelican.powerPlant);
-    expect(raven.radar.id).toBe(pelican.radar.id);
-    expect(units.avionics.esm.spec.modelId).toBe(unitsFromBlueprint(pelican).avionics.esm.spec.modelId);
-    expect(raven.massGeometry.tankRadius_m).toBe(pelican.massGeometry.tankRadius_m);
-    expect(raven.massGeometry.dryLength_m - pelican.massGeometry.dryLength_m).toBe(15);
-    expect(raven.massGeometry.tankLength_m - pelican.massGeometry.tankLength_m).toBe(15);
+    // The merchant flies the patrol boat's hot, low-thrust drive; the patrol ship a stronger core.
+    expect(hardy.thruster.engine).toBe(SHIPS.swift.thruster.engine);
+    expect(raven.thruster.engine.thrust_kN).toBeGreaterThan(hardy.thruster.engine.thrust_kN);
+    expect(raven.powerPlant).toEqual(hardy.powerPlant);
+    expect(raven.radar.id).toBe(hardy.radar.id);
+    expect(units.avionics.esm.spec.modelId).toBe(unitsFromBlueprint(hardy).avionics.esm.spec.modelId);
     expect(raven.payload.cargo_t).toBe(0);
-    expect(raven.propellant.capacity_t).toBeGreaterThan(pelican.propellant.capacity_t);
-    expect(massBudget(raven)).toMatchObject({ dry: 312, wet: 992 });
-    expect(allUnits(units).reduce((sum, unit) => sum + unit.installedMass(), 0)).toBeCloseTo(312, 9);
+    expect(blueprintSummary(raven).accelFull_ms2).toBeGreaterThan(4 * blueprintSummary(hardy).accelFull_ms2);
+    expect(massBudget(raven)).toMatchObject({ dry: 295, wet: 1073 });
+    expect(allUnits(units).reduce((sum, unit) => sum + unit.installedMass(), 0)).toBeCloseTo(295, 9);
   });
 
   it.each(comparisonIds)('%s gives its propellant allocation room within the tank envelope', (id) => {

@@ -79,7 +79,7 @@ export function estimateSize(displacement: number, shipType: eDesignShipType): e
 
 export function estimateLicense(hull: eDesignHull): eOperatingLicense {
   switch (hull) {
-    case eDesignHull.Cruiser: return eOperatingLicense.Royal;
+    case eDesignHull.Cruiser: return eOperatingLicense.Authority;
     case eDesignHull.Frigate: case eDesignHull.Corvette: case eDesignHull.Destroyer:
     case eDesignHull.MissileBoat: case eDesignHull.TorpedoBoat: return eOperatingLicense.Military;
     default: return eOperatingLicense.Private;

@@ -1,19 +1,18 @@
 {
   "corvette": {
     "name": "EW suite",
-    "description": "Combines a noise jammer, digital echo repeater and paired decoy dispensers.",
+    "description": "A noise jammer and digital echo repeater for an independent corvette.",
     "mass_t": 3,
     "jammer": {
-      "power_kW": 2,
+      "power_kW": 0.5,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 16,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
@@ -22,61 +21,38 @@
   },
   "patrol": {
     "name": "EW suite",
-    "description": "The patrol suite combines its digital repeater, noise jammer and paired decoy dispensers in one installation.",
+    "description": "A digital echo repeater and noise jammer for a patrol ship.",
     "mass_t": 3,
     "jammer": {
-      "power_kW": 2,
+      "power_kW": 0.5,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 16,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
       "pulse_us": 0
     }
   },
-  "boat": {
-    "name": "Decoy dispenser",
-    "description": "The boat's dispenser carries paired decoy packs.",
-    "mass_t": 1,
-    "jammer": {
-      "power_kW": 0,
-      "gain_dBi": 0,
-      "bandwidth_MHz": 0
-    },
-    "transmitterEfficiency": 0.2,
-    "hotel_kW": 0,
-    "drfmGhosts": 0,
-    "drfmActive_s": 0,
-    "drfmReload_s": 0,
-    "decoyKits": 2,
-    "emission": {
-      "band_GHz": 0,
-      "prf_kHz": 0,
-      "pulse_us": 0
-    }
-  },
   "frigate": {
     "name": "EW suite",
-    "description": "A patrol suite with an enlarged digital repeater and decoy magazine.",
+    "description": "A patrol suite with an enlarged digital repeater.",
     "mass_t": 8,
     "jammer": {
-      "power_kW": 3,
+      "power_kW": 0.75,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 4,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 24,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
@@ -85,19 +61,18 @@
   },
   "destroyer": {
     "name": "EW suite",
-    "description": "The escort suite combines a repeater, noise jammer and formation-service decoy stock.",
+    "description": "A noise jammer and repeater for escort service.",
     "mass_t": 6,
     "jammer": {
-      "power_kW": 2,
+      "power_kW": 0.5,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 3,
     "drfmActive_s": 300,
     "drfmReload_s": 450,
-    "decoyKits": 20,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
@@ -106,19 +81,18 @@
   },
   "cruiser": {
     "name": "EW suite",
-    "description": "A cruiser-scale jammer and repeater share the suite with paired decoy dispensers.",
+    "description": "A cruiser-scale noise jammer and digital repeater.",
     "mass_t": 15,
     "jammer": {
-      "power_kW": 4,
+      "power_kW": 1,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 5,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 30,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
@@ -127,40 +101,38 @@
   },
   "battlecruiser": {
     "name": "Fleet EW suite",
-    "description": "The fleet suite combines high-capacity active electronics with a large decoy magazine.",
+    "description": "A fleet suite with high-capacity jamming and digital repetition.",
     "mass_t": 30,
     "jammer": {
-      "power_kW": 6,
+      "power_kW": 1.5,
       "gain_dBi": 20,
       "bandwidth_MHz": 100
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 40,
     "drfmGhosts": 6,
     "drfmActive_s": 300,
     "drfmReload_s": 400,
-    "decoyKits": 40,
     "emission": {
       "band_GHz": 9.5,
       "prf_kHz": 0,
       "pulse_us": 0
     }
   },
-  "merchant": {
-    "name": "Decoy dispenser",
-    "description": "The transport's dispenser releases paired decoy packs.",
-    "mass_t": 1,
+  "none": {
+    "name": "No active EW",
+    "description": "No jammer or digital echo repeater fitted.",
+    "mass_t": 0,
     "jammer": {
       "power_kW": 0,
       "gain_dBi": 0,
       "bandwidth_MHz": 0
     },
-    "transmitterEfficiency": 0.2,
+    "transmitterEfficiency": 0.3,
     "hotel_kW": 0,
     "drfmGhosts": 0,
     "drfmActive_s": 0,
     "drfmReload_s": 0,
-    "decoyKits": 4,
     "emission": {
       "band_GHz": 0,
       "prf_kHz": 0,

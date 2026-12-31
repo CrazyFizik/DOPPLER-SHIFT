@@ -1,3 +1,4 @@
+import '../../fixtures/coldShips';
 import { ContactQueries } from '../../../src/sim/sensors/picture/ContactQueries';
 // A player who sits quiet at New Khiva is
 // not found by the first patrol within the first game hour, and hears that patrol first.

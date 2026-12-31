@@ -1,32 +1,41 @@
-// What a captain's weapons officer weighs: for each torpedo it could fire
-// now, the chance its seeker finds the target, times the warhead. No hand-set weights: every
-// number comes from the torpedo's components (torpedoBlueprints.ts), their physics (seeker.ts,
-// the same the round uses in flight) and what our own track says of the target.
+// Score each eligible round by the expected effect of its warhead.
+// Use the installed components from TorpedoCatalogue, the same signal
+// model as the onboard receiver and the captain's own contact estimate.
 //
-// The round's seeker components are tried in turn; each misses on its own, so the chance is
-// 1 − Π(1 − p) over the components it carries:
+// The round's seeker components share one cue and FOV cone on the same track error, so their
+// capture events are nested rather than independent: the acquisition chance is max_m p_m.
 //   semiActive, active  the seeker looks within its field of view θ of the aim point from the
 //     farthest it can detect the target: the handover, or nearer if its radar equation (on the
-//     track's measured cross-section) reaches less far. That footprint has radius R = L·tan θ; the
-//     track's error is a circular Gaussian whose RMS radius is the shown uncertainty U, so the
-//     chance the target is inside it is 1 − exp(−R²/U²). Semi-active needs our LOCK on it: fire
-//     control working and the target within its range. A track no radar has measured has no
-//     cross-section yet; its footprint is taken at the handover.
-//   antiRadiation, infrared  the round looks down the line it flies, within θ of it. With a
-//     one-sigma bearing error σ the chance is erf(θ / (σ√2)). Anti-radiation needs a target that
-//     transmits (a radar or a jammer heard on ESM now), infrared one whose plume we see now.
-import { fireControlEffectiveness, fireControlTrack, sensorEffectiveness, type SpaceShip } from '../ship/spaceShip';
+//     track's measured cross-section, reduced to burn-through under observed self-screening jamming)
+//     reaches less far. That footprint has radius R = L·tan θ; the mark's distance from the target
+//     is taken as a circular Gaussian of RMS radius U, so the chance the target is inside it is
+//     1 − exp(−R²/U²). Semi-active needs our LOCK on it: fire control working and the target within
+//     its range. The fitted radar and the observed echo set the opening range. Use the same
+//     reference corvette as the launcher if unknown.
+//   antiRadiation, infrared  when the seeker can already pick up the target from launch (or on a
+//     bearing-only track with no measured range), the round looks down the line it flies within θ
+//     of it: erf(θ / (σ√2)). When a ranged track's measured IR radiant intensity or deliberate RF
+//     margin places the seeker's pickup range inside launch range, the round flies blind to pickup
+//     range and must find the drifting target inside its handover footprint 1 − exp(−R²/U_eff²).
+import { esmReceiveScale, fireControlEffectiveness, fireControlTrack, sensorEffectiveness, type SpaceShip } from '../ship/spaceShip';
 import type { TrackView } from '../ship/view';
-import { launchRequiresIllumination, seekerModes, TORPEDO_TYPES, type TorpedoBlueprint, type TorpedoType } from '../weapons/torpedoBlueprints';
-import { TorpedoCatalogue } from '../weapons/TorpedoCatalogue';
-import { LaunchChannel } from '../weapons/LaunchChannel';
-import { activeReach_km, semiActiveReach_km } from '../weapons/seeker';
-import { eGuidanceMode } from '../weapons/enums';
+import { KESTREL_BLUEPRINT, SHIPS } from '../blueprints';
+import { GuidanceFit } from '../weapons/catalog/GuidanceFit';
+import { TORPEDO_TYPES, TorpedoCatalogue } from '../weapons/catalog/TorpedoCatalogue';
+import type { TorpedoBlueprint, TorpedoType } from '../weapons/catalog/TorpedoBlueprint';
+import { LaunchChannel } from '../weapons/control/LaunchChannel';
+import { acquisitionRcs_m2, activeReach_km, irPickupRange, semiActiveReach_km } from '../weapons/physics/seekerSignals';
+import { WEAPON_TUNING } from '../weapons/tuning';
+import { eGuidanceMode, eLaunchLock } from '../weapons/enums';
 import type { Vec2 } from '../vec';
-import { eTrackSource, eSensorUnitKey, eTrackStatus } from '../sensors/enums';
-import { isDeliberateEmitter } from '../sensors/emitterActivity';
+import { CmsTuning } from '../sensors/units/CmsTuning';
+import { EmitterActivity } from '../sensors/picture/EmitterActivity';
+import { RadarEquation } from '../sensors/radar/RadarEquation';
+import { eEmitterKind, eSensorUnitKey, eTrackStatus } from '../sensors/enums';
 
 const DEG = Math.PI / 180;
+/** Root mean square distance of a mark from its source along one axis, in deviations: it lies on the edge of its ellipse. */
+const MARK_SPREAD = CmsTuning.ErrorSigmas / Math.SQRT2;
 
 /** The error function (Abramowitz and Stegun 7.1.26, |error| < 1.5e-7). */
 export function erf(x: number): number {
@@ -37,56 +46,153 @@ export function erf(x: number): number {
   return sign * (1 - poly * Math.exp(-a * a));
 }
 
-/** The contact transmits now: a radar, a LOCK or a jammer heard on ESM (an IFF burst is too short to home on). */
-export function transmitting(track: TrackView): boolean {
-  if (track.activeEmitters !== undefined) return track.activeEmitters.some(isDeliberateEmitter);
-  // Compatibility for hand-built views; shipView always supplies per-kind current activity.
-  return track.emitter !== undefined && isDeliberateEmitter(track.emitter) && track.sources.includes(eTrackSource.Esm);
+/** Mean fraction of reference damage for a straight pass through a Gaussian
+ * cross-track error. Integrate the core and the inverse-square field out to
+ * the last miss distance that trips the fitted closest-approach fuse. */
+function passYield(spec: TorpedoBlueprint, sigma: number): number {
+  if (!Number.isFinite(sigma)) return 0;
+  if (sigma <= 0) return 1;
+  const { proximity_km: radius, closestApproach_km: edge } = spec.fuse;
+  const u = radius / sigma;
+  const w = edge / sigma;
+  const core = erf(u / Math.SQRT2);
+  if (core === 1) return 1;
+  const outer = erf(w / Math.SQRT2) - core;
+  const boundary = Math.exp(-0.5 * u * u) - radius / edge * Math.exp(-0.5 * w * w);
+  return core + u * (Math.sqrt(2 / Math.PI) * boundary - u * outer);
 }
 
-/** The chance a torpedo of this type, fired by `ship`, finds this contact, 0–1. */
+/** Time for a round to cover `distance_km` from rest along a straight boost-and-cruise leg, s. */
+function flightTime(spec: TorpedoBlueprint, distance_km: number): number {
+  const { cruise_kms: cruise, accel_kms2: boost } = spec.motor;
+  const boostTime = cruise / boost;
+  return distance_km < cruise * boostTime / 2 ? Math.sqrt(2 * distance_km / boost) : distance_km / cruise + boostTime / 2;
+}
+
+/** Observer-estimated self-screening jammer spectral density, W/Hz; zero when no jammer is observed. */
+function estimatedJammerDensity(track: TrackView): number {
+  const jamming = track.activeEmitters
+    ? track.activeEmitters.includes(eEmitterKind.Jammer)
+    : track.emitter === eEmitterKind.Jammer;
+  if (!jamming) return 0;
+  const blueprint = track.designSure && track.designGuess ? SHIPS[track.designGuess] : undefined;
+  const jammer = blueprint && blueprint.ew.jammer.power_kW > 0 ? blueprint.ew.jammer : KESTREL_BLUEPRINT.ew.jammer;
+  return RadarEquation.JammerDensity(jammer);
+}
+
+/** Observer-estimated pickup range for a passive seeker on a ranged track, km (Infinity when unmeasured). */
+function passivePickup_km(spec: TorpedoBlueprint, mode: eGuidanceMode, track: TrackView, ship: SpaceShip, range: number): number {
+  if (mode === eGuidanceMode.Infrared) {
+    if (track.irRadiant === undefined || !Number.isFinite(track.irRadiant)) return Infinity;
+    return irPickupRange(spec.seeker.infrared, track.irRadiant);
+  }
+  const arm = spec.seeker.antiRadiation;
+  if (!arm || !track.emitters?.length) return Infinity;
+  const active = track.activeEmitters;
+  let bestSnr = 0;
+  for (const emitter of track.emitters) {
+    if (!EmitterActivity.IsDeliberate(emitter.kind)) continue;
+    if (active && !active.includes(emitter.kind)) continue;
+    if (emitter.snr !== undefined && Number.isFinite(emitter.snr) && emitter.snr > bestSnr) bestSnr = emitter.snr;
+  }
+  if (!(bestSnr > 0)) return Infinity;
+  const shipScale = esmReceiveScale(ship);
+  if (!(shipScale > 0)) return Infinity;
+  return range * Math.sqrt(bestSnr * RadarEquation.EsmReceiverGain(arm.sensitivity_dBm) / shipScale);
+}
+
+/** The command receiver has no seeker. Assume the present ranging cadence
+ * persists. The fitted LP computer requires a position even for release.
+ * The current published ellipse already includes the elapsed time. */
+function commandYield(spec: TorpedoBlueprint, track: TrackView, ship: SpaceShip): number {
+  if (!track.pos || track.status !== eTrackStatus.Confirmed || sensorEffectiveness(ship, eSensorUnitKey.Cms) <= 0) return 0;
+  const dx = track.pos.x - ship.helm.s.pos.x;
+  const dy = track.pos.y - ship.helm.s.pos.y;
+  const range = Math.hypot(dx, dy);
+  const flight = flightTime(spec, range);
+  const period = track.rangeHeld && track.rangePeriod && track.rangePeriod > 0 ? track.rangePeriod : Infinity;
+  // The last update may fall anywhere in a revisit. Use E[min(flight,U)^n], U uniform on [0,period].
+  const gap = Math.min(flight, period);
+  const second = gap ** 2 * (1 - 2 * gap / (3 * period));
+  const fourth = gap ** 4 * (1 - 4 * gap / (5 * period));
+  const speed = track.velocitySigma;
+  if (speed === undefined) return 0;
+  const acceleration = track.manoeuvreSigma ?? CmsTuning.Acceleration_kms2 / 2;
+  // A position error along the approach shifts the time of closest pass.
+  // Project across it and retain any remaining lag of the published mark.
+  const angle = (track.errAxis ?? track.bearing) - Math.atan2(dy, dx);
+  const lag2 = Math.max(0, track.uncertainty ** 2 - track.errAlong ** 2 - track.errCross ** 2);
+  const across = (track.errAlong * Math.sin(angle)) ** 2 + (track.errCross * Math.cos(angle)) ** 2;
+  return passYield(spec, Math.sqrt(MARK_SPREAD ** 2 * (across + lag2) + speed ** 2 * second + acceleration ** 2 * fourth / 4));
+}
+
+/** Fraction of nominal damage, 0–1. Seeker rounds use the best correlated same-FOV acquisition probability. */
 export function seekerChance(type: TorpedoType, track: TrackView, ship: SpaceShip): number {
   const spec = TorpedoCatalogue.Get(type, ship.blueprint.tubeSize);
-  let missed = 1;
-  for (const mode of seekerModes(spec)) missed *= 1 - componentChance(spec, mode, track, ship);
-  return 1 - missed;
+  if (GuidanceFit.CommandOnly(spec)) return commandYield(spec, track, ship);
+  let best = 0;
+  for (const mode of GuidanceFit.Modes(spec)) best = Math.max(best, componentChance(spec, mode, track, ship));
+  return best;
 }
 
 function componentChance(spec: TorpedoBlueprint, mode: eGuidanceMode, track: TrackView, ship: SpaceShip): number {
-  if (mode === eGuidanceMode.Command) {
-    if (!track.pos || track.status !== eTrackStatus.Confirmed || sensorEffectiveness(ship, eSensorUnitKey.Cms) <= 0) return 0;
-    return track.uncertainty > 0 ? 1 - Math.exp(-((spec.fuse.proximity_km / track.uncertainty) ** 2)) : 1;
-  }
   const own = ship.helm.s.pos;
   const range = track.pos ? Math.hypot(track.pos.x - own.x, track.pos.y - own.y) : Infinity;
+  const fov = spec.seekerGeometry!.fov_deg * DEG;
   if (mode === eGuidanceMode.SemiActive || mode === eGuidanceMode.Active) {
     if (!track.pos) return 0;
-    let reach: number;
+    const sigma = acquisitionRcs_m2(track.rcs);
+    const density = estimatedJammerDensity(track);
+    let look: number;
     if (mode === eGuidanceMode.SemiActive) {
       const effectiveness = fireControlEffectiveness(ship);
       if (effectiveness <= 0 || range > ship.units.avionics.fireControl.spec.range_km) return 0;
-      reach = track.rcs === undefined ? Infinity
-        : semiActiveReach_km(spec.seeker.semiActive!, ship.sensors.radar.spec.fireControl, effectiveness, track.rcs, range);
+      const clear = semiActiveReach_km(spec.seeker.semiActive!, ship.sensors.radar.spec.fireControl, effectiveness, sigma, range);
+      const j1 = density > 0 ? RadarEquation.JamToNoise(spec.seeker.semiActive!, 1, density) : 0;
+      const burned = Math.sqrt(Math.max(0, clear * clear - j1));
+      look = Math.min(range, burned);
     } else {
-      reach = track.rcs === undefined ? Infinity : activeReach_km(spec.seeker.active!, track.rcs);
+      const opening = activeReach_km(spec.seeker.active!, sigma);
+      const j1 = density > 0 ? RadarEquation.JamToNoise(spec.seeker.active!, 1, density) : 0;
+      const clear2 = opening * opening;
+      const burned = j1 > 0 ? Math.sqrt((2 * clear2 * clear2) / (j1 + Math.sqrt(j1 * j1 + 4 * clear2 * clear2))) : opening;
+      look = Math.min(range, burned);
     }
-    const look = Math.min(spec.midcourse?.handover_km ?? range, reach);
-    if (track.uncertainty <= 0) return look > 0 ? 1 : 0;
-    const footprint = look * Math.tan(spec.seeker[mode]!.fov_deg * DEG);
-    return 1 - Math.exp(-((footprint / track.uncertainty) ** 2));
+    if (look <= 0) return 0;
+    if (track.uncertainty <= 0) return 1;
+    const footprint = look * Math.tan(fov);
+    return 1 - Math.exp(-((footprint / (MARK_SPREAD * track.uncertainty)) ** 2));
   }
-  if (mode === eGuidanceMode.AntiRadiation ? !transmitting(track) : !track.sources.includes(eTrackSource.Infrared)) return 0;
-  // One-sigma bearing error: a bearing-only track keeps it in radians; a ranged one has its
+  if (!LaunchChannel.HasCue(track, mode)) return 0;
+  if (track.pos) {
+    const pickup = passivePickup_km(spec, mode, track, ship, range);
+    if (pickup < range) {
+      if (pickup <= 0) return 0;
+      const tBlind = flightTime(spec, range - pickup);
+      if (tBlind >= WEAPON_TUNING.lifetime.TTL_max_s) return 0;
+      const accel = track.manoeuvreSigma ?? CmsTuning.Acceleration_kms2 / 2;
+      const uEff = Math.hypot(
+        MARK_SPREAD * track.uncertainty,
+        Math.SQRT2 * (track.velocitySigma ?? 0) * tBlind,
+        Math.SQRT2 * 0.5 * accel * tBlind * tBlind,
+      );
+      if (uEff <= 0) return 1;
+      const footprint = pickup * Math.tan(fov);
+      return 1 - Math.exp(-((footprint / uEff) ** 2));
+    }
+  }
+  // RMS bearing error of the mark: a bearing-only track keeps it in radians; a ranged one has its
   // position error (per axis U/√2) seen from our range.
-  const sigma = track.pos ? track.uncertainty / Math.SQRT2 / Math.max(range, 1e-9) : track.errCross;
+  const sigma = MARK_SPREAD * (track.pos ? track.uncertainty / Math.SQRT2 / Math.max(range, 1e-9) : track.errCross);
   if (sigma <= 0) return 1;
-  return erf((spec.seeker[mode]!.fov_deg * DEG) / (sigma * Math.SQRT2));
+  return erf(fov / (sigma * Math.SQRT2));
 }
 
 export interface FireOption {
   track: number;
+  reference?: number;
   type: TorpedoType;
-  /** Expected damage: seeker chance times the warhead, hit points. */
+  /** Mean damage at reference speed, hit points. */
   value: number;
   /** What a perfect solution would add by waiting: the warhead times the chance missed now. */
   shortfall: number;
@@ -94,13 +200,12 @@ export interface FireOption {
 
 /** The tubes ready to fire now, by the type loaded in them. */
 export function readyTubes(ship: SpaceShip, time: number, type: TorpedoType): number[] {
-  return ship.weapons.tubes.flatMap((tube, index) => (tube.loaded === type && tube.readyAt <= time ? [index] : []));
+  return ship.Bay.Tubes.flatMap((tube, index) => (tube.loaded === type && tube.readyAt <= time ? [index] : []));
 }
 
 /**
- * Every torpedo the ship could fire now at one of these contacts. A supported torpedo needs a
- * ranged track within `supportedRange_km`; semi-active support also needs fire control.
- * an anti-radiation one needs a transmitter and nothing else.
+ * Shots the captain will consider. Supported rounds need a point within `supportedRange_km`.
+ * The captain spends a passive round only on a confirmed contact with a current RF or IR cue.
  */
 export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: readonly TrackView[], supportedRange_km: number): FireOption[] {
   const options: FireOption[] = [];
@@ -109,13 +214,14 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
     const spec = TorpedoCatalogue.Get(type, ship.blueprint.tubeSize);
     const damage = spec.warhead.damage;
     for (const track of targets) {
-      // A semi-active round (SARH) leaves only under our LOCK: fire control must hold the track.
-      if (spec.midcourse && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
-      const canLock = launchRequiresIllumination(spec) && !!fireControlTrack(ship, track.number, time);
-      if (!LaunchChannel.Available(spec, track, track.sources, canLock, sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0)) continue;
+      if (GuidanceFit.PassiveSearch(spec) && !LaunchChannel.Confirmed(track)) continue;
+      // Linked rounds (SARH/DUAL illumination or CMD datalink) require a ranged track within supportedRange_km.
+      if ((spec.midcourse || spec.link) && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
+      const canLock = GuidanceFit.RequiresIllumination(spec) && (track.fireControlEligible ?? !!fireControlTrack(ship, track.number, time));
+      if (!LaunchChannel.Evaluate(spec, track, canLock ? eLaunchLock.Prospective : eLaunchLock.None, sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0).canPlan) continue;
       const chance = seekerChance(type, track, ship);
       if (chance <= 0) continue;
-      options.push({ track: track.number, type, value: chance * damage, shortfall: (1 - chance) * damage });
+      options.push({ track: track.number, reference: track.reference, type, value: chance * damage, shortfall: (1 - chance) * damage });
     }
   }
   return options;

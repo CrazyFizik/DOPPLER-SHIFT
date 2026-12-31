@@ -1,13 +1,27 @@
 import { expect, it } from 'vitest';
 import { Astrogation } from '../src/game/ceres/Astrogation';
+import { Passage } from '../src/game/ceres/Passage';
 import { eCeresPort, eCeresRequest } from '../src/game/ceres/enums';
 import { createCeresRun, stepSectorRun } from '../src/game/sector';
 import { CeresChart } from '../src/game/ceres/CeresChart';
-import { eUnitStatus } from '../src/sim/ship/enums';
 
 const a = { x: 32_000, y: 5_000 };
 const b = { x: 111_000, y: -25_000 };
 const c = { x: 150_000, y: -24_000 };
+
+it('prices the next MAP leg with the capped pass speed at a long straight waypoint', () => {
+  const run = createCeresRun(undefined, 7);
+  const chart = new Astrogation(run);
+  const ceiling = Passage.Ceiling(run.duel.player.blueprint);
+  const { x, y } = run.duel.player.helm.s.pos;
+  for (const distance of [30_000, 60_000]) {
+    chart.SelectPoint({ x: x + distance, y });
+    chart.Plot(true);
+  }
+  const [first, second] = chart.Plotted!.Points;
+  expect(first.DeltaV).toBeCloseTo(2 * ceiling, 8);
+  expect(second.DeltaV - first.DeltaV).toBeCloseTo(ceiling, 8);
+});
 
 it('keeps selection separate from a plotted route, including Shift append, undo, clear and replace', () => {
   const run = createCeresRun(undefined, 2);
@@ -60,7 +74,7 @@ it('hands off a copy of all legs to NAV, replacing the live route exactly once o
   expect(Math.hypot(helm.s.pos.x, helm.s.pos.y)).toBeLessThan(1);
 });
 
-it('cancels the NAV preview independently of the live course and leaves the ASTRO plan editable', () => {
+it('cancels the NAV preview independently of the live course and leaves the MAP plan editable', () => {
   const run = createCeresRun(undefined, 2);
   const h = new Astrogation(run);
   h.SelectPoint(a);
@@ -91,7 +105,7 @@ it('rejects the whole transfer on one superseded waypoint or a disabled computer
   h.Remove(0);
   h.Transfer();
   expect(h.CanConfirm).toBe(true);
-  run.duel.player.units.flight.computer.ApplyFault(eUnitStatus.Failure, () => 60);
+  run.duel.player.units.flight.computer.ApplyFault(60);
   expect(h.Confirm()).toBe(false);
   expect(run.duel.playerHelm.orders()).toEqual([]);
 });

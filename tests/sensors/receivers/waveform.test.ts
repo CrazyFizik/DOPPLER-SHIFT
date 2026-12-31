@@ -25,3 +25,14 @@ test('an echo returning during the pulse is eclipsed', () => {
   expect(Waveform.Eclipsed(20_000 + 10, prf, 0.01)).toBe(true);
   expect(Waveform.Eclipsed(10_000, prf, 0.01)).toBe(false);
 });
+
+test('coherent burst helpers compute CPI, Doppler resolution, time-bandwidth and MTI blind share consistently', () => {
+  expect(Waveform.CoherentTime_s(1, 12_500, 20)).toBeCloseTo(20e-6, 12);
+  expect(Waveform.CoherentTime_s(7, 12_500, 20)).toBeCloseTo(6 / 12_500 + 20e-6, 12);
+  expect(Waveform.TimeBandwidth(20, 3)).toBeCloseTo(1, 2);
+  expect(Waveform.TimeBandwidth(10, 1)).toBeCloseTo(1.5, 2);
+  expect(Waveform.UnambiguousRange_km(12_500)).toBeCloseTo(299_792.458 / 25_000, 9);
+  const res = Waveform.SearchDopplerResolution_kms(9.4, 3, 25_000, 10);
+  const span = Waveform.RadialSpan_kms(25_000, 9.4);
+  expect(Waveform.MtiBlindFraction(0.2 * res, 25_000, 9.4)).toBeCloseTo(0.4 * res / span, 12);
+});

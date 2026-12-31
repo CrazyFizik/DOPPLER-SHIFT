@@ -1,10 +1,10 @@
+import { CmsTuning } from '../src/sim/sensors/units/CmsTuning';
 import { expect, test } from 'vitest';
 import { worldToScreen } from '../src/render/camera';
 import { ContactLabelLayout } from '../src/render/ContactLabelLayout';
 import { drawPlot } from '../src/render/plot';
 import { drawTracks } from '../src/render/tracks';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
-import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
 import { shipView, type TrackView } from '../src/sim/ship/view';
 import { duel } from './fixtures/sensors';
 
@@ -113,7 +113,7 @@ test('a bracketed contact in a tight cluster gets the first free caption and a l
 
 test('an expired datum no longer obstructs a visible caption', () =>
 {
-    const expired = { ...Track(2, 145, 85), status: eTrackStatus.Coasting, mode: eTrackMode.Datum, age: SENSOR_TUNING.tracker.lost_s };
+    const expired = { ...Track(2, 145, 85), status: eTrackStatus.Coasting, mode: eTrackMode.Datum, age: CmsTuning.Lost_s };
     const { text } = Paint([Track(1, 120, 100), expired]);
     expect([...text.keys()]).toEqual(['T01']);
     expect(text.get('T01')!.x).toBeGreaterThan(120);

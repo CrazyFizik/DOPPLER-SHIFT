@@ -32,10 +32,10 @@ it('reserves space and physical lots at both ends and pays for protection separa
 
 it('requires the named carrier to pass the watch and preserves that evidence on the same crossing', () => {
   // The first crossing on the home road is still ahead at the review.
-  const run = createCeresRun(undefined, 3);
+  const run = createCeresRun(undefined, 4);
   const c = run.ceres;
   const ship = run.duel.player;
-  const depart = 21_000;
+  const depart = 3_600;
   c.Update(depart - 1);
   c.Request(eCeresRequest.Retask);
   c.Update(depart);
@@ -68,7 +68,7 @@ it('keeps a shipment from granting control over the buyer’s port after a dista
   const run = createCeresRun(undefined, 7);
   const c = run.ceres;
   const p = eCeresPort.Merv;
-  const staff = c.Imperial;
+  const staff = c.Republic;
   staff.Issue(709, { Port: p, Weight: 1, Label: 'MERCHANT', Point: { x: 0, y: 0 }, Duty: eDuty.Interdict,
     Reason: 'Disruption', Radius: 100, Voyage: 22, Cause: null }, 0);
   staff.Close(709, 60, true);
@@ -102,11 +102,12 @@ it('offers paid escorts as well as speculative raids from the state of the openi
 });
 
 it('can rank a verified opposing crossing above a survey while keeping the same private ship civil on its next leg', () => {
-  const run = createCeresRun(undefined, 1);
+  // An opposing crossing the player can still reach an hour early.
+  const run = createCeresRun(undefined, 43);
   const c = run.ceres;
-  const hq = c.Imperial;
+  const hq = c.Republic;
   const ship = run.duel.player;
-  const bill = c.Market.Voyages.find(b => b.Id === 2)!;
+  const bill = c.Market.Voyages.find(b => b.Id === 1)!;
   expect(bill.Customer).toBe(eSide.Red);
   const brief = { Id: run.playerGroup.id, Members: [ship.id], Pos: ship.helm.s.pos, Project: ship.blueprint,
     Rating: ShipRating.Available(ship), Speed: Passage.Speed(ship.blueprint), Direct: true, Fuel: 1,

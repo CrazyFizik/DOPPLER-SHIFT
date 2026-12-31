@@ -1,3 +1,5 @@
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
 import type { ShipView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
 import { createWheelSteps, screenToWorld, type Camera, type ZoomDirection } from './camera';
@@ -6,25 +8,30 @@ import { drawTracks } from './tracks';
 import { drawReceiverWarning, drawRwrBearings, ReserveReceiverWarning } from './receiverWarning';
 import { ContactLabelLayout } from './ContactLabelLayout';
 import type { ContactSelection } from '../game/contactSelection';
-import { drawPowerLoss } from './powerLoss';
-import { ePowerState } from '../sim/ship/enums';
+import type { TubeGlass } from './TubeGlass';
 
 const FULL_CIRCLE = 2 * Math.PI;
 /** The receiver warning sits this far down the scope canvas: below the header that floats over it, px. */
 const WARNING_TOP_PX = 36;
 /** Room outside the rim for the bearing labels, px. */
 const RIM_MARGIN = 16;
+/** Top clearance so the 000° bearing label never collides with the floating RANGE control bar at 768p. */
+const TOP_RIM_MARGIN = 40;
 const HEADING_LENGTH_PX = 19;
+
+function scopeRadius(width: number, height: number): number {
+  return Math.min(width / 2 - RIM_MARGIN, height / 2 - TOP_RIM_MARGIN);
+}
 
 function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, rangeKm: number): void {
   ctx.save();
   ctx.translate(center.x, center.y);
-  ctx.fillStyle = '#09150f';
+  ctx.fillStyle = Palette.Panel;
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, FULL_CIRCLE);
   ctx.fill();
 
-  ctx.strokeStyle = '#1e3729';
+  ctx.strokeStyle = Palette.Line;
   ctx.beginPath();
   ctx.moveTo(-radius, 0);
   ctx.lineTo(radius, 0);
@@ -32,11 +39,11 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
   ctx.lineTo(0, radius);
   ctx.stroke();
 
-  ctx.font = '10px Consolas, monospace';
-  ctx.fillStyle = '#809a83';
+  ctx.font = Typeface.Of(10);
+  ctx.fillStyle = Palette.Dim;
   for (let i = 1; i <= 4; i++) {
     const ring = radius * i / 4;
-    ctx.strokeStyle = i === 4 ? '#64886c' : '#2d5138';
+    ctx.strokeStyle = i === 4 ? Palette.Dim : Palette.Edge;
     ctx.beginPath();
     ctx.arc(0, 0, ring, 0, FULL_CIRCLE);
     ctx.stroke();
@@ -46,7 +53,7 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
     }
   }
 
-  ctx.strokeStyle = '#64886c';
+  ctx.strokeStyle = Palette.Dim;
   ctx.beginPath();
   for (let degrees = 0; degrees < 360; degrees += 5) {
     const angle = degrees * Math.PI / 180;
@@ -58,12 +65,11 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
   }
   ctx.stroke();
 
-  ctx.font = '12px Consolas, monospace';
-  ctx.fillStyle = '#b4cdb8';
+  ctx.fillStyle = Palette.Text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   // True bearings every 30°, clockwise from north (000 at the top), instead of compass letters.
-  ctx.font = '10px Consolas, monospace';
+  ctx.font = Typeface.Of(10);
   const label = radius + 9;
   for (let bearing = 0; bearing < 360; bearing += 30) {
     const angle = bearing * Math.PI / 180;
@@ -98,7 +104,7 @@ function drawCourseLine(ctx: CanvasRenderingContext2D, center: Vec2, radius: num
   const courseAngle = toOrder && Math.hypot(toOrder.x, toOrder.y) > 1 ? Math.atan2(toOrder.y, toOrder.x)
     : moving ? Math.atan2(v.y, v.x) : view.own.heading;
   ctx.save();
-  ctx.strokeStyle = '#b8ff6a';
+  ctx.strokeStyle = Palette.Bright;
   ctx.lineWidth = toOrder ? 1.5 : 1;
   ctx.globalAlpha = toOrder ? 0.9 : 0.5;
   ctx.setLineDash(toOrder ? [8, 5] : [2, 4]);
@@ -126,8 +132,9 @@ function drawCourseLine(ctx: CanvasRenderingContext2D, center: Vec2, radius: num
 
 export function createWeaponScope(
   canvas: HTMLCanvasElement, { range, zoomIn, zoomOut, echoes, vectors }: ScopeControls,
+  glass: TubeGlass,
   selectAt: (p: Vec2, camera: Camera) => void,
-  setCourse: (p: Vec2) => void = () => {},
+  setCourse: (p: Vec2, camera: Camera) => void = () => {},
 ) {
   const ctx = canvas.getContext('2d')!;
   let camera: Camera | null = null;
@@ -158,7 +165,7 @@ export function createWeaponScope(
       for (const step of [decade, 2 * decade, 5 * decade]) if (step >= 500 && step < 0.75 * maxKm) steps.push(step);
     }
     steps.push(maxKm);
-    range.replaceChildren(...steps.map((km) => new Option(`${km.toLocaleString('en-US')} km`, String(km))));
+    range.replaceChildren(...steps.map((km) => new Option(`${km.toLocaleString('en-US')} KM`, String(km))));
     const keep = steps.filter((km) => km <= previous).at(-1) ?? steps[0];
     range.value = String(keep);
     range.dataset.max = String(maxKm);
@@ -201,7 +208,7 @@ export function createWeaponScope(
       x: (event.clientX - rect.left) * camera.widthPx / rect.width,
       y: (event.clientY - rect.top) * camera.heightPx / rect.height,
     };
-    const radius = Math.min(camera.widthPx, camera.heightPx) / 2 - RIM_MARGIN;
+    const radius = scopeRadius(camera.widthPx, camera.heightPx);
     return Math.hypot(point.x - camera.widthPx / 2, point.y - camera.heightPx / 2) <= radius ? screenToWorld(camera, point) : null;
   }
   canvas.addEventListener('click', (event) => {
@@ -209,19 +216,21 @@ export function createWeaponScope(
     const world = pointed(event);
     if (world) selectAt(world, camera);
   });
-  // The scope sets a course only: right-click steers toward that point and keeps the course past
-  // it. Waypoint routes are plotted on NAV.
+  // Right-click on a ranged contact starts pursuit; on empty space steers toward that point without flipping KEEP.
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
+    if (!camera) return;
     const world = pointed(event);
-    if (world) setCourse(world);
+    if (world) setCourse(world, camera);
   });
 
   return {
     zoom,
-    draw(view: ShipView, selected: ContactSelection, ordered: Vec2 | null = null): void {
+    /** `now`: the wall clock, ms. `running`: the dashes of a threat bearing run towards us. */
+    draw(view: ShipView, selected: ContactSelection, now: number, running: boolean, ordered: Vec2 | null = null,
+        overlay?: (context: CanvasRenderingContext2D, camera: Camera, radius: number, labels: ContactLabelLayout) => void): void {
       const { width, height } = canvas.getBoundingClientRect();
-      const radius = Math.min(width, height) / 2 - RIM_MARGIN;
+      const radius = scopeRadius(width, height);
       if (radius <= 0) {
         camera = null;
         return;
@@ -232,13 +241,13 @@ export function createWeaponScope(
       if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
       if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
       ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
-      ctx.clearRect(0, 0, width, height);
       // No power, no scope: the screen goes dark until the power is back.
-      if (view.power === ePowerState.Scram || view.power === ePowerState.Down) {
-        drawPowerLoss(ctx, width, height, view.power);
+      if (glass.Dark) {
+        glass.DrawDark(ctx, width, height, now);
         camera = null;
         return;
       }
+      ctx.clearRect(0, 0, width, height);
 
       // WPN is the fire-control radar's display: its widest RANGE is that radar's range.
       syncRangeOptions(view.radar.fireControlRange_km > 0 ? view.radar.fireControlRange_km : view.radar.maxRange_km);
@@ -255,13 +264,13 @@ export function createWeaponScope(
       const labels = new ContactLabelLayout(camera, WARNING_TOP_PX, radius);
       labels.ReserveHeading(center, view.own.heading, HEADING_LENGTH_PX);
       ReserveReceiverWarning(ctx, labels, view, width, WARNING_TOP_PX);
-      drawTracks(ctx, camera, view, selected, { ...layers, labels }, () => {
+      drawTracks(ctx, camera, view, selected, { ...layers, fans: false, labels }, () => {
         drawCourseLine(ctx, center, radius, kmPerPx, view, ordered);
-        drawRwrBearings(ctx, center, view, radius);
+        drawRwrBearings(ctx, center, view, radius, running ? now : undefined);
         ctx.save();
         ctx.translate(center.x, center.y);
         ctx.rotate(-view.own.heading);
-        ctx.strokeStyle = '#b8ff6a';
+        ctx.strokeStyle = Palette.Bright;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(0, 0, 5, 0, FULL_CIRCLE);
@@ -270,9 +279,11 @@ export function createWeaponScope(
         ctx.stroke();
         ctx.restore();
       });
+      overlay?.(ctx, camera, radius, labels);
       ctx.restore();
       // Top right, clear of the RADAR / ECHOES / VECTORS keys and below the floating header.
       drawReceiverWarning(ctx, view, width, WARNING_TOP_PX);
+      glass.Finish(ctx, width, height, now);
     },
   };
 }

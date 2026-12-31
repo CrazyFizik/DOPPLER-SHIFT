@@ -1,3 +1,4 @@
+import { ChartCaptions } from '../../src/render/ChartCaptions';
 import { expect, test } from 'vitest';
 import { eMissionKind, eMissionStatus } from '../../src/game/enums';
 import { generateSectorMap } from '../../src/game/sectorMap';
@@ -39,24 +40,26 @@ test.each([7000, 150, 1.588])('at %s km across, only the visible stretch of a tr
   const center = vec((a.x + b.x) / 2, (a.y + b.y) / 2);
   const cam = { ...camera, center, widthPx: 1588, heightPx: 1314, kmPerPx: width / 1588 };
   const { ctx, lines } = capture();
-  drawSectorChart(ctx, cam, map);
+  drawSectorChart(ctx, cam, map, new ChartCaptions());
   expect(lines.length).toBeGreaterThan(0);
   for (const length of lines) expect(length).toBeLessThanOrEqual(Math.hypot(cam.widthPx, cam.heightPx));
   const away = capture();
-  drawSectorChart(away.ctx, { ...cam, center: vec(3 * map.radius_km, 0) }, map);
+  drawSectorChart(away.ctx, { ...cam, center: vec(3 * map.radius_km, 0) }, map, new ChartCaptions());
   expect(away.lines).toEqual([]);
 });
 
 test('an offscreen guide still has its edge caption, and invisible route legs advance the dash phase', () => {
   const { ctx, lines, labels, offsets } = capture();
   drawGuideLines(ctx, camera, vec(-2000, 0), [{ pos: vec(-1000, 0), color: 'white', label: 'HOME' }]);
-  expect(lines).toEqual([]);
+  // Only a stub at the edge of the plot points to it.
+  for (const length of lines.splice(0)) expect(length).toBeLessThanOrEqual(60);
+  offsets.length = 0;
   expect(labels[0]).toMatch(/^HOME /);
   ctx.lineDashOffset = 2;
   drawMissionMarks(ctx, camera, [{
     id: 1, kind: eMissionKind.Navigate, title: '', detail: '', status: eMissionStatus.Open, reward: 0, posted_s: 0,
     route: [vec(-1000, 11), vec(-1000, 0), vec(1000, 0)],
-  }]);
+  }], new ChartCaptions());
   expect(lines).toEqual([800]);
   expect(offsets).toEqual([(2 + 11 + 600) % 18]);
   expect(ctx.lineDashOffset).toBe(2);

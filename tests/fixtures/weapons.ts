@@ -1,13 +1,18 @@
+import { eRoundFormat } from '../../src/sim/weapons/enums';
+import { direction } from './guidance';
+import { angleOf, sub } from '../../src/sim/vec';
+import { prepareBay } from './bay';
 import { expect } from 'vitest';
 import { SIM_DT } from '../../src/sim/clock';
-import { createEncounter, stepEncounter, type Encounter } from '../../src/sim/ship/encounter';
+import { createEncounter, encounterTime, stepEncounter, type Encounter } from '../../src/sim/ship/encounter';
 import { createDefaultFlight } from '../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type Order, type SpaceShip } from '../../src/sim/ship/spaceShip';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
 import { WEAPON_TUNING } from '../../src/sim/weapons/tuning';
-import { PDS_SETS } from '../../src/sim/weapons/pdsBlueprints';
+import { PDS_SETS } from '../../src/sim/weapons/catalog/pdsBlueprints';
 import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../../src/sim/blueprints';
-import { type Torpedo } from '../../src/sim/weapons/torpedo';
+import { Torpedo } from '../../src/sim/weapons/torpedo/Torpedo';
+import type { RoundState } from '../../src/sim/weapons/torpedo/RoundState';
 import { eTubeSize, eSide } from '../../src/sim/ship/enums';
 import { eTrackStatus } from '../../src/sim/sensors/enums';
 
@@ -19,14 +24,7 @@ export const FOUR_TUBES: ShipBlueprint = { ...KESTREL_BLUEPRINT, tubes: 4, loado
 
 /** These trials start with SARH in every tube, the magazine adjusted (a ship sails with the types in turn). */
 export function sarhTubes(ship: SpaceShip): void {
-  for (const tube of ship.weapons.tubes) {
-    if (tube.loaded && tube.loaded !== 'sarh') {
-      ship.weapons.stores[tube.loaded]++;
-      ship.weapons.stores.sarh--;
-    }
-    tube.load = 'sarh';
-    tube.loaded = 'sarh';
-  }
+  prepareBay(ship, ship.Bay.Tubes.map(() => ({ load: 'sarh', loaded: 'sarh', readyAt: 0 })));
 }
 
 export function duel(range = 4_000, raiderBlueprint = FOUR_TUBES, playerBlueprint = FOUR_TUBES): { player: SpaceShip; raider: SpaceShip; encounter: Encounter; step: (s: number) => void; order: (o: Order) => void } {
@@ -53,14 +51,14 @@ export const hullAfter = (ship: SpaceShip, points: number) => WEAPON_TUNING.hull
 export function hullAfterBurst(ship: SpaceShip, points: number): number {
   const spec = ship.units.hull.structure.spec;
   const section = ship.lastHit?.section;
-  const frame = section === undefined ? Infinity : (spec.sectionShare[section] ?? Infinity) * spec.maxIntegrity;
+  const frame = section === undefined ? Infinity : spec.sectionIntegrity[section];
   return hullAfter(ship, Math.min(points, frame));
 }
 
 /** Search, LOCK and wait until the track is good enough to shoot; returns the track number. */
 export function lockAndRefine({ player, raider, step, order }: ReturnType<typeof duel>): number {
   order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  step(4 * SensorTuning.radar.scan_s);
   const number = raiderTrack(player, raider);
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track: number });
@@ -71,18 +69,35 @@ export function lockAndRefine({ player, raider, step, order }: ReturnType<typeof
   return number;
 }
 
-/** A point defence that kills at once: for tests of the engagement, not of its odds. */
+/** Make a successful draw nearly certain. The shot still needs physical reach and an accurate aim. */
 export const SURE_PDS = { ...KESTREL_BLUEPRINT, pds: { ...PDS_SETS.corvette, killRate_s: 1_000 } };
 
 /** A round placed by hand: its Δv, place and motion, aiming far down +x so nothing ever fuses it. */
-export function placedRound(encounter: Encounter, ownerId: number, pos: { x: number; y: number }, deltaVLeft: number, held = false): Torpedo {
-  const time = encounter.tick * SIM_DT;
-  const round: Torpedo = {
-    id: encounter.nextTorpedoId++, ownerId, launchNumber: 1, trackNumber: 99, type: 'sarh', size: eTubeSize.Standard, mode: null, closest: null,
+export function placedRound(encounter: Encounter, ownerId: number, pos: { x: number; y: number }, deltaVLeft: number, patch: Partial<RoundState> = {}): Torpedo {
+  const time = encounterTime(encounter);
+  const launched = patch.launched ?? time;
+  // Bind arranged support to the same local contact lifetime as a live release.
+  const trackReference = patch.trackNumber === undefined ? undefined
+    : encounter.FindShip(ownerId)?.Cms.Picture.RecordByNumber(patch.trackNumber)?.reference;
+  const type = patch.type ?? 'dual';
+  const timeOfCue = patch.aim?.time ?? (patch.held ? time : launched);
+  // Test authors can place a source at a point. Only CMD receives that point.
+  const aim = type === 'cmd' ? patch.aim ?? { pos: { x: pos.x + 1_000_000, y: pos.y }, vel: { x: 0, y: 0 }, time: timeOfCue }
+    : patch.aim?.bearing ? patch.aim : direction(patch.aim ? angleOf(sub(patch.aim.pos, pos)) : 0, timeOfCue);
+  const round = Torpedo.Restore({
+    format: eRoundFormat.Split, trackReference, id: encounter.AllocateRoundId(), ownerId, launchNumber: 1, trackNumber: 99, type, size: eTubeSize.Standard, mode: null, closest: null,
     pos, vel: { x: 0, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft, homing: null, seekerOn: false, burning: false,
-    aim: { pos: { x: pos.x + 1_000_000, y: pos.y }, vel: { x: 0, y: 0 }, time }, launched: time, held,
-  };
-  encounter.torpedoes.push(round);
+    launched, ...patch, aim,
+  });
+  encounter.AddRounds(round);
+  return round;
+}
+
+/** Continue a test from a controlled interval boundary without mutating a live round. */
+export function resumeRound(encounter: Encounter, current: Torpedo, patch: Partial<RoundState>): Torpedo {
+  const round = Torpedo.Restore({ ...current.Snapshot(), ...patch });
+  encounter.RemoveRound(current);
+  encounter.AddRounds(round);
   return round;
 }
 

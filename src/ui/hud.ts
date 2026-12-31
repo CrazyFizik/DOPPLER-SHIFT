@@ -1,5 +1,8 @@
+import { DefenceDisplay } from './DefenceDisplay';
+import { clockText } from './clockText';
+import { eStandardIdentity, eFireControlMode } from '../sim/sensors/enums';
 import { maxKmPerPx, MIN_KM_PER_PX, type Camera } from '../render/camera';
-import { CHANNEL_NAMES } from '../sim/sensors/radar';
+import { RadarControls } from '../sim/sensors/units/RadarControls';
 import { Pursuit } from '../sim/ai/Pursuit';
 import { formatPlotDistance, gridSpacingKm } from '../render/plot';
 import { WARP_LEVELS, type Warp } from '../sim/clock';
@@ -11,24 +14,28 @@ import { ContactSymbol } from '../game/ContactSymbol';
 import type { ShipView } from '../sim/ship/view';
 import { CONTACT_COLORS } from '../render/tracks';
 import { KESTREL_BLUEPRINT } from '../sim/blueprints';
-import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
-import { TORPEDO_TYPES, TORPEDOES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import { TorpedoCatalogue, TORPEDO_TYPES, TORPEDOES } from '../sim/weapons/catalog/TorpedoCatalogue';
+import type { TorpedoType } from '../sim/weapons/catalog/TorpedoBlueprint';
 import { bindButtons } from './bindButtons';
 import { createNavContactCard } from './navContactCard';
 import type { Base } from '../game/sectorMap';
 import type { ITugMark } from '../game/sector';
 import { createWpnContactCard } from './wpnContactCard';
-import { inspectableTrack, weaponControls, type ContactSelection } from '../game/contactSelection';
+import { inspectableTrack, launchReadout, weaponControls, type ContactSelection } from '../game/contactSelection';
 import { ContactReadout } from './ContactReadout';
 import { SpectrumHistory } from './SpectrumHistory';
 import { contactIdentity } from '../game/contactIdentity';
-import { warningText } from '../game/bridgeWarnings';
+import { SensorTuning } from '../sim/sensors/SensorTuning';
+import { receiverLamps, warningText } from '../game/bridgeWarnings';
 import { receiverWarningColor } from '../render/receiverWarning';
 import { drawSpectrum, spectrumPeaks, type SpectrumPeak } from '../render/spectrum';
 import { eFuelFeasibility, eOrderStatus } from '../sim/flight/enums';
 import type { FlightState, RouteBudget } from '../sim/ship/flightState';
-import { eCategory, eTrackMode, eTrackStatus, eAssessment } from '../sim/sensors/enums';
-import { eRelation, ePowerState } from '../sim/ship/enums';
+import { equipmentCandidates } from '../sim/ship/electromagneticSignature';
+import { SensorSuite } from '../sim/sensors/catalog/SensorSuite';
+import { RadarBlueprints } from '../sim/sensors/catalog/RadarBlueprints';
+import { eEmitterKind, eSensorUnitKey, eCategory, eTrackMode, eTrackStatus, eAssessment } from '../sim/sensors/enums';
+import { ePowerState } from '../sim/ship/enums';
 
 /** Engineering and route readouts for the selected flight. */
 export interface HudModel {
@@ -65,12 +72,16 @@ export interface HudModel {
   tool?: 'plot' | 'course' | null;
   /** Guide lines to the task marks and the base are drawn (MARKS [O]). */
   guides?: boolean;
+  /** Optional background chart lines (trade lanes, orbits, unselected dock rings). */
+  chartLines?: boolean;
   /** The developer truth overlay is on (TRUTH [Y]); undefined hides the button outside dev. */
   truth?: boolean;
   selected: ContactSelection;
   /** The sector chart's bases, for a selected base's card. */
   bases?: readonly Base[];
   tug?: ITugMark | null;
+  /** The point defence fires, or did a moment ago (DefenceLamp). */
+  defending?: boolean;
 }
 
 export interface Hud {
@@ -96,15 +107,7 @@ export function routeFuelText({ route }: FlightState, budget: RouteBudget | null
     return `LEG ${issue.index + 1} / ${reason}`;
   }
   if (route.points.length < 2 || budget.remainingAtEnd == null) return '';
-  return `EST. AT ROUTE END / ${budget.remainingAtEnd.toFixed(1)} t PROP`;
-}
-
-function clockText(seconds: number): string {
-  const s = Math.floor(seconds);
-  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
+  return `EST. AT ROUTE END / ${budget.remainingAtEnd.toFixed(1)} T PROP`;
 }
 
 /** A bearing alone cannot define the approach point. Do not retarget a reused track number. */
@@ -117,48 +120,61 @@ export function canPursue(view: ShipView, selected: ContactSelection): boolean {
 
 export function turnRateText(radiansPerSecond: number): string {
   const speed = (Math.abs(radiansPerSecond) * 180 / Math.PI).toFixed(2);
-  if (speed === '0.00') return '0.00 °/s';
-  return `${speed} °/s ${radiansPerSecond < 0 ? 'CW' : 'CCW'}`;
+  if (speed === '0.00') return '0.00 °/S';
+  return `${speed} °/S ${radiansPerSecond < 0 ? 'CW' : 'CCW'}`;
 }
 
 const STATUS_MARK = { [eTrackStatus.Tentative]: '?', [eTrackStatus.Confirmed]: ' ', [eTrackStatus.Coasting]: '~', [eTrackStatus.Lost]: '×' } as const satisfies Record<eTrackStatus, string>;
 const kmNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
+/** Own rounds, hostile, unknown, neutral, friendly, lost. */
+const OWN_ROUNDS = 0, LOST_ROWS = 5;
+const CONTACT_GROUP: Readonly<Record<eStandardIdentity, number>> = {
+  [eStandardIdentity.Hostile]: 1, [eStandardIdentity.Suspect]: 1,
+  [eStandardIdentity.Unknown]: 2, [eStandardIdentity.Pending]: 2,
+  [eStandardIdentity.Neutral]: 3,
+  [eStandardIdentity.AssumedFriend]: 4, [eStandardIdentity.Friend]: 4,
+};
+
 interface ContactRow {
   selection: NonNullable<ContactSelection>;
   cells: string[];
   color: string;
-  range: number;
+  group: number;
   identification: string;
   identityConflict?: boolean;
-  /** What holds the contact (TrackView.mode): a virtual one (DR, DATUM) is drawn dimmed. */
-  mode?: string;
+  mode?: eTrackMode;
   /** VE hides a known rock, debris or decoy unless fire control is tracking it. */
   inert?: boolean;
 }
 
-/** Sensor tracks and own datalinks share the range-sorted list. */
-export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'weapon', vesselsOnly = false): ContactRow[] {
+/**
+ * Sensor tracks and own datalinks share one list. Rows stand by group and inside it by number, the order
+ * of discovery. Never sort by a measured value: at ×60 it changes several times a second and the row
+ * under the pointer runs away. VE also hides lost contacts, except the selected one.
+ */
+export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'weapon', vesselsOnly = false, selected: ContactSelection = null): ContactRow[] {
   // A decoy that takes the LOCK must stay visible to the captain.
   const contacts: ContactRow[] = w.tracks.filter(track => inspectableTrack(track)
-    && (!vesselsOnly || !track.inert || track.number === w.lock)).map((track) => {
+    && (!vesselsOnly || track.number === w.lock || selected?.kind === 'track' && selected.number === track.number
+      || (!track.inert || track.wreck) && track.status !== eTrackStatus.Lost)).map((track) => {
     const reading = new ContactReadout(track, w.own.pos);
-    const range = reading.SortRange;
+    const group = track.status === eTrackStatus.Lost ? LOST_ROWS : CONTACT_GROUP[new ContactSymbol(track, w.identity.side).Affiliation];
     // The mark after the number: ? first plot, ~ bearings only (PSV), ° virtual (DR, DATUM), × lost.
     const mark = track.mode === eTrackMode.Passive ? '~' : track.mode === eTrackMode.DeadReckoning || track.mode === eTrackMode.Datum ? '°' : STATUS_MARK[track.status];
-    const number = `T${String(track.number).padStart(2, '0')}${mark}`;
+    const number = `T${String(track.number).padStart(2, '0')}${track.hostileAction ? mark.trim() + '!' : mark}`;
     const radial = track.radialEstimated && reading.Radial !== '—' ? '~' + reading.Radial : reading.Radial;
     const named = contactIdentity(track);
     // A world object's role alone is no identification by this observer.
     const kind = track.categorySure && track.category === eCategory.Vessel ? 'SHIP'
-      : track.inert ? track.category : undefined;
+      : track.category === eCategory.Ordnance ? (track.categorySure ? 'TORP' : 'TORP?') : track.inert ? track.category : undefined;
     const identity = named?.compact ?? kind ?? (track.iff === undefined ? '—' : 'UNK');
     const symbol = new ContactSymbol(track, w.identity.side);
     const evidence = named?.description ?? kind ?? `No IFF identification / ${identity}`;
-    const id = symbol.Relation === eRelation.Unknown ? identity : symbol.Mark + identity;
-    return { selection: { kind: 'track', number: track.number }, range, color: CONTACT_COLORS[symbol.Relation], mode: track.mode, inert: track.inert,
-      identification: `${evidence} / ${symbol.Iff}`, identityConflict: named?.conflict ?? false, cells: station === 'navigation'
-        ? [number, id, track.mode === eTrackMode.Datum ? 'DATUM' : reading.DistanceLabel]
+    const id = symbol.Affiliation === eStandardIdentity.Unknown ? identity : symbol.Mark + identity;
+    return { selection: { kind: 'track', number: track.number, reference: track.reference }, group, color: symbol.Color, mode: track.mode, inert: track.inert,
+      identification: `${evidence} / ${symbol.Iff}${track.hostileAction ? ' / ICW' : ''}`, identityConflict: named?.conflict ?? false, cells: station === 'navigation'
+        ? [number, id, reading.Bearing, track.mode === eTrackMode.Datum ? 'DATUM' : reading.Range]
         : [number, reading.Bearing, track.mode === eTrackMode.Datum ? 'DATUM' : reading.Range, radial, id] };
   });
   for (const torpedo of w.torpedoes) {
@@ -168,16 +184,17 @@ export function contactRows(w: ShipView, station: 'navigation' | 'weapon' = 'wea
     const radial = range > 0 ? (offset.x * velocity.x + offset.y * velocity.y) / range : 0;
     const number = `W${String(torpedo.launchNumber).padStart(2, '0')}`;
     const rng = kmNumber.format(range);
-    contacts.push({ selection: { kind: 'ownTorpedo', number: torpedo.launchNumber }, range, color: CONTACT_COLORS.ownTorpedo,
+    const bearing = `${pad3(toBearingDeg(angleOf(offset)))}°`;
+    contacts.push({ selection: { kind: 'ownTorpedo', number: torpedo.launchNumber }, group: OWN_ROUNDS, color: CONTACT_COLORS.OwnTorpedo,
       identification: `Own torpedo ${number} / ΔV ${ContactReadout.Drive(torpedo)}`,
-      cells: station === 'navigation' ? [number, 'OWN', `${rng} km`]
-        : [number, `${pad3(toBearingDeg(angleOf(offset)))}°`, rng, `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)}`, 'OWN'] });
+      cells: station === 'navigation' ? [number, 'OWN', bearing, rng]
+        : [number, bearing, rng, `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)}`, 'OWN'] });
   }
-  return contacts.sort((a, b) => a.range - b.range);
+  return contacts.sort((a, b) => a.group - b.group || a.selection.number - b.selection.number);
 }
 
 function frequencyText(ghz: number): string {
-  return ghz < 1 ? `${(ghz * 1000).toFixed(1)} MHz` : `${ghz.toFixed(ghz < 10 ? 3 : 2)} GHz`;
+  return ghz < 1 ? `${(ghz * 1000).toFixed(1)} MHZ` : `${ghz.toFixed(ghz < 10 ? 3 : 2)} GHZ`;
 }
 
 /** Wall-clock milliseconds between ESM spectrum sweeps. */
@@ -186,9 +203,23 @@ const SPECTRUM_SWEEP_MS = 1000;
 const SPECTRUM_ROWS = 4;
 const BLANK_SPECTRUM_ROWS = '<li></li>'.repeat(SPECTRUM_ROWS);
 
-/** The WPN spectrum of the selected contact: its peaks, a message when there are none, and the line list. */
+/** Channel-compatible equipment can be ambiguous even at high signal strength. */
+function equipmentHint(peak: SpectrumPeak): string {
+  if (peak.kind !== eEmitterKind.Equipment) return '';
+  const labels = equipmentCandidates(peak.carrier_GHz).map(({ slot, model }) => {
+    if (slot === 'radar' && Object.hasOwn(RadarBlueprints.Search, model)) return RadarBlueprints.Search[model as keyof typeof RadarBlueprints.Search].name;
+    if (slot === 'fireControl' && Object.hasOwn(RadarBlueprints.FireControl, model)) return RadarBlueprints.FireControl[model as keyof typeof RadarBlueprints.FireControl].name;
+    const unit = SensorSuite.Models[model];
+    if (unit?.role === slot && (slot === eSensorUnitKey.Esm || slot === eSensorUnitKey.Pcl)) return unit.model;
+    const label = model.startsWith(slot) ? model : slot + ' ' + model;
+    return label.replace(/([a-z])([A-Z0-9])/g, '$1 $2').toUpperCase();
+  });
+  return labels.length ? 'POSSIBLE ' + labels.join(' / ') : '';
+}
+
+/** Live spectrum and peak hold, or one coherent historical frame. */
 export function spectrumReadout(w: ShipView, selected: ContactSelection, history?: SpectrumHistory): {
-  peaks: readonly SpectrumPeak[]; message?: string; listening: boolean; id: string; html: string; capturedAt?: number;
+  peaks: readonly SpectrumPeak[]; peakSnr?: readonly number[]; message?: string; listening: boolean; id: string; html: string; capturedAt?: number;
 } {
   const none = (message: string, listening = false, id = '') => ({ peaks: [], message, listening, id, html: BLANK_SPECTRUM_ROWS });
   if (w.power === ePowerState.Scram || w.power === ePowerState.Down) return none('NO POWER');
@@ -200,17 +231,21 @@ export function spectrumReadout(w: ShipView, selected: ContactSelection, history
   const saved = history?.Best(selected?.reference ?? track.reference);
   if (history && (!saved || track.unresolvedBearing || (selected?.reference !== undefined && selected.reference !== track.reference)))
     return none('NO SAVED SPECTRUM', false, id);
+  if (selected?.reference !== undefined && selected.reference !== track.reference) return none('SELECT A CONTACT');
   const peaks = saved?.Peaks ?? spectrumPeaks(track.emitters, w.time);
-  if (peaks.length === 0) return none('NO EMISSIONS HEARD', true, id);
+  const peakSnr = !saved && !track.unresolvedBearing ? track.peakSnr : undefined;
+  if (peaks.length === 0 && !peakSnr) return none('NO EMISSIONS HEARD', true, id);
   const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
   // More emitters than rows: the live ones first, then the loudest; listed lowest frequency first.
   const listed = [...peaks].sort((a, b) => Number(b.live) - Number(a.live) || b.level_dB - a.level_dB)
     .slice(0, SPECTRUM_ROWS).sort((a, b) => a.carrier_GHz - b.carrier_GHz);
   const html = listed.map((peak) => {
-    const cells = [peak.band || '—', frequencyText(peak.carrier_GHz), peak.tag, `${Math.round(peak.level_dB)} dB`, saved ? 'HIST' : peak.live ? 'LIVE' : ContactReadout.Duration(peak.age)];
-    return `<li${peak.live ? '' : ' class="stale"'}>${cells.map((cell) => `<span>${escape(cell)}</span>`).join('')}</li>`;
+    const cells = [peak.band || '—', frequencyText(peak.carrier_GHz), peak.tag, `${Math.round(peak.level_dB)} DB`, saved ? 'HIST' : peak.live ? 'LIVE' : ContactReadout.Duration(peak.age)];
+    const hint = equipmentHint(peak);
+    const title = hint ? ` title="${escape(hint).replaceAll('"', '&quot;')}"` : '';
+    return `<li${peak.live ? '' : ' class="stale"'}${title}>${cells.map((cell) => `<span>${escape(cell)}</span>`).join('')}</li>`;
   }).join('') + '<li></li>'.repeat(SPECTRUM_ROWS - listed.length);
-  return { peaks, listening: true, id, html, capturedAt: saved?.Time };
+  return { peaks, peakSnr, listening: true, id, html, capturedAt: saved?.Time };
 }
 
 /** All button captions and descriptions are local interface strings. */
@@ -252,9 +287,6 @@ interface WeaponPanel {
   tubes: HTMLElement;
   /** WPN: one row per tube, the tube key and its loader selector side by side. */
   rows: boolean;
-  /** NAV only: WPN's loader selectors show what is left of each type. */
-  magazine: HTMLElement | null;
-  pds: HTMLElement;
   fire: HTMLButtonElement;
   salvoQty: HTMLElement;
   state: HTMLElement;
@@ -264,8 +296,7 @@ function weaponPanel(section: HTMLElement): WeaponPanel {
   const part = <T extends HTMLElement>(role: string) => section.querySelector<T>(`[data-role="${role}"]`)!;
   const tubes = part('tubes');
   return {
-    tubes, rows: tubes.classList.contains('tube-rows'), magazine: section.querySelector<HTMLElement>('[data-role="magazine"]'),
-    pds: part('pds'), fire: part<HTMLButtonElement>('fire'), salvoQty: part('salvo-qty'), state: part('state'),
+    tubes, rows: tubes.classList.contains('tube-rows'), fire: part<HTMLButtonElement>('fire'), salvoQty: part('salvo-qty'), state: part('state'),
   };
 }
 
@@ -277,8 +308,16 @@ function tubeControls(panel: WeaponPanel, i: number): { key: HTMLButtonElement; 
     key.className = 'tube-key';
     // Tube keys answer the digit keys: 1 fires tube 1, and so on.
     key.dataset.key = String(i + 1);
+    key.setAttribute('aria-keyshortcuts', String(i + 1));
     key.title = `Fire tube ${i + 1} at the selected contact. Key: ${i + 1}`;
-    key.append(document.createElement('span'), document.createElement('b'));
+    const head = document.createElement('span');
+    head.className = 'tube-head';
+    const kbd = document.createElement('kbd');
+    kbd.setAttribute('aria-hidden', 'true');
+    kbd.textContent = String(i + 1);
+    const label = document.createElement('span');
+    head.append(kbd, label);
+    key.append(head, document.createElement('b'));
     key.addEventListener('click', () => document.dispatchEvent(new CustomEvent('tube-fire', { detail: i })));
     if (!panel.rows) {
       panel.tubes.append(key);
@@ -302,7 +341,7 @@ function tubeControls(panel: WeaponPanel, i: number): { key: HTMLButtonElement; 
 
 function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: ReturnType<typeof weaponControls>): void {
   const weapons = w.weapons;
-  const bayOffline = weapons.bayEffectiveness <= 0 || weapons.destroyed;
+  const bayOffline = weapons.bayEffectiveness <= 0 || w.shipStatus.destroyed;
   for (const [i, remaining] of weapons.tubeReadyIn.entries()) {
     const { key, loader } = tubeControls(panel, i);
     const load = weapons.tubeLoads[i];
@@ -315,20 +354,24 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
     // ready tube is green and a loading one yellow; without one, or empty, the key is grey.
     key.disabled = !availability.tubeFires[i];
     // A round with no channel to the selected contact: the key is lit yellow and will not fire.
-    const noChannel = availability.tubeNoChannel[i] && state !== 'empty' && state !== 'offline';
+    const queued = weapons.tubeQueued[i] && state === 'ready';
+    const noChannel = !queued && availability.tubeNoChannel[i] && state !== 'empty' && state !== 'offline';
     setPressed(key, !key.disabled);
     const waiting = availability.tubeEngages[i] && state === 'loading';
-    setLamp(key, state === 'offline' ? 'fail' : noChannel || waiting ? 'busy' : null);
+    setLamp(key, state === 'offline' ? 'fail' : queued || noChannel || waiting ? 'busy' : null);
     const code = TorpedoCatalogue.Get(load ?? loaderType, weapons.tubeSize).code;
-    // The WEAPONS rows show the type in the loader beside the key: the key needs only its number.
-    setText(key.firstElementChild as HTMLElement, panel.rows ? `TUBE ${i + 1}` : `${i + 1} ${code}`);
-    let status = 'RDY';
+    // The WEAPONS rows show the type in the loader beside the key: the key shows its shortcut badge + label.
+    const head = key.firstElementChild as HTMLElement;
+    setText(head.lastElementChild as HTMLElement, panel.rows ? 'TUBE' : code);
+    let status = queued ? 'QUEUED' : 'RDY';
     if (state === 'loading') status = remaining > 0 ? ContactReadout.Duration(Math.ceil(remaining)) : 'LOAD';
     else if (state === 'empty') status = 'EMPTY';
     else if (state === 'offline') status = 'OFF';
-    if (noChannel && state === 'ready') status = 'NO CHN';
+    const inhibit = noChannel && state === 'ready' ? launchReadout[availability.channelReasons[i]] : null;
+    if (inhibit) status = inhibit.code;
     setText(key.lastElementChild as HTMLElement, status);
-    const detail = noChannel && state === 'ready' ? 'No guidance channel for the selected contact'
+    const detail = queued ? 'Waiting for launch interval'
+      : inhibit ? inhibit.detail
       : state === 'ready' && key.disabled ? availability.fireReason : status;
     key.title = `Tube ${i + 1} / ${code} / ${detail}`;
     // WPN: the tube's loader, a selector of the type it feeds, with what is left of each.
@@ -348,13 +391,6 @@ function renderWeaponPanel(panel: WeaponPanel, w: ShipView, availability: Return
     }
   }
   while (panel.tubes.childElementCount > weapons.tubeReadyIn.length) panel.tubes.lastElementChild!.remove();
-  if (panel.magazine) setText(panel.magazine, !weapons.families.length ? '—' : weapons.families.map((type) => `${TorpedoCatalogue.Get(type, weapons.tubeSize).code} ${weapons.stores[type]}`).join(' / '));
-  const pds = weapons.pds;
-  let pdsState = 'AUTO';
-  if (weapons.destroyed || pds.effectiveness <= 0) pdsState = 'OFFLINE';
-  else if (pds.loaded_s + pds.reserve_s <= 0) pdsState = 'EMPTY';
-  else if (pds.ready === 0) pdsState = 'RELOAD';
-  setText(panel.pds, `${pdsState} / ${pds.ready}/${pds.mounts} / ${Math.ceil(pds.loaded_s)}+${Math.ceil(pds.reserve_s)} s`);
   setText(panel.salvoQty, `${availability.readyForTarget} RDY`);
   const fire = panel.fire;
   fire.disabled = !availability.salvoAllowed;
@@ -393,6 +429,7 @@ export function createHud(
     </div>
     <div class="tool-group">
       ${button('o', 'OBJ', 'Objective lines from your ship to every task mark and to the base, with bearing and range', 'id="hud-guides"')}
+      <button type="button" id="hud-lanes" aria-pressed="false" title="Show background trade lanes, station orbits and unselected berth rings">LANES</button>
       ${button('y', 'TRUTH', 'Developer view: every object at its true place with its id, and each track tied to the object it follows', 'id="hud-truth" hidden')}
     </div>
     <div class="tool-group">
@@ -401,7 +438,8 @@ export function createHud(
     <div class="plot-scale">
       <span>WIDTH <b id="hud-width"></b></span>
       <span>GRID <b id="hud-rings"></b></span>
-      <span title="Speed limit of an order plotted on this view: accelerate and stop within the inscribed circle, never above the escape speed from the Sun at Ceres's orbit">VMAX <b id="hud-vmax"></b></span>
+      <span title="Speed limit of an order plotted on this view: accelerate and stop within the inscribed circle or the 1,800 km cruise distance, whichever is shorter">VMAX <b id="hud-vmax"></b></span>
+      <span title="Search radar instrumented range (coupled to NAV zoom) and full-sky revisit frame time">RDR <b id="hud-nav-rdr"></b></span>
     </div>`;
   panel.innerHTML = `
     <section class="instrument" data-box="nav" aria-labelledby="hud-nav-title">
@@ -447,7 +485,7 @@ export function createHud(
     <section class="instrument contacts-section" data-box="contacts" aria-labelledby="hud-contacts-title">
       <header>
         <h2 class="section" id="hud-contacts-title">CONTACTS <span id="hud-contacts-count"></span></h2>
-        ${button('l', 'VE <b id="hud-vessels"></b>', 'Vessels only. Hide known rocks, debris and decoys unless fire control is tracking them.', 'id="hud-vessels-button" aria-pressed="true"')}
+        ${button('l', 'VE <b id="hud-vessels"></b>', 'Vessels only. Hide known rocks, debris, decoys and lost contacts, except the one selected or tracked by fire control.', 'id="hud-vessels-button" aria-pressed="true"')}
       </header>
       <div class="contact head"></div>
       <div id="hud-contacts" class="contacts" role="listbox" aria-label="Contacts" tabindex="0" title="Click a contact or use the up and down arrows to select"></div>
@@ -460,9 +498,7 @@ export function createHud(
       <h2 class="section" id="hud-weapons-title">WEAPON CONTROL</h2>
       <div class="row" id="hud-tubes-row" title="Number of ready launch tubes"><span>TUBES</span><span id="hud-tubes"></span></div>
       <div class="tube-keys" id="hud-tube-list" data-role="tubes"></div>
-      <div class="row" id="hud-magazine-row"><span>MAGAZINE</span><span id="hud-magazine" data-role="magazine"></span></div>
       <div class="row" id="hud-reload-row" title="Ship time until the next reloading tube is ready"><span>NEXT TUBE</span><span id="hud-reload"></span></div>
-      <div class="row" id="hud-pds-row" title="Point defence: each mount engages one incoming torpedo automatically. Mounts ready / installed, then seconds of fire loaded + in reserve."><span id="hud-pds-label">PDS</span><span id="hud-pdc" data-role="pds"></span></div>
       <div class="buttons">
         ${button('space', '<span id="hud-fire-name">SALVO</span> <span id="hud-salvo-qty" class="salvo-qty" data-role="salvo-qty"></span>', 'Fire every ready tube at the selected track, one after another. A tube key fires that tube alone.', 'id="hud-fire" class="salvo-key" data-role="fire"')}
       </div>
@@ -471,17 +507,29 @@ export function createHud(
     <section class="instrument nav-command-group nav-salvo wpn-weapons" data-box="weapons" aria-labelledby="wpn-weapons-title">
       <h2 class="section" id="wpn-weapons-title">WEAPONS</h2>
       <div class="tube-rows" data-role="tubes"></div>
-      <div class="row" title="Point defence: each mount engages one incoming torpedo automatically. Mounts ready / installed, then seconds of fire loaded + in reserve."><span>PDS</span><span data-role="pds"></span></div>
       <div class="buttons">
         ${button('space', '<span>SALVO</span> <span class="salvo-qty" data-role="salvo-qty"></span>', 'Fire every ready tube at the selected track, one after another. A tube key fires that tube alone.', 'class="salvo-key" data-role="fire"')}
       </div>
       <div class="row weapon-state" data-role="state"></div>
     </section>
+    <section class="instrument" data-box="pds" id="hud-pds" aria-labelledby="hud-pds-title">
+      <h2 class="section" id="hud-pds-title">PDS <span id="hud-pds-state"></span></h2>
+      <div class="row"><span>MOUNTS</span><span id="hud-pds-mounts"></span></div>
+      <div class="row"><span>LOADED</span><span id="hud-pds-loaded"></span></div>
+      <div class="row"><span>RESERVE</span><span id="hud-pds-reserve"></span></div>
+    </section>
+    <section class="instrument" data-box="rwr" aria-labelledby="hud-rwr-title">
+      <h2 class="section" id="hud-rwr-title">RWR</h2>
+      <ul id="hud-rwr-list" class="rwr-list">
+        <li data-kind="signal" title="A radar lights us, or did in the last ${SensorTuning.esm.signalHold_s} s">SIGNAL</li>
+        <li data-kind="lock" title="A fire-control radar holds us">LOCK</li>
+        <li data-kind="launch" title="A round is guided at us, by a ship that illuminates us or by its own radar">LAUNCH</li>
+        <li data-kind="pds" title="Our point defence is firing">PDS</li>
+      </ul>
+    </section>
     <section class="instrument" data-box="sensors" aria-labelledby="hud-sensors-title">
-      <h2 class="section" id="hud-sensors-title">SENSORS</h2>
+      <h2 class="section" id="hud-sensors-title">EW/ECM</h2>
       <div class="row" data-weapon-only hidden title="Search radar frame time at the scope's RANGE: every direction is revisited once per frame"><span>PPI</span><span id="hud-passive"></span></div>
-      <div class="row" data-weapon-only hidden title="Our infrared signature: the drive plume, in percent of a full burn"><span>SIG</span><span id="hud-sig"></span></div>
-      <ol id="hud-rwr-list" class="rwr-list" aria-label="Radar warning receiver: threats by bearing"></ol>
       <div class="buttons" id="hud-sensor-buttons">
         ${button('f', 'CH <b id="hud-channel"></b>', 'Shift the radar to the next channel, away from interference', 'id="hud-channel-button" data-weapon-only hidden')}
         ${button('n', 'MTI <b id="hud-mti-state"></b>', 'Toggle moving-target filtering of clutter', 'id="hud-mti"')}
@@ -495,16 +543,16 @@ export function createHud(
         ${button('0', 'HIST', 'Show the snapshot with the strongest recorded peak and its age. Press again for live readings.', 'id="hud-spectrum-history" aria-pressed="false"')}
       </header>
       <canvas id="hud-spectrum" class="spectrum-plot" role="img" aria-label="Emissions intercepted from the selected contact, by frequency"
-        title="Frequency across, level up. Dashed peaks show old readings. HIST shows one saved frame with its age beside the contact number."></canvas>
+        title="Frequency across, level up. Dashes mark old readings. Short bars hold peak EQ levels. Hover an EQ row for possible equipment. HIST shows one saved frame."></canvas>
       <ol id="hud-spectrum-lines" class="spectrum-lines" aria-label="Intercepted emitters, lowest frequency first"></ol>
     </section>
     <section class="instrument nav-command-group nav-defence" data-box="ew" aria-labelledby="hud-ew-title">
       <h2 class="section" id="hud-ew-title">EW</h2>
       <div class="buttons" id="hud-ew-buttons">
-        ${button('r', 'RADAR <b id="hud-radar"></b>', 'Toggle the search and fire-control radars together. Fire control locks the selected ranged track; transmitting reveals you to listening ships.', 'id="hud-radar-button"')}
+        ${button('r', 'RADAR <b id="hud-radar"></b>', 'Toggle both radars. NSR ON means only the search radar is on. Fire control locks the selected ranged track. Transmitting reveals you to listening ships.', 'id="hud-radar-button"')}
         ${button('x', 'XPDR <b id="hud-xpdr"></b>', 'Toggle your transponder reply to IFF interrogations', 'id="hud-xpdr-button"')}
         ${button('j', 'JAM <b id="hud-jam"></b>', 'Toggle noise jamming', 'id="hud-jam-button"')}
-        ${button('z', 'CHAFF <b id="hud-decoys"></b>', 'Deploy one decoy kit: radar chaff and an infrared flare', 'id="hud-chaff-button"')}
+        ${button('z', 'CHAFF <b id="hud-decoys"></b>', 'Release a pack of paired radar and infrared decoys from both sides', 'id="hud-chaff-button"')}
         ${button('g', 'DRFM <b id="hud-drfm"></b>', `Transmit false radar contacts for ${KESTREL_BLUEPRINT.ew.drfmActive_s} s. Reload takes ${KESTREL_BLUEPRINT.ew.drfmReload_s} s.`, 'id="hud-drfm-button"')}
       </div>
     </section>`;
@@ -568,6 +616,8 @@ export function createHud(
   const plotWidth = el('hud-width');
   const vmax = el('hud-vmax');
   const rings = el('hud-rings');
+  const navRdr = el('hud-nav-rdr');
+  const lanesButton = plotTools.querySelector<HTMLButtonElement>('#hud-lanes')!;
   const zoomIn = el('hud-zoom-in');
   const zoomOut = el('hud-zoom-out');
   const acc = el('hud-acc');
@@ -588,18 +638,19 @@ export function createHud(
   const truthButton = plotTools.querySelector<HTMLButtonElement>('#hud-truth')!;
   const courseToolButton = panel.querySelector<HTMLButtonElement>('[data-order="course-tool"]')!;
   const stopButton = panel.querySelector<HTMLButtonElement>('[data-order="stop"]')!;
+  const coastButton = panel.querySelector<HTMLButtonElement>('[data-order="coast"]')!;
   const pursueButton = panel.querySelector<HTMLButtonElement>('[data-order="pursue"]')!;
   function updateContacts(view: ShipView, selected: ContactSelection, onNav: boolean): void {
     const seen = new Set<string>();
     let activeId = '';
     if (navHeader !== onNav) {
-      const identity = '<span title="○ friendly, △ neutral, ◇ hostile, □ unknown. Select a contact to check its IFF. An asterisk marks a remembered callsign.">ID</span>';
+      const identity = '<span title="○ friendly, △ neutral, ◇ enemy, □ unknown. ! marks an attributed ICW warning. * marks a remembered callsign.">ID</span>';
       contactHeader.innerHTML = onNav
-        ? `<span>TRK</span>${identity}<span title="Measured range in kilometres">RNG</span>`
-        : `<span>TRK</span><span>BRG</span><span title="Range in kilometres">RNG</span><span title="Radial velocity in km/s: minus closes, plus opens. ~ estimated from tracked motion; — unavailable.">RV</span>${identity}`;
+        ? `<span>TRK</span>${identity}<span title="True bearing">BRG</span><span title="Range in kilometres">RNG KM</span>`
+        : `<span>TRK</span><span title="True bearing">BRG</span><span title="Range in kilometres">RNG KM</span><span title="Radial velocity in km/s: minus closes, plus opens. ~ estimated from tracked motion; — unavailable.">RV</span>${identity}`;
       navHeader = onNav;
     }
-    const contacts = contactRows(view, onNav ? 'navigation' : 'weapon', vesselsOnly);
+    const contacts = contactRows(view, onNav ? 'navigation' : 'weapon', vesselsOnly, selected);
     setText(el('hud-vessels'), vesselsOnly ? 'ON' : 'OFF');
     // CLEAR counts the contacts it would forget and is off when there are none.
     const ghosts = view.tracks.filter((track) => (track.pos !== null && track.status === eTrackStatus.Coasting) || track.assessment === eAssessment.Kia).length;
@@ -607,7 +658,9 @@ export function createHud(
       clear.disabled = ghosts === 0;
       setText(clear.querySelector<HTMLElement>('[data-role="ghosts"]')!, ghosts > 0 ? String(ghosts) : '');
     }
-    setText(el('hud-contacts-count'), String(contacts.length));
+    const lost = view.tracks.filter(track => inspectableTrack(track) && track.status === eTrackStatus.Lost).length;
+    const shown = contacts.filter(row => row.group !== LOST_ROWS).length;
+    setText(el('hud-contacts-count'), lost ? `${shown} LOST ${lost}` : String(shown));
     if (contacts.length > 0 && empty.parentNode === contactList) empty.remove();
     for (const [index, row] of contacts.entries()) {
       const { kind, number } = row.selection;
@@ -629,9 +682,9 @@ export function createHud(
       node.classList.toggle('selected', current);
       if (node.getAttribute('aria-selected') !== String(current)) node.setAttribute('aria-selected', String(current));
       node.style.color = row.color;
-      // A virtual contact (dead-reckoned or a datum) is dimmed: no sensor holds it.
-      const virtual = row.mode === eTrackMode.DeadReckoning || row.mode === eTrackMode.Datum || !!row.inert;
-      if (node.style.opacity !== (virtual ? '0.55' : '')) node.style.opacity = virtual ? '0.55' : '';
+      const alpha = ContactSymbol.Opacity(row.mode);
+      const opacity = alpha === 1 ? '' : String(alpha);
+      if (node.style.opacity !== opacity) node.style.opacity = opacity;
       row.cells.forEach((value, i) => setText(node.children[i] as HTMLElement, value));
       const identityCell = node.children[onNav ? 1 : 4] as HTMLElement;
       if (identityCell.title !== row.identification) identityCell.title = row.identification;
@@ -647,33 +700,28 @@ export function createHud(
     if (activeId) contactList.setAttribute('aria-activedescendant', activeId);
     else contactList.removeAttribute('aria-activedescendant');
   }
-  // The RWR annunciators: three fixed lamps, as on a warning panel. SIGNAL lights when a radar is
-  // heard, LOCK (yellow) and SEEKER (red) light with the bearing of each threat; red when offline.
-  const rwrList = el('hud-rwr-list');
-  const rwrLamps = (['signal', 'lock', 'launch', 'seeker'] as const).map(kind => {
-    const item = document.createElement('li');
-    item.dataset.kind = kind;
-    const name = document.createElement('b');
-    name.textContent = { signal: 'SIGNAL', lock: 'LOCK', launch: 'LAUNCH', seeker: 'SEEKER' }[kind];
-    const detail = document.createElement('span');
-    item.append(name, detail);
-    rwrList.append(item);
-    return { item, detail };
-  });
-  function updateRwr(w: ShipView, offline: boolean): void {
-    const bearings = (angles: readonly number[]) => angles.map(angle => String(Math.round(toBearingDeg(angle)) % 360).padStart(3, '0') + '°').join(' ');
-    const states: [boolean, string][] = [
-      [w.rwr.radarSignal, w.rwr.radarSignal ? 'HEARD' : ''],
-      [w.rwr.lock, bearings(w.rwr.lockBearings)],
-      [w.rwr.launch, bearings(w.rwr.launchBearings)],
-      [w.rwr.seeker, bearings(w.rwr.seekerBearings)],
-    ];
-    states.forEach(([lit, detail], i) => {
-      const { item, detail: text } = rwrLamps[i];
-      const state = offline ? 'fail' : lit ? 'on' : 'off';
-      if (item.dataset.state !== state) item.dataset.state = state;
-      setText(text, offline ? 'OFF' : detail);
-    });
+  // The lamps say only that something is so. The plot shows from where.
+  const lamps = new Map([...el('hud-rwr-list').children].map(item => [(item as HTMLElement).dataset.kind!, item as HTMLElement]));
+  const pdsBox = el('hud-pds');
+  function setLampState(kind: string, lit: boolean, out: boolean): void {
+    const item = lamps.get(kind)!;
+    const state = lit ? 'on' : out ? 'fail' : 'off';
+    if (item.dataset.state !== state) item.dataset.state = state;
+  }
+  function updateLamps(w: ShipView, defending: boolean): void {
+    const deaf = !w.esmAvailable;
+    const { signal, lock, launch } = receiverLamps(w);
+    setLampState('signal', signal && !deaf, deaf);
+    setLampState('lock', lock && !deaf, deaf);
+    setLampState('launch', launch && !deaf, deaf);
+    const defence = DefenceDisplay.Read(w, defending);
+    setLampState('pds', defending, defence.Out);
+    setText(el('hud-pds-state'), defence.State);
+    setText(el('hud-pds-mounts'), defence.Mounts);
+    setText(el('hud-pds-loaded'), defence.Loaded);
+    setText(el('hud-pds-reserve'), defence.Reserve);
+    el('hud-pds-state').classList.toggle('alarm', defence.Out);
+    if (pdsBox.title !== defence.Title) pdsBox.title = defence.Title;
   }
   const targetBody = el('hud-target');
   const contactBadge = el('hud-nav-contact-id');
@@ -683,7 +731,8 @@ export function createHud(
   const spectrumLines = el('hud-spectrum-lines');
   const spectrumId = el('hud-spectrum-id');
   const spectrumAge = el('hud-spectrum-age');
-  const historyButton = el('hud-spectrum-history');
+  const historyButton = el('hud-spectrum-history') as HTMLButtonElement;
+  const vesselsButton = el('hud-vessels-button') as HTMLButtonElement;
   const spectrumHistory = new SpectrumHistory();
   let showHistory = false;
   let capturedAt: number | undefined;
@@ -696,7 +745,7 @@ export function createHud(
   return {
     toggleVesselFilter(): void {
       vesselsOnly = !vesselsOnly;
-      setPressed(el('hud-vessels-button'), vesselsOnly);
+      setPressed(vesselsButton, vesselsOnly);
     },
     toggleSpectrumHistory(): void {
       showHistory = !showHistory;
@@ -705,7 +754,7 @@ export function createHud(
     },
     update(w: ShipView, warp: Warp, cam: Camera, model: HudModel): void {
       spectrumHistory.Observe(w);
-      const controlsClosed = w.weapons.destroyed;
+      const controlsClosed = w.shipStatus.destroyed;
       const sensorsOffline = !w.radar.available;
       const ewOffline = !w.ew.available;
       const onNav = station.parentElement?.id === 'station-navigation';
@@ -714,14 +763,23 @@ export function createHud(
       courseToolButton.disabled = controlsClosed || nav < 1;
       pursueButton.disabled = controlsClosed || nav < 1 || !canPursue(w, model.selected);
       stopButton.disabled = controlsClosed || nav === 0;
+      // No electrical power: the displays are dark and the keys of the ship do not answer. The transponder
+      // and the SOS beacon run on their own battery. The game's keys (stations, time, sound, settings) stay.
+      const dark = w.power === ePowerState.Scram || w.power === ePowerState.Down;
+      coastButton.disabled = controlsClosed || dark;
+      for (const tools of [plotTools, scopeTools]) if (tools && tools.inert !== dark) tools.inert = dark;
+      vesselsButton.disabled = historyButton.disabled = dark;
       courseButton.toggleAttribute('disabled', controlsClosed || nav < 1);
       const fcOffline = !w.radar.fireControlAvailable;
-      for (const button of sensorButtons) button.disabled = controlsClosed || sensorsOffline;
+      const beam = w.radar.fireControlMode === eFireControlMode.Fixed;
+      const canSilence = w.radar.on || w.radar.fireControlOn;
+      for (const button of sensorButtons)
+        button.disabled = controlsClosed || (button.id === 'hud-radar-button' ? sensorsOffline && fcOffline && !canSilence : sensorsOffline);
       xpdrButton.disabled = controlsClosed;
       jamButton.disabled = controlsClosed || ewOffline;
-      chaffButton.disabled = controlsClosed || ewOffline || w.ew.chaff === 0;
+      chaffButton.disabled = controlsClosed || !w.cmee.available || w.cmee.busy || w.cmee.packs === 0;
       drfmButton.disabled = controlsClosed || ewOffline || w.ew.drfmActive || w.ew.drfmReadyIn > 0;
-      const navLimit = controlsClosed ? 'Bridge orders closed'
+      const navLimit = controlsClosed ? 'BRIDGE ORDERS CLOSED'
         : w.power === ePowerState.Scram ? 'REACTOR SCRAM, NO THRUST, NO POWER'
         : w.power === ePowerState.Down ? 'POWER DOWN, NO POWER'
         : nav === 0 ? 'FLIGHT COMPUTER OFFLINE, COAST ONLY'
@@ -738,47 +796,52 @@ export function createHud(
       else if (w.radar.fireControlOn) fireControlState = w.radar.fireControlMode ?? (w.lock === null ? 'STBY' : w.radar.illuminating ? 'ILLUM' : 'TRACK');
       // One key drives both radars: it shows the lock when there is one, else what transmits.
       let radarState = searchState;
-      if (!sensorsOffline) {
+      if (!w.cmsAvailable) {
+        if (beam || w.radar.on) radarState = beam ? (w.radar.on ? 'TX BOTH' : 'TX FCR') : 'TX NSR';
+        else if (w.radar.fireControlOn) radarState = 'FC STBY';
+      } else if (!sensorsOffline || !fcOffline) {
         if (w.radar.fireControlOn && w.lock !== null) radarState = fireControlState;
         else if (w.radar.fireControlOn && !w.radar.on) radarState = 'FC STBY';
-        else if (w.radar.on && !w.radar.fireControlOn) radarState = 'SEARCH ONLY';
+        else if (w.radar.on && !w.radar.fireControlOn) radarState = 'NSR ON';
       }
       setText(el('hud-radar'), radarState);
-      setText(el('hud-channel'), CHANNEL_NAMES[w.radar.channel]);
+      setText(el('hud-channel'), RadarControls.ChannelNames[w.radar.channel]);
       setText(el('hud-mti-state'), w.radar.mti ? 'ON' : 'OFF');
       const frame = w.radar.frame_s < 10 ? w.radar.frame_s.toFixed(1) : Math.round(w.radar.frame_s).toString();
-      setText(el('hud-passive'), !w.radar.available ? 'OFFLINE' : w.radar.on ? `${frame} s` : 'OFF');
-      setText(el('hud-sig'), `${Math.round(100 * w.throttle)} %`);
+      setText(el('hud-passive'), !w.cmsAvailable ? 'CMS FAIL' : !w.radar.available ? 'OFFLINE' : w.radar.on ? `${frame} S` : 'OFF');
       setText(el('hud-xpdr'), w.transponderOn ? 'ON' : 'OFF');
       setText(el('hud-jam'), ewOffline ? 'OFFLINE' : w.ew.jammer ? 'ON' : 'OFF');
       let drfm = 'READY';
       if (w.ew.drfmActive) drfm = 'ACTIVE';
       else if (w.ew.drfmReadyIn > 0) drfm = ContactReadout.Duration(Math.ceil(w.ew.drfmReadyIn));
       setText(el('hud-drfm'), ewOffline ? 'OFFLINE' : drfm);
-      setText(el('hud-decoys'), `×${w.ew.chaff}`);
-      const mixedRadars = !sensorsOffline && w.radar.on !== w.radar.fireControlOn;
-      setPressed(el('hud-radar-button'), mixedRadars ? 'mixed' : !sensorsOffline && w.radar.on);
+      setText(el('hud-decoys'), !w.cmee.available ? 'OFFLINE' : w.cmee.busy ? `${Math.ceil(w.cmee.readyIn_s)}s` : `×${w.cmee.packs}`);
+      const mixedRadars = w.radar.on !== w.radar.fireControlOn;
+      setPressed(el('hud-radar-button'), mixedRadars ? 'mixed' : w.radar.on);
       setPressed(el('hud-mti'), w.radar.mti);
       setPressed(el('hud-xpdr-button'), w.transponderOn);
       setPressed(el('hud-jam-button'), w.ew.jammer);
       setPressed(drfmButton, !ewOffline && w.ew.drfmActive);
-      updateRwr(w, !w.esmAvailable);
+      updateLamps(w, model.defending === true);
       const sensorLamp: Lamp = sensorsOffline ? 'fail' : null;
       for (const button of sensorButtons) {
         if (button.id !== 'hud-radar-button') setLamp(button, sensorLamp);
       }
       setLamp(jamButton, ewOffline ? 'fail' : null);
-      setLamp(chaffButton, ewOffline ? 'fail' : null);
+      setLamp(chaffButton, !w.cmee.available ? 'fail' : w.cmee.busy ? 'busy' : null);
       // Amber while only one radar answers the switch (the other damaged).
-      setLamp(el('hud-radar-button'), sensorsOffline ? 'fail' : mixedRadars ? 'busy' : null);
+      setLamp(el('hud-radar-button'), !w.cmsAvailable || sensorsOffline && fcOffline ? 'fail' : mixedRadars ? 'busy' : null);
       setLamp(drfmButton, ewOffline ? 'fail' : !w.ew.drfmActive && w.ew.drfmReadyIn > 0 ? 'busy' : null);
       const helmLamp: Lamp = !controlsClosed && nav === 0 ? 'fail' : null;
       setLamp(stopButton, helmLamp);
-      setLamp(courseButton, helmLamp);
+      // A damaged flight computer refuses every order that needs a plan.
+      const planLamp: Lamp = !controlsClosed && nav < 1 ? 'fail' : null;
+      for (const button of [plotButton, courseToolButton, courseButton, pursueButton]) setLamp(button, planLamp);
+      setLamp(coastButton, !controlsClosed && dark ? 'fail' : null);
       updateContacts(w, model.selected, onNav);
       const weapons = w.weapons;
       setText(el('hud-tubes'), `${weapons.tubesReady} / ${weapons.tubes} READY`);
-      const bayOffline = weapons.bayEffectiveness <= 0 || weapons.destroyed;
+      const bayOffline = weapons.bayEffectiveness <= 0 || w.shipStatus.destroyed;
       el('hud-reload-row').hidden = !onNav && (bayOffline || weapons.nextTubeReadyIn <= 0);
       const nextTube = weapons.nextTubeReadyIn > 0 ? ContactReadout.Duration(Math.ceil(weapons.nextTubeReadyIn)) : 'ALL READY';
       setText(el('hud-reload'), bayOffline ? 'OFFLINE' : nextTube);
@@ -803,7 +866,7 @@ export function createHud(
         if (selection !== spectrumFor || wall - spectrumDrawn >= SPECTRUM_SWEEP_MS) {
           const spectrum = spectrumReadout(w, model.selected, showHistory ? spectrumHistory : undefined);
           capturedAt = spectrum.capturedAt;
-          drawSpectrum(spectrumCanvas, spectrum.peaks, capturedAt ?? w.time, spectrum.message, spectrum.listening);
+          drawSpectrum(spectrumCanvas, spectrum.peaks, capturedAt ?? w.time, spectrum.message, spectrum.listening, spectrum.peakSnr);
           setText(spectrumId, spectrum.id);
           if (spectrumHtml !== spectrum.html) {
             spectrumLines.innerHTML = spectrum.html;
@@ -815,23 +878,27 @@ export function createHud(
         setText(spectrumAge, capturedAt === undefined ? '' : ContactReadout.Duration(w.time - capturedAt));
       }
       setPressed(centerButton, cam.followOffset !== null);
-      setText(plotWidth, formatPlotDistance(cam.widthPx * cam.kmPerPx));
+      const widthKm = cam.widthPx * cam.kmPerPx;
+      setText(plotWidth, formatPlotDistance(widthKm >= 10 ? Math.round(widthKm) : widthKm));
       setText(rings, formatPlotDistance(gridSpacingKm(cam)));
-      setText(vmax, `${model.viewLimit.toFixed(1)} km/s`);
+      setText(vmax, `${model.viewLimit.toFixed(1)} KM/S`);
+      setText(navRdr, !w.cmsAvailable ? 'CMS FAIL' : !w.radar.available ? 'OFFLINE'
+        : w.radar.on ? `${formatPlotDistance(Math.round(w.radar.range_km))} / ${frame}S` : 'OFF');
+      setPressed(lanesButton, model.chartLines === true);
       zoomIn.toggleAttribute('disabled', cam.kmPerPx <= MIN_KM_PER_PX);
       zoomOut.toggleAttribute('disabled', cam.kmPerPx >= maxKmPerPx(cam) * 0.999);
       const speed = length(w.own.vel);
       setText(time, `T+ ${clockText(w.time)}`);
-      setText(spd, `${speed.toFixed(3)} km/s`);
+      setText(spd, `${speed.toFixed(3)} KM/S`);
       const target = model.targetVelocity;
       const bound = target?.open ? (target.speedingUp ? '≥ ' : '≤ ') : '';
-      setText(tv, target === null ? '---' : `${bound}${length(target.velocity).toFixed(3)} km/s`);
-      setText(pos, `${kmNumber.format(w.own.pos.x)} / ${kmNumber.format(w.own.pos.y)} km`);
-      setText(acc, `${(model.accel * 1000).toFixed(3)} m/s²`);
+      setText(tv, target === null ? '---' : `${bound}${length(target.velocity).toFixed(3)} KM/S`);
+      setText(pos, `${kmNumber.format(w.own.pos.x)} / ${kmNumber.format(w.own.pos.y)} KM`);
+      setText(acc, `${(model.accel * 1000).toFixed(3)} M/S²`);
       setText(crs, speed > 0.001 ? pad3(toBearingDeg(angleOf(w.own.vel))) : '---');
       setText(hdg, pad3(toBearingDeg(w.own.heading)));
       setText(rot, turnRateText(w.own.angVel));
-      setText(dv, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} km/s`);
+      setText(dv, `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} KM/S`);
       const verniers = model.verniers;
       const percent = 100 * w.own.propellant / w.propellantCapacity;
       // Under half the tank: Δv shows yellow; empty: red (the way home is an SOS).

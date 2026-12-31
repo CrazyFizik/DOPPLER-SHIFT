@@ -1,3 +1,4 @@
+import { direction } from './fixtures/guidance';
 import { bridgeFixture, prepareContact, preparedSolution } from './fixtures/sensors';
 import { contact } from './fixtures/hunter';
 import { expect, test, vi } from 'vitest';
@@ -5,14 +6,15 @@ import { combatFeedback } from '../src/game/combatFeedback';
 import { SIM_DT } from '../src/sim/clock';
 import { createEncounter, stepEncounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
-import { applyOrder, createSpaceShip, PlayerHelm, stockTorpedoes } from '../src/sim/ship/spaceShip';
-import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/combatReport';
-import type { Torpedo } from '../src/sim/weapons/torpedo';
-import { TORPEDOES } from '../src/sim/weapons/torpedoBlueprints';
+import { applyOrder, createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
+import { COMBAT_REPORT_LIMIT, reportCombat } from '../src/sim/weapons/reports/combatReport';
+import type { RoundState } from '../src/sim/weapons/torpedo/RoundState';
+import { Torpedo } from '../src/sim/weapons/torpedo/Torpedo';
+import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
 import { eGuidanceMode } from '../src/sim/weapons/enums';
-import { eTubeSize, eShipType, eShipTypeCode, eHitSide, eSection, eSide, eStandardIdentity, eUnitStatus } from '../src/sim/ship/enums';
+import { eTubeSize, eShipType, eShipTypeCode, eHitSide, eSection, eSide, eUnitStatus } from '../src/sim/ship/enums';
 import { eReport, eReportLevel } from '../src/game/enums';
-import { eAffiliation, eContactCall, eRangeSensor, eTrackStatus } from '../src/sim/sensors/enums';
+import { eStandardIdentity, eContactCall, eRangeSensor, eTrackStatus } from '../src/sim/sensors/enums';
 import type { ContactRecord } from '../src/sim/sensors/picture/ContactRecord';
 
 /** Supply only published records. The encounter owns the call logic and the report stream. */
@@ -20,7 +22,7 @@ function contactLog() {
   const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
   const encounter = createEncounter(7, [owner]);
   const picture = bridgeFixture(owner);
-  vi.spyOn(owner.units.avionics.cms, 'Update').mockImplementation(context => context.CallContacts());
+  vi.spyOn(owner.units.avionics.cms, 'Update').mockImplementation(context => { context.CallContacts(); return null; });
   return (...records: ContactRecord[]) => {
     picture.tracks = records;
     stepEncounter(encounter, 1);
@@ -84,13 +86,17 @@ test('successful launches start at W01 even with a partial magazine and retain t
   applyOrder(ship, { kind: 'lock', track });
   preparedSolution(ship);
   for (const stock of [4, 0, 8]) {
-    stockTorpedoes(ship, { sarh: stock, arm: 0 });
+    ship.Bay.Issue({ sarh: stock, arm: 0 });
     applyOrder(ship, { kind: 'launch', track });
     stepEncounter(encounter, SIM_DT);
   }
+  expect(encounter.torpedoes.map(t => t.launchNumber)).toEqual([1]);
+  expect(ship.Bay.Total).toBe(8);
+  expect(ship.Wcs.Launches).toHaveLength(1);
+  for (let second = 0; second < WEAPON_TUNING.tubes.salvoInterval_s; second++) stepEncounter(encounter, 1);
   expect(encounter.torpedoes.map(t => t.launchNumber)).toEqual([1, 2]);
   expect(combatFeedback(encounter, ship.id).map(r => r.weapon)).toEqual([1, 2]);
-  expect(ship.weapons.magazine).toBe(7);
+  expect(ship.Bay.Total).toBe(7);
 });
 
 test('miss and expiry give each owner one distinct terminal report at the exact game tick', () => {
@@ -99,16 +105,16 @@ test('miss and expiry give each owner one distinct terminal report at the exact 
   const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, createDefaultFlight(), { orders: () => [] });
   target.helm.s = { ...target.helm.s, pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 } };
   const encounter = createEncounter(1, [owner, target]);
-  const shot: Torpedo = {
-    id: encounter.nextTorpedoId++, launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 - SIM_DT / 2 },
-    vel: { x: 0, y: 1 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'sarh', size: eTubeSize.Standard, mode: eGuidanceMode.Active, closest: null, burning: false, launched: 0,
-    aim: { pos: { x: 100, y: 10_000 }, vel: { x: 0, y: 0 }, time: 0 },
+  const shot: RoundState = {
+    id: encounter.AllocateRoundId(), launchNumber: 1, ownerId: owner.id, trackNumber: 7, pos: { x: 0, y: 10_000 - SIM_DT / 2 },
+    vel: { x: 0, y: 1 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: 0, homing: null, seekerOn: true, type: 'dual', size: eTubeSize.Standard, mode: eGuidanceMode.Active, closest: null, burning: false, launched: 0,
+    aim: direction(Math.atan2(SIM_DT / 2, 100)),
   };
-  encounter.torpedoes.push(shot, {
-    // Far from everything; its only fix was the launch, its type's life ago.
-    ...shot, id: encounter.nextTorpedoId++, launchNumber: 2, pos: { x: 1_000_000, y: 0 }, launched: -TORPEDOES.sarh.life_s,
-    aim: { pos: { x: 1_000_100, y: 0 }, vel: { x: 0, y: 0 }, time: -TORPEDOES.sarh.life_s },
-  });
+  encounter.AddRounds(Torpedo.Restore(shot), Torpedo.Restore({
+    // The four-hour deadline falls at the end of the first tick.
+    ...shot, id: encounter.AllocateRoundId(), launchNumber: 2, pos: { x: 1_000_000, y: 0 }, launched: SIM_DT - WEAPON_TUNING.lifetime.TTL_max_s,
+    aim: direction(0, SIM_DT - WEAPON_TUNING.lifetime.TTL_max_s),
+  }));
   stepEncounter(encounter, SIM_DT);
   stepEncounter(encounter, SIM_DT);
   expect(encounter.torpedoes).toHaveLength(0);
@@ -155,7 +161,7 @@ test('contact calls read as an operator calls them: new by number and bearing, c
   const encounter = createEncounter(1, []);
   reportCombat(encounter.combatReports, 1, 5, { kind: 'contact', call: eContactCall.New, track: 5, reference: 51, bearing: 0 });
   reportCombat(encounter.combatReports, 1, 60, { kind: 'contact', call: eContactCall.Classified, track: 5, reference: 51, label: 'Corvette' });
-  reportCombat(encounter.combatReports, 1, 90, { kind: 'contact', call: eContactCall.Identified, track: 5, reference: 51, identity: eAffiliation.Enemy });
+  reportCombat(encounter.combatReports, 1, 90, { kind: 'contact', call: eContactCall.Identified, track: 5, reference: 51, identity: eStandardIdentity.Hostile });
   reportCombat(encounter.combatReports, 1, 900, { kind: 'contact', call: eContactCall.Lost, track: 5, reference: 51 });
   expect(combatFeedback(encounter, 1).map(r => [r.report, r.text])).toEqual([
     [eReport.NewContact, 'NEW CONTACT T05, BRG 090'],

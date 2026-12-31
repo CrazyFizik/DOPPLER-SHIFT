@@ -63,7 +63,7 @@ it('does not turn a private contact into an omniscient opposing position', () =>
     stepSectorRun(a);
     stepSectorRun(b);
   }
-  expect(a.ceres.Royal.Orders).toEqual(b.ceres.Royal.Orders);
+  expect(a.ceres.Empire.Orders).toEqual(b.ceres.Empire.Orders);
 });
 
 it('exposes only the public sailing list, hides buyers and never follows a private ship through fog', () => {
@@ -73,7 +73,7 @@ it('exposes only the public sailing list, hides buyers and never follows a priva
   expect(first).not.toHaveProperty('Customer');
   expect(first).not.toHaveProperty('Pos');
   expect(first).not.toHaveProperty('Escrow');
-  expect(run.ceres.Imperial.Fixes(0)).toHaveLength(0);
+  expect(run.ceres.Republic.Fixes(0)).toHaveLength(0);
   const ship = run.duel.encounter.ships.find(s => s.id === first.Carrier)!;
   ship.transponder.Switch(false);
   expect(run.ceres.Request(eCeresRequest.Verify, first.Id)).toBe(true);
@@ -81,4 +81,16 @@ it('exposes only the public sailing list, hides buyers and never follows a priva
   expect(run.ceres.Certificate(first.Id)).toBeNull();
   run.duel.player.units.avionics.comms.Tune(BandPlan.NetOf(eSide.Neutral));
   expect(run.ceres.Sailings).toHaveLength(0);
+});
+
+it.each([eSide.Blue, eSide.Neutral])('a fine for hitting %s cannot identify an unseen hull', side => {
+  const run = createCeresRun(undefined, 29);
+  const { encounter, player } = run.duel;
+  const other = encounter.ships.find(s => s !== player && s.identity.side === side)!;
+  const before = run.ceres.Market.Balance(player.identity.side);
+  expect(encounter.onDamage!(player, other, false, 0)).toBe(false);
+  const paid = before - run.ceres.Market.Balance(player.identity.side);
+  expect(paid).toBeGreaterThan(0);
+  expect(run.collateralHits).toBe(1);
+  expect(run.bulletins.at(-1)?.text).toBe('LOG  INCIDENT / FINE ' + paid + ' CR');
 });

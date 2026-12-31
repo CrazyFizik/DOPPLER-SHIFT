@@ -24,14 +24,14 @@ function expectCommissioned(ship: SpaceShip, design: ShipBlueprint): void {
   expect(ship.units.flight.mainEngine.spec.thrust_kN).toBe(design.thruster.engine.thrust_kN);
   expect(ship.units.flight.tank.spec.capacity_t).toBe(design.propellant.capacity_t);
   expect(shipMass(ship)).toBeCloseTo(massBudget(design).dry + ship.helm.s.propellant, 8);
-  expect(ship.weapons.tubes).toHaveLength(design.tubes);
+  expect(ship.Bay.Tubes).toHaveLength(design.tubes);
   expect(ship.sensors.radar.spec).toBe(design.radar);
 }
 
-test('sector creation honours a prepared Imperial hull and the ordinary opening commissions Burevestnik', () => {
+test('sector creation honours a prepared Martian hull and the ordinary opening commissions Burevestnik', () => {
   expectCommissioned(createSectorRun().duel.player, SHIPS.burevestnik);
   for (const slot of COMBAT_SLOTS) {
-    for (const design of FLEET_COMBAT_PROJECTS.imperial[slot]) {
+    for (const design of FLEET_COMBAT_PROJECTS.martianRepublic[slot]) {
       const run = createSectorRun(createDefaultFlight(design), 8);
       expectCommissioned(run.duel.player, design);
       expect(run.duel.player.identity.side).toBe('blue');
@@ -41,7 +41,7 @@ test('sector creation honours a prepared Imperial hull and the ordinary opening 
 });
 
 test('commissioning sister ships gives every combat design independently owned installations in its fitted sections', () => {
-  for (const [side, roster] of [[eSide.Blue, FLEET_COMBAT_PROJECTS.imperial], [eSide.Red, FLEET_COMBAT_PROJECTS.royal]] as const) {
+  for (const [side, roster] of [[eSide.Blue, FLEET_COMBAT_PROJECTS.martianRepublic], [eSide.Red, FLEET_COMBAT_PROJECTS.solarEmpire]] as const) {
     for (const design of COMBAT_SLOTS.flatMap(slot => roster[slot])) {
       const first = createSpaceShip(1, { side, hullNumber: 11, blueprint: design }, new PlayerHelm());
       const sister = createSpaceShip(2, { side, hullNumber: 12, blueprint: design }, new PlayerHelm());
@@ -63,7 +63,7 @@ test('commissioning sister ships gives every combat design independently owned i
   }
 });
 
-test('the director commissions the active Royal patrol, civilian trader and Imperial SOS tug', () => {
+test('the director commissions the active Earth patrol, civilian trader and Martian SOS tug', () => {
   const observed = new Set<ShipBlueprint>();
   for (let seed = 1; seed <= 12; seed++) {
     const run = createSectorRun(undefined, seed);
@@ -72,7 +72,7 @@ test('the director commissions the active Royal patrol, civilian trader and Impe
     expectCommissioned(patrol, SHIPS[patrol.blueprint.id]);
     expect(patrol.helm.s.propellant).toBe(patrol.blueprint.propellant.capacity_t);
   }
-  expect(observed).toEqual(new Set(FLEET_COMBAT_PROJECTS.royal.smallCraft));
+  expect(observed).toEqual(new Set(FLEET_COMBAT_PROJECTS.solarEmpire.smallCraft));
 
   const run = createSectorRun();
   run.nextNeutral_s = 1;

@@ -1,9 +1,9 @@
 import { ContactAffiliation } from './ContactAffiliation';
-import { eContactCall, eTrackStatus } from '../enums';
-import { eSide, eStandardIdentity } from '../../ship/enums';
+import { eStandardIdentity, eContactCall, eTrackStatus } from '../enums';
+import { eSide } from '../../ship/enums';
 import { SHIP_TYPES } from '../../ship/registry';
 import { angleOf, sub, type Vec2 } from '../../vec';
-import { reportCombat, type BridgeReports, type CombatDetail } from '../../weapons/combatReport';
+import { reportCombat, type BridgeReports, type CombatDetail } from '../../weapons/reports/combatReport';
 import type { BridgeContact } from './ContactRecord';
 
 type Call = Omit<Extract<CombatDetail, { kind: 'contact' }>, 'kind' | 'track' | 'reference'>;
@@ -76,5 +76,20 @@ export class ContactCalls
             || SHIP_TYPES[reply.shipType].name !== track.classGuess) return false;
         if (track.identity === eStandardIdentity.Friend) return !!track.iff && reply.side === observer;
         return track.identity === eStandardIdentity.Neutral && reply.side === eSide.Neutral;
+    }
+
+    /** Borrowed numbers share one announcement latch within a branch. */
+    public Clone(presences: WeakMap<object, ContactCalls>): ContactCalls
+    {
+        const owner = presences.get(this._presence);
+        const copy = owner ? owner.Fork() : new ContactCalls();
+        if (!owner)
+        {
+            Object.assign(copy._presence, this._presence);
+            presences.set(this._presence, copy);
+        }
+        copy._classified = this._classified;
+        copy._identified = this._identified;
+        return copy;
     }
 }

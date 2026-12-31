@@ -13,12 +13,12 @@ import { eStreamPurpose } from '../src/sim/enums';
 import { eSide, eShipType } from '../src/sim/ship/enums';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
-test('the Burevestnik units add up to its mass budget: 400 t dry, 1,220 t wet', () => {
+test('the Burevestnik units add up to its mass budget: 422 t dry, 1,222 t wet', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.Reactive), new PlayerHelm());
   const dry = allUnits(ship.units).reduce((sum, unit) => sum + unit.installedMass(), 0);
   expect(dry).toBe(massBudget(KESTREL_BLUEPRINT).dry);
   expect(shipMass(ship)).toBe(massBudget(KESTREL_BLUEPRINT).wet);
-  expect(shipMass(ship)).toBe(1220);
+  expect(shipMass(ship)).toBe(1222);
 });
 
 /** An AI stand-in: gives its script's orders on their ticks. */
@@ -55,10 +55,10 @@ test('a 15-minute forecast leaves the units, the ship and every random stream un
   const referenceRadar = streamFor(reference, 1, eStreamPurpose.Radar);
   referenceRadar();
   const body = structuredClone(ship.helm.s);
-  const conditions = allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.fullRepair_s]);
+  const conditions = allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.repair_s, unit.worn]);
   predictFlightTrack(ship.helm, Math.round(15 * 60 / SIM_DT));
   expect(ship.helm.s).toEqual(body);
-  expect(allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.fullRepair_s])).toEqual(conditions);
+  expect(allUnits(ship.units).map((unit) => [unit.status, unit.switchedOff, unit.repair_s, unit.worn])).toEqual(conditions);
   expect(radar()).toBe(referenceRadar());
 });
 
@@ -73,10 +73,17 @@ test('random streams are per ship and purpose: a new consumer shifts no one else
   expect(streamFor(a, 1, eStreamPurpose.Esm)()).not.toBe(streamFor(a, 2, eStreamPurpose.Esm)());
 });
 
+test('all named random streams have distinct seeds including installation errors', () => {
+  const encounter = createEncounter(11, []);
+  const purposes = Object.values(eStreamPurpose);
+  const draws = purposes.map(p => streamFor(encounter, 1, p)());
+  expect(new Set(draws).size).toBe(purposes.length);
+});
+
 test('the register: Burevestnik is corvette FS, pennant F11, rank III, and its transponder answers IFF', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
   expect(identityLabel(ship.identity)).toBe('Burevestnik FS F11 III');
-  expect(interrogate(ship)).toEqual({ name: 'Burevestnik', shipClass: 'Burevestnik', shipType: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
+  expect(interrogate(ship)).toEqual({ name: 'Burevestnik', shipClass: 'Burevestnik-class corvette', shipType: 'corvette', side: 'blue', pennant: 'F11', prefix: 'FS', rank: 'III' });
   ship.transponder.Switch(false);
   expect(interrogate(ship)).toBeNull();
   const view = shipView(ship);
@@ -111,10 +118,10 @@ test('the game ship is the M8 Kestrel with the Tier II bang-bang autopilot', () 
   expect(AUTOPILOT_TIER).toEqual({ reactive: 'I', bangBang: 'II', zem: 'III' });
 });
 
-test('a ship sails with the types aboard in its tubes in turn: Burevestnik has SARH in tube 1 and ARM in tube 2', () => {
+test('a ship sails with the types aboard in its tubes in turn: Burevestnik has DUAL in tube 1 and ARM in tube 2', () => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
-  expect(ship.weapons.tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['sarh', 'sarh'], ['arm', 'arm']]);
-  expect(ship.weapons.stores).toEqual({ sarh: 15, cmd: 8, arm: 7 });
+  expect(ship.Bay.Tubes.map((tube) => [tube.load, tube.loaded])).toEqual([['dual', 'dual'], ['arm', 'arm']]);
+  expect(ship.Bay.Stores).toEqual({ sarh: 0, dual: 15, cmd: 8, arm: 7 });
 });
 
 test('IFF: an open transponder answers anyone; dark, a navy answers only its own side', () => {

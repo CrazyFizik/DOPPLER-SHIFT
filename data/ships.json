@@ -1,16 +1,16 @@
 {
   "ships": {
     "burevestnik": {
-      "name": "Burevestnik",
+      "name": "Burevestnik-class corvette",
       "role": "Independent nuclear salt-water corvette with an interplanetary return reserve",
       "shipType": "corvette",
-      "shipyard": "imperial",
+      "shipyard": "martianRepublic",
       "layout": "corvetteNswr",
       "thruster": {
-        "engine": "nswr3500",
-        "tanks_t": 103,
+        "engine": "nswr12000",
+        "tanks_t": 95,
         "rcs": {
-          "mass_t": 25,
+          "mass_t": 20,
           "angularAccel_degs2": 1,
           "maxTurnRate_degs": 6,
           "translationThrust_kN": 450,
@@ -23,7 +23,7 @@
       },
       "propellant": {
         "kind": "Nuclear salt-water solution and clean-water RCS allocation",
-        "capacity_t": 820
+        "capacity_t": 798
       },
       "massGeometry": {
         "dryLength_m": 80,
@@ -31,21 +31,24 @@
         "tankRadius_m": 3.2
       },
       "structure": {
-        "mass_t": 112
+        "bow_t": 28,
+        "mid_t": 34,
+        "stern_t": 28
       },
       "payload": {
         "crew": 6,
         "habitat_t": 20,
         "command_t": 5,
         "sensors_t": 15,
-        "weapons_t": 30,
+        "weapons_t": 54,
         "cargo_t": 0
       },
-      "radar": "mr25",
-      "fireControl": "mk2",
+      "radar": "nsr400L",
+      "fireControl": "fcr200Ku",
       "ew": "corvette",
+      "cmee": "standard",
       "loadout": {
-        "sarh": 16,
+        "dual": 16,
         "cmd": 8,
         "arm": 8
       },
@@ -55,19 +58,19 @@
       "service": "independent"
     },
     "trader": {
-      "name": "Pelican-class freighter",
+      "name": "Hardy-class freighter",
       "role": "Unarmed independent cargo carrier sharing the Swift drive and ship-service plant",
       "shipType": "merchant",
       "shipyard": "public",
       "layout": "auxiliary",
       "thruster": {
-        "engine": "gasCore70035",
-        "tanks_t": 50,
+        "engine": "openGas3500",
+        "tanks_t": 210,
         "rcs": {
-          "mass_t": 6,
-          "angularAccel_degs2": 0.2,
-          "maxTurnRate_degs": 6,
-          "translationThrust_kN": 120,
+          "mass_t": 25,
+          "angularAccel_degs2": 0.05,
+          "maxTurnRate_degs": 1,
+          "translationThrust_kN": 150,
           "exhaustVelocity_kms": 3
         }
       },
@@ -77,44 +80,47 @@
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 500
+        "capacity_t": 2080
       },
       "massGeometry": {
-        "dryLength_m": 100,
-        "tankLength_m": 80,
-        "tankRadius_m": 6
+        "dryLength_m": 130,
+        "tankLength_m": 105,
+        "tankRadius_m": 10
       },
       "structure": {
-        "mass_t": 32
+        "bow_t": 55,
+        "mid_t": 110,
+        "stern_t": 55
       },
       "payload": {
         "crew": 3,
         "habitat_t": 9,
         "command_t": 5,
-        "sensors_t": 8,
-        "weapons_t": 0,
-        "cargo_t": 326,
-        "note": "326 t of freight is carried in the cargo bay and included in dry mass. Loading, unloading and a finite cargo inventory are not simulated."
+        "sensors_t": 7,
+        "weapons_t": 7,
+        "cargo_t": 880,
+        "note": "880 t of freight is carried in the cargo bay and included in dry mass. Loading, unloading and a finite cargo inventory are not simulated."
       },
-      "radar": "mr25",
+      "radar": "nsr400L",
       "fireControl": "none",
-      "ew": "merchant",
+      "ew": "none",
+      "cmee": "fleet",
       "loadout": {},
       "tubes": 0,
       "tubeSize": 0,
-      "pds": "none",
+      "pds": "civilian",
       "service": "independent",
       "note": "The propulsion installation and 6 MWe plant are shared with Swift. A larger loaded hull, navigation radar, absent fire control and absent weapons provide other evidence; passive classification is not guaranteed to distinguish them."
     },
     "pike": {
       "name": "Raven-class patrol ship",
-      "role": "Formation patrol leader on a stretched Pelican hull with extra tankage in place of freight",
+      "role": "Formation patrol leader with long tankage in place of freight",
       "shipType": "patrolShip",
       "shipyard": "public",
       "layout": "patrol",
       "thruster": {
-        "engine": "gasCore70035",
-        "tanks_t": 60,
+        "engine": "openGas5000",
+        "tanks_t": 68,
         "rcs": {
           "mass_t": 6,
           "angularAccel_degs2": 0.25,
@@ -129,27 +135,30 @@
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 680
+        "capacity_t": 778
       },
       "massGeometry": {
         "dryLength_m": 115,
         "tankLength_m": 95,
-        "tankRadius_m": 6
+        "tankRadius_m": 6.5
       },
       "structure": {
-        "mass_t": 112
+        "bow_t": 17,
+        "mid_t": 23,
+        "stern_t": 20
       },
       "payload": {
         "crew": 6,
         "habitat_t": 20,
         "command_t": 5,
-        "sensors_t": 15,
-        "weapons_t": 30,
+        "sensors_t": 14,
+        "weapons_t": 32,
         "cargo_t": 0
       },
-      "radar": "mr25",
-      "fireControl": "mk2",
-      "ew": "boat",
+      "radar": "nsr400L",
+      "fireControl": "fcr200Ku",
+      "ew": "none",
+      "cmee": "standard",
       "loadout": {
         "sarh": 16
       },
@@ -162,11 +171,11 @@
       "name": "Resolute-class frigate",
       "role": "Independent fusion frigate for long-duration cruise and remote patrol",
       "shipType": "frigate",
-      "shipyard": "royal",
+      "shipyard": "solarEmpire",
       "layout": "frigateFusion",
       "thruster": {
-        "engine": "zPinch3850",
-        "tanks_t": 200,
+        "engine": "zPinch36000",
+        "tanks_t": 184,
         "rcs": {
           "mass_t": 25,
           "angularAccel_degs2": 0.05,
@@ -181,29 +190,32 @@
       },
       "propellant": {
         "kind": "Hydrogen reaction mass with deuterium and helium-3 fusion-fuel allocation",
-        "capacity_t": 2000
+        "capacity_t": 1836
       },
       "massGeometry": {
         "dryLength_m": 130,
-        "tankLength_m": 110,
+        "tankLength_m": 95,
         "tankRadius_m": 10
       },
       "structure": {
-        "mass_t": 565
+        "bow_t": 125,
+        "mid_t": 150,
+        "stern_t": 125
       },
       "payload": {
         "crew": 12,
         "habitat_t": 200,
         "command_t": 5,
         "sensors_t": 70,
-        "weapons_t": 240,
+        "weapons_t": 264,
         "cargo_t": 0
       },
-      "radar": "mr30",
-      "fireControl": "mk3",
+      "radar": "nsr600X",
+      "fireControl": "fcr300Ku",
       "ew": "frigate",
+      "cmee": "heavy",
       "loadout": {
-        "sarh": 32,
+        "dual": 32,
         "arm": 16
       },
       "tubes": 2,
@@ -218,8 +230,8 @@
       "shipyard": "public",
       "layout": "boat",
       "thruster": {
-        "engine": "gasCore70035",
-        "tanks_t": 25,
+        "engine": "openGas3500",
+        "tanks_t": 27.5,
         "rcs": {
           "mass_t": 6,
           "angularAccel_degs2": 2,
@@ -234,7 +246,7 @@
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 250
+        "capacity_t": 272
       },
       "massGeometry": {
         "dryLength_m": 70,
@@ -242,19 +254,22 @@
         "tankRadius_m": 6
       },
       "structure": {
-        "mass_t": 17
+        "bow_t": 14,
+        "mid_t": 14,
+        "stern_t": 14
       },
       "payload": {
         "crew": 3,
         "habitat_t": 9,
         "command_t": 5,
-        "sensors_t": 8,
-        "weapons_t": 10,
+        "sensors_t": 8.5,
+        "weapons_t": 15,
         "cargo_t": 0
       },
-      "radar": "mr20",
-      "fireControl": "mk1",
-      "ew": "boat",
+      "radar": "nsr300L",
+      "fireControl": "fcr150Ku",
+      "ew": "none",
+      "cmee": "light",
       "loadout": {
         "sarh": 8
       },
@@ -270,8 +285,8 @@
       "shipyard": "public",
       "layout": "auxiliaryNswr",
       "thruster": {
-        "engine": "nswr3500",
-        "tanks_t": 750,
+        "engine": "nswr12000",
+        "tanks_t": 800,
         "rcs": {
           "mass_t": 25,
           "angularAccel_degs2": 0.05,
@@ -280,7 +295,7 @@
           "exhaustVelocity_kms": 3,
           "note": "25 t includes 5 t of nozzles and plumbing plus a 20 t auxiliary thermal-heater allowance. Whole-bank jet power is 675 MW at ideal conversion; each M8 channel receives half the force and torque."
         },
-        "note": "The existing 50 t derated NSWR installation is reused. The 750 t tankage allocation covers the own-propellant and service-fluid cells together."
+        "note": "Burevestnik's NSWR 12000-182 installation is reused. The tankage allocation covers the own-propellant and service-fluid cells together."
       },
       "powerPlant": {
         "mass_t": 40,
@@ -288,46 +303,49 @@
       },
       "propellant": {
         "kind": "Nuclear salt-water solution and clean-water RCS allocation",
-        "capacity_t": 5000,
-        "note": "Design allocation: 4700 t nuclear salt-water solution and 300 t clean water for RCS. M8 meters one combined mass pool; ideal displayed delta-v assumes all of it passes through the main engine and is an upper bound."
+        "capacity_t": 5310,
+        "note": "Design allocation: 5010 t nuclear salt-water solution and 300 t clean water for RCS. M8 meters one combined mass pool; ideal displayed delta-v assumes all of it passes through the main engine and is an upper bound."
       },
       "massGeometry": {
         "dryLength_m": 180,
         "tankLength_m": 70,
         "tankRadius_m": 6,
-        "note": "The 7917 m3 centred tank envelope accommodates 5000 t own fluids plus 820 t service fluids at a conservative water-density basis, with about 26 percent volume unfilled. Cargo placement and a towing joint are not resolved by the centred mass model."
+        "note": "The 7917 m3 centred tank envelope accommodates 5310 t own fluids plus 800 t service fluids at a conservative water-density basis, with about 23 percent volume unfilled. Cargo placement and a towing joint are not resolved by the centred mass model."
       },
       "structure": {
-        "mass_t": 465
+        "bow_t": 90,
+        "mid_t": 180,
+        "stern_t": 90
       },
       "payload": {
         "crew": 12,
         "habitat_t": 200,
         "command_t": 5,
-        "sensors_t": 8,
-        "weapons_t": 0,
-        "cargo_t": 1000,
-        "note": "1000 t carried service load: 820 t fuel for Burevestnik (770 t nuclear salt-water solution and 50 t clean water), 150 t spares and workshop stock, 30 t docking and tow machinery. It remains fixed cargo mass; no finite transfer inventory is implemented."
+        "sensors_t": 7,
+        "weapons_t": 8,
+        "cargo_t": 980,
+        "note": "980 t carried service load: 800 t service fuel including 798 t for a full Burevestnik fill, 150 t spares and workshop stock, 30 t docking and tow machinery. It remains fixed cargo mass; no finite transfer inventory is implemented."
       },
-      "radar": "mr25",
+      "radar": "nsr400L",
       "fireControl": "none",
-      "ew": "merchant",
+      "ew": "none",
+      "cmee": "fleet",
       "loadout": {},
       "tubes": 0,
       "tubeSize": 0,
-      "pds": "none",
+      "pds": "boat",
       "service": "formation",
       "note": "Tug Bogatyr flies with this project's propulsion and tank. Fuel for the casualty and repair stores are separate fixed cargo. Transfer inventory and a towing joint are not simulated."
     },
     "ravenIIB": {
-      "name": "Raven II",
+      "name": "Rook-class patrol ship",
       "role": "Formation patrol ship with a heavier drive and a reduced propellant load",
       "shipType": "patrolShip",
       "shipyard": "public",
       "layout": "patrol",
       "thruster": {
-        "engine": "gasCore100050",
-        "tanks_t": 60,
+        "engine": "openGas8000",
+        "tanks_t": 66,
         "rcs": {
           "mass_t": 6,
           "angularAccel_degs2": 0.25,
@@ -342,27 +360,30 @@
       },
       "propellant": {
         "kind": "Liquid hydrogen",
-        "capacity_t": 650
+        "capacity_t": 721
       },
       "massGeometry": {
         "dryLength_m": 115,
         "tankLength_m": 95,
-        "tankRadius_m": 6
+        "tankRadius_m": 6.5
       },
       "structure": {
-        "mass_t": 112
+        "bow_t": 24,
+        "mid_t": 28,
+        "stern_t": 28
       },
       "payload": {
         "crew": 6,
         "habitat_t": 20,
         "command_t": 5,
-        "sensors_t": 15,
-        "weapons_t": 30,
+        "sensors_t": 14,
+        "weapons_t": 40,
         "cargo_t": 0
       },
-      "radar": "mr25",
-      "fireControl": "mk2",
-      "ew": "boat",
+      "radar": "nsr400L",
+      "fireControl": "fcr200Ku",
+      "ew": "none",
+      "cmee": "standard",
       "loadout": {
         "sarh": 24
       },
@@ -373,13 +394,13 @@
     },
     "herald": {
       "name": "Herald-class light cruiser",
-      "role": "Royal survey flagship keeping the packet routes and port almanac for Crown Haven",
+      "role": "Earth survey flagship keeping the packet routes and port almanac for Crown Haven",
       "shipType": "lightCruiser",
-      "shipyard": "royal",
+      "shipyard": "solarEmpire",
       "layout": "packetFusion",
       "thruster": {
-        "engine": "zPinch7500",
-        "tanks_t": 500,
+        "engine": "zPinch123000",
+        "tanks_t": 723,
         "rcs": {
           "mass_t": 75,
           "angularAccel_degs2": 0.04,
@@ -394,29 +415,32 @@
       },
       "propellant": {
         "kind": "Hydrogen reaction mass with deuterium and helium-3 fusion-fuel allocation",
-        "capacity_t": 5000
+        "capacity_t": 7224
       },
       "massGeometry": {
         "dryLength_m": 185,
-        "tankLength_m": 150,
-        "tankRadius_m": 13.5
+        "tankLength_m": 152,
+        "tankRadius_m": 15.5
       },
       "structure": {
-        "mass_t": 1889
+        "bow_t": 400,
+        "mid_t": 400,
+        "stern_t": 400
       },
       "payload": {
         "crew": 18,
         "habitat_t": 500,
         "command_t": 5,
         "sensors_t": 295,
-        "weapons_t": 336,
+        "weapons_t": 342,
         "cargo_t": 0
       },
-      "radar": "mr30",
-      "fireControl": "mk3",
+      "radar": "nsr600X",
+      "fireControl": "fcr300Ku",
       "ew": "cruiser",
+      "cmee": "fleet",
       "loadout": {
-        "sarh": 32,
+        "dual": 32,
         "arm": 16
       },
       "tubes": 4,
@@ -427,7 +451,7 @@
   },
   "referenceProjects": {},
   "fleetProjects": {
-    "imperial": {
+    "martianRepublic": {
       "corvette": [
         "burevestnik"
       ],
@@ -435,7 +459,7 @@
         "bogatyr"
       ]
     },
-    "royal": {
+    "solarEmpire": {
       "patrolBoat": [
         "swift"
       ],

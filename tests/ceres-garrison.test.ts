@@ -1,3 +1,4 @@
+import { eStandardIdentity } from '../src/sim/sensors/enums';
 import { expect, it } from 'vitest';
 import { fullWatch } from './fixtures/ceres';
 import { eCeresPort, eDispatch, eDuty } from '../src/game/ceres/enums';
@@ -7,7 +8,7 @@ import { AiCaptain } from '../src/sim/ai/hunter';
 import { SHIPS } from '../src/sim/blueprints';
 import { BandPlan } from '../src/sim/comms/BandPlan';
 import { shipLost } from '../src/sim/ship/encounter';
-import { eShipLoss, eSide, eStandardIdentity } from '../src/sim/ship/enums';
+import { eShipLoss, eSide } from '../src/sim/ship/enums';
 import { createSpaceShip } from '../src/sim/ship/spaceShip';
 import { add, sub } from '../src/sim/vec';
 import { contact, KESTREL_IFF } from './fixtures/hunter';
@@ -18,7 +19,7 @@ function watch(charter = false) {
   const garrison = run.command.groups.find(g => g.template === eGroupTemplate.Garrison)!;
   const ships = garrison.members.map(id => run.duel.encounter.ships.find(s => s.id === id)!);
   const home = run.map.bases[eCeresPort.Crown].pos;
-  const staff = run.ceres.Royal;
+  const staff = run.ceres.Empire;
 
   // Isolate nearest-group selection with synthetic groups at known ranges.
   const response = (template: eGroupTemplate, distance: number) => {
@@ -27,7 +28,7 @@ function watch(charter = false) {
       const ship = createSpaceShip(id, { side: eSide.Red, hullNumber: id + 100, blueprint: SHIPS.sentinel },
         new AiCaptain([], 0, id));
       ship.helm.s.pos = add(home, { x: distance, y: i * CERES.wingOffset });
-      run.duel.encounter.ships.push(ship);
+      run.duel.encounter.Join(ship);
       return ship;
     });
     const group = run.command.form(hulls, eGroupRole.Patrol, { kind: 'patrol', route: [] }, [], undefined, template);
@@ -38,7 +39,7 @@ function watch(charter = false) {
 
 it('keeps both station watches in place across routine reviews and nearby reports', () => {
   const { run } = watch();
-  for (const [net, staff] of [[run.command, run.ceres.Royal], [run.imperial, run.ceres.Imperial]] as const) {
+  for (const [net, staff] of [[run.command, run.ceres.Empire], [run.republic, run.ceres.Republic]] as const) {
     const group = net.groups.find(g => g.template === eGroupTemplate.Garrison)!;
     const task = staff.Order(group.id)!;
     expect(task.Duty).toBe(eDuty.Guard);

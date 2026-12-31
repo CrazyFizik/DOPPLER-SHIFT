@@ -22,12 +22,12 @@ test('shared installed drive and hotel loads give the loaded merchant the same p
       .toBe(propulsionIntensity(swift.blueprint, applied).main);
   }
   // Turning on their different active radars is a legitimate thermal distinction: the merchant's
-  // MR-25 draws more than Swift's MR-20.
+  // NSR-400L draws more than Swift's NSR-300L.
   expect(radiatorIntensity(merchant.blueprint, { radar: true }))
     .toBeGreaterThan(radiatorIntensity(swift.blueprint, { radar: true }));
 });
 
-test('Swift and Pelican share their engine and plant, but the fitted search sets differ at medium range', () => {
+test('Swift and Hardy share their engine and plant, but the fitted search sets differ at medium range', () => {
   const [swift, merchant] = pair();
   for (const thrust of [0, 0.2, 1]) {
     swift.helm.thrust = merchant.helm.thrust = thrust;
@@ -42,8 +42,8 @@ test('Swift and Pelican share their engine and plant, but the fitted search sets
       expect(channel(ship, 500, 0.07212)).toBeDefined();
       const own = ship === swift ? 1.248 : 1.118;
       const other = ship === swift ? 1.118 : 1.248;
-      expect(channel(ship, 1_000, own)).toBeDefined();
-      expect(channel(ship, 1_000, other)).toBeUndefined();
+      expect(channel(ship, 100, own)).toBeDefined();
+      expect(channel(ship, 100, other)).toBeUndefined();
     }
   }
 });
@@ -52,7 +52,7 @@ test('closer passive interception can distinguish Swift military electronics wit
   const [swift, merchant] = pair();
   const bands = (ship: typeof swift) => equipmentTransmissions(ship).filter(line => LinkMargin.Esm(25, line.power, 1) >= 1)
     .map(line => line.params.carrier_GHz);
-  // Swift's Mk I fire-control radar leaks a line at 1.935 GHz; the merchant carries none.
+  // Swift's FCR-150Ku fire-control radar leaks a line at 1.935 GHz; the merchant carries none.
   expect(bands(swift).some(carrier => Math.abs(carrier - 1.935) < 0.01)).toBe(true);
   expect(bands(merchant).some(carrier => Math.abs(carrier - 1.935) < 0.01)).toBe(false);
 });

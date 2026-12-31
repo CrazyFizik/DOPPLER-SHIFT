@@ -1,7 +1,8 @@
+import { CmsTuning } from '../../src/sim/sensors/units/CmsTuning';
 import { expect, test, vi } from 'vitest';
 import { combatFeedback } from '../../src/game/combatFeedback';
 import { eReport } from '../../src/game/enums';
-import { eAssessment, eBearingSensor, eCategory, eTrackStatus } from '../../src/sim/sensors/enums';
+import { eAssessment, eBearingSensor, eCategory, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
 import { createEncounter, recordBlast, shipLost, stepEncounter } from '../../src/sim/ship/encounter';
 import { eShipLoss, eSide } from '../../src/sim/ship/enums';
 import { createSpaceShip } from '../../src/sim/ship/spaceShip';
@@ -10,7 +11,7 @@ import { contact } from '../fixtures/hunter';
 import { bridgeFixture, duel } from '../fixtures/sensors';
 import { DEG, frame, line, OWN, point } from '../sensors/contacts/sample-looks';
 
-test('each ship feeds its own 90,000 km neighbourhood into the contact picture', () =>
+test('radar and radio share a 90,000 km field; beyond it a ship is only a warm source', () =>
 {
     const { player, raider } = duel();
     const far = createSpaceShip(3, { side: eSide.Red, hullNumber: 21 }, { orders: () => [] });
@@ -19,25 +20,50 @@ test('each ship feeds its own 90,000 km neighbourhood into the contact picture',
     raider.helm.s.pos = { x: 70_000, y: 200 };
     far.helm.s.pos = { x: 70_001, y: 200 };
     const samples = new Map<number, number[]>();
+    const warm = new Map<number, number[]>();
     for (const ship of encounter.ships)
     {
         vi.spyOn(ship.units.avionics.cms, 'Update').mockImplementation(ctx =>
         {
             samples.set(ship.id, ctx.Others.map(s => s.id));
+            warm.set(ship.id, ctx.DistantHeat.map(s => s.id));
+            return null;
         });
     }
     stepEncounter(encounter, 1);
     expect(samples.get(player.id)).toEqual([raider.id]);
     expect(samples.get(raider.id)).toEqual([player.id, far.id]);
     expect(samples.get(far.id)).toEqual([raider.id]);
+    expect(warm.get(player.id)).toEqual([far.id]);
+    expect(warm.get(raider.id)).toEqual([]);
+    expect(warm.get(far.id)).toEqual([player.id]);
 });
 
-test.each([[90_000, true], [90_001, false]] as const)('IRST flash reception at %i km', (range, visible) =>
+test('a burn beyond the radio field becomes a contact on its true bearing', () =>
+{
+    const { player, raider } = duel();
+    const encounter = createEncounter(1, [player, raider]);
+    player.helm.s.pos = { x: 0, y: 0 };
+    raider.helm.s.pos = { x: 60_000, y: 80_000 };
+    raider.AssignController({ orders: () => [{ kind: 'goTo', point: { x: 60_000, y: 160_000 } }] });
+    for (let s = 0; s < 120; s++) stepEncounter(encounter, 1);
+    expect(raider.helm.thrust).toBeGreaterThan(0);
+    const track = shipView(player, null, 120, encounter.environment, encounter.snapshot).tracks.find(t => t.sources.includes(eTrackSource.Infrared))!;
+    expect(track).toBeDefined();
+    expect(track.pos).toBeNull();
+    const at = raider.helm.s.pos;
+    expect(Math.abs(track.bearing - Math.atan2(at.y, at.x))).toBeLessThanOrEqual(CmsTuning.ErrorSigmas * track.errCross + 0.1 * DEG);
+    expect(track.errCross).toBeLessThan(3 * DEG);
+    // Near the threshold or far over it, the chart knows how strongly the burn is seen.
+    expect(track.bearingSignal).toBeGreaterThan(0.5);
+});
+
+test.each([90_000, 400_000])('a reactor flash is seen from %i km', range =>
 {
     const { encounter, player, raider } = duel();
     const { x, y } = player.helm.s.pos;
     recordBlast(encounter, raider, 0, { x: x + range, y });
-    expect(encounter.blasts[0].SeenBy(player.id)).toBe(visible);
+    expect(encounter.blasts[0].SeenBy(player.id)).toBe(true);
     expect(encounter.blasts[0].SeenBy(raider.id)).toBe(true);
 });
 

@@ -1,26 +1,17 @@
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
 import type { TrackPoint } from '../sim/rollingTrack';
 import { appendVisibleLeg, drawTrackExtension, type TrackExtension } from './trackExtension';
-import { add, fromAngle, length, scale, type Vec2 } from '../sim/vec';
+import { add, angleOf, fromAngle, length, scale, sub, toBearingDeg, type Vec2 } from '../sim/vec';
 import type { WorldView } from '../sim/worldView';
 import type { ShipView } from '../sim/ship/view';
 import { worldToScreen, type Camera } from './camera';
 import { pathMarks, type PathClock, type PathMark } from './pathMarks';
+import { ChartCaptions } from './ChartCaptions';
 import { ContactLabelLayout } from './ContactLabelLayout';
 import { ReserveReceiverWarning } from './receiverWarning';
 import { drawTracks } from './tracks';
 import type { ContactSelection } from '../game/contactSelection';
-
-const COLORS = {
-  bg: '#050a08',
-  ring: '#16301f',
-  ringLabel: '#3f6b45',
-  ship: '#b8ff6a',
-  velocity: '#6fd3ff',
-  path: '#9fd08a',
-  flame: '#ffb347',
-  vernier: '#b7d9ed',
-  target: '#e8f4ff',
-};
 
 const distanceNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 /** Velocity vector shows where the ship will be in this many seconds. */
@@ -28,7 +19,7 @@ const VELOCITY_LEAD_S = 60;
 const EstimateKey = { left: 7, bottom: 8, width: 57, height: 16 } as const;
 
 export function formatPlotDistance(km: number): string {
-  return km < 1 ? `${distanceNumber.format(km * 1000)} m` : `${distanceNumber.format(km)} km`;
+  return km < 1 ? `${distanceNumber.format(km * 1000)} M` : `${distanceNumber.format(km)} KM`;
 }
 
 /** Grid interval: at least four squares across the shorter side, rounded down to a 1–2–5 step. */
@@ -46,7 +37,7 @@ export function gridSpacingKm(cam: Camera): number {
  * it does not move with the ship, so the ship's motion reads against it. Sector coordinates are
  * labelled along the bottom and left edges.
  */
-function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
+function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera, top_px: number): void {
   const spacing = gridSpacingKm(cam);
   const step = spacing / cam.kmPerPx;
   const o = worldToScreen(cam, { x: 0, y: 0 });
@@ -55,8 +46,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
   const firstY = Math.ceil(-o.y / step);
   const lastY = Math.floor((cam.heightPx - o.y) / step);
   ctx.lineWidth = 1;
-  ctx.font = '11px Consolas, monospace';
-  ctx.strokeStyle = COLORS.ring;
+  ctx.font = Typeface.Of(11);
+  ctx.strokeStyle = Palette.Line;
   ctx.beginPath();
   for (let i = firstX; i <= lastX; i++) {
     const x = Math.round(o.x + i * step) + 0.5;
@@ -69,19 +60,20 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
     ctx.lineTo(cam.widthPx, y);
   }
   ctx.stroke();
-  ctx.fillStyle = COLORS.ringLabel;
+  ctx.fillStyle = Palette.Dim;
   for (let i = firstX; i <= lastX; i++) {
     ctx.fillText(distanceNumber.format(i * spacing), o.x + i * step + 3, cam.heightPx - 5);
   }
   for (let j = firstY; j <= lastY; j++) {
-    ctx.fillText(distanceNumber.format(j === 0 ? 0 : -j * spacing), 4, o.y + j * step - 3);
+    // A label half under the plot keys says nothing.
+    if (o.y + j * step - 14 > top_px) ctx.fillText(distanceNumber.format(j === 0 ? 0 : -j * spacing), 4, o.y + j * step - 3);
   }
 }
 
 /** Draw the line and clock dots under the contacts. Reserve the text for the remaining gaps. */
 function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[], shipPx: Vec2, clock?: PathClock): PathMark[] {
   if (path.length < 2) return [];
-  ctx.strokeStyle = COLORS.path;
+  ctx.strokeStyle = Palette.Text;
   ctx.globalAlpha = 0.6;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -92,7 +84,7 @@ function drawPath(ctx: CanvasRenderingContext2D, cam: Camera, path: TrackPoint[]
   }
   ctx.stroke();
 
-  ctx.fillStyle = COLORS.path;
+  ctx.fillStyle = Palette.Text;
   const marks = pathMarks(path, (p) => worldToScreen(cam, p), shipPx, cam, clock);
   for (const m of marks) {
     ctx.globalAlpha = m.major ? 0.9 : 0.45;
@@ -110,8 +102,8 @@ function DrawPathLabels(ctx: CanvasRenderingContext2D, layout: ContactLabelLayou
     if (!marks.length) return;
     layout.Reserve(shipPx, SHIP_ICON.axis_px, false);
     ctx.save();
-    ctx.font = '10px Consolas, monospace';
-    ctx.fillStyle = COLORS.path;
+    ctx.font = Typeface.Of(10);
+    ctx.fillStyle = Palette.Text;
     ctx.globalAlpha = 0.9;
     for (const mark of marks)
     {
@@ -125,7 +117,7 @@ function DrawPathLabels(ctx: CanvasRenderingContext2D, layout: ContactLabelLayou
 
 function drawTarget(ctx: CanvasRenderingContext2D, cam: Camera, target: Vec2): void {
   const s = worldToScreen(cam, target);
-  ctx.strokeStyle = COLORS.target;
+  ctx.strokeStyle = Palette.White;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(s.x, s.y, 7, 0, Math.PI * 2);
@@ -138,7 +130,7 @@ function drawTarget(ctx: CanvasRenderingContext2D, cam: Camera, target: Vec2): v
 
 /** Route: the legs still to fly, as a faint line, and every route point as a numbered square. */
 function drawRoute(ctx: CanvasRenderingContext2D, cam: Camera, from: Vec2, route: { points: Vec2[]; index: number; finished: boolean }): void {
-  ctx.strokeStyle = COLORS.target;
+  ctx.strokeStyle = Palette.White;
   ctx.globalAlpha = 0.25;
   ctx.setLineDash([3, 5]);
   ctx.beginPath();
@@ -150,12 +142,12 @@ function drawRoute(ctx: CanvasRenderingContext2D, cam: Camera, from: Vec2, route
   }
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.font = '10px Consolas, monospace';
+  ctx.font = Typeface.Of(10);
   route.points.forEach((p, i) => {
     const s = worldToScreen(cam, p);
     ctx.globalAlpha = route.finished || i < route.index ? 0.3 : 0.9;
     ctx.strokeRect(s.x - 4, s.y - 4, 8, 8);
-    ctx.fillStyle = COLORS.target;
+    ctx.fillStyle = Palette.White;
     ctx.fillText(String(i + 1), s.x + 7, s.y + 12);
   });
   ctx.globalAlpha = 1;
@@ -172,7 +164,7 @@ function drawShip(ctx: CanvasRenderingContext2D, cam: Camera, w: WorldView): voi
 
   // Velocity vector: position in VELOCITY_LEAD_S seconds.
   const lead = worldToScreen(cam, add(w.own.pos, scale(w.own.vel, VELOCITY_LEAD_S)));
-  ctx.strokeStyle = COLORS.velocity;
+  ctx.strokeStyle = Palette.Blue;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(s.x, s.y);
@@ -182,7 +174,7 @@ function drawShip(ctx: CanvasRenderingContext2D, cam: Camera, w: WorldView): voi
   // Drive flame behind the hull, proportional to throttle.
   const throttle = w.throttle;
   if (throttle > 0) {
-    ctx.strokeStyle = COLORS.flame;
+    ctx.strokeStyle = Palette.Amber;
     ctx.lineWidth = 3;
     ctx.beginPath();
     const aft = SHIP_ICON.radius_px + 1;
@@ -196,7 +188,7 @@ function drawShip(ctx: CanvasRenderingContext2D, cam: Camera, w: WorldView): voi
     const magnitude = length(jet);
     const originX = s.x - (SHIP_ICON.radius_px + 1) * jet.x / magnitude;
     const originY = s.y + (SHIP_ICON.radius_px + 1) * jet.y / magnitude;
-    ctx.strokeStyle = COLORS.vernier;
+    ctx.strokeStyle = Palette.White;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(originX, originY);
@@ -205,7 +197,7 @@ function drawShip(ctx: CanvasRenderingContext2D, cam: Camera, w: WorldView): voi
   }
 
   // Hull: circle plus heading line (the ship's axis).
-  ctx.strokeStyle = COLORS.ship;
+  ctx.strokeStyle = Palette.Bright;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(s.x, s.y, SHIP_ICON.radius_px, 0, Math.PI * 2);
@@ -225,18 +217,18 @@ export function drawPlot(
   extension: TrackExtension | null = null,
   selected: ContactSelection = null,
   pathClock?: PathClock,
-  drawChartLayers?: () => void,
+  drawChartLayers?: (captions: ChartCaptions) => void,
   labelTop_px = 0,
-): void {
-  ctx.fillStyle = COLORS.bg;
+): ContactLabelLayout {
+  ctx.fillStyle = Palette.Ground;
   ctx.fillRect(0, 0, cam.widthPx, cam.heightPx);
-  drawGrid(ctx, cam);
+  drawGrid(ctx, cam, labelTop_px);
   if (route) drawRoute(ctx, cam, w.own.pos, route);
   const end = path.at(-1);
   let showEstimateKey = false;
   if (extension && end) {
     ctx.save();
-    ctx.strokeStyle = COLORS.path;
+    ctx.strokeStyle = Palette.Text;
     ctx.globalAlpha = 0.66;
     ctx.lineWidth = 1;
     ctx.setLineDash([9, 5]);
@@ -250,23 +242,51 @@ export function drawPlot(
   ReserveReceiverWarning(ctx, labels, w, undefined, labelTop_px + 7);
   if (showEstimateKey) labels.ReserveBox(EstimateKey.left, cam.heightPx - EstimateKey.bottom - EstimateKey.height,
     EstimateKey.width, EstimateKey.height);
-  drawTracks(ctx, cam, w, selected, { echoes: true, vectors: true, labels }, () => {
+  const captions = new ChartCaptions();
+  drawTracks(ctx, cam, w, selected, { echoes: true, vectors: true, fans: false, labels }, () => {
     if (target) drawTarget(ctx, cam, target);
     drawShip(ctx, cam, w);
-    drawChartLayers?.();
+    drawChartLayers?.(captions);
   });
+  captions.Draw(ctx, labels);
   DrawPathLabels(ctx, labels, marks, shipPx);
   if (showEstimateKey) drawEstimateKey(ctx, cam.heightPx);
+  return labels;
+}
+
+/** Live cursor preview line while PLOT or COURSE tool is active on NAV. */
+export function drawCursorPreview(ctx: CanvasRenderingContext2D, cam: Camera, from: Vec2, to: Vec2, tool: 'plot' | 'course'): void {
+  const start = worldToScreen(cam, from);
+  const end = worldToScreen(cam, to);
+  const offset = sub(to, from);
+  const dist = length(offset);
+  if (dist < 1e-3) return;
+  const bearing = String(Math.round(toBearingDeg(angleOf(offset))) % 360).padStart(3, '0');
+  ctx.save();
+  ctx.strokeStyle = Palette.White;
+  ctx.globalAlpha = 0.7;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(start.x, start.y);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeRect(end.x - 4, end.y - 4, 8, 8);
+  ctx.font = Typeface.Of(11);
+  ctx.fillStyle = Palette.White;
+  ctx.fillText(`${tool === 'plot' ? '+' : ''}${bearing}° / ${formatPlotDistance(dist)}`, end.x + 9, end.y - 6);
+  ctx.restore();
 }
 
 function drawEstimateKey(ctx: CanvasRenderingContext2D, height: number): void {
   const top = height - EstimateKey.bottom - EstimateKey.height;
   const y = top + 9;
   ctx.save();
-  ctx.fillStyle = COLORS.bg;
+  ctx.fillStyle = Palette.Ground;
   ctx.fillRect(EstimateKey.left, top, EstimateKey.width, EstimateKey.height);
-  ctx.strokeStyle = COLORS.path;
-  ctx.fillStyle = COLORS.path;
+  ctx.strokeStyle = Palette.Text;
+  ctx.fillStyle = Palette.Text;
   ctx.globalAlpha = 0.8;
   ctx.lineWidth = 1;
   ctx.setLineDash([9, 5]);
@@ -274,7 +294,7 @@ function drawEstimateKey(ctx: CanvasRenderingContext2D, height: number): void {
   ctx.moveTo(11, y);
   ctx.lineTo(34, y);
   ctx.stroke();
-  ctx.font = '10px Consolas, monospace';
+  ctx.font = Typeface.Of(10);
   ctx.fillText('EST', 40, y + 3);
   ctx.restore();
 }

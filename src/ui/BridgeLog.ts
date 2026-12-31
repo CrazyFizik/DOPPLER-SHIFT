@@ -11,7 +11,7 @@ interface ILogRow
     readonly detail?: string;
 }
 
-/** Short NAV/WPN presentation. COMM and other consumers keep every original event. */
+/** Short NAV/WPN presentation. COM and other consumers keep every original event. */
 export class BridgeLog
 {
     private static readonly Lines = 24;

@@ -1,23 +1,35 @@
-import type { CombatFeedbackEntry } from '../game/combatFeedback';
+import { WeaponSounds } from './WeaponSounds';
+import type { IBridgeCues } from '../game/BridgeCues';
 
 /** An echo ping for an outgoing hit, a low falling alarm for hull damage and the bridge's switch clicks. */
-export function createCombatSounds(button: HTMLButtonElement) {
+export function createCombatSounds(...buttons: HTMLButtonElement[]) {
   let audio: AudioContext | undefined;
   let enabled = true;
-  let lastId = -1;
+  let weapons: WeaponSounds | undefined;
 
   function unlock(): void {
     if (!enabled || !window.AudioContext) return;
     audio ??= new AudioContext();
+    weapons ??= new WeaponSounds(audio);
     if (audio.state === 'suspended') void audio.resume().catch(() => {});
+  }
+  function syncButtons(): void {
+    for (const button of buttons) button.setAttribute('aria-pressed', String(enabled));
   }
   // Browsers require a user gesture before the bridge can play sound.
   document.addEventListener('pointerdown', unlock, { passive: true });
   document.addEventListener('keydown', unlock);
-  button.addEventListener('click', () => {
-    enabled = !enabled;
-    button.setAttribute('aria-pressed', String(enabled));
-    if (enabled) unlock();
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      enabled = !enabled;
+      syncButtons();
+      if (enabled) unlock();
+      else weapons?.Silence();
+    });
+  }
+  syncButtons();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) weapons?.Silence();
   });
 
   /** Clicks closer than this are one press (a button and the range step it makes both ask), s. */
@@ -90,6 +102,36 @@ export function createCombatSounds(button: HTMLButtonElement) {
     }
   }
 
+  /** Real seconds between the calls of the SCRAM alarm. It lasts for hours of ship time, so it stays rare and soft. */
+  const SCRAM_REPEAT_S = 6;
+  let nextScramCall = 0;
+  /** The reactor is down: two soft falling notes, again and again until it runs. */
+  function scram(active: boolean): void {
+    if (!active) {
+      nextScramCall = 0;
+      return;
+    }
+    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    if (audio.currentTime < nextScramCall) return;
+    nextScramCall = audio.currentTime + SCRAM_REPEAT_S;
+    for (const [offset, hz] of [[0, 392], [0.42, 311]] as const) {
+      const start = audio.currentTime + offset;
+      const end = start + 0.6;
+      const tone = audio.createOscillator();
+      const gain = audio.createGain();
+      tone.type = 'sine';
+      tone.frequency.setValueAtTime(hz, start);
+      gain.gain.setValueAtTime(0.0005, start);
+      gain.gain.exponentialRampToValueAtTime(0.035, start + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0005, end);
+      tone.connect(gain);
+      gain.connect(audio.destination);
+      tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+      tone.start(start);
+      tone.stop(end);
+    }
+  }
+
   /** Morse timing of the SOS call, s: dot, dash, the gap inside a letter and between letters. */
   const MORSE = { dot: 0.08, dash: 0.24, gap: 0.08, letter: 0.24 };
   let heard = new Set<number>();
@@ -124,46 +166,10 @@ export function createCombatSounds(button: HTMLButtonElement) {
     }
   }
 
-  const play = (entries: readonly CombatFeedbackEntry[]): void => {
-    const latest = entries[entries.length - 1];
-    if (!latest || latest.id === lastId) return;
-    let hit = false;
-    let damage = false;
-    for (let i = entries.length - 1; i >= 0 && entries[i].id > lastId; i--) {
-      hit ||= entries[i].kind === 'hit';
-      damage ||= entries[i].kind === 'damage';
-    }
-    lastId = latest.id;
-    if ((!hit && !damage) || !enabled || document.hidden || audio?.state !== 'running') return;
-    const start = audio.currentTime;
-    if (damage) {
-      // Hull damage: a low falling alarm.
-      tone('triangle', 240, 90, start, 0.42, 0.09);
-      return;
-    }
-    // Our hit: an echo ping. A short ping whose pitch drops like a receding Doppler echo, and a
-    // quieter, lower echo a quarter second later.
-    tone('sine', 1_400, 1_050, start, 0.18, 0.08);
-    tone('sine', 1_250, 940, start + 0.25, 0.22, 0.028);
-  };
-
-  /** One enveloped oscillator note: a pitch glide from `from` to `to` Hz over `length` s. */
-  function tone(type: OscillatorType, from: number, to: number, start: number, length: number, peak: number): void {
-    if (!audio) return;
-    const end = start + length;
-    const note = audio.createOscillator();
-    const gain = audio.createGain();
-    note.type = type;
-    note.frequency.setValueAtTime(from, start);
-    note.frequency.exponentialRampToValueAtTime(to, end);
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.exponentialRampToValueAtTime(peak, start + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, end);
-    note.connect(gain);
-    gain.connect(audio.destination);
-    note.onended = () => { note.disconnect(); gain.disconnect(); };
-    note.start(start);
-    note.stop(end);
+  function play(cues: IBridgeCues): void {
+    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    weapons?.Play(cues);
   }
-  return Object.assign(play, { seeker, distress });
+
+  return Object.assign(play, { seeker, scram, distress });
 }

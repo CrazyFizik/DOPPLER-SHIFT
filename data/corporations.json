@@ -1,0 +1,18 @@
+{
+  "note": "Official names of the setting's corporations, as the game shows them. The key is the corporation's concept name (eCorporation), fixed in code and documents; the names may change. faction is the faction the corporation serves now and may change; prefix stands before the name of its ships, empty for none.",
+  "corporations": {
+    "vestalTrust": { "name": "Vestal Trust", "faction": "solarEmpire", "prefix": "" },
+    "solidusBank": { "name": "Bank of the Solidus", "faction": "solarEmpire", "prefix": "" },
+    "agerPublicus": { "name": "Ager Publicus", "faction": "solarEmpire", "prefix": "" },
+    "martianCorporation": { "name": "Martian Colonial Corporation", "faction": "martianRepublic", "prefix": "" },
+    "seleneGroup": { "name": "Selene Group", "faction": "tradeUnion", "prefix": "" },
+    "tradeUnion": { "name": "Union of the Long Haul", "faction": "tradeUnion", "prefix": "" },
+    "johnCompany": { "name": "United Company", "faction": "tradeUnion", "prefix": "UC" },
+    "ringLeague": { "name": "League of Free Moons", "faction": "tradeUnion", "prefix": "" },
+    "lomonosovInstitute": { "name": "Lomonosov Research Institute", "faction": "venusTechnate", "prefix": "" },
+    "maxwellLabs": { "name": "Maxwell Labs", "faction": "venusTechnate", "prefix": "" },
+    "muranoOptics": { "name": "Murano Optics", "faction": "venusTechnate", "prefix": "" },
+    "researchCommittee": { "name": "Committee on Space Research", "faction": "venusTechnate", "prefix": "" },
+    "spacePirates": { "name": "Pirates", "faction": "spacePirates", "prefix": "" }
+  }
+}

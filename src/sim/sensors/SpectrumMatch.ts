@@ -1,13 +1,13 @@
-import { ChannelPlan, type DesignSpectrum } from './ChannelPlan';
-import { lnNormalCdf } from './signature';
-import { SENSOR_TUNING } from './tuning';
+import { ChannelPlan, type IDesignSpectrum } from './ChannelPlan';
+import { Detection } from './signals/Detection';
+import { SensorTuning } from './SensorTuning';
 
 /**
  * A contact's heard leakage spectrum, its peak memory: per channel, a heard
  * mark and the sample with the highest SNR, replaced only by a sample of higher SNR and kept while
  * the contact lives. The highest-SNR sample has the smallest level error.
  */
-export interface HeardSpectrum
+export interface IHeardSpectrum
 {
     readonly Mask: Uint32Array;
     /** 10·log10 of the held sample's SNR, dB; range cancels in the differences. */
@@ -23,23 +23,24 @@ const LnSqrtTwoPi = 0.5 * Math.log(2 * Math.PI);
  */
 export class SpectrumMatch
 {
-    public static Create(): HeardSpectrum
+    public static Create(): IHeardSpectrum
     {
         return { Mask: new Uint32Array(2), Level_dB: new Float32Array(ChannelPlan.Channels), Snr: new Float32Array(ChannelPlan.Channels) };
     }
 
     /** Record a heard line; a channel keeps its highest-SNR sample. */
-    public static Hear(heard: HeardSpectrum, band_GHz: number, snr: number): void
+    public static Hear(heard: IHeardSpectrum, band_GHz: number, snr: number): boolean
     {
-        if (!(snr > 0)) return;
+        if (!(snr > 0)) return false;
         const channel = ChannelPlan.ChannelOf(band_GHz);
-        if (ChannelPlan.Has(heard.Mask, channel) && heard.Snr[channel] >= snr) return;
+        if (ChannelPlan.Has(heard.Mask, channel) && heard.Snr[channel] >= Math.fround(snr)) return false;
         ChannelPlan.Set(heard.Mask, channel);
         heard.Snr[channel] = snr;
         heard.Level_dB[channel] = 10 * Math.log10(snr);
+        return true;
     }
 
-    public static Empty(heard: HeardSpectrum): boolean
+    public static Empty(heard: IHeardSpectrum): boolean
     {
         return heard.Mask[0] === 0 && heard.Mask[1] === 0;
     }
@@ -49,14 +50,14 @@ export class SpectrumMatch
      * at the strongest heard channel the design also has; ln(1 − Pd) for each expected line not
      * heard; ln ε for each heard line the design does not explain.
      */
-    public static Likelihood(design: DesignSpectrum, heard: HeardSpectrum, snrThreshold: number): number
+    public static Likelihood(design: IDesignSpectrum, heard: IHeardSpectrum, snrThreshold: number): number
     {
-        const spectrum = SENSOR_TUNING.classifier.spectrum;
+        const spectrum = SensorTuning.classifier.spectrum;
         let result = 0;
         let reference = -1;
         for (let word = 0; word < 2; word++)
         {
-            result += ChannelPlan.Popcount(heard.Mask[word] & ~design.Mask[word]) * Math.log(SENSOR_TUNING.classifier.epsilon.esm);
+            result += ChannelPlan.Popcount(heard.Mask[word] & ~design.Mask[word]) * Math.log(SensorTuning.classifier.epsilon.esm);
             let both = heard.Mask[word] & design.Mask[word];
             while (both !== 0)
             {
@@ -88,7 +89,7 @@ export class SpectrumMatch
                 }
                 else
                 {
-                    result += lnNormalCdf(snrThreshold - snr);
+                    result += Detection.LogNormalCdf(snrThreshold - snr);
                 }
             }
         }

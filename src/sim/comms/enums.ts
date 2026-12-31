@@ -3,12 +3,12 @@
 
 /** A block of the communications band plan; values are the `comms.json` net keys. */
 export enum eCommsNet {
-  /** The Imperial Fleet's channels: its fleet net, base and command links. */
-  Imperial = 'imperial',
+  /** The Martian Republic's channels: its fleet net, base and command links. */
+  MartianRepublic = 'martianRepublic',
   /** Open civil traffic. */
   Civil = 'civil',
-  /** The Royal Fleet's channels. */
-  Royal = 'royal',
+  /** The Solar Empire's channels. */
+  SolarEmpire = 'solarEmpire',
 }
 
 /** What a terminal's report says; values are stable serialized identifiers. */

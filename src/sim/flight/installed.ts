@@ -2,12 +2,13 @@ import { inertialRatingsFromBlueprint, vernierRatingsFromBlueprint, specFromBlue
 import { ConstantMassVernier, VariableMassVernier } from './vernier/dynamics';
 import { createVernierPilot, VernierFlight } from './installedVernier';
 export { VernierFlight } from './installedVernier';
-import { angleOf, dot, fromAngle, length, scale, wrapAngle, type Vec2 } from '../vec';
-import { slewTicks } from './attitude';
+import { angleOf, dot, fromAngle, length, scale, type Vec2 } from '../vec';
+import { coastTicksToEntry, slewTicks } from './attitude';
+import { TerminalImpulse } from './TerminalImpulse';
+import { AxialStop } from './AxialStop';
 import { ZERO, type Goal, type LegEstimate, type VectorView } from './flightPilot';
 import { limitCommand, type CruiseLeg } from './speedLimit';
 import type { HullState, HullStep } from './hull';
-import { inertialCoastTicks } from './inertial/actuator';
 import { ConstantMassInertial, VariableMassInertial, type InertialCommand, type InertialView } from './inertial/dynamics';
 import { InertialBangBangPilot } from './inertial/bangBang';
 import { InertialReactivePilot } from './inertial/reactive';
@@ -144,7 +145,7 @@ function createRateLimitedPilot(kind: ePilotKind): RateLimitedPilot {
 
 /** Both rate-limited models expose the same turn authority to guidance. */
 export class RateLimitedFlight {
-  constructor(readonly propulsion: RateLimitedModel, readonly pilot: RateLimitedPilot) {}
+  constructor(readonly propulsion: RateLimitedModel, readonly pilot: RateLimitedPilot, private readonly _stop = new AxialStop()) {}
 
   get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
@@ -191,12 +192,7 @@ export class RateLimitedFlight {
         }
       }
     }
-    const { state, throttle, saturation } = this.propulsion.step(s, command, dt);
-    return {
-      state: { pos: state.pos, vel: state.vel, heading: state.heading, propellant: state.propellant, angVel: 0 },
-      throttle,
-      saturation,
-    };
+    return this._stop.Step(this.propulsion, s, command, goal, dt);
   }
 
   withPilot(kind: ePilotKind): RateLimitedFlight {
@@ -204,14 +200,14 @@ export class RateLimitedFlight {
   }
 
   clone(): RateLimitedFlight {
-    return new RateLimitedFlight(this.propulsion, this.pilot.clone());
+    return new RateLimitedFlight(this.propulsion, this.pilot.clone(), this._stop.Clone());
   }
 }
 
 type InertialModel = ConstantMassInertial | VariableMassInertial;
 
 export class InertialFlight {
-  constructor(readonly propulsion: InertialModel, readonly pilot: InertialPilot) {}
+  constructor(readonly propulsion: InertialModel, readonly pilot: InertialPilot, private readonly _stop = new AxialStop()) {}
 
   get integrationMethod(): eIntegrationMethod {
     return this.propulsion.integrationMethod;
@@ -229,7 +225,14 @@ export class InertialFlight {
   }
 
   view(s: HullState): InertialView {
+    const drive = this.propulsion;
     const view: InertialView = {
+      reachesInOneTick: (accel, goal, dt) =>
+      {
+          const next = drive.step(s, { accel, dampRotation: true }, dt).state;
+          const authority = Math.max(drive.accelNow(s.propellant), drive.accelNow(next.propellant));
+          return TerminalImpulse.Reaches({ ...next, accel: authority }, goal, dt);
+      },
       pos: s.pos,
       vel: s.vel,
       heading: s.heading,
@@ -254,7 +257,7 @@ export class InertialFlight {
     if (goal) {
       command = limitCommand(control?.command ?? this.pilot.steer(this.view(s), goal, dt), s.vel, dt, control, s.heading);
     }
-    return this.propulsion.step(s, command, dt);
+    return this._stop.Step(this.propulsion, s, command, goal, dt);
   }
 
   withPilot(kind: ePilotKind): InertialFlight {
@@ -262,7 +265,7 @@ export class InertialFlight {
   }
 
   clone(): InertialFlight {
-    return new InertialFlight(this.propulsion, this.pilot.clone());
+    return new InertialFlight(this.propulsion, this.pilot.clone(), this._stop.Clone());
   }
 }
 
@@ -280,11 +283,15 @@ export function createFlight(model: eFlightModelId.M1 | eFlightModelId.M2, kind:
 export function createFlight(model: eFlightModelId.M3 | eFlightModelId.M4, kind: ePilotKind, method?: eIntegrationMethod): RateLimitedFlight;
 export function createFlight(model: eFlightModelId.M5 | eFlightModelId.M6, kind: ePilotKind, method?: eIntegrationMethod): InertialFlight;
 export function createFlight(model: eFlightModelId.M7 | eFlightModelId.M8, kind: ePilotKind, method?: eIntegrationMethod): VernierFlight;
-export function createFlight(model: eFlightModelId, kind: ePilotKind, method?: eIntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint, exhaustFactor?: number): InstalledFlight;
+export function createFlight(model: eFlightModelId, kind: ePilotKind, method?: eIntegrationMethod, main?: number, rcs?: number, blueprint?: ShipBlueprint, exhaustFactor?: number, accelLimit?: number): InstalledFlight;
+/** `accelLimit`, km/s²: the commanded ceiling on main-drive acceleration. Infinity leaves
+ * the drive's full thrust to the pilot; ships pass their design ceiling (flightState.ts). */
 export function createFlight(model: eFlightModelId, kind: ePilotKind,
-  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT, exhaustFactor = 1): InstalledFlight {
+  method: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD, main = 1, rcs = 1, blueprint = KESTREL_BLUEPRINT, exhaustFactor = 1,
+  accelLimit = Infinity): InstalledFlight {
+  const limit = Number.isFinite(accelLimit) ? { accelLimit } : {};
   if (model === eFlightModelId.M7 || model === eFlightModelId.M8) {
-    const ratings = vernierRatingsFromBlueprint(blueprint);
+    const ratings = { ...vernierRatingsFromBlueprint(blueprint), ...limit };
     ratings.thrust *= main;
     ratings.exhaustVelocity *= exhaustFactor;
     ratings.rcsThrust *= rcs;
@@ -293,7 +300,7 @@ export function createFlight(model: eFlightModelId, kind: ePilotKind,
     return new VernierFlight(new VariableMassVernier(ratings, method), createVernierPilot(kind));
   }
   if (model === eFlightModelId.M5 || model === eFlightModelId.M6) {
-    const ratings = inertialRatingsFromBlueprint(blueprint);
+    const ratings = { ...inertialRatingsFromBlueprint(blueprint), ...limit };
     ratings.thrust *= main;
     ratings.exhaustVelocity *= exhaustFactor;
     ratings.maxTorque *= rcs;
@@ -306,17 +313,17 @@ export function createFlight(model: eFlightModelId, kind: ePilotKind,
   const mass = dryMass + spec.propellantCapacity;
   const thrust = spec.maxThrust * main;
   if (model === eFlightModelId.M1) {
-    return new VectorFlight(new ConstantMassPoint({ mass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
+    return new VectorFlight(new ConstantMassPoint({ mass, thrust, exhaustVelocity, ...limit }, method), createVectorPilot(kind));
   }
   if (model === eFlightModelId.M2) {
-    return new VectorFlight(new VariableMassPoint({ dryMass, thrust, exhaustVelocity }, method), createVectorPilot(kind));
+    return new VectorFlight(new VariableMassPoint({ dryMass, thrust, exhaustVelocity, ...limit }, method), createVectorPilot(kind));
   }
   const maxTurnRate = spec.maxAngRate * rcs;
   if (model === eFlightModelId.M3) {
-    return new RateLimitedFlight(new ConstantMassAxial({ mass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
+    return new RateLimitedFlight(new ConstantMassAxial({ mass, thrust, exhaustVelocity, maxTurnRate, ...limit }, method), createRateLimitedPilot(kind));
   }
   if (model === eFlightModelId.M4) {
-    return new RateLimitedFlight(new VariableMassAxial({ dryMass, thrust, exhaustVelocity, maxTurnRate }, method), createRateLimitedPilot(kind));
+    return new RateLimitedFlight(new VariableMassAxial({ dryMass, thrust, exhaustVelocity, maxTurnRate, ...limit }, method), createRateLimitedPilot(kind));
   }
   throw new RangeError('Unknown flight model: ' + model);
 }
@@ -335,13 +342,10 @@ export function brakeAlignmentTicks(flight: InstalledFlight, state: HullState, d
   if (flight instanceof RateLimitedFlight) {
     return rateLimitedCoastTicks(flight.propulsion.maxTurnRate, angleOf(direction) - state.heading, dt);
   }
-  if (flight instanceof InertialFlight) {
-    return inertialCoastTicks(flight.view(state), angleOf(direction), 0, dt);
-  }
-  if (flight instanceof VernierFlight) {
-    // The main engine's slew; translation RCS can push meanwhile, so this bound is conservative.
-    const view = flight.view(state);
-    return slewTicks(wrapAngle(angleOf(direction) - view.heading), view.angVel, 0, { accel: view.angularAccel, rate: view.turnRate }, dt);
+  if (flight instanceof InertialFlight || flight instanceof VernierFlight) {
+    // Quote the same SIE entry bearing and winding as the main engine.
+    // Translation jets can already push during these dark main-drive ticks.
+    return coastTicksToEntry(flight.view(state), angleOf(direction), 0, dt);
   }
   return 0;
 }

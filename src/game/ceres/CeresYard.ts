@@ -1,12 +1,15 @@
 import { canCommission, massBudget, type ShipBlueprint } from '../../sim/blueprints';
+import { FACTIONS, SIDE_FACTION } from '../../sim/factions';
 import { mix, createRng } from '../../sim/rng';
-import { SENSOR_TUNING } from '../../sim/sensors/tuning';
+import { SensorTuning } from '../../sim/sensors/SensorTuning';
 import { eSide, eNameStyle } from '../../sim/ship/enums';
 import { setFlightStep } from '../../sim/ship/flightState';
 import { SHIP_TYPES } from '../../sim/ship/registry';
 import { createSpaceShip, type Controller, type SpaceShip } from '../../sim/ship/spaceShip';
 import { sizeTag } from '../../sim/shipNames';
-import { needsRepair, repairShip } from '../../sim/ship/damage';
+import { needsRepair, repairShip, sectionIntegrity } from '../../sim/ship/damage';
+import { HULL_SECTIONS } from '../../sim/ship/subsystem';
+import { allUnits } from '../../sim/ship/units';
 import { Dock } from '../Dock';
 import { add, sub, type Vec2 } from '../../sim/vec';
 import type { SectorRun } from '../sector';
@@ -34,7 +37,7 @@ export class CeresYard
     public Room(count: number): boolean
     {
         let live = count;
-        for (const ship of this._run.duel.encounter.ships) if (!ship.weapons.destroyed) live++;
+        for (const ship of this._run.duel.encounter.ships) if (!ship.Destroyed) live++;
         return live <= CERES.shipsMax;
     }
 
@@ -53,13 +56,14 @@ export class CeresYard
         const hull = flag === eSide.Red ? this._run.nextRedHull++ : flag === eSide.Blue ? this._nextBlue++ : this._run.nextNeutralHull++;
         const tag = sizeTag(massBudget(design).wet, SHIP_TYPES[design.shipType].hull);
         const style = flag === eSide.Blue ? eNameStyle.Transliterated : eNameStyle.English;
-        const prefix = flag === eSide.Red ? 'HMS ' : flag === eSide.Neutral ? 'MV ' : '';
-        const name = prefix + this._run.names.draw(style, tag, id);
+        // A warship carries its faction's prefix; a merchant carries MV, the register's motor vessel.
+        const prefix = flag === eSide.Neutral ? 'MV' : FACTIONS[SIDE_FACTION[flag]].prefix;
+        const name = [prefix, this._run.names.draw(style, tag, id)].filter(Boolean).join(' ');
         const ship = createSpaceShip(id, { side: flag, name, hullNumber: hull, blueprint: design }, controller);
         ship.helm.s.pos = add(this._run.map.bases[berth].pos, offset);
         ship.transponder.Switch(flag === eSide.Neutral);
         const channel = createRng(mix(mix(this._run.seed, id), 0x52414452))();
-        ship.units.avionics.radar.SetChannel(Math.floor(channel * SENSOR_TUNING.radar.channels));
+        ship.units.avionics.radar.SetChannel(Math.floor(channel * SensorTuning.radar.channels));
         return ship;
     }
 
@@ -84,7 +88,7 @@ export class CeresYard
     {
         this._berths.delete(ship);
         setFlightStep(ship.helm, 1 / this._run.simulationRate);
-        this._run.duel.encounter.ships.push(ship);
+        this._run.duel.encounter.Join(ship);
     }
 
     public static Reserve(ship: SpaceShip): number
@@ -97,6 +101,13 @@ export class CeresYard
         return CeresYard.Berth.Alongside(ship, port.pos, port.velocity);
     }
 
+    /** Damage worth a voyage home: a fitting only a yard can restore, or a section close to giving way. */
+    public static Worn(ship: SpaceShip): boolean
+    {
+        return allUnits(ship.units).some(unit => unit.worn || unit.destroyed)
+            || HULL_SECTIONS.some(section => sectionIntegrity(ship, section) < CERES.refitIntegrity);
+    }
+
     public static NeedsStores(ship: SpaceShip): boolean
     {
         return needsRepair(ship) || Dock.NeedsStores(ship, CERES.refitReserve);
@@ -104,7 +115,7 @@ export class CeresYard
 
     public Visit(ship: SpaceShip, port: Base, time: number, required: boolean): boolean
     {
-        if (ship.weapons.destroyed || !CeresYard.Alongside(ship, port))
+        if (ship.Destroyed || !CeresYard.Alongside(ship, port))
         {
             this._visits.delete(ship.id);
             return false;

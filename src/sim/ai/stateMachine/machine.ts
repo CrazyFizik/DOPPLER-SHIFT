@@ -1,3 +1,4 @@
+import { cloneRng } from '../../rng';
 // A probabilistic finite-state machine (a Markov decision chain with guards).
 //
 // Each state lists its outgoing choices for the current context, each with a weight; staying is
@@ -32,6 +33,13 @@ export class StateMachine<C> {
   constructor(private readonly states: Readonly<Record<string, State<C>>>, initial: string, private readonly random: () => number) {
     if (!states[initial]) throw new Error(`Unknown state ${initial}`);
     this.name = initial;
+  }
+
+  /** A captain supplies its own decision closures. Several machines can share one continued stream. */
+  Clone(states: Readonly<Record<string, State<C>>>, random = cloneRng(this.random)): StateMachine<C> {
+    const copy = new StateMachine(states, this.name, random);
+    copy.started = this.started;
+    return copy;
   }
 
   get state(): string {

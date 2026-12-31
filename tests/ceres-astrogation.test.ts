@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { Passage } from '../src/game/ceres/Passage';
 import { Astrogation } from '../src/game/ceres/Astrogation';
 import { eCeresPort, eCeresRequest, eDuty } from '../src/game/ceres/enums';
-import { eShipLoss, eUnitStatus } from '../src/sim/ship/enums';
+import { eShipLoss } from '../src/sim/ship/enums';
 import { shipLost } from '../src/sim/ship/encounter';
 import { ShipRating } from '../src/sim/ai/ShipRating';
 import { createCeresRun, stepSectorRun } from '../src/game/sector';
@@ -49,8 +49,8 @@ it('leads an orbital berth using the time-optimal passage estimate, without movi
   const start = { ...run.map.bases[station].pos };
   nav.SelectPort(station);
   const mark = nav.Selected;
-  expect(mark.Seconds).toBeGreaterThan(12_000);
-  expect(mark.Seconds).toBeLessThan(25_000);
+  expect(mark.Seconds).toBeGreaterThan(20_000);
+  expect(mark.Seconds).toBeLessThan(40_000);
   const predicted = new CeresChart(9);
   predicted.Update(mark.Seconds);
   expect(mark.Point.x).toBeCloseTo(predicted.Map.bases[station].pos.x, 0);
@@ -62,30 +62,30 @@ it('checks each fitted unit locally. A failed terminal does not disable a workin
   const run = createCeresRun(undefined, 9);
   const ship = run.duel.player;
   const nav = new Astrogation(run);
-  ship.units.avionics.comms.ApplyFault(eUnitStatus.Failure, () => 300);
+  ship.units.avionics.comms.ApplyFault(300);
   expect(run.ceres.Connected).toBe(false);
   nav.Transfer();
   expect(nav.CanConfirm).toBe(true);
   const prior = ShipRating.Available(ship);
-  ship.units.avionics.irst.ApplyFault(eUnitStatus.Failure, () => 300);
+  ship.units.avionics.irst.ApplyFault(300);
   expect(ShipRating.Available(ship)).toBeLessThan(prior);
-  ship.units.flight.computer.ApplyFault(eUnitStatus.Failure, () => 300);
+  ship.units.flight.computer.ApplyFault(300);
   expect(nav.CanConfirm).toBe(false);
   expect(nav.Confirm()).toBe(false);
   expect(ShipRating.Available(ship)).toBe(0);
 });
 
-it('shows a low reserve on long manual legs and prices them at the level ceiling', () => {
+it('shows a low reserve on long manual legs and prices them at the cruise speed', () => {
   const run = createCeresRun(undefined, 7);
   const astro = new Astrogation(run);
   expect(astro.Selected.Short).toBe(false);
-  run.duel.player.helm.s.propellant *= 0.05;
+  run.duel.player.helm.s.propellant *= 0.03;
   astro.SelectPort(eCeresPort.Crown);
   expect(astro.Selected.Short).toBe(true);
   astro.Transfer();
   expect(astro.CanConfirm).toBe(true);
-  // A capped rest-to-rest leg accelerates to the ceiling and brakes from it.
-  expect(astro.Pending?.DeltaV).toBeCloseTo(2 * Passage.Ceiling, 1);
+  // A capped rest-to-rest leg accelerates to the cruise speed and brakes from it.
+  expect(astro.Pending?.DeltaV).toBeCloseTo(2 * Passage.Ceiling(run.duel.player.blueprint), 1);
 });
 
 it('keeps a selected sailing distinct from an arbitrary chart position after settlement', () => {
@@ -113,7 +113,7 @@ it('lets the navigator plot an allied post without accepting its commission or t
   const mark = nav.Selected;
   expect(mark.Point).toEqual(other.Offer.Point);
   expect(mark.Label).toContain(other.Title);
-  const group = run.imperial.groups.find(g => g.id === other.Group)!;
+  const group = run.republic.groups.find(g => g.id === other.Group)!;
   const leader = run.duel.encounter.ships.find(s => s.id === group.leader)!;
   expect(mark.Label).toContain(leader.identity.pennant);
   const patrol = run.ceres.AlliedOrders.find(o => o.Duty === eDuty.Patrol)!;
@@ -124,7 +124,7 @@ it('lets the navigator plot an allied post without accepting its commission or t
   expect(nav.SelectPost(other.Id)).toBe(true);
   nav.Transfer();
   expect(nav.CanConfirm).toBe(true);
-  run.ceres.Imperial.Close(other.Group, 10, false);
+  run.ceres.Republic.Close(other.Group, 10, false);
   expect(nav.CanConfirm).toBe(false);
   expect(run.ceres.Current).toBe(mine);
   expect(run.duel.playerHelm.orders()).toHaveLength(0);

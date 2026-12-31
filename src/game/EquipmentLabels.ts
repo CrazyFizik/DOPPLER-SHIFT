@@ -13,6 +13,7 @@ export const EquipmentLabels = {
     habitat:     { Code: 'HAB',    Name: 'Habitat' },
     comms:       { Code: 'COMMS',  Name: 'Communications Terminal' },
     bay:         { Code: 'BAY',    Name: 'Mission Bay' },
+    cmee:        { Code: 'CMEE',   Name: 'Countermeasure Ejection Equipment' },
     pds:         { Code: 'PDS',    Name: 'Point Defence System' },
     rcs:         { Code: 'RCS',    Name: 'Reaction Control System' },
     tank:        { Code: 'FUEL',   Name: 'Fuel System' },

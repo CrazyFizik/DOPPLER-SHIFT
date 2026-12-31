@@ -1,11 +1,11 @@
 import { pilotLabel, PILOT_KINDS } from '../sim/flight/installed';
 import { createFlightState } from '../sim/ship/flightState';
-import { advanceClock, createClock, SIM_DT, WARP_LEVELS } from '../sim/clock';
+import { AdvanceFrameClock, createClock, SIM_DT, WARP_LEVELS } from '../sim/clock';
 
 import type { HullState } from '../sim/flight/hull';
 import { add, length, scale, vec, type Vec2 } from '../sim/vec';
 import { ComparisonReadout } from './comparisonReadout';
-import { goalAt, plotComparisonRoute, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
+import { goalAt, LAB_ACCEL_LIMIT, plotComparisonRoute, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
 import { FlightPlot } from './flightPlot';
 import { RouteComparison } from './routeComparison';
 import { DEFAULT_INTEGRATION_METHOD, INTEGRATION_METHOD_LABELS, INTEGRATION_METHODS } from '../sim/physics/integrator';
@@ -18,6 +18,7 @@ const pilotSelect = document.getElementById('pilot') as HTMLSelectElement;
 const integrationSelect = document.getElementById('integration') as HTMLSelectElement;
 const warpSelect = document.getElementById('warp') as HTMLSelectElement;
 const course = document.getElementById('course') as HTMLButtonElement;
+const ceiling = document.getElementById('ceiling') as HTMLButtonElement;
 const compareButton = document.getElementById('compare-pilots') as HTMLButtonElement;
 const order = document.getElementById('order')!;
 const waypointList = document.getElementById('waypoints')!;
@@ -47,6 +48,8 @@ for (const method of INTEGRATION_METHODS) {
 integrationSelect.value = integrationMethod;
 let plottedPoints: Vec2[] | null = null;
 let keepCourse = false;
+// The game's default: commanded main-drive acceleration stays at the full-load value.
+let capped = true;
 let plot: FlightPlot;
 let shownLegs = 0;
 let lastFrame = performance.now();
@@ -66,8 +69,12 @@ function coordinates(v: Vec2): string {
   return '(' + v.x.toFixed(2) + ', ' + v.y.toFixed(2) + ')';
 }
 
+function accelLimit(): number {
+  return capped ? LAB_ACCEL_LIMIT : Infinity;
+}
+
 function setTrial(route: ComparisonRoute, title: string): void {
-  route = { ...route, integrationMethod };
+  route = { ...route, integrationMethod, accelLimit: accelLimit() };
   restartPlot(route);
   comparison.setRoute(route);
   readout.update(comparison.state);
@@ -108,7 +115,7 @@ function showWaypoints(route: ComparisonRoute): void {
 
 function setPlotted(points: Vec2[], state: HullState, startTick: number, title: string): void {
   plottedPoints = points;
-  setTrial(plotComparisonRoute(hull, state, startTick, points, keepCourse, integrationMethod), title);
+  setTrial(plotComparisonRoute(hull, state, startTick, points, keepCourse, integrationMethod, accelLimit()), title);
 }
 
 function east(): void {
@@ -225,6 +232,16 @@ function selectWarp(): void {
   canvas.focus();
 }
 
+/** Switch the acceleration ceiling and replay the trial from its start with the new drive. */
+function toggleCeiling(): void {
+  capped = !capped;
+  ceiling.setAttribute('aria-pressed', String(capped));
+  const route = plot.live.route;
+  if (plottedPoints) setPlotted(plottedPoints, route.state, route.startTick, order.textContent!);
+  else setTrial(route, order.textContent!);
+  canvas.focus();
+}
+
 function runOrCancel(): void {
   comparison.runOrCancel();
   readout.update(comparison.state);
@@ -260,6 +277,7 @@ function shortcuts(event: KeyboardEvent): void {
     case 'KeyF': followLeader(); break;
     case 'KeyJ': randomVelocity(); break;
     case 'KeyK': toggleCourse(); break;
+    case 'KeyL': toggleCeiling(); break;
     case 'KeyR': runOrCancel(); break;
     default: return;
   }
@@ -267,7 +285,7 @@ function shortcuts(event: KeyboardEvent): void {
 }
 
 function frame(now: number): void {
-  const steps = advanceClock(clock, (now - lastFrame) / 1000, document.hidden);
+  const steps = AdvanceFrameClock(clock, lastFrame, now, document.hidden);
   lastFrame = now;
   for (let i = 0; i < steps; i++) {
     plot.step();
@@ -288,6 +306,7 @@ document.getElementById('route')!.addEventListener('click', randomRoute);
 document.getElementById('follow')!.addEventListener('click', followLeader);
 document.getElementById('kick')!.addEventListener('click', randomVelocity);
 course.addEventListener('click', toggleCourse);
+ceiling.addEventListener('click', toggleCeiling);
 compareButton.addEventListener('click', runOrCancel);
 window.addEventListener('keydown', shortcuts);
 window.addEventListener('pagehide', function () { comparison.cancel(); });

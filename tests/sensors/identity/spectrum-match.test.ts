@@ -5,9 +5,9 @@ import { expect, test } from 'vitest';
 import profiles from '../../../data/emSignatures.json';
 import { SHIPS } from '../../../src/sim/blueprints';
 import { ChannelPlan } from '../../../src/sim/sensors/ChannelPlan';
-import { lnNormalCdf } from '../../../src/sim/sensors/signature';
-import { SpectrumMatch, type HeardSpectrum } from '../../../src/sim/sensors/SpectrumMatch';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { Detection } from '../../../src/sim/sensors/signals/Detection';
+import { SpectrumMatch, type IHeardSpectrum } from '../../../src/sim/sensors/SpectrumMatch';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 import { designLines } from '../../../src/sim/ship/electromagneticSignature';
 
 test('the plan has 64 log-spaced channels from 30 MHz to 30 GHz, about 11.6 % apart', () => {
@@ -33,7 +33,7 @@ const design = ChannelPlan.Spectrum([{ band_GHz: 0.3348, power: 100 }, { band_GH
 const other = ChannelPlan.Spectrum([{ band_GHz: 0.3348, power: 100 }, { band_GHz: 0.8981, power: 16 }, { band_GHz: 1.248, power: 1 }]);
 
 /** `design`'s lines as heard with its strongest line at `snr`. */
-function heardAt(snr: number, which = design): HeardSpectrum {
+function heardAt(snr: number, which = design): IHeardSpectrum {
   const heard = SpectrumMatch.Create();
   for (let channel = 0; channel < ChannelPlan.Channels; channel++) {
     if (!ChannelPlan.Has(which.Mask, channel)) continue;
@@ -57,9 +57,9 @@ test('a faint spectrum leaves several designs within 1 nat', () => {
 test('an unexplained line costs ln ε; an expected strong line not heard costs ln(1 − Pd)', () => {
   const heard = SpectrumMatch.Create();
   SpectrumMatch.Hear(heard, 0.3348, 1_000);
-  expect(SpectrumMatch.Likelihood(ChannelPlan.Spectrum([]), heard, 1)).toBeCloseTo(Math.log(SENSOR_TUNING.classifier.epsilon.esm), 9);
+  expect(SpectrumMatch.Likelihood(ChannelPlan.Spectrum([]), heard, 1)).toBeCloseTo(Math.log(SensorTuning.classifier.epsilon.esm), 9);
   const twoLines = ChannelPlan.Spectrum([{ band_GHz: 0.3348, power: 100 }, { band_GHz: 0.8981, power: 10 }]);
-  expect(SpectrumMatch.Likelihood(twoLines, heard, 1)).toBeCloseTo(lnNormalCdf(1 - 100), 6);
+  expect(SpectrumMatch.Likelihood(twoLines, heard, 1)).toBeCloseTo(Detection.LogNormalCdf(1 - 100), 6);
 });
 
 test('a line heard once at high SNR keeps its evidence through weaker looks, and the held level does not drift', () => {

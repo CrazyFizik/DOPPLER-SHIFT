@@ -4,6 +4,7 @@ import type { VernierCommand } from './dynamics';
 import { ArrivalTime, vernierControlFrame, type VernierView } from './pilot';
 import { bangProfile, trackBurn, type BurnReference } from './twoBurns';
 import { ePilotKind } from '../enums';
+import { sameMotion, sampleHull, type HullSample, type HullState } from '../hull';
 
 /** Fly two constant-direction reference burns with RCS thrust available during
  * each slew, falling back to a fixed-axis vector profile when required. A discrete
@@ -18,6 +19,7 @@ export class VernierBangBangPilot extends FlightPilot<VernierView, VernierComman
     return endpointRouteVelocity(incoming, outgoing, accel);
   }
   private reference: BurnReference | null = null;
+  private _exit: HullSample | null = null;
   constructor(private readonly clock = new ArrivalTime()) {
     super();
   }
@@ -34,7 +36,21 @@ export class VernierBangBangPilot extends FlightPilot<VernierView, VernierComman
     return this.clock.hasArrived(view, goal, dt);
   }
 
+  /** The clock handles changes to drive authority. Detect a separate
+   * interruption of the motion delivered by the previous physical step. */
+  public RecordExit(state: HullState, dt: number): void
+  {
+      this._exit = sampleHull(state, dt);
+  }
+
   steer(view: VernierView, goal: Goal, dt: number): VernierCommand {
+    const last = this._exit;
+    this._exit = null;
+    if (last && !sameMotion(last, view, dt))
+    {
+        this.clock.Invalidate();
+        this.reference = null;
+    }
     this.clock.update(view, goal, dt, this.kind);
     const n = this.clock.ticks;
     if (this.clock.coasting || n <= 0 || !Number.isFinite(n)) {
@@ -64,6 +80,7 @@ export class VernierBangBangPilot extends FlightPilot<VernierView, VernierComman
     const copy = new VernierBangBangPilot(this.clock.clone());
     // Profiles and their past reference states are immutable.
     copy.reference = this.reference;
+    copy._exit = this._exit;
     return copy;
   }
 }

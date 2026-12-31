@@ -1,8 +1,9 @@
-import { EW_SUITES, type EwBlueprint } from './sensors/ewBlueprints';
-import { PDS_SETS, type PdsBlueprint } from './weapons/pdsBlueprints';
-import { TORPEDO_TYPES, type TorpedoType } from './weapons/torpedoBlueprints';
-import { TorpedoCatalogue } from './weapons/TorpedoCatalogue';
-import { FIRE_CONTROL, fitRadar, RADARS, type FireControlBlueprint, type RadarBlueprint, type SearchRadarBlueprint } from './sensors/radarBlueprints';
+import { EwBlueprints, type IEwBlueprint } from './sensors/catalog/EwBlueprints';
+import { CmeeBlueprints, type ICmeeBlueprint } from './weapons/catalog/CmeeBlueprints';
+import { PDS_SETS, type PdsBlueprint } from './weapons/catalog/pdsBlueprints';
+import { TORPEDO_TYPES, TorpedoCatalogue } from './weapons/catalog/TorpedoCatalogue';
+import type { TorpedoType } from './weapons/catalog/TorpedoBlueprint';
+import { RadarBlueprints, type IFireControlBlueprint, type IRadarBlueprint, type ISearchRadarBlueprint } from './sensors/catalog/RadarBlueprints';
 import { deg } from './vec';
 import type { InertialRatings } from './flight/inertial/dynamics';
 import { RCS_CHANNEL_SHARE, type VernierRatings } from './flight/vernier/dynamics';
@@ -10,7 +11,8 @@ import { RCS_CHANNEL_SHARE, type VernierRatings } from './flight/vernier/dynamic
 import { engineModel, hullLayoutId, type HullLayoutId } from './ship/equipment';
 import ships from '../../data/ships.json';
 import { checkOneOf, checkShape, dataError, freezeData } from './data';
-import { eShipType, eShipyard, eSide, eService, eTubeSize } from './ship/enums';
+import { eFaction, eShipType, eShipyard, eSide, eService, eTubeSize } from './ship/enums';
+import { factionSide } from './factions';
 import { SHIP_TYPES } from './ship/registry';
 
 /**
@@ -54,17 +56,18 @@ export interface ShipBlueprint {
   propellant: { kind: string; capacity_t: number };
   /** Centred dry rod and centred cylindrical propellant distribution for pitch/yaw. */
   massGeometry: { dryLength_m: number; tankLength_m: number; tankRadius_m: number };
-  structure: { mass_t: number };
+  /** Frame of each section, by what it bears and how well it is protected. Its points follow from it. */
+  structure: { bow_t: number; mid_t: number; stern_t: number };
   payload: {
     crew: number; habitat_t: number; command_t: number; sensors_t: number; weapons_t: number;
     /** Freight, service stores and handling gear. Carried mass is fixed; transfers are not simulated. */
     cargo_t: number;
   };
   /** The installed radar set (its mass is part of `payload.sensors_t`). */
-  radar: RadarBlueprint;
-  /** The installed EW suite: jammer, DRFM and decoys (its mass is part of `payload.sensors_t`). */
-  ew: EwBlueprint;
-  /** Torpedoes carried, by type (torpedoBlueprints.ts): the magazine when the ship sails. */
+  radar: IRadarBlueprint;
+  /** The installed EW suite: jammer and DRFM (its mass is part of `payload.sensors_t`). */
+  ew: IEwBlueprint;
+  /** Initial magazine by torpedo family. The installed tubes determine the size. */
   loadout: Partial<Record<TorpedoType, number>>;
   /** Number of installed tubes, each with its own loader. */
   tubes: number;
@@ -72,18 +75,27 @@ export interface ShipBlueprint {
   tubeSize: eTubeSize;
   /** The point defence set (its mass is part of `payload.weapons_t`). */
   pds: PdsBlueprint;
+  /** The loaded broadside dispenser is included in weapons_t. */
+  cmee: ICmeeBlueprint;
 }
 
 // A loadout may use any subset of the catalogue, including families absent from the active fleet.
-/** Only a restricted design identifies a unique possible operator. */
-export function exclusiveOperator(bp: ShipBlueprint): eSide | undefined
+/** The only side a restricted design can serve; a public design may serve any. */
+export function shipyardFaction(bp: ShipBlueprint): eFaction | undefined
 {
     switch (bp.shipyard)
     {
-        case eShipyard.Imperial: return eSide.Blue;
-        case eShipyard.Royal: return eSide.Red;
+        case eShipyard.MartianRepublic: return eFaction.MartianRepublic;
+        case eShipyard.SolarEmpire: return eFaction.SolarEmpire;
         case eShipyard.Public: return undefined;
     }
+}
+
+/** Only a restricted design identifies a unique possible operator. */
+export function exclusiveOperator(bp: ShipBlueprint): eSide | undefined
+{
+    const faction = shipyardFaction(bp);
+    return faction === undefined ? undefined : factionSide(faction);
 }
 
 export function canCommission(bp: ShipBlueprint, side: eSide): boolean
@@ -100,6 +112,12 @@ export function loadoutMass_t(bp: Pick<ShipBlueprint, 'loadout' | 'tubeSize'>): 
     let kg = 0;
     for (const type of TORPEDO_TYPES) kg += (bp.loadout[type] ?? 0) * TorpedoCatalogue.Get(type, bp.tubeSize).fullMass_kg;
     return kg / 1_000;
+}
+
+/** The whole frame, t. */
+export function structureMass_t(bp: Pick<ShipBlueprint, 'structure'>): number
+{
+    return bp.structure.bow_t + bp.structure.mid_t + bp.structure.stern_t;
 }
 
 function checkMeasurements(record: object, path: string): void {
@@ -128,9 +146,10 @@ export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Read
     shipType: checkOneOf('ships.json', `${key}.shipType`, entry.shipType, Object.values(eShipType)),
     shipyard: checkOneOf('ships.json', `${key}.shipyard`, entry.shipyard, Object.values(eShipyard)),
     service: checkOneOf('ships.json', `${key}.service`, entry.service, Object.values(eService)),
-    radar: fitRadar(component<SearchRadarBlueprint>(RADARS, 'radars.json', entry.radar, `${key}.radar`),
-      component<FireControlBlueprint>(FIRE_CONTROL, 'fireControl.json', entry.fireControl, `${key}.fireControl`)),
-    ew: component<EwBlueprint>(EW_SUITES, 'ew.json', entry.ew, `${key}.ew`),
+    radar: RadarBlueprints.Fit(component<ISearchRadarBlueprint>(RadarBlueprints.Search, 'radars.json', entry.radar, `${key}.radar`),
+      component<IFireControlBlueprint>(RadarBlueprints.FireControl, 'fireControl.json', entry.fireControl, `${key}.fireControl`)),
+    ew: component<IEwBlueprint>(EwBlueprints, 'ew.json', entry.ew, `${key}.ew`),
+    cmee: component<ICmeeBlueprint>(CmeeBlueprints, 'cmee.json', entry.cmee, `${key}.cmee`),
     pds: component<PdsBlueprint>(PDS_SETS, 'pds.json', entry.pds, `${key}.pds`),
     loadout: (entry.loadout === undefined ? {} : entry.loadout) as ShipBlueprint['loadout'],
   } satisfies ShipBlueprint]));
@@ -159,9 +178,10 @@ export function readShipBlueprints(raw: Readonly<Record<string, RawShip>>): Read
     }
     if (ship.payload.sensors_t < ship.radar.mass_t + ship.radar.fireControl.mass_t + ship.ew.mass_t)
       dataError('ships.json', `${key}.payload.sensors_t`, 'installed electronics exceed the sensor mass budget');
-    if (ship.payload.weapons_t < ship.pds.mass_t)
-      dataError('ships.json', `${key}.payload.weapons_t`, 'installed point defence exceeds the weapons mass budget');
-    if (ship.payload.weapons_t < ship.pds.mass_t + loadoutMass_t(ship))
+    const defence = ship.pds.mass_t + ship.cmee.mass_t;
+    if (ship.payload.weapons_t < defence)
+      dataError('ships.json', `${key}.payload.weapons_t`, 'installed point defence and CMEE exceed the weapons mass budget');
+    if (ship.payload.weapons_t < defence + loadoutMass_t(ship))
       dataError('ships.json', `${key}.loadout`, 'sailing stock exceeds the remaining mission bay allowance');
   }
   return freezeData(built);
@@ -179,7 +199,7 @@ for (const id of Object.keys(REFERENCE_PROJECTS))
 
 /** Burevestnik: the player's corvette (still KESTREL_BLUEPRINT in code). */
 export const KESTREL_BLUEPRINT: ShipBlueprint = SHIPS.burevestnik;
-/** Pelican: an unarmed merchant sharing Swift's drive and ship-service power plant. */
+/** Hardy: an unarmed merchant sharing Swift's drive and ship-service power plant. */
 export const TRADER_BLUEPRINT: ShipBlueprint = SHIPS.trader;
 
 /**
@@ -195,7 +215,7 @@ export function massBudget(bp: ShipBlueprint) {
   const thruster = t.engine.mass_t + t.tanks_t + t.rcs.mass_t;
   const powerPlant = bp.powerPlant.mass_t;
   const propulsion = thruster + powerPlant;
-  const structure = bp.structure.mass_t;
+  const structure = structureMass_t(bp);
   const p = bp.payload;
   const payload = p.habitat_t + p.command_t + p.sensors_t + p.weapons_t + p.cargo_t;
   const inert = propulsion + structure;
@@ -245,6 +265,13 @@ export function specFromBlueprint(bp: ShipBlueprint): ShipSpec {
 }
 
 export const KESTREL: ShipSpec = specFromBlueprint(KESTREL_BLUEPRINT);
+
+/** Full-load main-drive acceleration of a design, km/s²: the default ceiling on commanded
+ * acceleration. Draining tanks raise the drive's capability above it; the ceiling stays. */
+export function designAcceleration(bp: ShipBlueprint): number {
+  const spec = specFromBlueprint(bp);
+  return spec.maxThrust / (1000 * (spec.dryMass + spec.propellantCapacity));
+}
 
 /** Transverse mass properties for M5/M6, assuming the payload is centred on the thrust axis. */
 export function inertialRatingsFromBlueprint(bp: ShipBlueprint): InertialRatings {

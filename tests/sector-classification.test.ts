@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { eMissionKind } from '../src/game/enums';
 
 // Synthetic authored types exercise the public registry without commissioning deferred designs.
-function commissionRoyal(smallClass: 'patrolCraft' | 'torpedoBoat' | 'fastAttackCraft') {
+function commissionEmpire(smallClass: 'patrolCraft' | 'torpedoBoat' | 'fastAttackCraft') {
   vi.doMock('../data/ships.json', async (importOriginal) => {
     const { default: data } = await importOriginal<{ default: typeof import('../data/ships.json') }>();
     const { ships, fleetProjects } = data;
@@ -11,7 +11,7 @@ function commissionRoyal(smallClass: 'patrolCraft' | 'torpedoBoat' | 'fastAttack
       ships: { ...ships,
         swift: { ...ships.swift, shipType: smallClass },
       },
-      fleetProjects: { ...fleetProjects, royal: { ...fleetProjects.royal,
+      fleetProjects: { ...fleetProjects, solarEmpire: { ...fleetProjects.solarEmpire,
         patrolBoat: [], [smallClass]: ['swift'],
       } },
     } };
@@ -26,7 +26,7 @@ afterEach(() => {
 test.each([
   ['patrolCraft', 'PC'], ['torpedoBoat', 'PT'], ['fastAttackCraft', 'FAC'],
 ] as const)('the opening patrol reports the authored exact type %s', async (smallClass, code) => {
-  commissionRoyal(smallClass);
+  commissionEmpire(smallClass);
   const { createSectorRun, openMission } = await import('../src/game/sector');
   const { interrogate } = await import('../src/sim/ship/spaceShip');
   const { iffReply } = await import('../src/sim/ship/registry');

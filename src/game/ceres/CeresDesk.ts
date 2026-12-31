@@ -26,7 +26,7 @@ interface Petition
 
 type Message = Report | Petition;
 
-/** Both fleets use the same review loop. Only the Imperial player's order has a bridge projection. */
+/** Both fleets use the same review loop. Only the Martian player's order has a bridge projection. */
 export class CeresDesk
 {
     private readonly _mail: Dispatch<Message>[] = [];
@@ -168,8 +168,8 @@ export class CeresDesk
             if (body.Request === eCeresRequest.Withdraw)
             {
                 const safe = this._run.map.bases.some(b => b.side === staff.Side && CeresYard.Alongside(ship, b));
-                const sound = !brief.Recovering && brief.Fuel >= CERES.lowReserve && !needsRepair(ship)
-                    && ship.weapons.magazine > 0;
+                const sound = !brief.Recovering && !brief.Worn && brief.Fuel >= CERES.lowReserve && !needsRepair(ship)
+                    && ship.Bay.Total > 0;
                 if (sound && (safe || time - order.Issued < CERES.minimumTenure)) return reply('NEGATIVE / MAINTAIN ASSIGNMENT');
                 reply('WITHDRAWAL GRANTED');
                 this.Close(group, order, time, eMissionStatus.Relieved, staff.Return(brief));
@@ -381,7 +381,8 @@ export class CeresDesk
                 }
                 const low = brief.Fuel < CERES.minReserve
                     || brief.Fuel < CERES.lowReserve && (brief.Moving ?? 0) <= CERES.stationSpeed;
-                if (brief.Recovering || low || !leader.weapons.magazine)
+                // Finish the encounter first, then ask to take the damage home.
+                if (brief.Recovering || low || !leader.Bay.Total || brief.Worn && !this.Engaged(group))
                 {
                     this.Send(leader, { Request: eCeresRequest.Withdraw, Voyage: null }, time);
                     continue;
@@ -415,8 +416,12 @@ export class CeresDesk
     /** A watch may mature while a member is still engaged. Keep its assignment through the contact. */
     private Committed(group: Group, order: Assignment): boolean
     {
-        return order.Duty === eDuty.Ambush && this.Fleet.Members(group).some(ship =>
-            ship.controller instanceof AiCaptain && ship.controller.engaged);
+        return order.Duty === eDuty.Ambush && this.Engaged(group);
+    }
+
+    private Engaged(group: Group): boolean
+    {
+        return this.Fleet.Members(group).some(ship => ship.controller instanceof AiCaptain && ship.controller.engaged);
     }
 
     public Update(time: number, review: boolean): void

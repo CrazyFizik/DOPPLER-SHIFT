@@ -1,108 +1,62 @@
 {
   "sarh": {
     "code": "SARH",
-    "law": "augmented",
-    "turnFloorFraction": 1,
-    "name": "SARH torpedo, semi-active and active seeker",
-    "dryMass_kg": 50,
-    "seeker": {
-      "semiActive": {
-        "fov_deg": 7.6,
-        "aperture_m2": 0.1,
-        "noiseTemperature_K": 150,
-        "losses_dB": 6
-      },
-      "active": {
-        "fov_deg": 7.6,
-        "peakPower_kW": 20,
-        "aperture_m2": 0.1,
-        "dwell_s": 0.5,
-        "noiseTemperature_K": 150,
-        "losses_dB": 6,
-        "channel": 3,
-        "emission": {
-          "band_GHz": 35.0,
-          "prf_kHz": 20.0,
-          "pulse_us": 0.5,
-          "draw_MW": 0
-        }
-      }
-    },
-    "midcourse": {
-      "mode": "semiActive",
-      "handover_km": 3000
-    },
-    "motor": {
-      "profile": "highAcceleration",
-      "deltaV_kms": 9.5,
-      "cruise_kms": 6
-    },
-    "warhead": {
-      "damage": 100,
-      "fragmentRadius_km": 50
-    },
-    "fuse": {
-      "proximity_km": 5
-    },
+    "name": "Semi-active radar homing torpedo",
+    "motor": "boost1",
+    "tank": "long1",
+    "warhead": "field50",
+    "fuse": "near",
+    "computer": "radar",
+    "approachFraction": 0.5,
+    "seeker": "radar",
+    "channels": ["semiActive"],
+    "link": "illumination",
     "rcs": 2,
-    "ir": 0.6,
-    "life_s": 7200
+    "ir": 0.6
+  },
+  "dual": {
+    "code": "DUAL",
+    "name": "Dual-mode radar homing torpedo",
+    "motor": "boost1",
+    "tank": "long1",
+    "warhead": "field50",
+    "fuse": "near",
+    "computer": "radar",
+    "approachFraction": 0.5,
+    "seeker": "radar",
+    "channels": ["semiActive", "active"],
+    "link": "illumination",
+    "rcs": 2,
+    "ir": 0.6
   },
   "arm": {
     "code": "ARM",
-    "law": "proportional",
-    "turnFloorFraction": 0,
     "name": "Anti-radiation torpedo, passive seeker",
-    "dryMass_kg": 75,
-    "seeker": {
-      "antiRadiation": {
-        "fov_deg": 20,
-        "sensitivity_dBm": -110
-      },
-      "infrared": {
-        "fov_deg": 45,
-        "range_km": 6000
-      }
-    },
-    "motor": {
-      "profile": "economy",
-      "deltaV_kms": 8.5,
-      "cruise_kms": 4.5
-    },
-    "warhead": {
-      "damage": 150,
-      "fragmentRadius_km": 75
-    },
-    "fuse": {
-      "proximity_km": 5
-    },
+    "motor": "economy1",
+    "tank": "standard1",
+    "warhead": "field50",
+    "fuse": "near",
+    "computer": "passive",
+    "approachFraction": 0.5,
+    "seeker": "passive",
+    "channels": ["antiRadiation", "infrared"],
+    "link": "",
     "rcs": 3,
-    "ir": 0.3,
-    "life_s": 14400
+    "ir": 0.3
   },
   "cmd": {
     "code": "CMD",
-    "law": "proportional",
-    "turnFloorFraction": 0,
     "name": "Command torpedo",
-    "dryMass_kg": 60,
-    "seeker": {
-      "command": {}
-    },
-    "motor": {
-      "profile": "economy",
-      "deltaV_kms": 9.5,
-      "cruise_kms": 5.5
-    },
-    "warhead": {
-      "damage": 125,
-      "fragmentRadius_km": 65
-    },
-    "fuse": {
-      "proximity_km": 5
-    },
+    "motor": "economy1",
+    "tank": "standard1",
+    "warhead": "field50",
+    "fuse": "near",
+    "computer": "command",
+    "approachFraction": 0.25,
+    "seeker": "",
+    "channels": [],
+    "link": "command",
     "rcs": 2,
-    "ir": 0.3,
-    "life_s": 7200
+    "ir": 0.3
   }
 }

@@ -1,4 +1,5 @@
-import { eShipTypeCode, ePennantFamily, eService, eHullType, eShipType, eShipRank, eSide, eRelation } from './enums';
+import { eStandardIdentity } from '../sensors/enums';
+import { eShipTypeCode, ePennantFamily, eService, eHullType, eShipType, eShipRank, eSide } from './enums';
 import { ContactAffiliation, type AffiliationSource } from '../sensors/picture/ContactAffiliation';
 
 export interface ShipTypeEntry {
@@ -53,25 +54,17 @@ export function rankOf(mass_t: number): eShipRank {
   return eShipRank.IV;
 }
 
-/**
- * The three powers of the sector. The player's Imperial Fleet raids the Royal Fleet (HMS);
- * Traders are everyone else, minding their own business. Ship names follow shipNames.ts.
- */
-export const FACTIONS: Readonly<Record<eSide, { name: string; short: string }>> = {
-  [eSide.Blue]: { name: 'Imperial Fleet', short: 'IF' },
-  [eSide.Red]: { name: 'Royal Fleet', short: 'RF' },
-  [eSide.Neutral]: { name: 'Traders', short: 'TRD' },
-};
-
-export function relationTo(observer: eSide, observed?: eSide): eRelation {
-  if (!observed) return eRelation.Unknown;
-  if (observer === eSide.Neutral || observed === eSide.Neutral) return eRelation.Neutral;
-  return observer === observed ? eRelation.Friendly : eRelation.Hostile;
+// Known fleet membership at the referee boundary or on the published chart.
+export function relationTo(observer: eSide, observed?: eSide): eStandardIdentity {
+  if (!observed) return eStandardIdentity.Unknown;
+  if (observer === eSide.Neutral || observed === eSide.Neutral) return eStandardIdentity.Neutral;
+  return observer === observed ? eStandardIdentity.Friend : eStandardIdentity.Hostile;
 }
 
 /** Tactical relation for mission decisions. The bridge also shows tentative affiliations. */
-export function trackRelation(observer: eSide, track: AffiliationSource): eRelation {
-  return new ContactAffiliation(track, observer).Relation;
+export function trackRelation(observer: eSide, track: AffiliationSource): eStandardIdentity {
+  const reading = new ContactAffiliation(track, observer);
+  return ContactAffiliation.Confirmed(reading.Tactical) ?? eStandardIdentity.Unknown;
 }
 
 export interface ShipIdentity {

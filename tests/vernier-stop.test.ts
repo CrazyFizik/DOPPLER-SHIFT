@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   createFlightState, flightDeltaV, routeBudget, flightWorldView, stepFlightState, orderStop,
-  toggleKeepCourse, type FlightState,
+  setAccelLimit, toggleKeepCourse, type FlightState,
 } from '../src/sim/ship/flightState';
 import { SIM_DT } from '../src/sim/clock';
 import { VernierFlight } from '../src/sim/flight/installedVernier';
@@ -21,11 +21,14 @@ function brakeToRest(ship: FlightState): void {
 
 test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s judges the last braking impulse at the rated translation-channel limit', function (model) {
   const ship = createFlightState(model);
+  setAccelLimit(ship, Infinity); // Allocation at the full rated thrust; the ceiling has its own tests.
   const flight = ship.flight;
   if (!(flight instanceof VernierFlight)) throw new Error('Expected a vernier ship');
   ship.s.propellant = 0;
   const { thrust, rcsThrust } = flight.propulsion.ratings;
-  const accel = (thrust + rcsThrust / 2) / (1000 * flight.propulsion.massOf(0));
+  // Main drive and the translation half of the RCS, each at its own rated acceleration.
+  const mass = flight.propulsion.massOf(0);
+  const accel = thrust / (1000 * mass) + rcsThrust / 2 / (1000 * mass);
   const threshold = tolerances({ ...ship.s, accel }, { pos: ship.s.pos }, SIM_DT).vel;
   ship.s.vel = vec(threshold, 0);
   expect(flight.stopped(ship.s, SIM_DT)).toBe(true);
@@ -33,8 +36,22 @@ test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s judges the last b
   expect(flight.stopped(ship.s, SIM_DT)).toBe(false);
 });
 
+test.each([eFlightModelId.M7, eFlightModelId.M8])('%s uses an available last impulse before declaring STOP complete', model =>
+{
+  const ship = createFlightState(model);
+  const tolerance = tolerances(ship.flight.view(ship.s), { pos: ship.s.pos }, SIM_DT);
+  ship.s.heading = Math.PI;
+  ship.s.vel = vec(tolerance.vel / 2, 0);
+  orderStop(ship);
+  expect(flightWorldView(ship).status).not.toBe(eOrderStatus.Done);
+  stepFlightState(ship, SIM_DT);
+  expect(ship.s.vel).toEqual(vec(0, 0));
+  expect(flightWorldView(ship).status).toBe(eOrderStatus.Done);
+});
+
 test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s brakes with both engines on the first tick from one hydrogen supply', function (model) {
   const ship = createFlightState(model);
+  setAccelLimit(ship, Infinity); // Allocation at the full rated thrust; the ceiling has its own tests.
   ship.s.propellant = 1;
   ship.s.heading = Math.PI;
   // Half the main-only budget permits forward RCS boost at a lower effective exhaust speed.
@@ -82,6 +99,7 @@ test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s reports no satura
 
 test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s warns on a shared-fuel shortfall and coasts after cutoff', function (model) {
   const ship = createFlightState(model);
+  setAccelLimit(ship, Infinity); // Allocation at the full rated thrust; the ceiling has its own tests.
   if (!(ship.flight instanceof VernierFlight)) throw new Error('Expected a vernier ship');
   const drive = ship.flight.propulsion;
   ship.s.heading = Math.PI;
@@ -108,6 +126,7 @@ test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s warns on a shared
 
 test.each([eFlightModelId.M7, eFlightModelId.M8] as const)('%s spends the discrete efficient-main budget for an oblique aligned STOP', function (model) {
   const ship = createFlightState(model);
+  setAccelLimit(ship, Infinity); // Allocation at the full rated thrust; the ceiling has its own tests.
   const course = 2.01;
   ship.s.heading = course - Math.PI;
   ship.s.propellant = 1;

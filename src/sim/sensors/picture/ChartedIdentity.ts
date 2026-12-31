@@ -3,7 +3,7 @@ import type { Vec2 } from '../../vec';
 import type { eCategory } from '../enums';
 
 /** A published installation. Its chart location stays independent of any simulated movement. */
-export interface ChartEntry
+export interface IChartEntry
 {
     readonly category: eCategory.Beacon | eCategory.JammerBuoy;
     readonly pos: Readonly<Vec2>;
@@ -15,9 +15,9 @@ export class ChartedIdentity
 {
     private constructor() {}
 
-    public static Entries(objects: readonly { readonly chart?: ChartEntry }[]): readonly ChartEntry[]
+    public static Entries(objects: readonly { readonly chart?: IChartEntry }[]): readonly IChartEntry[]
     {
-        const entries: ChartEntry[] = [];
+        const entries: IChartEntry[] = [];
         for (const { chart } of objects)
         {
             if (!chart) continue;

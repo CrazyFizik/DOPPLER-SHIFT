@@ -1,9 +1,9 @@
 import { createRng, mix } from '../../rng';
-import { gaussian } from '../signature';
+import { Detection } from '../signals/Detection';
 import type { IffReply } from '../../ship/registry';
-import type { HullFile } from '../classifier';
+import type { IHullFile } from './ContactIdentity';
 import { eEmitterKind, eIdentityFeature } from '../enums';
-import { SENSOR_TUNING } from '../tuning';
+import { SensorTuning } from '../SensorTuning';
 import { IdentityCaption } from './IdentityCaption';
 import { RivalEvidence, type IDifference } from './RivalEvidence';
 
@@ -12,8 +12,8 @@ export class HullIdentification
 {
     private _model?: RivalEvidence;
     private _name?: IdentityCaption<IffReply>;
-    private _files: readonly HullFile[] = [];
-    private _library?: readonly HullFile[];
+    private _files: readonly IHullFile[] = [];
+    private _library?: readonly IHullFile[];
     private readonly _precision = new Float64Array(eIdentityFeature.Profile + 1);
     private _first = Infinity;
     private _last = -Infinity;
@@ -23,13 +23,13 @@ export class HullIdentification
     }
 
     /** Compare the retained unit readings only after the design is supported. */
-    private Compare(files: readonly HullFile[]): void
+    private Compare(files: readonly IHullFile[]): void
     {
         this._files = files;
         const index = files.findIndex(file => file.source === this._source);
         const sample = index < 0 ? files.length : index;
         const count = files.length + 1;
-        const missing = SENSOR_TUNING.classifier.hullUnlisted;
+        const missing = SensorTuning.classifier.hullUnlisted;
         const prior = new Float64Array(count).fill(Math.log((1 - missing) / Math.max(1, files.length)));
         prior[files.length] = Math.log(missing);
         const channels: (IDifference | null)[] = new Array(eIdentityFeature.Profile + 1).fill(null);
@@ -44,7 +44,7 @@ export class HullIdentification
                 const feature = HullIdentification.Feature(emitter.kind);
                 const a = emitter.params;
                 if (feature === null || !(a.prf_kHz > 0 && a.pulse_us > 0)) continue;
-                const tolerance = SENSOR_TUNING.esm.fingerprint;
+                const tolerance = SensorTuning.esm.fingerprint;
                 const delta = new Float64Array(count).fill(tolerance.prf ** 2 + tolerance.pulse ** 2);
                 for (let j = 0; j < files.length; j++)
                 {
@@ -56,17 +56,17 @@ export class HullIdentification
         }
         // A change in the list order cannot reroll an existing candidate.
         this._model = new RivalEvidence(sample, prior, channels,
-            j => gaussian(createRng(mix(this._seed, files[j]?.source ?? 0))));
+            j => Detection.Gaussian(createRng(mix(this._seed, files[j]?.source ?? 0))));
         for (let c = 0; c < this._precision.length; c++) this._model.Add(c, this._precision[c]);
         this._name = new IdentityCaption(IdentityCaption.Group(files.map(file => file.reply)));
     }
 
-    public NeedsReview(library: readonly HullFile[]): boolean
+    public NeedsReview(library: readonly IHullFile[]): boolean
     {
         return this._first < Infinity && library !== this._library;
     }
 
-    private static SameFile(a: HullFile, b: HullFile): boolean
+    private static SameFile(a: IHullFile, b: IHullFile): boolean
     {
         if (a === b) return true;
         if (a.source !== b.source || a.reply.pennant !== b.reply.pennant || a.reply.name !== b.reply.name
@@ -102,7 +102,7 @@ export class HullIdentification
         this._last = Math.max(this._last, time);
     }
 
-    public Review(library: readonly HullFile[]): boolean
+    public Review(library: readonly IHullFile[]): boolean
     {
         if (this._first === Infinity) return false;
         let changed = false;
@@ -126,4 +126,17 @@ export class HullIdentification
     public get Name(): IffReply | null { return this._last > this._first ? this._name?.Value ?? null : null; }
     public get Support(): number { return this._name?.Support ?? 0; }
     public get Last(): number { return this._last; }
+
+    public Clone(): HullIdentification
+    {
+        const copy = new HullIdentification(this._project, this._source, this._seed);
+        copy._model = this._model?.Clone();
+        copy._name = this._name?.Clone();
+        copy._precision.set(this._precision);
+        copy._first = this._first;
+        copy._last = this._last;
+        copy._files = this._files;
+        copy._library = this._library;
+        return copy;
+    }
 }

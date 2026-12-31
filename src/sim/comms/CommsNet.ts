@@ -15,10 +15,10 @@ export class CommsNet
         {
             const terminal = sender.units.avionics.comms;
             const report = terminal.Outgoing;
-            if (report === null || sender.weapons.destroyed) continue;
+            if (report === null || sender.Destroyed) continue;
             for (const receiver of ships)
             {
-                if (receiver === sender || receiver.weapons.destroyed) continue;
+                if (receiver === sender || receiver.Destroyed) continue;
                 const distance_km = Math.hypot(receiver.helm.s.pos.x - sender.helm.s.pos.x, receiver.helm.s.pos.y - sender.helm.s.pos.y);
                 if (terminal.Reaches(receiver.units.avionics.comms, distance_km) && !shadowed(bodies, sender.helm.s.pos, receiver.helm.s.pos))
                 {
@@ -30,10 +30,10 @@ export class CommsNet
         for (const caller of ships)
         {
             const call = caller.beacon.Outgoing;
-            if (call === null || caller.weapons.destroyed) continue;
+            if (call === null || caller.Destroyed) continue;
             for (const receiver of ships)
             {
-                if (receiver === caller || receiver.weapons.destroyed) continue;
+                if (receiver === caller || receiver.Destroyed) continue;
                 const distance_km = Math.hypot(receiver.helm.s.pos.x - caller.helm.s.pos.x, receiver.helm.s.pos.y - caller.helm.s.pos.y);
                 if (caller.beacon.Reaches(receiver.units.avionics.comms, distance_km) && !shadowed(bodies, caller.helm.s.pos, receiver.helm.s.pos))
                 {

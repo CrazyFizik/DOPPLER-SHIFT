@@ -3,10 +3,11 @@ import { CeresPanel } from './CeresPanel';
 import { eDuty } from '../game/ceres/enums';
 
 import { nearBase, netReport, radioTimers, type Letter, type Mission, type SectorRun } from '../game/sector';
-import { eDuelStatus, eServiceKind, eMissionStatus, eMissionKind, eRadioCall } from '../game/enums';
-import { eCrewStatus } from '../sim/ship/enums';
+import { eServiceKind, eMissionStatus, eRadioCall } from '../game/enums';
+import { eSide } from '../sim/ship/enums';
+import { sideNames } from '../sim/factions';
 
-/** What COMM asks of Fleet Command: a tender, a call on the fleet net, or an SOS on the open channel. */
+/** What COM asks of Fleet Command: a tender, a call on the fleet net, or an SOS on the open channel. */
 export interface CommRequests {
   request(kind: eServiceKind): void;
   report(call: eRadioCall): void;
@@ -17,7 +18,7 @@ export interface CommRequests {
   plot?(): void;
 }
 
-/** COMM REPORTS: the calls AI captains make to their commander, each with its key's tip. */
+/** COM REPORTS: the calls AI captains make to their commander, each with its key's tip. */
 const REPORT_KEYS: readonly (readonly [eRadioCall, string, string])[] = [
   [eRadioCall.Contact, 'CONTACT', 'Report the position of the selected contact to Fleet Command.'],
   [eRadioCall.Lost, 'LOST', 'Report the selected contact lost at its last position.'],
@@ -27,14 +28,8 @@ const REPORT_KEYS: readonly (readonly [eRadioCall, string, string])[] = [
   [eRadioCall.Ready, 'READY', 'Report ready for tasking: ask Fleet Command for an order.'],
 ];
 
-const phases: Record<eDuelStatus, { label: string; detail: string }> = {
-  [eDuelStatus.Active]: { label: 'ON THE HUNT', detail: 'Burevestnik of the Imperial Fleet raids the Royal Fleet. Hunting zones are on COMM and marked on the plot; Royal patrols search for you and call for reinforcements. Fire on civilians and the fleet fines you.' },
-  [eDuelStatus.Resolving]: { label: 'AWAITING IMPACT', detail: 'Torpedoes already in flight could still change the outcome for Burevestnik or F72.' },
-  [eDuelStatus.Victory]: { label: 'HUNTER: VICTORY', detail: 'F72 was destroyed. Burevestnik survived.' },
-  [eDuelStatus.Defeat]: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik was destroyed.' },
-  [eDuelStatus.MutualLoss]: { label: 'BUREVESTNIK LOST', detail: 'Burevestnik and F72 were both destroyed.' },
-  [eDuelStatus.Disarmed]: { label: 'HUNTER: DRAW', detail: 'Burevestnik and F72 survived the engagement.' },
-};
+const OWN = sideNames(eSide.Blue);
+const FOE = sideNames(eSide.Red);
 
 /** State changes share a queue. Routine traffic only needs its latest best report. */
 const statePriority = 3;
@@ -114,24 +109,12 @@ function shipTime(seconds: number): string {
 }
 
 export function createDuelControls(topbar: HTMLElement, communication: HTMLElement, requests?: CommRequests) {
-  // COMM is the ship's radio room and mailbox: orders arrive as messages to read (the briefing
-  // first, then each task, open or closed), the run's tally sits beside them, and the radio
-  // traffic and combat log run small at the side.
+  // COM is the ship's radio room and mailbox: orders arrive as messages to read (the briefing
+  // first, then each task, open or closed), and the radio traffic and combat log run small at the
+  // side. Score and kills belong to the referee: only the loss screen shows them.
   communication.innerHTML = `
     <div class="console comm-console">
       <div class="rail rail-left">
-        <section class="instrument" id="hunter-mission" aria-labelledby="hunter-orders">
-          <h2 class="section" id="hunter-orders">SECTOR RUN <strong id="hunter-phase" aria-live="polite"></strong></h2>
-          <dl class="run-stats">
-            <div><dt>SCORE</dt><dd id="run-score">0</dd></div>
-            <div><dt>SURVIVED</dt><dd id="run-time">00:00:00</dd></div>
-            <div><dt>KILLS</dt><dd id="run-kills">0</dd></div>
-            <div><dt>TASKS</dt><dd id="run-tasks">0 / 0</dd></div>
-            <div><dt id="run-port">BERTH</dt><dd id="run-dock">AWAY</dd></div>
-            <div><dt>SEED</dt><dd id="run-seed">0</dd></div>
-          </dl>
-          <p id="hunter-detail" hidden></p>
-        </section>
         <section class="instrument comm-inbox-box" aria-labelledby="fleet-title">
           <h2 class="section" id="fleet-title">FLEET COMMAND</h2>
           <h3 class="comm-sub" id="request-title">REQUESTS</h3>
@@ -158,34 +141,27 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
         </section>
         <section class="instrument" id="hunter-combat-log" aria-labelledby="combat-log-title">
           <header id="combat-log-controls"><h2 class="section" id="combat-log-title">COMBAT LOG</h2>
-            <button type="button" id="combat-sound" aria-pressed="true">Hit sounds</button></header>
-          <p id="combat-log-result" hidden></p>
-          <p id="combat-log-empty">No combat reports yet.</p>
+            <button type="button" id="combat-sound" aria-pressed="true">HIT SOUNDS</button></header>
+          <p id="combat-log-empty">NO COMBAT REPORTS YET.</p>
           <ol id="combat-log" aria-label="Combat reports, newest first"></ol>
         </section>
       </div>
       <div class="rail rail-right">
         <section class="instrument" aria-labelledby="bulletin-title">
-          <h2 class="section" id="bulletin-title">RADIO AND BULLETINS</h2>
+          <h2 class="section" id="bulletin-title">RADIO</h2>
           <ol class="task-bulletins radio-timers" id="radio-timers" aria-label="Fleet Command services under way, with the ship time left"></ol>
           <ol class="task-bulletins" id="task-bulletins" aria-label="Radio traffic and sector bulletins, newest first"></ol>
         </section>
       </div>
     </div>`;
   const ceres = new CeresPanel(communication, () => requests?.chart?.(), () => requests?.plot?.());
-  const bar = communication.querySelector<HTMLElement>('#hunter-mission')!;
-  const phaseLabel = bar.querySelector<HTMLElement>('#hunter-phase')!;
-  const phaseDetail = communication.querySelector<HTMLElement>('#hunter-detail')!;
   const alert = topbar.querySelector<HTMLElement>('#hud-hit')!;
   const tab = document.getElementById('tab-communication')!;
   const log = communication.querySelector<HTMLOListElement>('#combat-log')!;
   const empty = communication.querySelector<HTMLElement>('#combat-log-empty')!;
-  const finalReport = communication.querySelector<HTMLElement>('#combat-log-result')!;
   const report = createBridgeReport();
   let lastLogId = -1;
   let displayedId = -1;
-  let phase: eDuelStatus | undefined;
-  let crewPhase: eCrewStatus | undefined;
   let alertUntil = 0;
   let unread = true;
 
@@ -194,12 +170,6 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   const unreadCount = communication.querySelector<HTMLElement>('#comm-unread')!;
   const bulletins = communication.querySelector<HTMLOListElement>('#task-bulletins')!;
   const timerBoard = communication.querySelector<HTMLElement>('#radio-timers')!;
-  const score = communication.querySelector<HTMLElement>('#run-score')!;
-  const survived = communication.querySelector<HTMLElement>('#run-time')!;
-  const kills = communication.querySelector<HTMLElement>('#run-kills')!;
-  const tasks = communication.querySelector<HTMLElement>('#run-tasks')!;
-  const dock = communication.querySelector<HTMLElement>('#run-dock')!;
-  const seed = communication.querySelector<HTMLElement>('#run-seed')!;
   let inboxKey = '';
   let readKey = '';
   // On Ceres the standing order opens immediately. The briefing remains in the inbox.
@@ -212,39 +182,33 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   /** The opening message: how to play, then the first order. */
   function briefing(run: SectorRun): Message {
     if (run.ceres) return {
-      id: 'brief', lamp: 'BRIEF', title: 'Imperial Fleet / Ceres station', reward: '',
+      id: 'brief', lamp: 'BRIEF', title: `${OWN.name.toUpperCase()} / CERES STATION`, reward: '',
       body: [
-        'F11 Burevestnik, you have independent command. The Crown wants the water trade. Keep our passage open. Request permission to change objective or withdraw.',
-        'Plot the order on NAV and confirm GO TO. ASTRO shows the whole sector and lets you plan a route. At ×60 on NAV and WPN an hour takes a minute.',
+        `F11 Burevestnik, you have independent command. The ${OWN.name} wants the water trade. Keep our passage open. Request permission to change objective or withdraw.`,
+        'Plot the order on NAV and confirm GO TO. MAP shows the whole sector and lets you plan a route. At ×60 on NAV and WPN an hour takes a minute.',
         'Report a contact or finish the watch, then send COMPLETE. NEARBY asks for a local posting. RETASK leaves the destination to command.',
-        'Check cargo on the port registry. Only verified Royal freight may be diverted. Approach within 9,000 km and get a local identification. A new voyage needs a fresh check.',
-        'For service, hold within 1,000 km of an Imperial or free berth at up to 0.32 km/s relative speed for half an hour. Each refit costs one supply lot and two fleet credits.',
+        `Check cargo on the port registry. Only verified ${FOE.adjective} freight may be diverted. Approach within 9,000 km and get a local identification. A new voyage needs a fresh check.`,
+        `For service, hold within 1,000 km of a ${OWN.adjective} or free berth at up to 0.32 km/s relative speed for half an hour. Each refit costs one supply lot and two fleet credits.`,
       ],
       meta: ['Fleet calls are private. The transponder announces your identity in public.'],
     };
     const first = run.missions[0];
     return {
-      id: 'brief', lamp: 'BRIEF', title: 'Orders from Fleet Command', reward: '',
+      id: 'brief', lamp: 'BRIEF', title: 'ORDERS FROM FLEET COMMAND', reward: '',
       body: [
-        `${run.duel.player.identity.name}, you raid the Royal Fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
+        `${run.duel.player.identity.name}, you raid the ${FOE.adjective} fleet alone. Stay unseen as long as you can: whoever is heard first dies first.`,
         'NAV is the plot and helm. RMB, or COURSE [C] then a click, sets a destination; SHIFT+RMB, or PLOT [T] then a click per point, lays waypoints; STOP [H] brakes. Contacts start as bearings: passive sensors are silent, RADAR [R] gives range but every ship hears it.',
-        'WPN shows the scope and two loaders. Your stock includes SARH, CMD and ARM. SARH needs LOCK at launch. ILLUM supports it afterward. CMD needs a confirmed position and a working CMS. ARM can use a bearing. Yellow RWR bearings mean tracking. Red means illumination or an active seeker.',
-        'COMM and ENG open at ×1. NAV and WPN open at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
+        'WPN shows the scope and two loaders. DUAL and SARH need LOCK to launch. Keep ILLUM on SARH. DUAL uses its own radar if illumination stops. CMD needs a plotted point. NO RNG means bearing only. If commands stop, it follows the last estimate and then drifts. ARM can search for radio or heat from any selected point or bearing, even a LOST mark. Yellow RWR bearings mean tracking. Red means illumination or an active seeker.',
+        'COM and ENG open at ×1. NAV and WPN open at ×60. Hold slow inside 500 km of New Khiva to restock and refuel.',
         first ? `First order: ${first.title}. ${first.detail}` : 'Stand by for orders.',
       ],
       meta: ['Open NAV to begin.'],
     };
   }
 
-  function taskMessage(run: SectorRun, mission: Mission, time: number): Message {
+  function taskMessage(mission: Mission, time: number): Message {
     const lamp = mission.status === eMissionStatus.Open ? (seen.has(`m${mission.id}`) ? 'OPEN' : 'NEW') : mission.status === eMissionStatus.Done ? 'DONE' : mission.status === eMissionStatus.Relieved ? 'RELIEVED' : 'FAILED';
     const meta: string[] = [`Received ${shipTime(mission.posted_s)}`];
-    const ids = mission.targetIds ?? (mission.targetId !== undefined ? [mission.targetId] : []);
-    if (ids.length > 0 && mission.kind !== eMissionKind.Identify) {
-      const ships = run.duel.encounter.ships;
-      const down = ids.filter((id) => ships.find((ship) => ship.id === id)?.weapons.destroyed ?? true).length;
-      meta.push(`Destroyed ${down} / ${ids.length}`);
-    }
     if (mission.marker) meta.push(`On NAV: ${mission.marker}`);
     if (mission.deadline_s !== undefined && mission.status === eMissionStatus.Open) meta.push(`${Math.max(0, Math.ceil((mission.deadline_s - time) / 60))} min left`);
     if (mission.closed_s !== undefined) meta.push(`${mission.status === eMissionStatus.Done ? 'Completed' : mission.status === eMissionStatus.Relieved ? 'Relieved' : 'Failed'} ${shipTime(mission.closed_s)}`);
@@ -261,8 +225,8 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     const open = run.missions.filter((m) => m.status === eMissionStatus.Open).reverse();
     const closed = run.missions.filter((m) => m.status !== eMissionStatus.Open).sort((a, b) => (b.closed_s ?? 0) - (a.closed_s ?? 0));
     const letters = [...run.letters].reverse().map(letterMessage);
-    const tasks = open.map((m) => taskMessage(run, m, time));
-    const prior = closed.map((m) => taskMessage(run, m, time));
+    const tasks = open.map((m) => taskMessage(m, time));
+    const prior = closed.map((m) => taskMessage(m, time));
     return run.ceres ? [...tasks, ...letters, briefing(run), ...prior] : [briefing(run), ...letters, ...tasks, ...prior];
   }
 
@@ -286,11 +250,11 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
       // The key keeps its name: a service under way is listed with its countdown on the radio.
       relabel(button, name);
       button.setAttribute('aria-pressed', String(!!service));
-      button.disabled = run.over || run.duel.player.weapons.destroyed || !!service || home || !linked;
+      button.disabled = run.over || run.duel.player.Destroyed || !!service || home || !linked;
     }
     // The lamp follows the public beacon. A silent tug can still be busy repairing or returning.
     sosButton.setAttribute('aria-pressed', String(run.duel.player.beacon.On));
-    sosButton.disabled = run.over || run.duel.player.weapons.destroyed || !!run.sos || !!run.tug;
+    sosButton.disabled = run.over || run.duel.player.Destroyed || !!run.sos || !!run.tug;
     // A call with nothing to report (CONTACT or LOST without a selected track) is greyed out.
     const track = requests?.selectedTrack() ?? null;
     for (const button of reportButtons) {
@@ -325,7 +289,7 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
   function updateRun(run: SectorRun, time: number): void {
     const currentBulletin = run.bulletins.at(-1);
     if (tab.getAttribute('aria-selected') !== 'true') {
-      // Keep the lamp live. Rebuild the mailbox and request state on entry to COMM.
+      // Keep the lamp live. Rebuild the mailbox and request state on entry to COM.
       if (lastBulletin !== currentBulletin && !unread) {
         unread = true;
         tab.setAttribute('data-unread', '');
@@ -337,13 +301,6 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     if (run.ceres) ceres.Update(run, time);
     updateRequests(run);
     updateTimers(run, time);
-    score.textContent = String(run.score);
-    survived.textContent = shipTime(run.survived_s);
-    kills.textContent = String(run.kills);
-    const done = run.ceres?.Completed ?? run.missions.filter((m) => m.status === eMissionStatus.Done).length;
-    tasks.textContent = `${done} / ${run.missions.filter((m) => m.status === eMissionStatus.Open).length} open`;
-    dock.textContent = run.docked ? (run.ceres ? 'ALONGSIDE' : 'RESTOCKING') : 'AWAY';
-    seed.textContent = String(run.seed);
     if (!selected && !run.ceres) selected = 'brief';
     const current = run.ceres ? 'm' + run.ceres.Current.Id : '';
     if (current) seen.add(current);
@@ -419,26 +376,13 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     }
   }
 
-  function update(status: eDuelStatus, entries: readonly CombatFeedbackEntry[], now: number, run?: SectorRun, time = 0): void {
+  function update(entries: readonly CombatFeedbackEntry[], now: number, run?: SectorRun, time = 0): void {
     if (run) updateRun(run, time);
     if (unread && tab.getAttribute('aria-selected') === 'true') {
       unread = false;
       tab.removeAttribute('data-unread');
       tab.setAttribute('aria-label', 'Communications');
       tab.removeAttribute('title');
-    }
-    const crewStatus = run?.duel.player.crew.status;
-    if (status !== phase || crewStatus !== crewPhase) {
-      phase = status;
-      crewPhase = crewStatus;
-      const evacuating = crewStatus === eCrewStatus.Evacuating;
-      phaseLabel.textContent = evacuating ? 'CREW EVACUATING' : phases[status].label;
-      phaseDetail.textContent = evacuating ? 'Burevestnik is lost. Crew evacuation is in progress.' : phases[status].detail;
-      bar.dataset.phase = status;
-      if (status !== eDuelStatus.Active && status !== eDuelStatus.Resolving) {
-        finalReport.hidden = false;
-        finalReport.textContent = `${phases[status].label} / ${phases[status].detail}`;
-      }
     }
     const last = entries.at(-1);
     if (last && last.id > lastLogId) {
@@ -471,6 +415,6 @@ export function createDuelControls(topbar: HTMLElement, communication: HTMLEleme
     }
     if (!alert.hidden && now >= alertUntil) alert.hidden = true;
   }
-  update(eDuelStatus.Active, [], 0);
+  update([], 0);
   return update;
 }

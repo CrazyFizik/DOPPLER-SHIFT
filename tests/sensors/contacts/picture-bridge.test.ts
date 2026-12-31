@@ -32,7 +32,7 @@ describe('contact picture', () =>
             if (both) fix(log, 3, subjects[1]);
             picture.Integrate(log.Looks, t, OWN, id => subjects[id - 2]);
         }
-        for (let t = 10; t <= end; t += 10) sample(t, t <= 300);
+        for (let t = 10; t <= end; t += 10) sample(t, t <= 500);
         const held = picture.RecordByKey(2)!;
         const memory = picture.RecordByKey(3)!;
         expect(held.status).toBe(eTrackStatus.Confirmed);

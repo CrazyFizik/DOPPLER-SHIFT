@@ -2,27 +2,30 @@ import { expect, test } from 'vitest';
 import type { DebrisField } from '../../../src/sim/environment';
 import { createRng } from '../../../src/sim/rng';
 import { eObjectKind, eObservationChannel } from '../../../src/sim/sensors/enums';
-import { LookLog } from '../../../src/sim/sensors/Look';
-import { createRadar, radarFrame, stepLockDwell, stepRadar } from '../../../src/sim/sensors/radar';
-import { FIRE_CONTROL, fitRadar, RADARS } from '../../../src/sim/sensors/radarBlueprints';
-import type { Signature } from '../../../src/sim/sensors/signature';
+import { ObservationBuffer } from '../../../src/sim/sensors/ObservationBuffer';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
+import { FireControlRadar } from '../../../src/sim/sensors/units/FireControlRadar';
+import { SearchRadar } from '../../../src/sim/sensors/units/SearchRadar';
+import { SearchSweep } from '../../../src/sim/sensors/radar/SearchSweep';
+import { RadarBlueprints } from '../../../src/sim/sensors/catalog/RadarBlueprints';
+import type { ISignature } from '../../../src/sim/sensors/signals/Signature';
 import { emptyEnvironment } from '../../../src/sim/ship/encounter';
 import { at } from '../../fixtures/sensors';
 
-const mr25 = fitRadar(RADARS.mr25, FIRE_CONTROL.mk2);
-const mr30 = fitRadar(RADARS.mr30, FIRE_CONTROL.mk3);
-const mr20 = fitRadar(RADARS.mr20, FIRE_CONTROL.mk1);
+const nsr400L = RadarBlueprints.Fit(RadarBlueprints.Search.nsr400L, RadarBlueprints.FireControl.fcr200Ku);
+const nsr600X = RadarBlueprints.Fit(RadarBlueprints.Search.nsr600X, RadarBlueprints.FireControl.fcr300Ku);
+const nsr300L = RadarBlueprints.Fit(RadarBlueprints.Search.nsr300L, RadarBlueprints.FireControl.fcr150Ku);
 
-function sweep(target: Signature, options: { observer?: Signature; field?: DebrisField; spec?: typeof mr25; mti?: boolean; range?: number } = {})
+function sweep(target: ISignature, options: { observer?: ISignature; field?: DebrisField; spec?: typeof nsr400L; mti?: boolean; range?: number } = {})
 {
-    const radar = createRadar(0, options.spec ?? mr25);
+    const radar = RadarControls.Create(0, options.spec ?? nsr400L);
     radar.on = true;
     radar.mti = options.mti ?? true;
     radar.range_km = options.range ?? 20_000;
     const environment = emptyEnvironment();
     if (options.field) environment.fields.push(options.field);
-    const log = new LookLog(0);
-    stepRadar(radar, options.observer ?? at(1, 0, 0), [target], environment, 1, radarFrame(radar), createRng(17), log);
+    const log = new ObservationBuffer(0);
+    SearchRadar.Scan(radar, options.observer ?? at(1, 0, 0), [target], environment, 1, RadarControls.Frame_s(radar), createRng(17), log);
     return log.Looks.filter(look => look.Channel === eObservationChannel.Search && look.Source !== null);
 }
 
@@ -42,23 +45,23 @@ test('search MTI compensates observer motion and rejects slow sector drift on ei
     expect(sweep(echo(-0.4), { observer })[0].Detected).toBe(true);
 });
 
-test('the search pulse sets a usable drift band even on a long scan, while receiver coverage still limits fast echoes', () =>
+test('the search beam\'s pulses set a usable drift band even on a long scan, while receiver coverage still limits fast echoes', () =>
 {
     for (const range of [10_000, 60_000])
     {
-        for (const spec of [mr25, mr30])
+        for (const spec of [nsr400L, nsr600X])
         {
             expect(sweep(echo(0.03), { spec, range })[0].Snr).toBe(0);
             expect(sweep(echo(-0.06), { spec, range })[0].Detected).toBe(true);
-            expect(sweep(echo(10), { spec, range })[0].Detected).toBe(true);
-            expect(sweep(echo(18), { spec, range })[0].Detected).toBe(false);
+            expect(sweep(echo(17), { spec, range })[0].Detected).toBe(true);
+            expect(sweep(echo(36), { spec, range })[0].Detected).toBe(false);
         }
     }
-    // A longer coherent observation resolves the same slow echo more finely.
-    const longer = { ...mr25, emission: { ...mr25.emission, pulse_us: mr25.emission.pulse_us * 2 } };
+    // A longer coherent burst resolves the same slow echo more finely.
+    const longer = { ...nsr400L, pulsesPerBeam: nsr400L.pulsesPerBeam * 2 };
     expect(sweep(echo(0.03), { spec: longer })[0].Detected).toBe(true);
-    expect(sweep(echo(0), { spec: mr20 })).toEqual(sweep(echo(0), { spec: mr20, mti: false }));
-    expect(sweep(echo(0), { spec: mr20 })[0].Snr).toBeGreaterThan(0);
+    expect(sweep(echo(0), { spec: nsr300L })).toEqual(sweep(echo(0), { spec: nsr300L, mti: false }));
+    expect(sweep(echo(0), { spec: nsr300L })[0].Snr).toBeGreaterThan(0);
 });
 
 test('an offset return and its moving field use the same bearing even when the observer crosses the field', () =>
@@ -85,20 +88,20 @@ test('a distinct repeater return and the ship echo can pass the moving-target fi
     }
 });
 
-function dwell(target: Signature, options: { observer?: Signature; field?: DebrisField; spec?: typeof mr25; mti?: boolean; others?: Signature[] } = {})
+function dwell(target: ISignature, options: { observer?: ISignature; field?: DebrisField; spec?: typeof nsr400L; mti?: boolean; others?: ISignature[] } = {})
 {
-    const radar = createRadar(0, options.spec ?? mr25);
+    const radar = RadarControls.Create(0, options.spec ?? nsr400L);
     radar.fireControlOn = true;
     radar.mti = options.mti ?? true;
     const environment = emptyEnvironment();
     if (options.field) environment.fields.push(options.field);
-    return stepLockDwell(radar, options.observer ?? at(1, 0, 0), [target, ...options.others ?? []],
+    return FireControlRadar.Dwell(radar, options.observer ?? at(1, 0, 0), [target, ...options.others ?? []],
         radar.spec.fireControl.lockInterval_s, createRng(17), target.id, { pos: target.pos, uncertainty: 20 }, 1, undefined, environment);
 }
 
-test('both radars reject the same background drift and use the narrower fitted pulse band', () =>
+test('both radars reject the same background drift and use the narrower fitted band', () =>
 {
-    for (const [spec, limit] of [[mr25, .040], [mr30, .034]] as const)
+    for (const [spec, limit] of [[nsr400L, .041], [nsr600X, .036]] as const)
     {
         for (const sign of [-1, 1])
         {
@@ -111,14 +114,14 @@ test('both radars reject the same background drift and use the narrower fitted p
             expect(dwell(fast, { spec })).toHaveLength(1);
         }
     }
-    const fc = mr25.fireControl;
-    const narrower = { ...mr25, fireControl: { ...fc, emission: { ...fc.emission, pulse_us: 16 } } };
-    // At 3,000 km every PRF of this artificial long pulse is eclipsed.
-    const clear = { ...echo(.031), pos: { x: 3_003, y: 0 } };
+    const fc = nsr400L.fireControl;
+    // A long FCR pulse whose single-pulse resolution is finer than NSR-400L's CPI narrows the shared drift band.
+    const narrower = { ...nsr400L, fireControl: { ...fc, emission: { ...fc.emission, pulse_us: 50 }, prfSchedule_kHz: [5, 4.6, 4.2] } };
+    const clear = { ...echo(.035), pos: { x: 3_015, y: 0 } };
     expect(sweep(clear, { spec: narrower })[0].Detected).toBe(true);
     expect(dwell(clear, { spec: narrower, mti: false })).toHaveLength(1);
     expect(dwell(clear, { spec: narrower })).toHaveLength(1);
-    expect(dwell(echo(0), { spec: mr20 })).toEqual(dwell(echo(0), { spec: mr20, mti: false }));
+    expect(dwell(echo(0), { spec: nsr300L })).toEqual(dwell(echo(0), { spec: nsr300L, mti: false }));
 });
 
 test('the FCR notch uses the echo bearing for the field, even with own transverse motion', () =>
@@ -141,11 +144,11 @@ test('a suppressed hull, chaff or repeater cannot mask the weaker eligible echo 
 test('unfiltered clutter across a wide field carries the observer motion along each return bearing', () =>
 {
     const environment = emptyEnvironment();
-    environment.fields.push({ center: { x: 5_000, y: 0 }, radius_km: 1_000, vel: { x: 0, y: 0 }, clutterPerFrame: 100 });
-    const radar = { ...createRadar(0, mr25), on: true, range_km: 20_000 };
+    environment.fields.push({ center: { x: 5_000, y: 0 }, radius_km: 1_000, vel: { x: 0, y: 0 }, clutterPerFrame: 200 });
+    const radar = { ...RadarControls.Create(0, nsr400L), on: true, range_km: 20_000 };
     const observer = at(1, 0, 0, { vel: { x: 0, y: 6 } });
-    const plots = stepRadar(radar, observer, [], environment, 1, radarFrame(radar), createRng(47))
-        .filter(plot => Math.hypot(plot.pos.x - 5_000, plot.pos.y) < 1_000);
+    const plots = SearchSweep.Raw(radar, SearchRadar.Advance(radar, RadarControls.Frame_s(radar)), observer, [], environment, 1,
+        RadarControls.Frame_s(radar), createRng(47)).filter(plot => Math.hypot(plot.pos.x - 5_000, plot.pos.y) < 1_000);
     // At both edges the observer is crossing at 6 km/s. The upper edge closes and the lower opens.
     const upper = plots.filter(plot => plot.pos.y > 500);
     const lower = plots.filter(plot => plot.pos.y < -500);

@@ -7,13 +7,13 @@ import { expect, test } from 'vitest';
 import { createEncounter, emptyEnvironment, stepEncounter, type Encounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm, type SpaceShip } from '../../../src/sim/ship/spaceShip';
 import { setFlightStep } from '../../../src/sim/ship/flightState';
-import { eNavy, eSide } from '../../../src/sim/ship/enums';
+import { eFaction, eSide } from '../../../src/sim/ship/enums';
 import { KESTREL_BLUEPRINT, type ShipBlueprint } from '../../../src/sim/blueprints';
 import { FLEET_PROJECTS } from '../../../src/sim/fleetBlueprints';
 import type { Vec2 } from '../../../src/sim/vec';
 import { eTrackStatus } from '../../../src/sim/sensors/enums';
 
-const royal = Object.values(FLEET_PROJECTS[eNavy.Royal]).flat();
+const empire = Object.values(FLEET_PROJECTS[eFaction.SolarEmpire]).flat();
 
 function hull(id: number, side: eSide, blueprint: ShipBlueprint, pos: Vec2, vel: Vec2): SpaceShip {
   const ship = createSpaceShip(id, { side, hullNumber: id + 10, blueprint }, new PlayerHelm());
@@ -33,9 +33,9 @@ function battle(reverseSensing: boolean): Encounter {
     hull(1, eSide.Blue, KESTREL_BLUEPRINT, { x: 0, y: 0 }, { x: 0.02, y: 0 }),
     hull(2, eSide.Blue, KESTREL_BLUEPRINT, { x: -500, y: 700 }, { x: 0.02, y: -0.01 }),
     hull(3, eSide.Blue, KESTREL_BLUEPRINT, { x: -500, y: -700 }, { x: 0.01, y: 0.01 }),
-    hull(4, eSide.Red, royal[0], { x: 3_000, y: 400 }, { x: -0.03, y: 0 }),
-    hull(5, eSide.Red, royal[1 % royal.length], { x: 3_500, y: -900 }, { x: -0.02, y: 0.01 }),
-    hull(6, eSide.Red, royal[2 % royal.length], { x: 2_200, y: 1_600 }, { x: -0.01, y: -0.02 }),
+    hull(4, eSide.Red, empire[0], { x: 3_000, y: 400 }, { x: -0.03, y: 0 }),
+    hull(5, eSide.Red, empire[1 % empire.length], { x: 3_500, y: -900 }, { x: -0.02, y: 0.01 }),
+    hull(6, eSide.Red, empire[2 % empire.length], { x: 2_200, y: 1_600 }, { x: -0.01, y: -0.02 }),
   ];
   const encounter = createEncounter(11, ships, emptyEnvironment());
   encounter.reverseSensing = reverseSensing;

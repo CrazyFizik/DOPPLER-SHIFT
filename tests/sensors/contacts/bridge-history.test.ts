@@ -1,14 +1,14 @@
-import { ContactQueries } from '../../../src/sim/sensors/picture/ContactQueries';
+import { CmsTuning } from '../../../src/sim/sensors/units/CmsTuning';
 import { expect, test, vi } from 'vitest';
 import { combatFeedback } from '../../../src/game/combatFeedback';
 import { contactIdentity } from '../../../src/game/contactIdentity';
 import { eReport } from '../../../src/game/enums';
 import { TICKS_PER_SECOND } from '../../../src/sim/clock';
 import { Transponder } from '../../../src/sim/comms/Transponder';
-import { eEmitterKind, eTrackStatus } from '../../../src/sim/sensors/enums';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { eStandardIdentity, eEmitterKind, eTrackStatus } from '../../../src/sim/sensors/enums';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
-import { eShipType, eShipRank, eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
+import { eShipType, eShipRank, eSide } from '../../../src/sim/ship/enums';
 import { iffReply } from '../../../src/sim/ship/registry';
 import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { shipView } from '../../../src/sim/ship/view';
@@ -36,11 +36,24 @@ function bridge()
         if (visible) fix(log, 2, other);
         if (reply) line(log, 2, 0, 0.001, { emitter: eEmitterKind.Transponder, snr: 100 });
         inbox.mockImplementationOnce((_, now, own) => integrate(log.Looks, now, own, () => ({ ...other, reply })));
-        encounter.timeTicks = (time - 1) * TICKS_PER_SECOND;
+        encounter.RestoreClock((time - 1) * TICKS_PER_SECOND);
         stepEncounter(encounter, 1);
         const calls = combatFeedback(encounter, observer.id).filter(entry => entry.kind === 'contact');
         return { calls, track: shipView(observer, null, time).tracks[0], rows: BridgeLog.Rows(calls, []) };
     };
+}
+
+/** Nobody sees the source any more. The time at which its contact is lost. */
+function fade(observe: ReturnType<typeof bridge>, from: number): number
+{
+    for (let time = from + 30; time < from + CmsTuning.Lost_s; time += 30)
+    {
+        const { track } = observe(time, false);
+        if (track.status !== eTrackStatus.Lost) continue;
+        expect(track.lostAge).toBe(0);
+        return time;
+    }
+    throw new Error('The contact was never lost');
 }
 
 test('two losses and returns keep one call history until expiry, then the next observation starts a new one', () =>
@@ -53,9 +66,7 @@ test('two losses and returns keep one call history until expiry, then the next o
     let time = 1;
     for (let cycle = 0; cycle < 2; cycle++)
     {
-        observe(time + SENSOR_TUNING.iff.burst_s + 1, false);
-        const lost = time + SENSOR_TUNING.tracker.lost_s + 1;
-        expect(observe(lost, false).track).toMatchObject({ status: eTrackStatus.Lost, lostAge: 0 });
+        const lost = fade(observe, time);
         expect(observe(lost + 1, false).track.lostAge).toBe(1);
         time = lost + 2;
         const back = observe(time, true, merchant);
@@ -65,22 +76,22 @@ test('two losses and returns keep one call history until expiry, then the next o
         expect(back.track.lostAge).toBeUndefined();
         expect(back.rows[0].text).toBe('T01 REGAINED');
     }
-    const next = observe(time + ContactQueries.MemoryDuration + 1, true, merchant);
+    const next = observe(fade(observe, time) + CmsTuning.Retention_s + 1, true, merchant);
     expect(next.track).toMatchObject({ number: 2, recordAge: 0 });
     expect(next.track.reference).not.toBe(first.track.reference);
-    expect(next.calls.slice(expected.length).map(call => call.report)).toEqual(first.calls.map(call => call.report));
+    expect(next.calls.slice(expected.length).map(call => call.report)).toEqual([eReport.ContactLost, ...first.calls.map(call => call.report)]);
 });
 
 test('replaying, ageing and renewing the same declaration do not announce new discoveries', () =>
 {
     const observe = bridge();
     const fresh = observe(1, true, merchant);
-    const last = 1 + SENSOR_TUNING.iff.burst_s;
+    const last = 1 + SensorTuning.iff.burst_s;
     expect(observe(last).track.claim?.time).toBe(1);
     const aged = observe(last + 1);
-    expect(aged.track).toMatchObject({ claimStale: true, classSure: false, sideSure: false });
-    expect(contactIdentity(aged.track)).toMatchObject({ compact: 'M37*', stale: true });
-    expect(ContactReadout.ClassLabel(aged.track, true)).toMatchObject({ value: 'MS III', stale: true });
+    expect(aged.track).toMatchObject({ claimStale: false, classSure: true, sideSure: true });
+    expect(contactIdentity(aged.track)).toMatchObject({ compact: 'M37', stale: false });
+    expect(ContactReadout.TypeLabel(aged.track)).toMatchObject({ value: 'MERCHANT III', stale: false });
     const renewed = observe(last + 2, true, merchant);
     expect(renewed.track).toMatchObject({ claimStale: false, classSure: true, reference: fresh.track.reference });
     expect(renewed.calls).toEqual(fresh.calls);
@@ -99,18 +110,18 @@ test('a replacement declaration changes the class once and leaves earlier rows u
     expect(observe(3, true, revised).calls).toEqual(changed.calls);
 });
 
-test('a gap straight into LOST expires a public statement without erasing its dated name or announcing it again', () =>
+test('a loss dates a public statement, keeps what it told and does not announce it again', () =>
 {
     const observe = bridge();
     const first = observe(1, true, merchant);
-    const at = 2 + SENSOR_TUNING.tracker.lost_s;
+    const at = fade(observe, 1) + 1;
     const lost = observe(at, false);
     expect(lost.track).toMatchObject({
-        status: eTrackStatus.Lost, claimStale: true, classSure: false, rankSure: false, sideSure: false,
-        identity: eStandardIdentity.Unknown, reference: first.track.reference,
+        status: eTrackStatus.Lost, claimStale: true, classSure: true, rankSure: true, sideSure: true,
+        identity: eStandardIdentity.Neutral, reference: first.track.reference,
     });
     expect(contactIdentity(lost.track)).toMatchObject({ compact: 'M37*', stale: true });
-    expect(ContactReadout.ClassLabel(lost.track, true)).toMatchObject({ value: 'MS III', stale: true });
+    expect(ContactReadout.TypeLabel(lost.track)).toMatchObject({ value: 'MERCHANT III', stale: false });
     const back = observe(at + 1, true, merchant);
     expect(back.track).toMatchObject({ claimStale: false, classSure: true, sideSure: true });
     expect(back.calls.slice(first.calls.length).map(call => call.report)).toEqual([eReport.ContactLost, eReport.ContactRecovered]);

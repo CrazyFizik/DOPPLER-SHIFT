@@ -1,12 +1,32 @@
 {
-  "highAcceleration": {
-    "note": "Design prototype. Standard-size motor for the SARH family.",
-    "exhaust_kms": 4.1258,
-    "accel_kms2": 0.020
+  "boost1": {
+    "mass_kg": 82,
+    "thrustToWeight": 50,
+    "exhaust_kms": 4.4805
   },
-  "economy": {
-    "note": "Design prototype. Standard-size motor shared by ARM and CMD.",
-    "exhaust_kms": 4.4805,
-    "accel_kms2": 0.016
+  "economy1": {
+    "mass_kg": 65,
+    "thrustToWeight": 50,
+    "exhaust_kms": 4.4805
+  },
+  "boost2": {
+    "mass_kg": 173.94,
+    "thrustToWeight": 55,
+    "exhaust_kms": 4.4805
+  },
+  "economy2": {
+    "mass_kg": 137.88,
+    "thrustToWeight": 55,
+    "exhaust_kms": 4.4805
+  },
+  "boost3": {
+    "mass_kg": 273.33,
+    "thrustToWeight": 60,
+    "exhaust_kms": 4.4805
+  },
+  "economy3": {
+    "mass_kg": 216.67,
+    "thrustToWeight": 60,
+    "exhaust_kms": 4.4805
   }
 }

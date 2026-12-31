@@ -123,8 +123,9 @@ export function estimateLeg(view: VernierView, goal: Goal, dt: number, law: Refe
   if (ideal.ticks === 1 || view.turnRate <= 0 || view.angularAccel <= 0) {
     return guaranteed;
   }
-  // A uniform acceleration has no thrust reversal. This includes forward flybys,
-  // where blindly stretching the transfer can demand an unnecessary retrograde burn.
+  // A forward flyby can have a narrow window before any reversal becomes
+  // necessary. For a stop the uniform brake is only an upper bound. Include
+  // the cost of slewing and see whether a two-burn transfer beats it.
   const sum = add(frame.w, frame.u);
   if (dot(sum, sum) > 0 && view.angVel === 0) {
     const tick = Math.round(2 * dot(frame.r, sum) / (dot(sum, sum) * dt));
@@ -137,6 +138,9 @@ export function estimateLeg(view: VernierView, goal: Goal, dt: number, law: Refe
       if (onTrack(miss, 0, tolerances(view, goal, dt))) {
         if (length(mean) <= limit) {
           if (law === ePilotKind.BangBang) {
+            if (frame.u.x === 0 && frame.u.y === 0 && ideal.ticks < tick) {
+              return estimateBangBurns(view, frame, ideal.ticks, tick, dt);
+            }
             return { ticks: tick, deltaV: bangImpulse(bangProfile(view, frame, tick, dt), dt) };
           }
           return { ticks: tick, deltaV: length(sub(frame.u, frame.w)) };
@@ -245,6 +249,11 @@ export class ArrivalTime {
     return estimateLeg(view, goal, dt, law);
   }
 
+  public Invalidate(): void
+  {
+      this.goal = null;
+  }
+
   update(view: VernierView, goal: Goal, dt: number, law: ReferenceLaw): void {
     const newGoal = !this.goal || !sameGoal(this.goal, goal, this.elapsed * dt);
     const drive = Math.max(view.accel, view.rcsAccel);
@@ -261,13 +270,20 @@ export class ArrivalTime {
     }
     if (this.arrived) {
       this.ticks = 0;
-    } else if (this.ticks <= 0) {
+    } else if (this.ticks <= 0 || !Number.isFinite(this.ticks)) {
       let estimate: LegEstimate;
-      if (!newGoal && !cutoff && view.rcsAccel > 0) {
-        // A powered leg actually missed its deadline. Correct from the measured
-        // state using the translation available even while the ship turns.
+      // A refusal is not a missed deadline. In particular a passive spin
+      // changes the one-tick opportunity even with no translation jets.
+      if (this.ticks <= 0 && !newGoal && !cutoff && view.rcsAccel > 0) {
+        // Reprice the first miss with the main drive and its actual slew time.
+        // If that recovery also misses, rely on the all-direction jet disk.
         this.retimes++;
         estimate = estimateReference(law, { pos: view.pos, vel: view.vel, accel: view.rcsAccel }, goal, dt);
+        if (this.retimes === 1)
+        {
+            const fresh = estimateLeg(view, goal, dt, law);
+            if (fresh.ticks < estimate.ticks) estimate = fresh;
+        }
       } else {
         estimate = estimateLeg(view, goal, dt, law);
       }

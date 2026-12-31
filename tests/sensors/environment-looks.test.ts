@@ -1,18 +1,44 @@
 import { expect, test } from 'vitest';
-import type { Environment, SpaceObject } from '../../src/sim/environment';
+import { shadowed, type Environment, type SpaceObject } from '../../src/sim/environment';
 import { classesInPlay, largeBodyDiameter, LARGE_BODIES } from '../../src/game/sandboxScene';
 import { createRng } from '../../src/sim/rng';
 import { eBroadcastRole, eCategory, eObjectKind, eTrackSource } from '../../src/sim/sensors/enums';
-import { allHypotheses } from '../../src/sim/sensors/classifier';
+import { IdentityProfiles } from '../../src/sim/sensors/identity/IdentityProfiles';
 import { LargeBodies } from '../../src/sim/LargeBodies';
-import { LookLog } from '../../src/sim/sensors/Look';
-import { stepEsm, stepInfrared, stepPassiveRadar } from '../../src/sim/sensors/passive';
-import { createRadar, radarFrame, stepRadar } from '../../src/sim/sensors/radar';
-import type { Signature } from '../../src/sim/sensors/signature';
+import { ObservationBuffer } from '../../src/sim/sensors/ObservationBuffer';
+import { EsmReceiver } from '../../src/sim/sensors/units/EsmReceiver';
+import { Irst } from '../../src/sim/sensors/units/Irst';
+import { PclReceiver } from '../../src/sim/sensors/units/PclReceiver';
+import { RadarControls } from '../../src/sim/sensors/units/RadarControls';
+import { SearchSweep } from '../../src/sim/sensors/radar/SearchSweep';
+import { SearchRadar } from '../../src/sim/sensors/units/SearchRadar';
+import type { ISignature } from '../../src/sim/sensors/signals/Signature';
 import { REFERENCE_RADAR } from '../fixtures/radar';
 import { at, searching } from '../fixtures/sensors';
 
 const BODY: SpaceObject = { id: 1500, kind: eObjectKind.Asteroid, pos: { x: 5_000, y: 0 }, vel: { x: 0, y: 0 }, rcs: 0, ir: 0, radius_km: 100 };
+
+test('a shadow requires the interior of the disc on the finite path, in either direction', () =>
+{
+  const body = { ...BODY, pos: { x: 0, y: 0 }, radius_km: 5 };
+  const blocks = (x: number, y: number, u: number, v: number): boolean =>
+  {
+    const a = { x, y }, b = { x: u, y: v };
+    const blocked = shadowed([body], a, b);
+    expect(shadowed([body], b, a)).toBe(blocked);
+    return blocked;
+  };
+  expect(blocks(-10, 5, 10, 5)).toBe(false);
+  expect(blocks(-10, 4.999, 10, 4.999)).toBe(true);
+  expect(blocks(-6, -20, -6, 20)).toBe(false);
+  expect(blocks(-8, 0, 0, 8)).toBe(false);
+  expect(blocks(-7, 0, 0, 7)).toBe(true);
+  expect(blocks(3, 4, 6, 8)).toBe(false);
+  expect(blocks(3, 3, 3, 3)).toBe(true);
+  const source = { ...BODY, id: body.id + 1 };
+  expect(shadowed([source, body], source.pos, body.pos, source.id, body.id)).toBe(false);
+  expect(shadowed([source, body], source.pos, body.pos, source.id)).toBe(true);
+});
 
 function environment(objects: SpaceObject[] = [], fields: Environment['fields'] = []): Environment
 {
@@ -43,20 +69,20 @@ test('large bodies: class shares within their binomial interval, sizes inside a 
 });
 
 /** Every sensor's looks at source 2 from an observer at the origin, over many frames. */
-function looksAt(target: Signature, env: Environment): Record<eTrackSource, number>
+function looksAt(target: ISignature, env: Environment): Record<eTrackSource, number>
 {
   const own = at(1, 0, 0, { heading: Math.PI });
   const bodies = env.objects.filter((object) => object.radius_km !== undefined);
-  const log = new LookLog(0);
-  const radar = { ...createRadar(0, REFERENCE_RADAR), on: true };
+  const log = new ObservationBuffer(0);
+  const radar = { ...RadarControls.Create(0, REFERENCE_RADAR), on: true };
   const random = createRng(9);
   for (let k = 0; k < 20; k++)
   {
-    stepRadar(radar, own, [target], env, 1, radarFrame(radar), random, log);
-    stepEsm(own, [target], 1, random, log, bodies);
-    stepInfrared(own, [target], 1, random, undefined, log, bodies);
+    SearchRadar.Scan(radar, own, [target], env, 1, RadarControls.Frame_s(radar), random, log);
+    EsmReceiver.Receive(own, [target], 1, random, log, bodies);
+    Irst.Receive(own, [target], 1, random, log, bodies);
     const illuminator = at(9, 0, -3_000, { ...searching(), broadcastRole: eBroadcastRole.Nav });
-    stepPassiveRadar(own, [illuminator, target], 1, illuminator.radar!.frame_s, random, [], 0, undefined, log, bodies);
+    PclReceiver.Receive(own, [illuminator, target], 1, illuminator.radar!.frame_s, random, [], 0, undefined, log, bodies);
   }
   const counts = { [eTrackSource.Radar]: 0, [eTrackSource.Passive]: 0, [eTrackSource.Esm]: 0, [eTrackSource.Infrared]: 0 };
   for (const look of log.Looks) if (look.Source === 2) counts[look.Sensor]++;
@@ -75,18 +101,42 @@ test('a source behind a large body gives no look to any sensor, and looks again 
   }
 });
 
+test('the shadow of a body excludes radar interference and jamming from the looks and from the raw video', () =>
+{
+    const own = at(1, 0, 0);
+    const target = at(2, 3_000, 0);
+    const noise = at(3, 8_000, 0, { ...searching(), jammer: 1 });
+    const sample = (objects: SpaceObject[], others: ISignature[]) =>
+    {
+        const env = environment(objects);
+        const radar = { ...RadarControls.Create(0, REFERENCE_RADAR), on: true, channel: noise.radar!.channel };
+        const log = new ObservationBuffer(0);
+        const random = createRng(9);
+        SearchRadar.Scan(radar, own, [target, ...others], env, 1, RadarControls.Frame_s(radar), random, log);
+        return {
+            signal: log.Looks.find(look => look.Source === 2)!.Snr,
+            falsePlots: SearchSweep.Raw(radar, radar.sweep!, own, others, env, 1, RadarControls.Frame_s(radar), random).length,
+        };
+    };
+    const quiet = sample([BODY], []);
+    const noisy = sample([], [noise]);
+    expect(noisy.signal).toBeLessThan(quiet.signal);
+    expect(noisy.falsePlots).toBeGreaterThan(quiet.falsePlots);
+    expect(sample([BODY], [noise])).toEqual(quiet);
+});
+
 test('debris masking: a source in a field is looked at a lower SNR; MTI clears it outside the notch and loses it inside', () =>
 {
   const field = { center: { x: 20_000, y: 0 }, radius_km: 1_000, vel: { x: 0.3, y: 0 }, clutterPerFrame: 30 };
-  const snrOf = (target: Signature, mti: boolean, fields = [field]) =>
+  const snrOf = (target: ISignature, mti: boolean, fields = [field]) =>
   {
-    const radar = { ...createRadar(0, REFERENCE_RADAR), on: true, mti };
-    const log = new LookLog(0);
+    const radar = { ...RadarControls.Create(0, REFERENCE_RADAR), on: true, mti };
+    const log = new ObservationBuffer(0);
     const random = createRng(2);
     const looks = [];
     for (let k = 0; k < 200; k++)
     {
-      stepRadar(radar, at(1, 0, 0), [target], environment([], fields), 1, radarFrame(radar), random, log);
+      SearchRadar.Scan(radar, at(1, 0, 0), [target], environment([], fields), 1, RadarControls.Frame_s(radar), random, log);
     }
     for (const look of log.Looks) if (look.Source === 2) looks.push(look);
     return looks;
@@ -105,7 +155,7 @@ test('debris masking: a source in a field is looked at a lower SNR; MTI clears i
 });
 
 test('the Rock hypothesis spans the cross-sections of every body size in play', () => {
-  const rock = allHypotheses().find((hypothesis) => hypothesis.category === eCategory.Rock)!;
+  const rock = IdentityProfiles.Build().find((hypothesis) => hypothesis.category === eCategory.Rock)!;
   const span = rock.rcs as { lo: number; hi: number };
   const random = createRng(11);
   for (let i = 0; i < 500; i++) {

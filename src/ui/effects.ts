@@ -1,100 +1,110 @@
-// Bridge effects: a frame flash on hits and damage, and detonation bursts on the plot. Bursts mark
-// only what the bridge would see anyway: our own torpedoes ending and hostile rounds reaching us.
-import type { CombatFeedbackEntry } from '../game/combatFeedback';
+// One set of real-time effects for both bridge plots, independent of simulation compression.
+import { Palette } from '../game/Palette';
+import { Typeface } from '../render/Typeface';
+import type { IBridgeCues, IPlotFlash } from '../game/BridgeCues';
+import type { ContactLabelLayout } from '../render/ContactLabelLayout';
 import { worldToScreen, type Camera } from '../render/camera';
 import type { Vec2 } from '../sim/vec';
-import type { ReactorBlast } from '../sim/ship/encounter';
-import type { Torpedo } from '../sim/weapons/torpedo';
-import type { TorpedoDetonation } from '../sim/weapons/fuse';
+import { clockText } from './clockText';
 import { HIT_EFFECTS } from './hitEffects';
 
-const FLASH_KINDS: Partial<Record<CombatFeedbackEntry['kind'], string>> = {
-  hit: 'hit', damage: 'damage', defence: 'defence', 'launch-warning': 'warning', 'seeker-warning': 'warning',
-};
-
-interface Burst { pos: Vec2; born: number; hostile: boolean; blast?: boolean }
+interface Burst extends IPlotFlash {
+  /** Delayed until the first available plot. Changing stations cannot restart a running effect. */
+  born: number | null;
+  received: number;
+}
 
 const BURST_MS = 1_600;
-/** A reactor blast lasts longer and grows far wider than a warhead's burst. */
 const BLAST_MS = 4_000;
+
+/** A clipped flash points out of the plot. The tip stays inside either a circular rim or the NAV toolbar. */
+function edge(ctx: CanvasRenderingContext2D, at: Vec2, cam: Camera, radius: number | undefined, top: number,
+    color: string, age: number, stamp: string, labels?: ContactLabelLayout): boolean {
+  const w = cam.widthPx / 2, h = cam.heightPx / 2;
+  const dx = at.x - w, dy = at.y - h;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return false;
+  const scale = radius !== undefined ? radius / length
+    : Math.min(dx ? w / Math.abs(dx) : Infinity, dy ? (dy < 0 ? h - top : h) / Math.abs(dy) : Infinity);
+  if (scale >= 1) return false;
+  const ux = dx / length, uy = dy / length;
+  const reach = Math.max(0, length * scale - 9);
+  const x = w + ux * reach, y = h + uy * reach;
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 1 - age;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 9;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - 12 * ux + 6 * uy, y - 12 * uy - 6 * ux);
+  ctx.lineTo(x - 12 * ux - 6 * uy, y - 12 * uy + 6 * ux);
+  ctx.closePath();
+  ctx.fill();
+  if (stamp) label(ctx, stamp, x - ux * 55, y - uy * 55, cam, top, labels);
+  return true;
+}
+
+// Keep a delayed time clear of contact captions. On a crowded plot, back the time even if no slot is free.
+function label(ctx: CanvasRenderingContext2D, stamp: string, x: number, y: number, cam: Camera, top: number,
+    labels?: ContactLabelLayout): void {
+  const width = 7 * stamp.length + 6;
+  const box = labels?.PlaceTime({ x, y }, width);
+  const left = box?.x ?? Math.max(1, Math.min(cam.widthPx - width - 1, x - width / 2));
+  const above = box?.y ?? Math.max(top + 1, Math.min(cam.heightPx - 16, y - 7));
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = Palette.Ground;
+  ctx.fillRect(left, above, width, 15);
+  ctx.fillStyle = Palette.White;
+  ctx.font = Typeface.Of(11);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stamp, left + width / 2, above + 7.5);
+}
 
 export function createBridgeEffects(app: HTMLElement) {
   const flash = document.createElement('div');
   flash.id = 'fx-flash';
   flash.setAttribute('aria-hidden', 'true');
   app.append(flash);
-  let lastId = -1;
-  let known = new Map<number, Torpedo>();
-  let detonationsSeen = new Set<number>();
-  const blastsSeen = new Set<number>();
   const bursts: Burst[] = [];
 
-  function trigger(kind: string): void {
-    flash.dataset.kind = kind;
-    flash.classList.remove('on');
-    void flash.offsetWidth; // restart the animation
-    flash.classList.add('on');
-  }
-
   return {
-    /** New combat reports flash the frame; the strongest one of a frame wins. */
-    feedback(entries: readonly CombatFeedbackEntry[]): void {
-      const last = entries.at(-1);
-      if (!last || last.id <= lastId) return;
-      let kind: string | undefined;
-      for (const entry of entries) {
-        if (entry.id <= lastId) continue;
-        const candidate = FLASH_KINDS[entry.kind];
-        if (candidate && (kind === undefined || candidate === 'damage')) kind = candidate;
-      }
-      lastId = last.id;
-      if (kind) trigger(kind);
-    },
-    /**
-     * Physical bursts use their simulation event positions, including rounds born between frames.
-     * Other vanished rounds retain the interception effect at their last seen position.
-     */
-    torpedoes(rounds: readonly Torpedo[], ownId: number, now: number, disarmed: readonly number[] = [],
-      detonations: readonly TorpedoDetonation[] = []): void {
-      const next = new Map<number, Torpedo>();
-      for (const round of rounds) next.set(round.id, round);
-      const detonated = new Set(detonations.map(event => event.id));
-      for (const event of detonations) {
-        if (detonationsSeen.has(event.id)) continue;
-        const ours = event.ownerId === ownId;
-        if (ours || event.homing === ownId) bursts.push({ pos: { ...event.pos }, born: now, hostile: !ours });
-      }
-      detonationsSeen = detonated;
-      for (const [id, round] of known) {
-        if (next.has(id) || disarmed.includes(id) || detonated.has(id)) continue;
-        const ours = round.ownerId === ownId;
-        if (ours || round.homing === ownId) bursts.push({ pos: { ...round.pos }, born: now, hostile: !ours });
-      }
-      known = new Map([...next].map(([id, round]) => [id, { ...round, pos: { ...round.pos } }]));
-      while (bursts.length > 0 && now - bursts[0].born > (bursts[0].blast ? BLAST_MS : BURST_MS)) bursts.shift();
-    },
-    /** A drive reactor going up: a big white-hot burst where it was, if our IRST saw the flash (or it was us). */
-    blasts(list: readonly ReactorBlast[], ownId: number, now: number): void {
-      for (const blast of list) {
-        if (blastsSeen.has(blast.shipId)) continue;
-        blastsSeen.add(blast.shipId);
-        if (blast.SeenBy(ownId)) bursts.push({ pos: { ...blast.pos }, born: now, hostile: false, blast: true });
+    /** Ingest even with both plots closed. Keep every located cue and choose one border alert. */
+    ingest(cues: IBridgeCues, now: number): void {
+      if (cues.reset) bursts.length = 0;
+      for (const mark of cues.flashes) bursts.push({ ...mark, born: mark.reactor ? now : null, received: now });
+      const kind = cues.damage ? 'damage' : cues.warning || cues.lost ? 'warning' : cues.defence ? 'defence' : cues.hit ? 'hit' : null;
+      if (kind) {
+        flash.dataset.kind = kind;
+        flash.classList.remove('on');
+        void flash.offsetWidth;
+        flash.classList.add('on');
       }
     },
-    /** Expanding phosphor rings over the navigation plot. */
-    drawBursts(ctx: CanvasRenderingContext2D, cam: Camera, now: number): void {
-      if (bursts.length === 0) return;
+
+    drawBursts(ctx: CanvasRenderingContext2D, cam: Camera, now: number, radius?: number, top = 0, labels?: ContactLabelLayout): void {
+      if (!bursts.length) return;
       ctx.save();
+      let retained = 0;
       for (const burst of bursts) {
-        const age = (now - burst.born) / (burst.blast ? BLAST_MS : BURST_MS);
-        if (age < 0 || age > 1) continue;
+        burst.born ??= now;
+        const age = (now - burst.born) / (burst.reactor ? BLAST_MS : BURST_MS);
+        if (age > 1) continue;
+        bursts[retained++] = burst;
         const at = worldToScreen(cam, burst.pos);
-        if (burst.blast) {
+        const color = burst.danger ? Palette.Red : Palette.Bright;
+        const stamp = burst.born > burst.received ? clockText(burst.time) : '';
+        if (!burst.reactor && edge(ctx, at, cam, radius, top, color, age, stamp, labels)) continue;
+        if (stamp) {
+          ctx.globalAlpha = 1 - age;
+          label(ctx, stamp, at.x, at.y + (at.y + 57 < cam.heightPx ? 45 : -45), cam, top, labels);
+        }
+        if (burst.reactor) {
           // A reactor: a white core, then an orange shell racing outward.
           ctx.globalAlpha = 1 - age;
-          ctx.shadowColor = 'rgb(255, 200, 140)';
+          ctx.shadowColor = Palette.Amber;
           ctx.shadowBlur = 24;
-          ctx.strokeStyle = 'rgb(255, 170, 90)';
+          ctx.strokeStyle = Palette.Amber;
           ctx.lineWidth = 3;
           for (const scale of [1, 0.7, 0.4]) {
             ctx.beginPath();
@@ -102,7 +112,7 @@ export function createBridgeEffects(app: HTMLElement) {
             ctx.stroke();
           }
           if (age < 0.4) {
-            ctx.fillStyle = 'rgb(255, 250, 235)';
+            ctx.fillStyle = Palette.White;
             ctx.globalAlpha = 1 - age * 2.5;
             ctx.beginPath();
             ctx.arc(at.x, at.y, 14 * (1 - age), 0, 2 * Math.PI);
@@ -110,11 +120,10 @@ export function createBridgeEffects(app: HTMLElement) {
           }
           continue;
         }
-        const color = burst.hostile ? '255, 110, 90' : '184, 255, 106';
         const ms = now - burst.born;
-        ctx.strokeStyle = `rgb(${color})`;
-        ctx.fillStyle = `rgb(${color})`;
-        ctx.shadowColor = `rgb(${color})`;
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
         // Shockwave: two rings racing out and fading.
         if (HIT_EFFECTS.shockwave) {
           ctx.globalAlpha = 1 - age;
@@ -147,12 +156,12 @@ export function createBridgeEffects(app: HTMLElement) {
         // Flash: a white disc for the first 0.2 s.
         if (HIT_EFFECTS.flash && ms < 200) {
           ctx.shadowBlur = 16;
-          ctx.fillStyle = 'rgb(255, 255, 240)';
+          ctx.fillStyle = Palette.White;
           ctx.globalAlpha = 1 - ms / 200;
           ctx.beginPath();
           ctx.arc(at.x, at.y, 9, 0, 2 * Math.PI);
           ctx.fill();
-          ctx.fillStyle = `rgb(${color})`;
+          ctx.fillStyle = color;
         }
         // Target blink: the struck place flashes a bracket on and off for a second.
         if (HIT_EFFECTS.blink && ms < 1_000 && Math.floor(ms / 125) % 2 === 0) {
@@ -162,6 +171,7 @@ export function createBridgeEffects(app: HTMLElement) {
           ctx.strokeRect(at.x - 11, at.y - 11, 22, 22);
         }
       }
+      bursts.length = retained;
       ctx.restore();
     },
   };

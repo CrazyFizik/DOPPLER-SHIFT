@@ -25,10 +25,10 @@ export class PursuitRange
         this._input.autocomplete = 'off';
         this._hint.id = 'pursuit-range-hint';
         this._input.setAttribute('aria-describedby', this._hint.id);
-        label.append('RANGE (km)', this._input);
-        this._accept.innerHTML = 'CONFIRM <kbd aria-hidden="true">Enter</kbd>';
+        label.append('RANGE (KM)', this._input);
+        this._accept.innerHTML = 'CONFIRM <kbd aria-hidden="true">ENTER</kbd>';
         this._accept.setAttribute('aria-keyshortcuts', 'Enter');
-        this._cancel.innerHTML = 'CANCEL <kbd aria-hidden="true">Esc</kbd>';
+        this._cancel.innerHTML = 'CANCEL <kbd aria-hidden="true">ESC</kbd>';
         this._cancel.setAttribute('aria-keyshortcuts', 'Escape');
         const actions = document.createElement('footer');
         actions.append(this._accept, this._cancel);
@@ -67,7 +67,7 @@ export class PursuitRange
         this._minimum = Math.ceil(min_km);
         this._title.textContent = 'PURSUE T' + String(track).padStart(2, '0');
         this._input.value = String(Math.max(this._minimum, Math.round(initial_km)));
-        this._hint.textContent = 'Minimum ' + this._minimum + ' km · whole numbers only';
+        this._hint.textContent = 'MINIMUM ' + this._minimum + ' KM / WHOLE NUMBERS ONLY';
         this.Validate();
         if (!this._dialog.open) this._dialog.showModal();
         this.Place();

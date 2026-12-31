@@ -11,21 +11,21 @@ import { eShipLoss, eSide } from '../src/sim/ship/enums';
 const distance = (a: Vec2, b: Vec2) => length(sub(a, b));
 const opening = (seed = 2) => createCeresRun(undefined, seed);
 type Run = ReturnType<typeof opening>;
-const flying = (r: Run, side: eSide) => r.duel.encounter.ships.filter(s => s.identity.side === side && !s.weapons.destroyed);
+const flying = (r: Run, side: eSide) => r.duel.encounter.ships.filter(s => s.identity.side === side && !s.Destroyed);
 const strength = (r: Run, side: eSide) => flying(r, side).reduce((n, s) => n + ShipRating.Design(s.blueprint), 0);
 
-it('commissions independent corvettes, two Royal EG, a TG and an independent frigate', () => {
+it('commissions independent corvettes, two Earth EG, a TG and an independent frigate', () => {
   const sizes = new Set<number>();
   for (let seed = 1; seed <= 40; seed++) {
     const r = opening(seed);
     const ships = r.duel.encounter.ships;
     const blue = flying(r, eSide.Blue);
     expect(blue.map(s => s.blueprint.id)).toEqual(Array(4).fill('burevestnik'));
-    expect(r.imperial.groups.map(g => g.members.length)).toEqual([1, 1, 1, 1]);
+    expect(r.republic.groups.map(g => g.members.length)).toEqual([1, 1, 1, 1]);
     const red = flying(r, eSide.Red);
     const teams = r.command.groups.filter(g => g.template === eGroupTemplate.EscortGroup);
     expect(teams.map(g => g.members.length)).toEqual([3, 3]);
-    expect(r.ceres.Royal.Order(teams[0].id)?.Duty).toBe(eDuty.Ambush);
+    expect(r.ceres.Empire.Order(teams[0].id)?.Duty).toBe(eDuty.Ambush);
     for (const group of teams) {
       expect(group.members.map(id => red.find(s => s.id === id)!.blueprint.shipType)).toEqual(['patrolShip', 'patrolBoat', 'patrolBoat']);
     }
@@ -37,7 +37,7 @@ it('commissions independent corvettes, two Royal EG, a TG and an independent fri
     expect(red.length + blue.length).toBeLessThanOrEqual(16);
     expect(ships.length).toBeLessThanOrEqual(20);
     expect(flying(r, eSide.Neutral)).toHaveLength(4);
-    for (const [net, staff] of [[r.imperial, r.ceres.Imperial], [r.command, r.ceres.Royal]] as const) {
+    for (const [net, staff] of [[r.republic, r.ceres.Republic], [r.command, r.ceres.Empire]] as const) {
       expect(net.groups.some(g => staff.Order(g.id)?.Duty === eDuty.Patrol
         && staff.Order(g.id)?.Offer.Port === staff.Home)).toBe(true);
     }
@@ -50,19 +50,19 @@ it('pressure, damage and missing fuel never grant extra commissions', () => {
   const hulls = [...r.duel.encounter.ships];
   for (const s of hulls) if (s.identity.side !== eSide.Neutral && s !== r.duel.player) s.helm.s.propellant *= 0.5;
   for (const t of [CERES.review, CERES.replacementDelay, CERES.rise * 8]) {
-    r.ceres.Royal.Disruption(t);
-    r.ceres.Imperial.Disruption(t);
+    r.ceres.Empire.Disruption(t);
+    r.ceres.Republic.Disruption(t);
     r.ceres.Update(t);
     for (const side of [eSide.Blue, eSide.Red]) expect(flying(r, side).map(s => s.id))
       .toEqual(hulls.filter(s => s.identity.side === side).map(s => s.id));
   }
 });
 
-it('replaces an Imperial independent from home only after delay and payment, never replacing F11', () => {
+it('replaces a Martian independent from home only after delay and payment, never replacing F11', () => {
   const r = opening(7);
   const c = r.ceres, s = eSide.Blue;
   const all = flying(r, s);
-  const victim = all.find(ship => ship !== r.duel.player && r.imperial.groupOf(ship.id)!.members.length === 1)!;
+  const victim = all.find(ship => ship !== r.duel.player && r.republic.groupOf(ship.id)!.members.length === 1)!;
   const budget = strength(r, s);
   const cash = c.Market.Balance(s);
   shipLost(r.duel.encounter, victim, eShipLoss.Derelict, 1);
@@ -73,8 +73,8 @@ it('replaces an Imperial independent from home only after delay and payment, nev
   c.Update(CERES.replacementDelay + 1);
   const relief = flying(r, s).filter(ship => !all.includes(ship));
   expect(relief).toHaveLength(1);
-  expect(distance(relief[0].helm.s.pos, r.map.bases[c.Imperial.Home].pos)).toBeGreaterThan(90_000);
-  expect(c.Imperial.Order(r.imperial.groupOf(relief[0].id)!.id)).toBeTruthy();
+  expect(distance(relief[0].helm.s.pos, r.map.bases[c.Republic.Home].pos)).toBeGreaterThan(90_000);
+  expect(c.Republic.Order(r.republic.groupOf(relief[0].id)!.id)).toBeTruthy();
   expect(strength(r, s)).toBe(budget);
   expect(c.Market.Balance(s)).toBe(cash - CERES.serviceCost);
   expect(r.playerGroup.members).toEqual([r.duel.player.id]);
@@ -84,7 +84,7 @@ it('replaces an Imperial independent from home only after delay and payment, nev
 it('holds a lost commission while the treasury is empty and retries on payday', () => {
   const r = opening(7);
   const c = r.ceres, s = eSide.Blue;
-  const victim = flying(r, s).find(ship => ship !== r.duel.player && r.imperial.groupOf(ship.id)!.members.length === 1)!;
+  const victim = flying(r, s).find(ship => ship !== r.duel.player && r.republic.groupOf(ship.id)!.members.length === 1)!;
   expect(c.Market.Pay(s, c.Market.Balance(s))).toBe(true);
   shipLost(r.duel.encounter, victim, eShipLoss.Derelict, 0);
   c.Update(1);
@@ -114,8 +114,8 @@ it('releases relief for both navies within independent design and hull limits ac
       expect(active.length).toBeGreaterThan(1);
       expect(active.length).toBeLessThanOrEqual(n);
       expect(strength(r, side)).toBeLessThanOrEqual(points);
-      const staff = side === eSide.Red ? r.ceres.Royal : r.ceres.Imperial;
-      const net = side === eSide.Red ? r.command : r.imperial;
+      const staff = side === eSide.Red ? r.ceres.Empire : r.ceres.Republic;
+      const net = side === eSide.Red ? r.command : r.republic;
       for (const ship of active) {
         if (ship === r.duel.player) continue;
         expect(distance(ship.helm.s.pos, r.map.bases[staff.Home].pos)).toBeGreaterThan(90_000);
@@ -143,5 +143,5 @@ it('reserves the final slot before charging for a tug and replenishes the privat
   const next = flying(r, eSide.Neutral);
   expect(next).toHaveLength(4);
   expect(next.filter(s => !civil.includes(s)).map(s => s.blueprint.id)).toEqual(['trader']);
-  expect(r.duel.encounter.ships.filter(s => !s.weapons.destroyed)).toHaveLength(CERES.shipsMax);
+  expect(r.duel.encounter.ships.filter(s => !s.Destroyed)).toHaveLength(CERES.shipsMax);
 });

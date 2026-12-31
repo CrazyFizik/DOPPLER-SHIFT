@@ -3,10 +3,9 @@ import { TICKS_PER_SECOND } from '../clock';
 import { VernierFlight } from '../flight/installed';
 import { eTrackMode, eTrackStatus } from '../sensors/enums';
 import type { Order, SpaceShip } from '../ship/spaceShip';
-import { shipView, type TrackView } from '../ship/view';
-import { TORPEDO_TYPES } from '../weapons/torpedoBlueprints';
+import type { TrackView } from '../ship/view';
+import { TORPEDO_TYPES, TorpedoCatalogue } from '../weapons/catalog/TorpedoCatalogue';
 import type { Vec2 } from '../vec';
-import { TorpedoCatalogue } from '../weapons/TorpedoCatalogue';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { HUNTER_TUNING } from './hunter';
 
@@ -22,7 +21,7 @@ const Tuning = {
 /** A standing PURSUE order on one track. The player's helm renews it every decision. */
 export class Pursuit
 {
-    private readonly _cruise = new Cruise();
+    private _cruise = new Cruise();
     private _next = -Infinity;
     private _holding = false;
     private _lastVelocity: Vec2 | null = null;
@@ -76,8 +75,8 @@ export class Pursuit
         const tick = ship.helm.timeTicks;
         if (this._ended || tick < this._next) return [];
         this._next = tick + HUNTER_TUNING.decide_s * TICKS_PER_SECOND;
-        const view = shipView(ship, null, tick / TICKS_PER_SECOND, undefined, ship.weapons.rounds);
-        return this.Steer(ship, view.tracks.find(t => this.Matches(t)));
+        const picture = ship.PublishPicture(tick / TICKS_PER_SECOND);
+        return this.Steer(ship, picture.Tracks.find(t => this.Matches(t)));
     }
 
     /** One decision on what our picture shows of the pursued track now (undefined: no longer held). */
@@ -150,13 +149,24 @@ export class Pursuit
 
     public static MinimumRange(ship: SpaceShip): number
     {
-        const { stores, tubes } = ship.weapons;
         let floor = 1;
         for (const type of TORPEDO_TYPES)
         {
-            if (stores[type] <= 0 && !tubes.some(tube => tube.loaded === type)) continue;
+            if (ship.Bay.Aboard(type) <= 0) continue;
             floor = Math.max(floor, TorpedoCatalogue.Get(type, ship.blueprint.tubeSize).warhead.fragmentRadius_km);
         }
         return Math.ceil(floor);
+    }
+
+    public Clone(): Pursuit
+    {
+        const copy = new Pursuit(this.Track, this.Range_km, this.Reference);
+        copy._cruise = this._cruise.Clone();
+        copy._next = this._next;
+        copy._holding = this._holding;
+        copy._lastVelocity = structuredClone(this._lastVelocity);
+        copy._lastMean = structuredClone(this._lastMean);
+        copy._ended = this._ended;
+        return copy;
     }
 }

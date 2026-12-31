@@ -1,6 +1,7 @@
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, vec, type Vec2 } from '../../vec';
+import { REST_THRESHOLDS } from '../../physics/rest';
 import { FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView } from '../flightPilot';
-import { rocketBrakeEstimate, rocketBrakingDistance } from '../rocketBrake';
+import { brakingSpeed, rocketBrakeEstimate, rocketBrakingDistance } from '../rocketBrake';
 import { rateLimitedCoastTicks, type AxialCommand, type RateLimitedView } from './dynamics';
 import { axialRocketBrake } from './rocketBrake';
 import { ePilotKind } from '../enums';
@@ -17,22 +18,6 @@ interface AxisPush {
 
 function clamp(value: number, limit: number): number {
   return Math.max(-limit, Math.min(limit, value));
-}
-
-/** Seconds the nose needs before it can push along `direction`. */
-function turnTime(hull: Hull, direction: Vec2, dt: number): number {
-  return rateLimitedCoastTicks(hull.turnRate, angleOf(direction) - hull.heading, dt) * dt;
-}
-
-/** SIE stopping curve: current kick-drift plus future nodal braking gives
- * v'^2/(2a) + v'*(dt/2 + T) = x. */
-function curveSpeed(x: number, a: number, dt: number, turn: number): number {
-  const s = x;
-  const lag = dt / 2 + turn;
-  if (s <= 0 || !Number.isFinite(lag)) {
-    return 0;
-  }
-  return Math.sqrt(a * a * lag * lag + 2 * a * s) - a * lag;
 }
 
 /** The exact two-tick finish to rest on one axis, if both ticks fit the thrust AND push the same way. */
@@ -67,14 +52,14 @@ function axisPush(axis: Vec2, x: number, v: number, a: number, hull: Hull, dt: n
   const V = sign * v;
   const forward = scale(axis, sign);
   const backward = scale(axis, -sign);
-  const flip = rateLimitedCoastTicks(hull.turnRate, Math.PI, dt) * dt;
-  const brakeTurn = turnTime(hull, backward, dt);
-  const braking = curveSpeed(X, a, dt, brakeTurn);
+  const brakeTurn = rateLimitedCoastTicks(hull.turnRate, angleOf(backward) - hull.heading, dt);
+  const braking = brakingSpeed(X, a, dt, brakeTurn);
   if (V > braking) {
     return { accel: sign * clamp((braking - V) / dt, a), ready: -sign };
   }
-  const forwardTurn = turnTime(hull, forward, dt);
-  const accelerating = curveSpeed(X, a, dt, forwardTurn + flip);
+  const forwardTurn = rateLimitedCoastTicks(hull.turnRate, angleOf(forward) - hull.heading, dt);
+  const flip = rateLimitedCoastTicks(hull.turnRate, Math.PI, dt);
+  const accelerating = brakingSpeed(X, a, dt, forwardTurn + flip);
   if (V < accelerating) {
     return { accel: sign * clamp((accelerating - V) / dt, a), ready: sign };
   }
@@ -150,7 +135,9 @@ function trim(view: RateLimitedView, axis: Vec2, frame: GoalFrame, course: boole
     }
     return pointAndFire(view, axis, { accel: clamp(dot(sub(u, w), axis) / dt, full), ready: 0 }, dt);
   }
-  if (Math.abs(along) > hold || Math.abs(forward) > velocityHold) {
+  // The nozzle can be busy on the normal for many turns. A velocity
+  // acceptable on the arrival tick can still drift out of the hold by then.
+  if (Math.abs(along) > hold || Math.abs(forward) > Math.min(velocityHold, REST_THRESHOLDS.linearSpeed)) {
     return pointAndFire(view, axis, axisPush(axis, along, forward, full, view, dt, hold), dt);
   }
   return pointAndFire(view, normal, axisPush(normal, cross, drift, full, view, dt, hold), dt);
@@ -280,12 +267,14 @@ export class RateLimitedReactivePilot extends FlightPilot<RateLimitedView, Axial
       offset = sub(r, scale(axis, dot(r, axis)));
     }
     const distance = length(offset);
-    const hold = tolerances(view, goal, dt).pos / 2;
     const flip = rateLimitedCoastTicks(view.turnRate, Math.PI, dt) * dt;
     // Fine control starts within the distance a full-thrust ship crosses in one
     // turn, or immediately on a straight, already aligned STOP.
     const sideways = w.x * axis.y - w.y * axis.x;
-    if (!via && (!exitSpeed || this.onCourse) && !this.trimAxis &&
+    // At rest there is no momentum left to protect. Re-aim at the actual
+    // residual instead of trying to move a sub-resolution projection.
+    const atRest = !exitSpeed && length(w) === 0;
+    if (!via && (!exitSpeed || this.onCourse) && (!this.trimAxis || atRest) &&
         (distance <= view.accel * flip * flip || (!this.onCourse && Math.abs(sideways) <= tolerances(view, goal, dt).vel))) {
       this.trimAxis = axis;
       if (!this.onCourse && length(w) > 0) {
@@ -293,7 +282,8 @@ export class RateLimitedReactivePilot extends FlightPilot<RateLimitedView, Axial
       }
     }
     if (this.trimAxis) {
-      return trim(view, this.trimAxis, frame, this.onCourse, hold, tolerances(view, goal, dt).vel / 2, dt);
+      const tol = tolerances(view, goal, dt);
+      return trim(view, this.trimAxis, frame, this.onCourse, tol.pos / 2, tol.vel / 2, dt);
     }
 
     const brake = view.accel * PROFILE_FRACTION;
@@ -302,7 +292,7 @@ export class RateLimitedReactivePilot extends FlightPilot<RateLimitedView, Axial
       const gate = brakeRange(exitSpeed, view, scale(axis, -1), dt);
       speed = Math.sqrt(exitSpeed * exitSpeed + 2 * brake * Math.max(0, distance - gate));
     } else {
-      speed = curveSpeed(distance, brake, dt, 0);
+      speed = brakingSpeed(distance, brake, dt);
     }
     let wanted = scale(normalize(offset), speed);
     if (this.onCourse) {

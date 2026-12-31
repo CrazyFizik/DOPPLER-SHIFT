@@ -31,6 +31,29 @@ export class Waveform
         return LightSpeed_kms / (2 * rangeResolution_km);
     }
 
+    /** Pulse time–bandwidth product, τ·B: 1 for an unmodulated pulse, > 1 for a compressed chirp. */
+    public static TimeBandwidth(pulse_us: number, rangeResolution_km: number): number
+    {
+        return pulse_us * 1e-6 * Waveform.Bandwidth_Hz(rangeResolution_km);
+    }
+
+    /**
+     * Coherent processing interval (CPI) of a burst of `pulses` pulses spaced at `prf_Hz`, s:
+     * (n − 1) / PRF + τ from the leading edge of the first pulse to the trailing edge of the last
+     * (Skolnik, Introduction to Radar Systems). Reduces to τ for a single pulse.
+     */
+    public static CoherentTime_s(pulses: number, prf_Hz: number, pulse_us: number): number
+    {
+        const pulse_s = pulse_us * 1e-6;
+        return pulses > 1 && prf_Hz > 0 ? (pulses - 1) / prf_Hz + pulse_s : pulse_s;
+    }
+
+    /** Doppler resolution of a coherent search burst, λ / (2·T_CPI), km/s. */
+    public static SearchDopplerResolution_kms(band_GHz: number, pulses: number, prf_Hz: number, pulse_us: number): number
+    {
+        return Waveform.DopplerResolution_kms(band_GHz, Waveform.CoherentTime_s(pulses, prf_Hz, pulse_us));
+    }
+
     /** The Doppler shift of a radial speed on a carrier, 2v/λ, Hz (positive opening). */
     public static DopplerShift_Hz(radial_kms: number, band_GHz: number): number
     {
@@ -86,19 +109,28 @@ export class Waveform
         return Waveform.SincHalfPower / pulse_s;
     }
 
-    /** The highest PRF that leaves `range_km` unambiguous: c / 2R, Hz. */
+    /**
+     * The repetition rate that leaves `range_km` unambiguous: c / 2R, Hz. A search set repeats the
+     * code of its pulse train at this rate. The pulses inside the train follow the emission's own PRF.
+     */
     public static SearchPrf_Hz(range_km: number): number
     {
         return LightSpeed_kms / (2 * range_km);
     }
 
-    /**
-     * The search frame at an instrumented range, s: every beam position across the
-     * circle waits 2R/c for its echo before the beam moves on.
-     */
-    public static SearchFrame_s(beamWidth_deg: number, range_km: number): number
+    /** Beam positions covering a full 360° azimuth scan for a half-power beam of `beamWidth_deg`. */
+    public static BeamCount(beamWidth_deg: number): number
     {
-        return 360 / beamWidth_deg * 2 * range_km / LightSpeed_kms;
+        return 360 / beamWidth_deg;
+    }
+
+    /**
+     * The search frame at an instrumented range, s: in every beam position across the circle each of
+     * the beam's `pulses` waits 2R/c for its echo before the beam moves on.
+     */
+    public static SearchFrame_s(beamWidth_deg: number, pulses: number, range_km: number): number
+    {
+        return Waveform.BeamCount(beamWidth_deg) * pulses * 2 * range_km / LightSpeed_kms;
     }
 
     /** Doppler resolution of a coherent measurement lasting `time_s`: λ / 2T, km/s. */
@@ -113,11 +145,25 @@ export class Waveform
         return Waveform.Wavelength_km(band_GHz) * prf_Hz / 2;
     }
 
+    /** Unambiguous range of a uniform pulse train at `prf_Hz`, c / (2·PRF), km. */
+    public static UnambiguousRange_km(prf_Hz: number): number
+    {
+        return LightSpeed_kms / (2 * prf_Hz);
+    }
+
     /** The range an echo from `range_km` shows at this PRF: folded into the unambiguous interval, km. */
     public static FoldedRange_km(range_km: number, prf_Hz: number): number
     {
-        const unambiguous = LightSpeed_kms / (2 * prf_Hz);
+        const unambiguous = Waveform.UnambiguousRange_km(prf_Hz);
         return ((range_km % unambiguous) + unambiguous) % unambiguous;
+    }
+
+    /** Fraction of radial velocities rejected by a periodic MTI notch of half-width `halfWidth_kms` at `prf_Hz`. */
+    public static MtiBlindFraction(halfWidth_kms: number, prf_Hz: number, band_GHz: number): number
+    {
+        if (!(halfWidth_kms > 0) || !(prf_Hz > 0)) return 0;
+        const span = Waveform.RadialSpan_kms(prf_Hz, band_GHz);
+        return span > 0 ? Math.min(1, 2 * halfWidth_kms / span) : 1;
     }
 
     /** The radial speed a pulse-Doppler measurement shows: aliased into ±λ·PRF/4, km/s. */
@@ -142,6 +188,16 @@ export class Waveform
     {
         const delay = 2 * range_km / LightSpeed_kms * prf_Hz;
         return delay - Math.floor(delay) < duty;
+    }
+
+    /**
+     * What eclipsing costs a search set, dB. The receiver is blanked for the pulse share `duty` of the
+     * train. The stagger spreads that share evenly over all ranges, so an echo from any range keeps
+     * 1 − duty of its pulses.
+     */
+    public static EclipseLoss_dB(duty: number): number
+    {
+        return -10 * Math.log10(1 - duty);
     }
 
     /** sinc²(x) = ½ at x = 0.4429 (sin(πx)/(πx), solved numerically). */

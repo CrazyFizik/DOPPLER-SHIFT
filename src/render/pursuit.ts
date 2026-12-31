@@ -1,3 +1,5 @@
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import { strokeVisibleCirclePx } from './trackExtension';
@@ -15,7 +17,7 @@ export function drawPursuit(ctx: CanvasRenderingContext2D, cam: Camera, target: 
     if (!Number.isFinite(radius * 2 * Math.PI) || !Number.isFinite(center.x) || !Number.isFinite(center.y)) return;
 
     ctx.save();
-    ctx.strokeStyle = ctx.fillStyle = draft ? '#ffc474' : '#e8f4ff';
+    ctx.strokeStyle = ctx.fillStyle = draft ? Palette.Amber : Palette.White;
     ctx.lineWidth = 1;
     ctx.globalAlpha = 0.55;
     ctx.setLineDash([4, 6]);
@@ -45,7 +47,7 @@ export function drawPursuit(ctx: CanvasRenderingContext2D, cam: Camera, target: 
 
 function DrawCaption(ctx: CanvasRenderingContext2D, cam: Camera, center: Vec2, mark: Vec2, label: string): void
 {
-    ctx.font = 'bold 11px Consolas, monospace';
+    ctx.font = Typeface.Of(11, true);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const margin = ctx.measureText(label).width / 2 + 4;

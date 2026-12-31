@@ -15,6 +15,8 @@ interface DriveRatings {
   thrust: number;
   /** km/s */
   exhaustVelocity: number;
+  /** km/s². Commanded ceiling on main-drive acceleration; the drive's capability stays in `thrust`. */
+  accelLimit?: number;
 }
 
 /** M1 isolates translational guidance. It can apply any vector inside a circular thrust bound.
@@ -39,7 +41,7 @@ export class ConstantMassPoint extends FlightModel<VectorState, VectorCommand> {
     if (propellant <= 0) {
       return 0;
     }
-    return this.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -52,7 +54,9 @@ export class ConstantMassPoint extends FlightModel<VectorState, VectorCommand> {
 
   step(state: VectorState, command: VectorCommand, dt: number): FlightStep<VectorState> {
     const fullFlow = this.thrust / this.exhaustVelocity / 1000;
-    return stepVector(this.massLaw, fullFlow, state, command, dt, this.exhaustVelocity, this.integrationMethod);
+    // The acceleration ceiling caps the flow at the entry mass.
+    const flowLimit = Math.min(fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.exhaustVelocity);
+    return stepVector(this.massLaw, fullFlow, flowLimit, state, command, dt, this.exhaustVelocity, this.integrationMethod);
   }
 }
 
@@ -78,7 +82,7 @@ export class VariableMassPoint extends FlightModel<VectorState, VectorCommand> {
     if (propellant <= 0) {
       return 0;
     }
-    return this.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -91,7 +95,9 @@ export class VariableMassPoint extends FlightModel<VectorState, VectorCommand> {
 
   step(state: VectorState, command: VectorCommand, dt: number): FlightStep<VectorState> {
     const fullFlow = this.thrust / this.exhaustVelocity / 1000;
-    return stepVector(this.massLaw, fullFlow, state, command, dt, this.exhaustVelocity, this.integrationMethod);
+    // The acceleration ceiling caps the flow at the entry mass.
+    const flowLimit = Math.min(fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.exhaustVelocity);
+    return stepVector(this.massLaw, fullFlow, flowLimit, state, command, dt, this.exhaustVelocity, this.integrationMethod);
   }
 }
 
@@ -100,13 +106,14 @@ export class VariableMassPoint extends FlightModel<VectorState, VectorCommand> {
 function stepVector(
   massLaw: MassLaw,
   fullFlow: number,
+  flowLimit: number,
   state: VectorState,
   command: VectorCommand,
   dt: number,
   exhaustVelocity: number,
   method: eIntegrationMethod,
 ): FlightStep<VectorState> {
-  const { actuation, saturation } = allocateVectorActuation(state, command, dt, fullFlow, massLaw, exhaustVelocity);
+  const { actuation, saturation } = allocateVectorActuation(state, command, dt, flowLimit, massLaw, exhaustVelocity);
   const next = stepVectorPhysics(state, actuation, dt, massLaw, method);
   let throttle = 0;
   if (next.fuelUsed > 0) {

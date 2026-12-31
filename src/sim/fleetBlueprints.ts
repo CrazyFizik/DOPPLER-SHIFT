@@ -2,7 +2,8 @@ import { canCommission, SHIPS, type ShipBlueprint } from './blueprints';
 import ships from '../../data/ships.json';
 import { dataError, freezeData } from './data';
 import { SHIP_TYPES } from './ship/registry';
-import { eShipType, eCombatSlot, eNavy, eSide } from './ship/enums';
+import { eShipType, eCombatSlot, eFaction } from './ship/enums';
+import { factionSide } from './factions';
 
 const design = (id: string, at: string, designs = SHIPS): ShipBlueprint =>
   Object.hasOwn(designs, id) ? designs[id] : dataError('ships.json', at, `no ship "${id}"`);
@@ -18,13 +19,18 @@ const COMBAT_SLOT_TYPES = {
 } as const satisfies Record<eCombatSlot, readonly eShipType[]>;
 export const COMBAT_SLOTS: readonly eCombatSlot[] = Object.freeze(Object.values(eCombatSlot));
 
+/** The sides that commission warships from a project roster. */
+export const FLEET_FACTIONS = [eFaction.MartianRepublic, eFaction.SolarEmpire] as const;
+export type FleetFaction = (typeof FLEET_FACTIONS)[number];
+
 type ProjectRoster = Readonly<Record<eShipType, readonly ShipBlueprint[]>>;
 type CombatRoster = Readonly<Record<eCombatSlot, readonly ShipBlueprint[]>>;
 type RawRoster = Readonly<Record<string, unknown>>;
 
-function readRoster(navy: eNavy, raw: RawRoster, designs: typeof SHIPS): ProjectRoster {
+function readRoster(navy: FleetFaction, raw: RawRoster, designs: typeof SHIPS): ProjectRoster {
   const registered = new Set<string>();
-  const side = navy === eNavy.Imperial ? eSide.Blue : eSide.Red;
+  const side = factionSide(navy);
+  if (side === undefined) dataError('ships.json', `fleetProjects.${navy}`, 'side has no part in the scenario');
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) dataError('ships.json', `fleetProjects.${navy}`, 'expected a roster');
   for (const key of Object.keys(raw)) {
     if (!Object.hasOwn(SHIP_TYPES, key)) dataError('ships.json', `fleetProjects.${navy}.${key}`, 'unknown class');
@@ -57,15 +63,15 @@ function combatRoster(roster: ProjectRoster): CombatRoster {
   return combat;
 }
 
-export function readFleetProjects(raw: Readonly<Record<eNavy, RawRoster>>, designs: typeof SHIPS) {
+export function readFleetProjects(raw: Readonly<Record<FleetFaction, RawRoster>>, designs: typeof SHIPS) {
   for (const key of Object.keys(raw)) {
-    if (key !== eNavy.Imperial && key !== eNavy.Royal) dataError('ships.json', `fleetProjects.${key}`, 'unknown navy');
+    if (!(FLEET_FACTIONS as readonly string[]).includes(key)) dataError('ships.json', `fleetProjects.${key}`, 'unknown fleet');
   }
   const projects = {
-    [eNavy.Imperial]: readRoster(eNavy.Imperial, raw[eNavy.Imperial], designs),
-    [eNavy.Royal]: readRoster(eNavy.Royal, raw[eNavy.Royal], designs),
+    [eFaction.MartianRepublic]: readRoster(eFaction.MartianRepublic, raw[eFaction.MartianRepublic], designs),
+    [eFaction.SolarEmpire]: readRoster(eFaction.SolarEmpire, raw[eFaction.SolarEmpire], designs),
   };
-  const combatProjects = { [eNavy.Imperial]: combatRoster(projects[eNavy.Imperial]), [eNavy.Royal]: combatRoster(projects[eNavy.Royal]) };
+  const combatProjects = { [eFaction.MartianRepublic]: combatRoster(projects[eFaction.MartianRepublic]), [eFaction.SolarEmpire]: combatRoster(projects[eFaction.SolarEmpire]) };
   return freezeData({ projects, combatProjects });
 }
 
@@ -80,19 +86,19 @@ function selectProject(projects: readonly ShipBlueprint[], serial: number, path:
 }
 
 /** Commission the declared ship type by its one-based serial. */
-export function fleetProject(navy: eNavy, shipType: eShipType, serial: number): ShipBlueprint {
+export function fleetProject(navy: FleetFaction, shipType: eShipType, serial: number): ShipBlueprint {
   return selectProject(FLEET_PROJECTS[navy][shipType], serial, `${navy}.${shipType}`);
 }
 
 /** Adjacent serials cycle through commissioned designs without consuming RNG; empty slots fail explicitly. */
-export function fleetCombatProject(navy: eNavy, slot: eCombatSlot, serial: number): ShipBlueprint {
+export function fleetCombatProject(navy: FleetFaction, slot: eCombatSlot, serial: number): ShipBlueprint {
   return selectProject(FLEET_COMBAT_PROJECTS[navy][slot], serial, `${navy}.${slot}`);
 }
 
 export const PIKE_BLUEPRINT = design('pike', 'ships.pike');
 export const SENTINEL_BLUEPRINT = design('sentinel', 'ships.sentinel');
 
-/** The lead project of each commissioned Royal type, used by historical scenarios and fleet comparisons. */
-export const ROYAL_FLEET: Readonly<Partial<Record<eShipType, ShipBlueprint>>> = Object.freeze(Object.fromEntries(
-  Object.entries(FLEET_PROJECTS[eNavy.Royal]).filter(([, projects]) => projects.length).map(([type, projects]) => [type, projects[0]]),
+/** The lead project of each commissioned Earth type, used by historical scenarios and fleet comparisons. */
+export const EMPIRE_FLEET: Readonly<Partial<Record<eShipType, ShipBlueprint>>> = Object.freeze(Object.fromEntries(
+  Object.entries(FLEET_PROJECTS[eFaction.SolarEmpire]).filter(([, projects]) => projects.length).map(([type, projects]) => [type, projects[0]]),
 ));

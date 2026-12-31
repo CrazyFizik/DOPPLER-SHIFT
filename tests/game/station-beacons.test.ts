@@ -6,11 +6,13 @@ import { expect, test } from 'vitest';
 import { createSectorRun } from '../../src/game/sector';
 import { KESTREL_BLUEPRINT } from '../../src/sim/blueprints';
 import { eObjectKind } from '../../src/sim/sensors/enums';
-import { bistaticSnrPerM2 } from '../../src/sim/sensors/radarEquation';
-import { detectionProbability, thresholdFor } from '../../src/sim/sensors/signature';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import { LinkMargin } from '../../src/sim/sensors/LinkMargin';
+import { RadarEquation } from '../../src/sim/sensors/radar/RadarEquation';
+import { SensorSuite } from '../../src/sim/sensors/catalog/SensorSuite';
+import { Detection } from '../../src/sim/sensors/signals/Detection';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
 import { beaconIllumination } from '../../src/sim/ship/encounter';
-import { hullRcs } from '../../src/sim/sensors/classifier';
+import { Signature } from '../../src/sim/sensors/signals/Signature';
 
 test('every charted station carries one beacon, New Khiva included', () => {
   const run = createSectorRun(undefined, 3);
@@ -21,8 +23,8 @@ test('every charted station carries one beacon, New Khiva included', () => {
 
 /** Burevestnik beam-on, lit by the beacon from `lit_km`, heard by a PCL receiver `heard_km` away: Pd of one look. */
 function pd(lit_km: number, heard_km: number): number {
-  const snr = bistaticSnrPerM2(beaconIllumination(), lit_km, heard_km) * hullRcs(KESTREL_BLUEPRINT);
-  return detectionProbability(snr, thresholdFor(SENSOR_TUNING.radar.pfa));
+  const snr = RadarEquation.BistaticSnrPerM2(beaconIllumination(), lit_km, heard_km) * Signature.HullRcs(KESTREL_BLUEPRINT);
+  return Detection.Probability(snr, Detection.Threshold(SensorTuning.radar.pfa));
 }
 
 /** The beacon-to-ship distance where Pd falls to 0.5. */
@@ -35,20 +37,25 @@ function halfPd(heard: (lit_km: number) => number): number {
   return low;
 }
 
-test('the beacon exposes Burevestnik to a receiver at the station near 2,300 km, and to one 10,000 km off within about 540 km', () => {
-  const atStation = halfPd((lit) => lit);
-  const farReceiver = halfPd(() => 10_000);
-  expect(atStation).toBeGreaterThan(2_300 * 0.9);
-  expect(atStation).toBeLessThan(2_300 * 1.1);
-  expect(pd(3_000, 3_000)).toBeLessThan(0.5);
-  expect(farReceiver).toBeGreaterThan(540 * 0.9);
-  expect(farReceiver).toBeLessThan(540 * 1.1);
+test('the beacon exposes Burevestnik near its base only', () => {
+  // As far from the beacon as its watcher is, beam-on, and to a watcher at the edge of hearing.
+  const alongside = halfPd((lit) => lit);
+  const edge = halfPd(() => 2_500);
+  expect(alongside).toBeGreaterThan(1_300 * 0.9);
+  expect(alongside).toBeLessThan(1_300 * 1.1);
+  expect(edge).toBeGreaterThan(680 * 0.9);
+  expect(edge).toBeLessThan(680 * 1.1);
+});
+
+test('a watcher loses the direct pulse near 2,650 km from the beacon and with it every echo', () => {
+  const margin = (distance_km: number) => LinkMargin.Direct(distance_km, beaconIllumination().power, SensorSuite.Models.pcl77.directReceiver!, 1);
+  expect(LinkMargin.Heard(margin(2_300))).toBeGreaterThan(0.8);
+  expect(LinkMargin.Heard(margin(2_650))).toBeCloseTo(0.5, 1);
+  expect(LinkMargin.Heard(margin(3_500))).toBeLessThan(0.1);
+  expect(LinkMargin.Heard(margin(10_000))).toBeLessThan(1e-3);
 });
 
 test('the opening encounter, 30,000-34,000 km from New Khiva, is outside the beacon reach', () => {
-  // Lit 30,000 km from the beacon and heard by a ship of the encounter at its ranges, or by the
-  // station. Bistatic: only a receiver within about 180 km of the ship would see it.
   expect(pd(30_000, 1_000)).toBeLessThan(0.01);
-  expect(pd(30_000, 180)).toBeGreaterThan(0.3);
   expect(pd(30_000, 30_000)).toBeLessThan(1e-3);
 });

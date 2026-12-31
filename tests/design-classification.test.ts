@@ -59,7 +59,7 @@ test('size and license follow hull type, including the Small and Private fallbac
   expect([7499, 7500, 24999, 25000].map(m => estimateSize(m, eDesignShipType.Starcruiser)))
     .toEqual([eDesignSize.Small, eDesignSize.Light, eDesignSize.Light, eDesignSize.Heavy]);
   expect(estimateSize(30000, eDesignShipType.Starfighter)).toBe(eDesignSize.Small);
-  expect(estimateLicense(eDesignHull.Cruiser)).toBe(eOperatingLicense.Royal);
+  expect(estimateLicense(eDesignHull.Cruiser)).toBe(eOperatingLicense.Authority);
   for (const hull of [eDesignHull.Destroyer, eDesignHull.Frigate, eDesignHull.Corvette, eDesignHull.MissileBoat, eDesignHull.TorpedoBoat])
     expect(estimateLicense(hull)).toBe(eOperatingLicense.Military);
   for (const hull of [eDesignHull.PatrolShip, eDesignHull.PatrolBoat, eDesignHull.Carrier, eDesignHull.Battleship])
@@ -72,7 +72,7 @@ test('a design assessment recomputes the range, rank and flag and respects assig
   const forced = classifyHullDesign(ship, DEFAULT_DESIGN_TAGS, true);
   expect(forced).toEqual({
     span_m: 150, speedIndex: 25, rangeIndex: 1600, range: BlueWater, rank: 1, flag: eDesignFlag.D, shipType: eDesignShipType.Starcruiser,
-    hull: eDesignHull.Cruiser, sizeType: eDesignSize.Light, prefix: eDesignPrefix.CL, license: eOperatingLicense.Royal, modelDesignation: 'CL-21',
+    hull: eDesignHull.Cruiser, sizeType: eDesignSize.Light, prefix: eDesignPrefix.CL, license: eOperatingLicense.Authority, modelDesignation: 'CL-21',
   });
   expect(classifyHullDesign(ship)).toEqual({
     ...forced, ...DEFAULT_DESIGN_TAGS, modelDesignation: 'PB-21',

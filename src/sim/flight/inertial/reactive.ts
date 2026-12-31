@@ -1,7 +1,9 @@
 import { add, angleOf, dot, fromAngle, length, normalize, scale, sub, vec, type Vec2 } from '../../vec';
+import { REST_THRESHOLDS } from '../../physics/rest';
 import { atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, FlightPilot, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type LegEstimate, type RouteView, type VectorView } from '../flightPilot';
-import { rocketBrakingDistance } from '../rocketBrake';
+import { brakingSpeed, rocketBrakingDistance } from '../rocketBrake';
 import { inertialAlignsAtEntry, inertialCoastTicks } from './actuator';
+import { TerminalImpulse } from '../TerminalImpulse';
 import type { InertialCommand, InertialView } from './dynamics';
 import { inertialBrakeEstimate, inertialRocketBrake } from './rocketBrake';
 import { ePilotKind } from '../enums';
@@ -25,33 +27,22 @@ function yawTime(angle: number, rate: number, alpha: number): number {
 }
 
 /** Price complete dark SIE steps until the current nose can supply this fixed bearing. */
-function slew(view: Observed, direction: Vec2, dt: number): number {
+function slewTicks(view: Observed, direction: Vec2, dt: number): number {
   if (view.heading === undefined || view.angularAccel === undefined || view.turnRate === undefined) {
     return 0;
   }
-  return dt * inertialCoastTicks({
+  return inertialCoastTicks({
     heading: view.heading, angVel: view.angVel ?? 0,
     angularAccel: view.angularAccel, turnRate: view.turnRate,
   }, angleOf(direction), 0, dt);
 }
 
 function brakeRange(speed: number, view: Observed, backward: Vec2, dt: number): number {
-  const turn = slew(view, backward, dt);
+  const turn = slewTicks(view, backward, dt) * dt;
   if (view.exhaustVelocity !== undefined) {
     return speed * turn + rocketBrakingDistance(speed, view.accel, view.exhaustVelocity, 0, dt);
   }
   return speed * (turn + speed / (2 * view.accel));
-}
-
-/** SIE spends v' dt now; the nodal braking curve contributes v'²/(2a) - v' dt/2.
- * This local envelope is approximate between integer braking counts; the finish below is exact. */
-function curve(range: number, a: number, lag: number, dt: number): number {
-  const d = Math.max(0, range);
-  const cost = a * (lag + dt / 2);
-  if (d === 0 || !Number.isFinite(cost)) {
-    return 0;
-  }
-  return 2 * a * d / (Math.sqrt(cost * cost + 2 * a * d) + cost);
 }
 
 /** A fixed-axis correction waits for entry alignment; slewing must not create side thrust. */
@@ -100,12 +91,12 @@ function settle(view: InertialView, axis: Vec2, error: number, velocity: number,
   const v = sign * velocity;
   const ahead = scale(axis, sign);
   const back = scale(axis, -sign);
-  const brake = curve(r, a, slew(view, back, dt), dt);
+  const brake = brakingSpeed(r, a, dt, slewTicks(view, back, dt));
   if (v > brake) {
     return pointAndFire(view, bounded(sign * (brake - v) / dt), dt);
   }
-  const flip = yawTime(Math.PI, view.turnRate, view.angularAccel);
-  const accelerate = curve(r, a, slew(view, ahead, dt) + flip, dt);
+  const flip = inertialCoastTicks({ ...view, heading: 0, angVel: 0 }, Math.PI, 0, dt);
+  const accelerate = brakingSpeed(r, a, dt, slewTicks(view, ahead, dt) + flip);
   if (v < accelerate) {
     return pointAndFire(view, bounded(sign * (accelerate - v) / dt), dt);
   }
@@ -241,11 +232,9 @@ export class InertialReactivePilot extends FlightPilot<InertialView, InertialCom
     // A last reachable impulse can already meet both tolerances, even when rounding
     // puts its end just past the target. Avoid slewing 180 degrees for that residual.
     const speedDebt = length(w);
-    if (exit === 0 && speedDebt > 0 && speedDebt <= view.accel * dt) {
-      const push = scale(w, -1 / dt);
-      if (length(r) <= tol.pos && inertialAlignsAtEntry(view, angleOf(push), undefined, 0, dt)) {
-        return { accel: push };
-      }
+    if (exit === 0 && speedDebt > 0) {
+      const push = TerminalImpulse.Inertial(view, goal, dt);
+      if (push) return { accel: push };
     }
     const flip = yawTime(Math.PI, view.turnRate, view.angularAccel);
     const via = goal.via && exit > 0;
@@ -259,7 +248,10 @@ export class InertialReactivePilot extends FlightPilot<InertialView, InertialCom
     // Keep building forward speed through the corner. Capturing the lateral coordinate
     // alone while headway is still near zero would take the ship out and back on one line.
     const canTrim = !exit || (this.onCourse && dot(w, axis) >= exit - view.accel * flip);
-    if (!via && canTrim && !this.terminal && (range <= trimRange || straight)) {
+    // Once both components are at rest, take the remaining error on a
+    // fresh axis. A tiny projection on the old line may be unresolvable.
+    const atRest = !exit && speedDebt === 0;
+    if (!via && canTrim && (!this.terminal || atRest) && (range <= trimRange || straight)) {
       if (!this.onCourse && length(w) > 0) {
         this.terminal = normalize(w);
       } else {
@@ -281,13 +273,14 @@ export class InertialReactivePilot extends FlightPilot<InertialView, InertialCom
       // a lateral correction cannot carry the ship beyond the final braking point.
       const along = dot(r, line);
       const forward = dot(w, line);
-      if (Math.abs(along) > tol.pos / 3 || Math.abs(forward) > tol.vel / 3) {
+      // Arrest the first axis before spending a slew and a burn on the second.
+      if (Math.abs(along) > tol.pos / 3 || Math.abs(forward) > Math.min(tol.vel / 3, REST_THRESHOLDS.linearSpeed)) {
         return settle(view, line, along, forward, tol.pos / 4, dt);
       }
       return settle(view, normal, cross, drift, tol.pos / 4, dt);
     }
     const brake = view.accel / 2;
-    let speed = curve(range, brake, 0, dt);
+    let speed = brakingSpeed(range, brake, dt);
     if (via) {
       // A changing nose must not move the speed envelope under the ship while it slews.
       // Use the length of the earliest nominal gate (a full flip), then switch on the
@@ -319,8 +312,10 @@ export class InertialReactivePilot extends FlightPilot<InertialView, InertialCom
           }
           this.slowing = true;
         }
-        if (closing > exit) {
-          const usable = remaining - closing * slew(view, backward, dt);
+        // Use the same passage interval from either side. A final rounding
+        // above exit speed must not spend an entire tick facing aft.
+        if (closing > exit + tol.vel) {
+          const usable = remaining - closing * slewTicks(view, backward, dt) * dt;
           let needed = view.accel;
           if (usable > 0) {
             needed = (closing - exit) * (closing + exit) / (2 * usable);
@@ -366,6 +361,11 @@ export class InertialReactivePilot extends FlightPilot<InertialView, InertialCom
         inbound = normalize(sub(goal.pos, view.pos));
       }
       return this.dryEstimate(view, goal, inbound, dt);
+    }
+    if (length(goalFrame(view, goal).u) === 0)
+    {
+        const single = TerminalImpulse.Inertial(view, goal, dt);
+        if (single) return { ticks: 1, deltaV: length(single) * dt };
     }
     if ((!same || this.brakeWait !== undefined) && length(goalFrame(view, goal).u) === 0) {
       let wait: number | undefined;

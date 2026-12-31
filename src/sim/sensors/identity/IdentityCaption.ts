@@ -1,4 +1,4 @@
-import { SENSOR_TUNING } from '../tuning';
+import { SensorTuning } from '../SensorTuning';
 import type { RivalEvidence } from './RivalEvidence';
 
 export interface IAnswer<T>
@@ -32,14 +32,13 @@ export class IdentityCaption<T>
         return Array.from(groups, ([value, indices]) => ({ Value: value, Indices: indices }));
     }
 
-    /** Withdraw a disputed caption as soon as it loses its majority. */
-    public get Value(): T | null { return this._support > 0.5 ? this._value : null; }
+    public get Value(): T | null { return this._value; }
     public get Support(): number { return this._support; }
     public get Firm(): boolean { return this._firm; }
 
     public Review(model: RivalEvidence): void
     {
-        const { show, firm } = SENSOR_TUNING.classifier;
+        const { show, firm } = SensorTuning.classifier;
         let leader: IAnswer<T> | null = null;
         let best = 0;
         for (const answer of this._answers)
@@ -51,19 +50,27 @@ export class IdentityCaption<T>
             best = p;
             leader = answer;
         }
-        if (!leader)
+        if (leader && best >= show)
         {
-            this._firm = false;
-            this._support = 0;
-            return;
-        }
-        if (this._value === null) this._support = best;
-        if (this._value !== leader.Value && best >= show && (this._value === null || model.Stable(leader.Indices)))
-        {
+            const retained = this._firm && this._value === leader.Value;
             this._value = leader.Value;
             this._support = best;
-            this._firm = false;
+            this._firm = retained || best >= firm;
+            return;
         }
-        this._firm = this._value === leader.Value && best >= (this._firm ? show : firm);
+        this._firm = false;
+        if (this._value !== null && this._support > 0.5) return;
+        this._value = null;
+        this._support = best;
+    }
+
+    public Clone(): IdentityCaption<T>
+    {
+        // The selected value must still be one of the same immutable answers.
+        const copy = new IdentityCaption(this._answers);
+        copy._value = this._value;
+        copy._support = this._support;
+        copy._firm = this._firm;
+        return copy;
     }
 }

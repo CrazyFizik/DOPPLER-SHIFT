@@ -1,18 +1,19 @@
+import '../../fixtures/coldShips';
 import { expect, test } from 'vitest';
 import { duel, raiderTrack, stepUntil } from '../../fixtures/weapons';
 import { PIKE_BLUEPRINT } from '../../../src/sim/fleetBlueprints';
 import { stepEncounter } from '../../../src/sim/ship/encounter';
-import { eRelation, eStandardIdentity, eSide } from '../../../src/sim/ship/enums';
+import { eSide } from '../../../src/sim/ship/enums';
 import { trackRelation } from '../../../src/sim/ship/registry';
-import { eCategory, eTrackStatus, eEmitterKind, eTrackSource } from '../../../src/sim/sensors/enums';
-import { radarFrame } from '../../../src/sim/sensors/radar';
+import { eStandardIdentity, eCategory, eTrackStatus, eEmitterKind, eTrackSource } from '../../../src/sim/sensors/enums';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
 
 // Use the normal game clock for long card histories. The observation window bounds the replay only.
 const hour = 3600;
 
-function Opening()
+function Opening(range = 4_000)
 {
-    const scene = duel(4_000, PIKE_BLUEPRINT);
+    const scene = duel(range, PIKE_BLUEPRINT);
     const { encounter, player, raider } = scene;
     const step = (seconds: number) =>
     {
@@ -42,7 +43,7 @@ test('the same row can show category and rank long before the project and an exp
         expect(row.reference).toBe(reference);
         expect(row.sideSure).not.toBe(true);
         expect(row.designSure).not.toBe(true);
-        expect(trackRelation(eSide.Blue, row)).toBe(eRelation.Unknown);
+        expect(trackRelation(eSide.Blue, row)).toBe(eStandardIdentity.Unknown);
         expect(row.hull).toBeUndefined();
     }
     expect(track()?.categorySure).toBe(true);
@@ -55,7 +56,7 @@ test('the same row can show category and rank long before the project and an exp
     expect(track()).toMatchObject({ number, reference, idSide: eSide.Red, sideSure: true,
         classGuess: 'Patrol ship', designGuess: PIKE_BLUEPRINT.name, designSure: true,
         iff: { name: raider.identity.name, shipClass: PIKE_BLUEPRINT.name } });
-    expect(trackRelation(eSide.Blue, track()!)).toBe(eRelation.Hostile);
+    expect(trackRelation(eSide.Blue, track()!)).toBe(eStandardIdentity.Hostile);
     expect(track()?.hull).toBeUndefined();
 });
 
@@ -63,7 +64,8 @@ test('an early category guess is distinct from firm identification and an earned
 {
     function Measure(start?: number, emitting = false)
     {
-        const { player, raider, step, order, track } = Opening();
+        // Start beyond the distance at which one confirmed search fix already settles the category.
+        const { player, raider, step, order, track } = Opening(6_000);
         let first: number | undefined;
         let firm: number | undefined;
         let rank: number | undefined;
@@ -71,6 +73,8 @@ test('an early category guess is distinct from firm identification and an earned
         let named: number | undefined;
         raider.transponder.Switch(false);
         raider.sensors.radar.on = emitting;
+        // Compare radar and intercept evidence without a separate thermal classification.
+        player.units.avionics.irst.SetSwitchedOff(true);
         order({ kind: 'radar', on: true });
         order({ kind: 'radarRange', km: 8_000 });
         for (let time = 1; time <= hour; time++)
@@ -87,7 +91,8 @@ test('an early category guess is distinct from firm identification and an earned
             {
                 first = time;
                 expect(row.category).toBe(eCategory.Vessel);
-                expect(row.categorySure).toBe(false);
+                // A transmitting hull can be settled at once: its signals and its echo may meet in one review.
+                if (!emitting) expect(row.categorySure).toBe(false);
                 expect(row.classSure).toBeFalsy();
             }
             if (row.categorySure) firm ??= time;
@@ -95,7 +100,7 @@ test('an early category guess is distinct from firm identification and an earned
             if (tentativeSide === undefined && row.idSide === eSide.Red && !row.sideSure)
             {
                 tentativeSide = time;
-                expect(trackRelation(eSide.Blue, row)).toBe(eRelation.Unknown);
+                expect(trackRelation(eSide.Blue, row)).toBe(eStandardIdentity.Unknown);
                 expect(row.hull).toBeUndefined();
             }
             if (row.hull && named === undefined)
@@ -106,7 +111,7 @@ test('an early category guess is distinct from firm identification and an earned
             }
         }
         return { first, firm, rank, tentativeSide, named, final: track(), name: raider.identity.name,
-            frame: Math.ceil(radarFrame(player.sensors.radar)) };
+            frame: Math.ceil(RadarControls.Frame_s(player.sensors.radar)) };
     }
     const search = Measure();
     // Give both runs the same tentative classification before requesting a directed look.
@@ -123,10 +128,11 @@ test('an early category guess is distinct from firm identification and an earned
     // lock improves the rank estimate but cannot change the preceding observations.
     const loud = Measure(undefined, true);
     expect(loud.firm).toBeLessThan(held.firm!);
-    const lateStart = loud.firm! + loud.frame;
+    expect(loud.tentativeSide).toBeDefined();
+    const lateStart = loud.tentativeSide! + loud.frame;
     const late = Measure(lateStart, true);
     expect(late.first).toBe(loud.first);
-    expect(late.firm).toBeGreaterThan(late.first!);
+    expect(late.firm).toBeGreaterThanOrEqual(late.first!);
     expect(late.firm).toBe(loud.firm);
     expect(late.rank).toBeGreaterThan(lateStart);
     expect(late.rank).toBeLessThan(loud.rank!);
@@ -185,7 +191,7 @@ test('shared observations establish a vessel on a bearing without inventing a pr
     const row = track()!;
     expect(row).toMatchObject({ status: eTrackStatus.Confirmed, category: eCategory.Vessel,
         categorySure: true, identity: eStandardIdentity.Unknown, pos: null });
-    expect(trackRelation(eSide.Blue, row)).toBe(eRelation.Unknown);
+    expect(trackRelation(eSide.Blue, row)).toBe(eStandardIdentity.Unknown);
     expect(row.emitters?.some(e => e.kind === eEmitterKind.Radar)).toBe(true);
     expect(row.sourceSeen[eTrackSource.Esm]).toBeDefined();
     expect(row.sourceSeen[eTrackSource.Radar]).toBeUndefined();

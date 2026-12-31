@@ -1,5 +1,6 @@
 import { add, length, sub, type Vec2 } from '../../sim/vec';
 import { Cruise } from '../../sim/ai/cruise';
+import { DefenceSearch } from '../../sim/ai/DefenceSearch';
 import { DecisionClock, SIM_DT } from '../../sim/clock';
 import type { Controller, Order, SpaceShip } from '../../sim/ship/spaceShip';
 import type { Assignment } from './Assignment';
@@ -9,6 +10,7 @@ import { Passage } from './Passage';
 export class CivilCaptain
 {
     private readonly _cruise = new Cruise();
+    private readonly _defenceSearch = new DefenceSearch();
     private static readonly DecisionSeconds = 5;
     private readonly _clock = new DecisionClock(CivilCaptain.DecisionSeconds);
     private _task: Assignment | null = null;
@@ -16,7 +18,7 @@ export class CivilCaptain
 
     public get Task(): Assignment | null { return this._task; }
     public get Joined(): boolean { return this._convoy !== null; }
-    public get Helm(): Controller { return { orders: (ship, dt) => this.Fly(ship, dt) }; }
+    public get Helm(): Controller { return { orders: (ship, dt) => this._defenceSearch.Review(ship, this.Fly(ship, dt)) }; }
 
     public Command(order: Assignment | null): void
     {
@@ -42,7 +44,7 @@ export class CivilCaptain
             const { pos, vel } = carrier.helm.s;
             const range = length(sub(pos, ship.helm.s.pos));
             // With no live motion sample the escort can still fly the agreed leg to the berth.
-            if (!carrier.weapons.destroyed && carrier.units.avionics.comms.Reaches(ship.units.avionics.comms, range))
+            if (!carrier.Destroyed && carrier.units.avionics.comms.Reaches(ship.units.avionics.comms, range))
             {
                 return [{ kind: 'station', leader: carrier.id, point: add(pos, offset), velocity: { ...vel },
                     speed, interval: CivilCaptain.DecisionSeconds }];

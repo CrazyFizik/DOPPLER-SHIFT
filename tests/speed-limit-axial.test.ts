@@ -53,6 +53,20 @@ it('keeps turning towards the requested burn when the speed cap cuts all thrust'
   expect(step.throttle).toBe(0);
 });
 
+it('shortens the last oblique acceleration pulse without diverting the main engine into a lateral turn', () =>
+{
+  const ship = createFlightState(eFlightModelId.M8, ePilotKind.BangBang);
+  ship.s.heading = -Math.PI / 6;
+  ship.s.vel = vec(0.9999, 0);
+  const burn = fromAngle(ship.s.heading, ship.flight.view(ship.s).accel);
+  const step = ship.flight.step(ship.s, goal, 1, {
+    index: 0, limit: 1, active: false, command: { accel: burn, dampRotation: true },
+  });
+  expect(length(step.state.vel)).toBeCloseTo(1, 12);
+  expect(step.state.heading).toBeCloseTo(ship.s.heading, 12);
+  expect(step.rcsTranslation).toBeCloseTo(0, 10);
+});
+
 it('leaves a future burn intact during a scheduled dark slew tick', () => {
   const command = { accel: vec(0.002, 0.001), ticks: 1 };
   expect(limitCommand(command, vec(1, 0), 1, control)).toBe(command);

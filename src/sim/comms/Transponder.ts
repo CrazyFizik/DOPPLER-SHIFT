@@ -1,5 +1,5 @@
 import type { IffReply } from '../ship/registry';
-import { SENSOR_TUNING } from '../sensors/tuning';
+import { SensorTuning } from '../sensors/SensorTuning';
 import type { Vec2 } from '../vec';
 
 /**
@@ -45,7 +45,7 @@ export class Transponder
 
     public static IsCurrent(sent: number, time: number): boolean
     {
-        return time >= sent && time - sent <= SENSOR_TUNING.iff.burst_s;
+        return time >= sent && time - sent <= SensorTuning.iff.burst_s;
     }
 
     /** The reply on the air at `time`: the last one, for the burst's length; otherwise none. */
@@ -53,5 +53,13 @@ export class Transponder
     {
         const reply = this._reply;
         return reply !== null && this._on && Transponder.IsCurrent(reply.Time, time) ? reply : null;
+    }
+
+    public Clone(): Transponder
+    {
+        const copy = new Transponder();
+        copy._on = this._on;
+        if (this._reply) copy.Answer(this._reply.Time, this._reply.Pos, this._reply.Vel, { ...this._reply.Identity });
+        return copy;
     }
 }

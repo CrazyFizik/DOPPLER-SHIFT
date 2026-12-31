@@ -1,6 +1,6 @@
 import type { Environment, SpaceObject } from './environment';
 import { eObjectKind, eSpectralClass } from './sensors/enums';
-import type { Signature } from './sensors/signature';
+import type { ISignature } from './sensors/signals/Signature';
 import { dustIntensity } from './ship/thermalSignature';
 import { add, fromAngle, scale, type Vec2 } from './vec';
 
@@ -23,9 +23,9 @@ export class ActiveAsteroid
     private readonly _bodyId: number;
     private readonly _normal: Vec2;
     private readonly _episode: IParticleEjection;
-    private _cloud: Signature | null = null;
+    private _cloud: ISignature | null = null;
 
-    public constructor(body: Readonly<SpaceObject>, episode: IParticleEjection)
+    public constructor(body: Pick<SpaceObject, 'kind' | 'id'>, episode: IParticleEjection)
     {
         if (body.kind !== eObjectKind.Asteroid) throw new TypeError('ActiveAsteroid requires an asteroid');
         this._bodyId = body.id;
@@ -43,7 +43,7 @@ export class ActiveAsteroid
         return this._episode.Start_s;
     }
 
-    public get Cloud(): Signature | null
+    public get Cloud(): ISignature | null
     {
         return this._cloud;
     }
@@ -81,5 +81,12 @@ export class ActiveAsteroid
             jammer: 0,
             drfm: null,
         };
+    }
+
+    public Clone(): ActiveAsteroid
+    {
+        const copy = new ActiveAsteroid({ id: this._bodyId, kind: eObjectKind.Asteroid }, { ...this._episode });
+        copy._cloud = structuredClone(this._cloud);
+        return copy;
     }
 }

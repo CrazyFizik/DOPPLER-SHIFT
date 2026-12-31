@@ -29,7 +29,7 @@ it('covers a real supply road after departure, with both local and deep surveys 
     expect(distance).toBeGreaterThanOrEqual(CERES.localRange[0]);
     depots.add(task.Offer.Label);
     expect(task.Covers(gate)).toBe(false);
-    const picket = c.Royal.Order(run.command.groups[0].id)!;
+    const picket = c.Empire.Order(run.command.groups[0].id)!;
     expect(task.Covers(picket.Offer.Point)).toBe(true);
     expect(task.CanComplete).toBe(false);
     if (distance <= CERES.localRange[1]) {
@@ -48,7 +48,7 @@ it('covers a real supply road after departure, with both local and deep surveys 
 });
 
 it('checks an inbound service road during the wait for a distant crossing and credits only the shorter watch', () => {
-  const run = createCeresRun(undefined, 2);
+  const run = createCeresRun(undefined, 45);
   const c = run.ceres;
   c.Request(eCeresRequest.Retask);
   c.Update(1);
@@ -81,9 +81,9 @@ it('checks an inbound service road during the wait for a distant crossing and cr
 });
 
 it('can cover a short approach after departure when a fresh shipment is too early for a mid-lane escort', () => {
-  const run = createCeresRun(undefined, 2);
+  const run = createCeresRun(undefined, 1);
   const c = run.ceres;
-  const hq = c.Imperial;
+  const hq = c.Republic;
   const ship = run.duel.player;
   const brief = { Id: run.playerGroup.id, Pos: { x: 0, y: 0 }, Project: ship.blueprint,
     Rating: 100, Speed: Passage.Speed(ship.blueprint), Direct: true, Fuel: 1, Detached: true, Recovering: false };
@@ -97,8 +97,9 @@ it('can cover a short approach after departure when a fresh shipment is too earl
 });
 
 it('keeps the late escort open until the named carrier reaches the arrival gate', () => {
-  // Homebound carrier past mid-passage with time to meet at the arrival gate.
-  const run = createCeresRun(undefined, 57);
+  // Homebound carrier past mid-passage with time to meet at the arrival gate. Few seeds open with a
+  // carrier that far along and still far enough from its gate.
+  const run = createCeresRun(undefined, 47);
   const c = run.ceres;
   c.Request(eCeresRequest.Retask);
   c.Update(1);
@@ -180,7 +181,7 @@ it('includes both ends of the local band and gives a longer watch just beyond it
   const [inner, outer] = CERES.localRange;
   for (const km of [inner, outer, outer + 1]) {
     const run = createCeresRun(undefined, 2);
-    const hq = run.ceres.Imperial;
+    const hq = run.ceres.Republic;
     for (const o of hq.Orders) hq.Close(o.Group, 1, false);
     const job = { Id: run.playerGroup.id, Pos: { x: 0, y: 0 }, Project: SHIPS.burevestnik, Direct: true,
       Fuel: 1, Rating: 100, Speed: Passage.Speed(SHIPS.burevestnik), Detached: true, Recovering: false };

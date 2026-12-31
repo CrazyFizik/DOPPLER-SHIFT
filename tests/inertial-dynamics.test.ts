@@ -81,22 +81,29 @@ test('an inertial slew respects authority, stays dark and reaches its burn with 
     const rate = model.maxTurnRate;
     // A capped rest-to-rest half-turn takes pi/rate + rate/alpha.
     const turnTicks = Math.ceil((Math.PI / rate + rate / alpha) / SIM_DT);
+    // A half-turn can finish on either side of the angle seam. Budget
+    // one rounding at the angle scale per update, and one at the rate
+    // scale for the difference of consecutive angular velocities.
+    const angleRoundoff = turnTicks * Number.EPSILON * Math.PI;
+    const rateRoundoff = Number.EPSILON * rate;
     const command = { accel: vec(-0.001, 0), spin: 0 };
     let state = rest(fuel);
     for (let i = 1; i <= turnTicks; i++) {
       const before = state;
       const result = model.step(before, { ...command, ticks: turnTicks - i }, SIM_DT);
       state = result.state;
-      expect(Math.abs(state.angVel)).toBeLessThanOrEqual(rate + 1e-9);
-      expect(Math.abs(state.angVel - before.angVel)).toBeLessThanOrEqual(alpha * SIM_DT + 1e-8);
+      expect(Math.abs(state.angVel)).toBeLessThanOrEqual(rate + rateRoundoff);
+      expect(Math.abs(state.angVel - before.angVel)).toBeLessThanOrEqual(alpha * SIM_DT + rateRoundoff);
       if (i < turnTicks) {
         expect(state.vel).toEqual(vec(0, 0));
         expect(state.propellant).toBe(fuel);
       } else {
         expect(result.throttle).toBeGreaterThan(0);
-        expect(state.heading).toBe(Math.PI);
+        expect(Math.abs(wrapAngle(before.heading - Math.PI))).toBeLessThanOrEqual(angleRoundoff);
+        expect(Math.abs(wrapAngle(state.heading - Math.PI))).toBeLessThanOrEqual(angleRoundoff);
         expect(state.vel.x).toBeCloseTo(-0.001 * SIM_DT, 14);
-        expect(state.angVel).toBeCloseTo(0, 8);
+        expect(Math.abs(state.vel.y)).toBeLessThanOrEqual(0.001 * SIM_DT * angleRoundoff);
+        expect(state.angVel).toBe(0);
       }
     }
   }

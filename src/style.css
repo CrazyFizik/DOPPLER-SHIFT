@@ -1,15 +1,19 @@
+/* Cascadia Mono, variable weight, the unchanged file of the Microsoft release. Licence beside it. */
+@font-face {
+  font-family: 'Cascadia Mono';
+  src: url('./fonts/CascadiaMono.woff2') format('woff2');
+  font-weight: 200 700;
+  font-display: swap;
+}
+
+/* The sixteen colours come from data/palettes.json: ui/displaySettings.ts sets --ground, --panel, --line,
+   --edge, --dim, --text, --bright, --echo, --white, --grey, --red, --amber, --blue, --violet, --magenta
+   and --teal. A style sheet mixes them and never writes a colour of its own. */
 :root {
-  --bg: #050a08;
-  --panel: #08110d;
-  --rule: #1c3326;
-  --phosphor: #b8ff6a;
-  --text: #9fd08a;
-  --dim: #4f7a52;
-  --label: #83a48b;
-  --accent: #e8f4ff;
-  --warn: #ffb347;
-  --alarm: #ff3b3b;
+  --head: color-mix(in srgb, var(--line) 35%, var(--panel));
+  --tint: color-mix(in srgb, var(--bright) 9%, var(--panel));
   color-scheme: dark;
+  scrollbar-color: var(--edge) var(--ground);
 }
 
 * {
@@ -22,7 +26,7 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
+  background: var(--ground);
   color: var(--text);
   font: 13px/1.4 'Cascadia Mono', Consolas, 'Courier New', monospace;
   overflow: hidden;
@@ -49,7 +53,7 @@ body {
   align-items: center;
   gap: 10px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   background: var(--panel);
   white-space: nowrap;
 }
@@ -81,7 +85,7 @@ body {
   flex-wrap: wrap;
   gap: 5px 16px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
@@ -92,14 +96,14 @@ body {
 }
 
 .tool-group + .tool-group {
-  border-left: 1px solid var(--rule);
+  border-left: 1px solid var(--line);
   padding-left: 12px;
 }
 
 .tool-label, .plot-scale, #hud-camera {
   font-size: 11px;
   letter-spacing: .04em;
-  color: var(--label);
+  color: var(--dim);
 }
 
 #hud-camera {
@@ -134,7 +138,7 @@ body {
   padding: 10px 12px;
 }
 #panel {
-  border-right: 1px solid var(--rule);
+  border-right: 1px solid var(--line);
   overflow: auto;
 }
 
@@ -143,7 +147,7 @@ button {
   font: inherit;
   color: var(--text);
   background: transparent;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--edge);
   min-height: 27px;
   padding: 2px 8px;
   cursor: pointer;
@@ -151,11 +155,11 @@ button {
 
 button:where(:enabled):hover {
   border-color: var(--dim);
-  color: var(--phosphor);
+  color: var(--bright);
 }
 
 button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--white);
   outline-offset: 2px;
 }
 
@@ -166,7 +170,7 @@ button:disabled {
 }
 
 button kbd {
-  color: var(--label);
+  color: var(--dim);
   font: inherit;
   font-size: 11px;
 }
@@ -181,7 +185,7 @@ button kbd::after { content: ']'; }
 }
 
 .instrument {
-  border: 1px solid var(--rule);
+  border: 1px solid var(--line);
   padding: 5px 8px;
 }
 
@@ -192,9 +196,9 @@ button kbd::after { content: ']'; }
 .section {
   font: inherit;
   margin: 12px 0 4px;
-  color: var(--label);
+  color: var(--dim);
   letter-spacing: 0.15em;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .section:first-child {
@@ -207,11 +211,11 @@ button kbd::after { content: ']'; }
 }
 
 .row span:last-child {
-  color: var(--phosphor);
+  color: var(--bright);
 }
 
 #hud-order {
-  color: var(--phosphor);
+  color: var(--bright);
 }
 
 .flight-options button {
@@ -233,7 +237,7 @@ button kbd::after { content: ']'; }
   border: 1px solid var(--dim);
 }
 
-.flight-picker::backdrop { background: rgb(3 9 6 / 75%); }
+.flight-picker::backdrop { background: color-mix(in srgb, var(--ground) 75%, transparent); }
 
 .flight-picker header {
   display: flex;
@@ -242,12 +246,12 @@ button kbd::after { content: ']'; }
   gap: 8px;
   margin-bottom: 12px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .flight-picker h2 {
   margin: 0;
-  color: var(--phosphor);
+  color: var(--bright);
   font-size: 14px;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -267,15 +271,15 @@ button kbd::after { content: ']'; }
   margin-left: auto;
 }
 
-#hud-nav-limit.power-down { color: #ff8c00; font-weight: 700; }
+#hud-nav-limit.power-down { color: var(--amber); font-weight: 700; }
 #hud-nav-limit.alarm { font-weight: 700; }
 
 #hud-phase.alarm, #hud-prop.alarm, #hud-dv.alarm, #hud-nav-limit.alarm {
-  color: var(--alarm);
+  color: var(--red);
 }
 
 #hud-phase.warn, #hud-route-fuel.warn, #hud-saturation.warn, #hud-dv.warn {
-  color: var(--warn);
+  color: var(--amber);
 }
 
 .buttons {
@@ -286,13 +290,13 @@ button kbd::after { content: ']'; }
 }
 
 button:is([aria-pressed="true"], [aria-pressed="mixed"]) {
-  border-color: var(--phosphor);
-  color: var(--bg);
-  background: var(--phosphor);
+  border-color: var(--bright);
+  color: var(--ground);
+  background: var(--bright);
 }
 
 button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
-  color: var(--bg);
+  color: var(--ground);
 }
 
 @media (max-width: 860px) {
@@ -307,7 +311,6 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
 }
 @media (max-width: 1050px) {
   .flight-id { display: contents; }
-  #hud-rwr { order: -2; }
   #hud-time { order: -1; }
   .callsign-slot { order: 1; }
 }
@@ -327,7 +330,7 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
 
 #sensor-station {
   padding: 8px 10px;
-  border-left: 1px solid var(--rule);
+  border-left: 1px solid var(--line);
   background: var(--panel);
   display: flex;
   flex-direction: column;
@@ -354,7 +357,7 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
 }
 .nav-contact-details > div { min-width: 0; }
 .nav-contact-details dt { color: var(--text); }
-.nav-contact-details dd { margin: 0; color: var(--phosphor); text-align: end; overflow-wrap: anywhere; }
+.nav-contact-details dd { margin: 0; color: var(--bright); text-align: end; overflow-wrap: anywhere; }
 .nav-contact-details .contact-iff dd { color: var(--contact-ink); }
 .nav-contact-details .contact-wide {
   grid-column: 1 / -1;
@@ -364,7 +367,8 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
 }
 .nav-contact-details .contact-wide + div:not(.contact-wide),
 .nav-contact-details .contact-wide + div:not(.contact-wide) + div { margin-top: 3px; }
-#hud-rwr { font-weight: bold; }
+/* Expand into the free space to the left. Keep the clock, call sign and warp keys still. */
+#hud-rwr { order: -2; font-weight: bold; }
 
 #sensor-station .contacts-section {
   display: flex;
@@ -373,8 +377,7 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
 }
 
 .contact[role="option"] { cursor: pointer; }
-.contact.selected { background: #15251c; outline: 1px solid currentColor; outline-offset: -1px; }
-.contact[role="option"] span:nth-child(5) { color: var(--accent); }
+.contact.selected { background: var(--tint); outline: 1px solid currentColor; outline-offset: -1px; }
 
 .contacts {
   flex: 1 1 auto;
@@ -382,58 +385,31 @@ button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
   overflow-y: auto;
 }
 
-.contact {
-  display: grid;
-  grid-template-columns: 3.6em 3.2em 3.2em 1fr 4em 3.2em;
-  gap: 0.4em;
-  white-space: nowrap;
-}
-
-.contact.head {
-  color: #5f7f63;
-  border-bottom: 1px solid #1f3a27;
-  margin-bottom: 2px;
-}
-
-.contact span:nth-child(4),
-.contact span:nth-child(5) {
-  text-align: right;
-}
-
 .contact.empty {
   display: block;
-  color: var(--label);
+  color: var(--dim);
 }
 
 #station-navigation .extended-detail { display: none; }
-#station-navigation .contact:not(.empty) {
-  grid-template-columns: minmax(3.4ch, .7fr) minmax(6ch, 1fr) minmax(9ch, 1.4fr);
-  align-items: baseline;
-  gap: 6px;
-  padding: 2px 3px;
-  font-size: 14px;
-}
-#station-navigation .contact.head { color: var(--label); font-size: 12px; }
-#station-navigation .contact > :last-child { text-align: right; }
 #station-navigation #hud-target { font-size: 13px; }
 #sensor-station .buttons, #weapon-systems .buttons { margin-top: 4px; gap: 4px; }
 #weapon-instruments .buttons button, #weapon-systems .buttons button { padding-inline: 6px; }
 #weapon-instruments .buttons b, #weapon-systems .buttons b { font-weight: 600; }
 #station-navigation .nav-command-group .buttons b { font-weight: inherit; }
-#hud-tube-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; margin: 3px 0; color: var(--label); }
-#hud-weapon-state { margin-top: 3px; color: var(--label); }
-#hud-fire.is-held { color: var(--bg); background: #ffd36a; border-color: #ffd36a; outline: 2px solid #ffd36a; outline-offset: 1px; }
-#hud-fire.is-held kbd { color: var(--bg); }
+#hud-tube-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; margin: 3px 0; color: var(--dim); }
+#hud-weapon-state { margin-top: 3px; color: var(--dim); }
+#hud-fire.is-held { color: var(--ground); background: var(--amber); border-color: var(--amber); outline: 2px solid var(--amber); outline-offset: 1px; }
+#hud-fire.is-held kbd { color: var(--ground); }
 
 /* ---- KEY PARAMETERS: the balance table (src/ui/parameterTable.ts) ---- */
 .parameter-dialog { width: min(1200px, 96vw); max-height: 90vh; overflow: auto; }
-.parameter-note { margin: 4px 0 10px; color: var(--label); }
+.parameter-note { margin: 4px 0 10px; color: var(--dim); }
 .parameter-dialog section { margin-bottom: 14px; }
-.parameter-dialog h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .15em; color: var(--phosphor); }
+.parameter-dialog h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .15em; color: var(--bright); }
 .parameter-dialog h3 small { margin-left: 8px; font-size: 11px; letter-spacing: normal; color: var(--dim); }
 .parameter-scroll { overflow-x: auto; }
 .parameter-dialog table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.parameter-dialog th, .parameter-dialog td { padding: 2px 8px; border: 1px solid var(--rule); text-align: right; white-space: nowrap; }
-.parameter-dialog th { color: var(--label); font-weight: 400; }
-.parameter-dialog td:first-child, .parameter-dialog th:first-child { text-align: left; color: var(--phosphor); }
+.parameter-dialog th, .parameter-dialog td { padding: 2px 8px; border: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.parameter-dialog th { color: var(--dim); font-weight: 400; }
+.parameter-dialog td:first-child, .parameter-dialog th:first-child { text-align: left; color: var(--bright); }
 .parameters-button { margin-top: 10px; width: 100%; }

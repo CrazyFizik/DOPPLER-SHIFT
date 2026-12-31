@@ -58,11 +58,11 @@ test('a coarser angle and unsupported RV are consistent across both cards and li
     {
         const values = Object.fromEntries(details.fields.map(row => [row.label, row.value]));
         expect(values).toMatchObject({
-            BRG: reading.Bearing, RNG: '50 km', RV: '—', CRS: reading.Course, SPD: reading.SpeedLabel,
+            BRG: reading.Bearing, RNG: '50 KM', RV: '—', CRS: reading.Course, SPD: reading.SpeedLabel,
         });
         expect(details.fields.find(field => field.label === 'BRG')?.title).toContain(reading.BearingStep + '°');
     }
-    expect(contactRows(view, 'navigation')[0].cells[2]).toBe('50 km');
+    expect(contactRows(view, 'navigation')[0].cells.slice(2)).toEqual([reading.Bearing, '50']);
     expect(contactRows(view, 'weapon')[0].cells.slice(1, 4)).toEqual([reading.Bearing, '50', '—']);
 });
 
@@ -78,26 +78,28 @@ test('a fixed error ellipse projects onto the current line of sight and the tran
     expect(across.Bearing).toBe('000°');
 });
 
-test('both cards prefer current declarations to a conflicting class guess and qualify the project estimate', () =>
+test('both cards prefer current declarations to a conflicting type guess and qualify the project estimate', () =>
 {
     const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
     const selection = { kind: 'track', number: 1 } as const;
     const reply = { side: eSide.Blue, prefix: eShipTypeCode.FS, pennant: 'F21', name: 'Echo', shipType: eShipType.Corvette };
-    const track = { ...sample, classGuess: 'Frigate', classSure: true, designGuess: 'Burevestnik', designSure: false };
+    const track = { ...sample, classGuess: 'Frigate', classSure: true, designGuess: 'Burevestnik-class corvette', designSure: false };
     for (const identity of [{ iff: reply }, { claim: { reply, time: 0 }, claimStale: false }])
     {
         const view = { ...shipView(player), tracks: [{ ...track, ...identity }] };
         const nav = navContactDetails(view, selection)!.fields;
         const wpn = wpnContactDetails(view, selection)!.fields;
-        expect(nav.find(f => f.label === 'NAME')?.value).toBe('F21 Echo');
+        expect(nav.find(f => f.label === 'NAME')?.value).toBe('F21 ECHO');
         expect(wpn.find(f => f.label === 'NAME')?.value).toBe('F21 ECHO');
-        expect(nav.find(f => f.label === 'CLS')).toMatchObject({ value: 'Corvette', title: 'Project estimate / Burevestnik?', stale: false });
-        expect(wpn.find(f => f.label === 'CLS')).toMatchObject({ value: 'FS', title: 'Project estimate / Burevestnik?', stale: false });
+        expect(nav.find(f => f.label === 'TYP')).toMatchObject({ value: 'CORVETTE', stale: false });
+        expect(wpn.find(f => f.label === 'TYP')).toMatchObject({ value: 'CORVETTE', stale: false });
+        expect(nav.find(f => f.label === 'CLS')).toMatchObject({ value: 'BUREVESTNIK-CLASS?', title: 'Project estimate / BUREVESTNIK-CLASS?', stale: false });
+        expect(wpn.find(f => f.label === 'CLS')).toMatchObject({ value: 'BUREVESTNIK-CLASS?', title: 'Project estimate / BUREVESTNIK-CLASS?', stale: false });
     }
-    expect(ContactReadout.ClassLabel({ ...track, designSure: true }, false).title).toBe('Project estimate / Burevestnik');
+    expect(ContactReadout.ProjectLabel({ ...track, designSure: true })).toMatchObject({ value: 'BUREVESTNIK-CLASS', title: 'Project estimate / BUREVESTNIK-CLASS' });
     const stale = { ...sample, claim: { reply, time: 0 }, claimStale: true };
-    expect(ContactReadout.ClassLabel(stale, true)).toMatchObject({ value: 'FS', stale: true });
-    expect(ContactReadout.ClassLabel({ ...stale, ...track }, true)).toMatchObject({ value: 'FF', stale: false });
+    expect(ContactReadout.TypeLabel(stale)).toMatchObject({ value: 'CORVETTE', stale: true });
+    expect(ContactReadout.TypeLabel({ ...stale, ...track })).toMatchObject({ value: 'FRIGATE', stale: false });
 });
 
 test('unknown velocity errors suppress the number and a sub-kilometre error does not read as zero', () =>
@@ -111,8 +113,8 @@ test('unknown velocity errors suppress the number and a sub-kilometre error does
         const view = { ...shipView(player), tracks: [{ ...sample, uncertainty }] };
         return wpnContactDetails(view, selection)!.fields.find(f => f.label === 'ERR')?.value;
     };
-    expect(error(0.2)).toBe('<1 km');
-    expect(error(0)).toBe('±0 km');
+    expect(error(0.2)).toBe('<1 KM');
+    expect(error(0)).toBe('±0 KM');
     expect(error(Infinity)).toBe('—');
 });
 
@@ -121,10 +123,10 @@ test('exact zero speed and range survive without inventing a course or a bearing
     const track = { ...sample, pos: origin, vel: origin, velocitySigma: 0, radial: 0, radialSigma: 0,
         errAlong: 0, errCross: 0, uncertainty: 0 };
     const reading = new ContactReadout(track, origin);
-    expect(reading.DistanceLabel).toBe('0 km');
+    expect(reading.DistanceLabel).toBe('0 KM');
     expect(reading.Bearing).toBe('—');
-    expect(reading.RadialLabel).toBe('0.00 km/s');
-    expect(reading.SpeedLabel).toBe('0.00 km/s');
+    expect(reading.RadialLabel).toBe('0.00 KM/S');
+    expect(reading.SpeedLabel).toBe('0.00 KM/S');
     expect(reading.Course).toBe('—');
     expect(new ContactReadout({ ...track, radialAvailable: false }, origin).RadialLabel).toBe('—');
     expect(new ContactReadout({ ...track, vel: { x: 0, y: 1 }, velocitySigma: 0.02 }, origin).Course).toBe('000°');

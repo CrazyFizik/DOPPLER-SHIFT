@@ -1,4 +1,5 @@
-import { FACTIONS, type IffReply } from '../sim/ship/registry';
+import { type IffReply } from '../sim/ship/registry';
+import { sideNames } from '../sim/factions';
 import type { TrackView } from '../sim/ship/view';
 
 export interface ContactIdentity {
@@ -10,8 +11,8 @@ export interface ContactIdentity {
 }
 
 /** Shared observed identity and its evidence for the plot, list and contact cards. */
-export function contactIdentity(track: Pick<TrackView, 'iff' | 'lastIff' | 'hull' | 'hullSure' | 'claim' | 'claimStale' | 'inert' | 'pennantGuess'>): ContactIdentity | null {
-  if (track.inert) return null;
+export function contactIdentity(track: Pick<TrackView, 'iff' | 'lastIff' | 'hull' | 'hullSure' | 'claim' | 'claimStale' | 'inert' | 'wreck' | 'pennantGuess'>): ContactIdentity | null {
+  if (track.inert && !track.wreck) return null;
   const label = (reply: IffReply, marker = '') => {
     const compact = reply.pennant + marker;
     return { compact, full: `${compact} ${reply.name}` };
@@ -33,7 +34,7 @@ export function contactIdentity(track: Pick<TrackView, 'iff' | 'lastIff' | 'hull
       const inferred = label(track.hull, '?');
       const compact = `${remembered.compact} / ${inferred.compact}`;
       return { compact, full: `${compact} / ${previous.name} / ${track.hull.name}`,
-        description: `Identity conflict / ${source}: ${remembered.full} (${FACTIONS[previous.side].name}) / Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}): ${inferred.full} (${FACTIONS[track.hull.side].name})`,
+        description: `Identity conflict / ${source}: ${remembered.full} (${sideNames(previous.side).name}) / Fingerprint (${track.hullSure ? 'firm' : 'uncertain'}): ${inferred.full} (${sideNames(track.hull.side).name})`,
         stale: false, conflict: true };
     }
     return { ...remembered, description: `${source}, no current reply / ${remembered.full}`, stale: true, conflict: false };

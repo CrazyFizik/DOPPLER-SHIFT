@@ -3,6 +3,7 @@ import { coastArrivalTicks, copyGoal, ZERO, type Goal } from '../sim/flight/flig
 import type { FuelUsed, HullState } from '../sim/flight/hull';
 import { createRoute, routeGoal } from '../sim/flight/route';
 import { add, dot, length, scale, sub, type Vec2 } from '../sim/vec';
+import { designAcceleration, KESTREL_BLUEPRINT } from '../sim/blueprints';
 import { createFlight, routeAcceleration, type InstalledFlight } from '../sim/flight/installed';
 import { hasFlightPropellant } from '../sim/ship/flightState';
 import { DEFAULT_INTEGRATION_METHOD } from '../sim/physics/integrator';
@@ -23,6 +24,17 @@ export interface ComparisonRoute {
   goals: ComparisonGoal[];
   /** Present for plotted routes. Reactive pilots choose their speed when entering each leg. */
   keepCourse?: boolean;
+  /** Ceiling on commanded main-drive acceleration, km/s², captured with the order. The game's
+   * full-load ceiling when absent; Infinity flies the trial at full rated thrust. */
+  accelLimit?: number;
+}
+
+/** The lab hull's default ceiling: its full-load acceleration, as a game ship starts with. */
+export const LAB_ACCEL_LIMIT = designAcceleration(KESTREL_BLUEPRINT);
+
+/** The lab hull with the trial's ceiling. Every trial, preview and worker builds its drive here. */
+export function trialFlight(route: Pick<ComparisonRoute, 'model' | 'integrationMethod' | 'accelLimit'>, pilot: ePilotKind): InstalledFlight {
+  return createFlight(route.model, pilot, route.integrationMethod, 1, 1, KESTREL_BLUEPRINT, 1, route.accelLimit ?? LAB_ACCEL_LIMIT);
 }
 
 export interface FlightComparisonResult {
@@ -49,15 +61,18 @@ function copyState(state: HullState): HullState {
 
 /** Capture the route and the scheduled pilots' pass velocities at plot time. */
 export function plotComparisonRoute(model: eFlightModelId, state: HullState, startTick: number,
-  points: Vec2[], keepCourse: boolean, integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD): ComparisonRoute {
+  points: Vec2[], keepCourse: boolean, integrationMethod: eIntegrationMethod = DEFAULT_INTEGRATION_METHOD,
+  accelLimit = LAB_ACCEL_LIMIT): ComparisonRoute {
   const leg = createRoute(state.pos, points);
-  const acceleration = routeAcceleration(createFlight(model, ePilotKind.Zem, integrationMethod), state);
+  const flight = trialFlight({ model, integrationMethod, accelLimit }, ePilotKind.Zem);
+  const acceleration = routeAcceleration(flight, state);
+  const hull = flight.view(state);
   const goals: ComparisonGoal[] = [];
   for (; leg.index < points.length; leg.index++) {
-    const goal = copyGoal(routeGoal(leg, acceleration, !keepCourse));
+    const goal = copyGoal(routeGoal(leg, acceleration, !keepCourse, flight.pilot, hull));
     goals.push({ ...goal, arrive: goal.arrive ?? { ...ZERO } });
   }
-  return { model, integrationMethod, state: copyState(state), startTick, goals, keepCourse };
+  return { model, integrationMethod, state: copyState(state), startTick, goals, keepCourse, accelLimit };
 }
 
 /** Resolve a plotted waypoint once at leg entry, using the installed pilot and current mass. */
@@ -89,7 +104,7 @@ export function comparisonLegComplete(route: ComparisonRoute, flight: InstalledF
  * tick. Position/velocity residuals remain measurements: a reactive anchor/course is not
  * an exact endpoint claim. A failure reports the state at the unfinished leg. */
 export function comparePilotRoute(route: ComparisonRoute, pilot: ePilotKind, maxTicks?: number): FlightComparisonResult {
-  const flight = createFlight(route.model, pilot, route.integrationMethod);
+  const flight = trialFlight(route, pilot);
   let state = copyState(route.state);
   let tick = 0;
   let deltaV = 0;

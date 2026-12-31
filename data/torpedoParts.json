@@ -1,0 +1,161 @@
+{
+  "tanks": {
+    "long1": {
+      "propellant_kg": 850,
+      "shellFraction": 0.036
+    },
+    "standard1": {
+      "propellant_kg": 812.5,
+      "shellFraction": 0.036
+    },
+    "long2": {
+      "propellant_kg": 2975,
+      "shellFraction": 0.036
+    },
+    "standard2": {
+      "propellant_kg": 2843.75,
+      "shellFraction": 0.036
+    },
+    "long3": {
+      "propellant_kg": 6800,
+      "shellFraction": 0.036
+    },
+    "standard3": {
+      "propellant_kg": 6500,
+      "shellFraction": 0.036
+    }
+  },
+  "seekers": {
+    "radar": {
+      "mass_kg": 13,
+      "receiverSet": "radar",
+      "geometry": {
+        "fov_deg": 7.5,
+        "gimbalLimit_deg": 30,
+        "trackingRate_deg_s": 30
+      }
+    },
+    "radar2": {
+      "mass_kg": 13,
+      "receiverSet": "radar",
+      "geometry": {
+        "fov_deg": 5,
+        "gimbalLimit_deg": 45,
+        "trackingRate_deg_s": 20
+      }
+    },
+    "radar3": {
+      "mass_kg": 13,
+      "receiverSet": "radar",
+      "geometry": {
+        "fov_deg": 2.5,
+        "gimbalLimit_deg": 60,
+        "trackingRate_deg_s": 15
+      }
+    },
+    "passive": {
+      "mass_kg": 8,
+      "receiverSet": "passive",
+      "geometry": {
+        "fov_deg": 7.5,
+        "gimbalLimit_deg": 45,
+        "trackingRate_deg_s": 30
+      }
+    },
+    "passive2": {
+      "mass_kg": 8,
+      "receiverSet": "passive",
+      "geometry": {
+        "fov_deg": 5,
+        "gimbalLimit_deg": 60,
+        "trackingRate_deg_s": 20
+      }
+    },
+    "passive3": {
+      "mass_kg": 8,
+      "receiverSet": "passive",
+      "geometry": {
+        "fov_deg": 2.5,
+        "gimbalLimit_deg": 90,
+        "trackingRate_deg_s": 15
+      }
+    }
+  },
+  "receiverSets": {
+    "radar": {
+      "semiActive": {
+        "aperture_m2": 0.1,
+        "noiseTemperature_K": 150,
+        "losses_dB": 6
+      },
+      "active": {
+        "peakPower_kW": 20,
+        "aperture_m2": 0.1,
+        "dwell_s": 0.5,
+        "noiseTemperature_K": 150,
+        "losses_dB": 6,
+        "channel": 3,
+        "emission": {
+          "band_GHz": 35,
+          "prf_kHz": 20,
+          "pulse_us": 0.5,
+          "draw_MW": 0
+        }
+      }
+    },
+    "passive": {
+      "antiRadiation": {
+        "sensitivity_dBm": -110
+      },
+      "infrared": {
+        "range_km": 6000
+      }
+    }
+  },
+  "links": {
+    "illumination": {
+      "mass_kg": 1,
+      "mode": "semiActive"
+    },
+    "command": {
+      "mass_kg": 2,
+      "mode": "command"
+    }
+  },
+  "computers": {
+    "radar": {
+      "mass_kg": 3,
+      "battery_kg": 2,
+      "law": "trueProportional",
+      "navigationConstant": 4
+    },
+    "passive": {
+      "mass_kg": 3,
+      "battery_kg": 3,
+      "law": "pureProportional",
+      "navigationConstant": 4
+    },
+    "command": {
+      "mass_kg": 3,
+      "battery_kg": 2,
+      "law": "leadPursuit"
+    }
+  },
+  "warheads": {
+    "field50": {
+      "fragmentRadius_km": 50
+    },
+    "field75": {
+      "fragmentRadius_km": 75
+    },
+    "field100": {
+      "fragmentRadius_km": 100
+    }
+  },
+  "fuses": {
+    "near": {
+      "proximity_km": 5,
+      "closestApproach_km": 20
+    }
+  }
+}

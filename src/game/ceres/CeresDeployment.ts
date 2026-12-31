@@ -18,13 +18,13 @@ export interface FleetSlot
 }
 
 /** Scenario-specific formations still use the sector's commission and flight limits. */
-export type CeresRoster = (imperial: boolean, deployment: CeresDeployment) => readonly FleetSlot[];
+export type CeresRoster = (republic: boolean, deployment: CeresDeployment) => readonly FleetSlot[];
 
 /** The initial disposition uses booked freight and stores before either fleet sends orders. */
 export class CeresDeployment
 {
     private readonly _patrols: DutyOffer[] = [];
-    public readonly RoyalPosts: readonly DutyOffer[];
+    public readonly EmpirePosts: readonly DutyOffer[];
     public readonly Screen: DutyOffer | null;
     public readonly Scout: Vec2;
     private readonly _bearings: number[];
@@ -48,13 +48,13 @@ export class CeresDeployment
 
         // The side with the larger remaining shortage contests first refusal at a free port.
         const difference = gap(khiva) - gap(crown);
-        const imperialFirst = difference > 0 || (difference === 0 && random() < 0.5);
+        const republicFirst = difference > 0 || (difference === 0 && random() < 0.5);
         const free = [eCeresPort.Merv, eCeresPort.Termez];
         const demand = (p: number): number => (inbound(p) ? CERES.stockCap : 0) + gap(p);
         const a = demand(free[0]);
         const b = demand(free[1]);
         const mervFirst = a > b || (a === b && random() < 0.5);
-        if (imperialFirst !== mervFirst) free.reverse();
+        if (republicFirst !== mervFirst) free.reverse();
         for (const berth of [khiva, crown])
         {
             const port = free[berth];
@@ -86,13 +86,13 @@ export class CeresDeployment
         };
         const watch = this._patrols[crown];
         const haven = map.bases[crown].pos;
-        // Or it sits deep on the Imperial supply road, where the Khiva lane watch would stand,
+        // Or it sits deep on the Martian supply road, where the Khiva lane watch would stand,
         // and never closer than the deep tier plus its own post offset: beyond the opening ambush.
         const home = map.bases[khiva].pos;
         const road = sub(origins[khiva], home);
         const reach = Math.max(CERES.laneShare * length(road), CERES.deep[0] + CERES.supportRange[1]);
         const lane = add(home, scale(normalize(road), reach));
-        this.RoyalPosts = [
+        this.EmpirePosts = [
             support(watch.Port, watch.Point, bearing(watch.Point, haven)),
             support(crown, haven, this.Bearing(crown)),
             support(khiva, lane, bearing(lane, home) + (random() < 0.5 ? 1 : -1) * Math.PI / 2),

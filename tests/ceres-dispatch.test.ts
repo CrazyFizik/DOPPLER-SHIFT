@@ -42,18 +42,18 @@ it('uses a reported class as the public strength estimate, without consulting pr
   expect(c.Report({ from: ship.id, time: 2, pos: point, kind: 'contact', track: 17,
     uncertainty: 10, shipClass: SHIPS.sentinel.name })).toBe(true);
   c.Update(3);
-  expect(c.Imperial.Fixes(3)[0].Strength).toBe(ShipRating.Design(SHIPS.sentinel));
-  expect(c.Royal.Fixes(3)).toHaveLength(0);
-  expect(c.Imperial.Fixes(CERES.threatLife + 3)).toHaveLength(0);
+  expect(c.Republic.Fixes(3)[0].Strength).toBe(ShipRating.Design(SHIPS.sentinel));
+  expect(c.Empire.Fixes(3)).toHaveLength(0);
+  expect(c.Republic.Fixes(CERES.threatLife + 3)).toHaveLength(0);
 });
 
 it('asks about the traffic on a posting and leaves unrelated waybills sealed', () => {
   const run = createCeresRun(undefined, 7);
   const c = run.ceres;
   const bill = c.Market.Voyages.find(v => v.Customer === eSide.Red)!;
-  const scout = c.Imperial.Orders.find(o => o.Group !== run.playerGroup.id && o.Duty === eDuty.Survey)!;
+  const scout = c.Republic.Orders.find(o => o.Group !== run.playerGroup.id && o.Duty === eDuty.Survey)!;
   expect(scout).toBeDefined();
-  const group = run.imperial.groups.find(g => g.id === scout.Group)!;
+  const group = run.republic.groups.find(g => g.id === scout.Group)!;
   const ship = run.duel.encounter.ships.find(s => s.id === group.leader)!;
   c.Update(CERES.review);
   expect(c.Certificate(bill.Id)).toBeNull();

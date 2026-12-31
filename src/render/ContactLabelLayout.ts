@@ -143,6 +143,21 @@ export class ContactLabelLayout
         return null;
     }
 
+    /** The name of a place: under its mark, over it, or beside it. */
+    public PlaceName(at: Vec2, clear: number, width: number): ILabelBox | null
+    {
+        if (!this.Visible(at)) return null;
+        const h = ContactLabelLayout.Height, gap = clear + ContactLabelLayout.Gap;
+        for (const [x, y] of [[at.x - width / 2, at.y + gap], [at.x - width / 2, at.y - gap - h], [at.x + gap, at.y - h / 2], [at.x - gap - width, at.y - h / 2]])
+        {
+            const box = { x, y, w: width, h };
+            if (!this.Free(box)) continue;
+            this._placed.push(box);
+            return box;
+        }
+        return null;
+    }
+
     /** Clock text may change side, but must stay next to the dot it describes. */
     public PlaceTime(at: Vec2, width: number): ILabelBox | null
     {

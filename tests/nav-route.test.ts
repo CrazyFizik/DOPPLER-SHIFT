@@ -9,5 +9,5 @@ test.each([eFlightModelId.M7, eFlightModelId.M8])('%s reports total propellant f
   goToPoint(flight, { x: 10, y: 0 });
   expect(routeFuelText(flight, budget)).toBe('');
   addRoutePoint(flight, { x: 20, y: 0 });
-  expect(routeFuelText(flight, budget)).toContain('123.5 t PROP');
+  expect(routeFuelText(flight, budget)).toContain('123.5 T PROP');
 });

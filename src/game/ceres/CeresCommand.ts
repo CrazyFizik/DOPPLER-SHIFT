@@ -26,6 +26,8 @@ export interface GroupBrief
     readonly Direct?: boolean;
     readonly Detached: boolean;
     readonly Recovering: boolean;
+    /** A member carries damage that only a yard can undo. */
+    readonly Worn?: boolean;
 }
 
 export interface Observation
@@ -161,7 +163,8 @@ export class CeresCommand
             ?? ports.find(b => this._market.Stock(b.id) > 0)
             ?? ports.find(b => b.id >= eCeresPort.Occator)!;
         return { Duty: eDuty.Return, Port: berth.id, Point: berth.pos, Label: berth.name.toUpperCase(),
-            Reason: group.Recovering ? 'Formation needs relief.' : 'Recover the ship and renew stores.',
+            Reason: group.Recovering ? 'Formation needs relief.' : group.Worn ? 'Repair battle damage.'
+                : 'Recover the ship and renew stores.',
             Weight: Infinity, Radius: CERES.stationRadius, Voyage: null, Cause: null };
     }
 
@@ -192,6 +195,8 @@ export class CeresCommand
         const budget = (group.DeltaV ?? Passage.Budget(group.Project, group.Fuel)) * CERES.reserveMargin;
         const manoeuvre = budget - (group.Moving ?? 0);
         if (group.Recovering || group.Fuel < CERES.lowReserve || manoeuvre < 4 * group.Speed) return this.Return(group);
+        // The player decides alone when to break off. Every other captain takes a damaged ship home.
+        if (group.Worn && !group.Direct) return this.Return(group);
         if (time === 0 && group.Direct && this._road && !skip) return this._road.Gate;
         const pressure = this.Commitment(time);
         const bases = this._chart.Map.bases;
@@ -244,7 +249,7 @@ export class CeresCommand
                         || g.Template === eGroupTemplate.StrikeGroup) return total;
                     const dist = Math.hypot(g.Pos.x - point.x, g.Pos.y - point.y);
                     const speed = Passage.Dispatch(g.Project, g.Fuel, dist, g.Speed, g.Detached);
-                    return !g.Recovering && g.Fuel >= CERES.lowReserve && Passage.Seconds(dist, g.Project, speed) < CERES.threatLife
+                    return !g.Recovering && !g.Worn && g.Fuel >= CERES.lowReserve && Passage.Seconds(dist, g.Project, speed) < CERES.threatLife
                         ? total + g.Rating : total;
                 }, 0);
                 if ((cover + support + group.Rating) * (1 + pressure) < demand) return;

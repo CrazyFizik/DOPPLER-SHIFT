@@ -37,7 +37,7 @@ export class CeresRadio
     public Connected(ship: SpaceShip): boolean
     {
         const terminal = ship.units.avionics.comms;
-        if (ship.weapons.destroyed || !powerAvailable(ship.units) || !terminal.CanLink || terminal.Net !== BandPlan.NetOf(ship.identity.side)) return false;
+        if (ship.Destroyed || !powerAvailable(ship.units) || !terminal.CanLink || terminal.Net !== BandPlan.NetOf(ship.identity.side)) return false;
         const from = ship.helm.s.pos;
         const station = BandPlan.Station;
         // Common-carrier ports relay addressed traffic without exposing the fleet net.
@@ -75,7 +75,7 @@ export class CeresRadio
     private Record<T>(side: eSide, ship: number, time: number, order: number, kind: eDispatch,
         body: T, replyTo: number | null): Dispatch<T>
     {
-        const fleet = side === eSide.Blue ? this._run.imperial : this._run.command;
+        const fleet = side === eSide.Blue ? this._run.republic : this._run.command;
         const group = side === eSide.Neutral ? ship || null : fleet.groupOf(ship)?.id ?? null;
         const signal = Object.freeze({ Id: ++this._serial, Ship: ship, Group: group, Side: side, Order: order,
             Time: time, Kind: kind, Body: body, ReplyTo: replyTo });

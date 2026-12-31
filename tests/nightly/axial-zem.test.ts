@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { createFlight, RateLimitedFlight } from '../../src/sim/flight/installed';
 import { ConstantMassAxial, VariableMassAxial } from '../../src/sim/flight/axial/dynamics';
-import { createFlightState, stepFlightState, orderStop } from '../../src/sim/ship/flightState';
+import { createFlightState, stepFlightState, orderStop, setAccelLimit } from '../../src/sim/ship/flightState';
 import { KESTREL } from '../../src/sim/blueprints';
 import { SIM_DT } from '../../src/sim/clock';
 import { waypointProfile } from '../../src/sim/flight/axial/profile';
@@ -42,6 +42,7 @@ test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('
   }
   for (const shortage of [0, 0.001]) {
     const ship = createFlightState(eFlightModelId.M4, kind);
+    setAccelLimit(ship, Infinity); // The count above uses the full rated thrust.
     ship.s.vel = vec(1, 0);
     ship.s.heading = Math.PI;
     ship.s.propellant = required - shortage;

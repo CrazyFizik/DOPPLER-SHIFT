@@ -1,22 +1,24 @@
+import { resumeRound } from '../../fixtures/weapons';
 import { setFixtureEstimate } from '../../fixtures/sensors';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../../../src/sim/clock';
 import { KESTREL_BLUEPRINT, SHIPS } from '../../../src/sim/blueprints';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
-import { FIRE_CONTROL } from '../../../src/sim/sensors/radarBlueprints';
-import { eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
-import { eFireControlMode } from '../../../src/sim/sensors/enums';
+import { RadarBlueprints } from '../../../src/sim/sensors/catalog/RadarBlueprints';
+import { eSide } from '../../../src/sim/ship/enums';
+import { eStandardIdentity, eFireControlMode } from '../../../src/sim/sensors/enums';
 import { eGuidanceMode } from '../../../src/sim/weapons/enums';
 import { shipView } from '../../../src/sim/ship/view';
+import { receiverLamps } from '../../../src/game/bridgeWarnings';
 import { blueprint, lockAt } from '../../fixtures/fireControl';
 
 
 
-test('three fire-control marks: Mk I 15,000 km (Swift), Mk II 20,000 km (Raven, Burevestnik), Mk III 30,000 km (Resolute)', () => {
-  expect([FIRE_CONTROL.mk1.range_km, FIRE_CONTROL.mk2.range_km, FIRE_CONTROL.mk3.range_km]).toEqual([15_000, 20_000, 30_000]);
+test('three fire-control marks: FCR-150Ku 15,000 km (Swift), FCR-200Ku 20,000 km (Raven, Burevestnik), FCR-300Ku 30,000 km (Resolute)', () => {
+  expect([RadarBlueprints.FireControl.fcr150Ku.range_km, RadarBlueprints.FireControl.fcr200Ku.range_km, RadarBlueprints.FireControl.fcr300Ku.range_km]).toEqual([15_000, 20_000, 30_000]);
   const fitted = Object.fromEntries(Object.entries(SHIPS).map(([key, bp]) => [key, `${bp.radar.id}/${bp.radar.fireControl.id}`]));
-  expect(fitted).toEqual({ swift: 'mr20/mk1', pike: 'mr25/mk2', ravenIIB: 'mr25/mk2', burevestnik: 'mr25/mk2', sentinel: 'mr30/mk3', herald: 'mr30/mk3', trader: 'mr25/none', bogatyr: 'mr25/none' });
+  expect(fitted).toEqual({ swift: 'nsr300L/fcr150Ku', pike: 'nsr400L/fcr200Ku', ravenIIB: 'nsr400L/fcr200Ku', burevestnik: 'nsr400L/fcr200Ku', sentinel: 'nsr600X/fcr300Ku', herald: 'nsr600X/fcr300Ku', trader: 'nsr400L/none', bogatyr: 'nsr400L/none' });
   // Burevestnik's search and fire-control radars together.
   expect(KESTREL_BLUEPRINT.radar.mass_t + KESTREL_BLUEPRINT.radar.fireControl.mass_t).toBe(6);
 });
@@ -34,9 +36,9 @@ test('a LOCK within the fire-control range lights the target RWR, with the beari
 
 test('no LOCK beyond the mark\'s range, so no warning: each mark reaches as far as its range', () => {
   for (const [range, mark, locks] of [
-    [18_000, 'mk1', false], [18_000, 'mk2', true],
-    [25_000, 'mk2', false], [25_000, 'mk3', true],
-    [32_000, 'mk3', false],
+    [18_000, 'fcr150Ku', false], [18_000, 'fcr200Ku', true],
+    [25_000, 'fcr200Ku', false], [25_000, 'fcr300Ku', true],
+    [32_000, 'fcr300Ku', false],
   ] as const) {
     const { locker, target } = lockAt(range, mark);
     expect(locker.sensors.radar.lock !== null).toBe(locks);
@@ -47,7 +49,7 @@ test('no LOCK beyond the mark\'s range, so no warning: each mark reaches as far 
 test('a LOCK drops when the target leaves the fire-control range, and the warning goes out', () => {
   const { locker, target, encounter } = lockAt(19_000);
   expect(target.rwr.lock).toBe(true);
-  // The track (our estimate) moves out past the Mk II's 20,000 km.
+  // The track (our estimate) moves out past the FCR-200Ku's 20,000 km.
   const track = locker.sensors.contacts.Records.find((t) => t.key === target.id)!;
   setFixtureEstimate(track, { pos: { x: 21_000, y: 0 } });
   target.helm.s = { ...target.helm.s, pos: { x: 21_000, y: 0 } };
@@ -57,14 +59,14 @@ test('a LOCK drops when the target leaves the fire-control range, and the warnin
 });
 
 test('without its ESM receiver the target hears no LOCK, though it is held', () => {
-  const { locker, target } = lockAt(15_000, 'mk2', false);
+  const { locker, target } = lockAt(15_000, 'fcr200Ku', false);
   expect(locker.sensors.radar.lock).not.toBeNull();
   expect(target.rwr.lock).toBe(false);
   expect(target.rwr.lockBearings).toHaveLength(0);
 });
 
 test('without its fire-control radar a ship cannot LOCK, though its search radar works', () => {
-  const locker = createSpaceShip(1, { side: eSide.Red, hullNumber: 72, blueprint: blueprint('mk2') }, new PlayerHelm());
+  const locker = createSpaceShip(1, { side: eSide.Red, hullNumber: 72, blueprint: blueprint('fcr200Ku') }, new PlayerHelm());
   locker.units.avionics.fireControl.SetSwitchedOff(true);
   applyOrder(locker, { kind: 'radar', on: true });
   applyOrder(locker, { kind: 'fireControl', on: true });
@@ -72,17 +74,19 @@ test('without its fire-control radar a ship cannot LOCK, though its search radar
   expect(locker.sensors.radar.fireControlOn).toBe(false);
 });
 
-test('TRACK becomes ILLUM at launch and stays red while the opened semi-active seeker searches', () => {
+test.each(['sarh', 'dual'] as const)('%s keeps ILLUM through a weak return and uses only fitted channels on loss', family => {
   const { locker, target, encounter, number } = lockAt(15_000);
-  const view = () => shipView(locker, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes);
+  locker.Bay.Issue({ [family]: 1 });
+  const view = () => shipView(locker, null, encounter.tick * SIM_DT, encounter.environment);
   expect(view().radar.fireControlMode).toBe(eFireControlMode.Track);
   for (let t = 0; t < 120 && !locker.units.avionics.fireControl.HasSolution; t++) stepEncounter(encounter, 1);
   expect(view().radar.fireControlReady).toBe(true);
   applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
   stepEncounter(encounter, SIM_DT);
-  const round = encounter.torpedoes[0];
+  let round = encounter.torpedoes[0];
   expect(round).toBeDefined();
-  expect(round.seekerOn).toBe(false);
+  expect(round).toMatchObject({ seekerOn: true, mode: eGuidanceMode.SemiActive });
+  expect(target.rwr.seeker).toBe(false);
   expect(view().radar.fireControlMode).toBe(eFireControlMode.Illuminate);
   expect(view().radar.illuminating).toBe(true);
   expect(target.rwr.launch).toBe(true);
@@ -91,18 +95,42 @@ test('TRACK becomes ILLUM at launch and stays red while the opened semi-active s
   expect(target.rwr.lockBearings).toHaveLength(0);
 
   // Force the open receiver far outside acquisition range; support must not depend on a fix.
-  round.seekerOn = true;
-  round.pos = { x: -100_000, y: 0 };
+  round = resumeRound(encounter, round, { seekerOn: true, pos: { x: -100_000, y: 0 } });
   stepEncounter(encounter, SIM_DT);
   expect(round.homing).toBeNull();
-  expect(round.mode).toBe(eGuidanceMode.Active);
+  expect(round.mode).toBe(eGuidanceMode.SemiActive);
+  expect(target.rwr.seeker).toBe(false);
   expect(target.rwr.launch).toBe(true);
   expect(view().radar.fireControlMode).toBe(eFireControlMode.Illuminate);
 
   locker.units.avionics.fireControl.SetSwitchedOff(true);
   stepEncounter(encounter, SIM_DT);
   expect(view().radar.fireControlMode).toBe(eFireControlMode.Off);
+  expect(round.mode).toBe(family === 'dual' ? eGuidanceMode.Active : eGuidanceMode.SemiActive);
   expect(target.rwr.launchBearings).toHaveLength(0);
+});
+
+test('one LAUNCH lamp answers both radars that can guide a round: the illuminating ship and the round itself', () => {
+  const { locker, target, encounter, number } = lockAt(15_000);
+  const lamps = () => receiverLamps(shipView(target, null, encounter.tick * SIM_DT, encounter.environment));
+  locker.Bay.Issue({ dual: 1 });
+  for (let t = 0; t < 120 && !locker.units.avionics.fireControl.HasSolution; t++) stepEncounter(encounter, 1);
+  expect(lamps()).toEqual({ signal: true, lock: true, launch: false });
+  applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+  stepEncounter(encounter, SIM_DT);
+  expect(target.rwr.launch).toBe(true);
+  expect(target.rwr.seeker).toBe(false);
+  expect(lamps().launch).toBe(true);
+
+  // The illumination stops. The round comes in on its own radar.
+  const round = encounter.torpedoes[0];
+  const at = target.helm.s.pos;
+  locker.units.avionics.fireControl.SetSwitchedOff(true);
+  resumeRound(encounter, round, { seekerOn: true, pos: { x: at.x - 60, y: at.y } });
+  for (let t = 0; t < 10 && !target.rwr.seeker; t++) stepEncounter(encounter, SIM_DT);
+  expect(target.rwr.launch).toBe(false);
+  expect(target.rwr.seeker).toBe(true);
+  expect(lamps().launch).toBe(true);
 });
 
 function twoBeams(scannerPosition: { x: number; y: number })
@@ -112,8 +140,9 @@ function twoBeams(scannerPosition: { x: number; y: number })
     const [receiver, shooter, scanner] = ships;
     shooter.helm.s.pos = { x: 4_000, y: 0 };
     scanner.helm.s.pos = scannerPosition;
-    for (const ship of ships)
+    for (const [i, ship] of ships.entries())
     {
+        applyOrder(ship, { kind: 'channel', channel: i });
         applyOrder(ship, { kind: 'radar', on: true });
         applyOrder(ship, { kind: 'radarRange', km: 13_000 });
         applyOrder(ship, { kind: 'fireControl', on: true });
@@ -137,7 +166,7 @@ function twoBeams(scannerPosition: { x: number; y: number })
 
 test('two beams on a shared bearing still warn without assigning the same emitter twice', () =>
 {
-    const { receiver, shooter, track, advance } = twoBeams({ x: 6_000, y: 0 });
+    const { receiver, shooter, track, advance } = twoBeams({ x: 5_000, y: 0 });
     expect(receiver.rwr.lockBearings).toEqual([0, 0]);
     expect(receiver.rwr.lockReferences).toEqual([]);
     applyOrder(shooter, { kind: 'launch', track: track(shooter), tube: 0 });

@@ -1,8 +1,8 @@
-import { emittedParams, type Fingerprint } from '../sensors/emission';
+import { Emission, type IFingerprint } from '../sensors/signals/Emission';
 import { eEmitterKind } from '../sensors/enums';
-import { eirp_W, esmPowerOfEirp } from '../sensors/radarEquation';
-import type { Transmission } from '../sensors/signature';
-import { SENSOR_TUNING } from '../sensors/tuning';
+import { RadarEquation } from '../sensors/radar/RadarEquation';
+import type { ITransmission } from '../sensors/signals/Signature';
+import { SensorTuning } from '../sensors/SensorTuning';
 import type { Vec2 } from '../vec';
 import { BandPlan } from './BandPlan';
 import type { CommsTerminal } from './CommsTerminal';
@@ -62,11 +62,20 @@ export class DistressBeacon
     }
 
     /** The call keyed since the previous ESM look, as the terminal's bursts are heard. */
-    public Transmissions(time: number, fingerprint: Fingerprint): Transmission[]
+    public Transmissions(time: number, fingerprint: IFingerprint): ITransmission[]
     {
-        if (!this._on || !(time > this._lastCall && time - this._lastCall <= SENSOR_TUNING.esm.update_s)) return [];
+        if (!this._on || !(time > this._lastCall && time - this._lastCall <= SensorTuning.esm.update_s)) return [];
         const model = BandPlan.Beacon;
-        return [{ kind: eEmitterKind.Datalink, power: esmPowerOfEirp(eirp_W(model.burstPower_kW, model.gain_dBi), BandPlan.Distress_GHz),
-            params: emittedParams(BandPlan.DistressEmission(), fingerprint) }];
+        return [{ kind: eEmitterKind.Datalink, power: RadarEquation.EsmPowerOfEirp(RadarEquation.Eirp_W(model.burstPower_kW, model.gain_dBi), BandPlan.Distress_GHz),
+            params: Emission.Transmit(BandPlan.DistressEmission(), fingerprint) }];
+    }
+
+    public Clone(): DistressBeacon
+    {
+        const copy = new DistressBeacon();
+        copy._on = this._on;
+        copy._lastCall = this._lastCall;
+        copy._outgoing = this._outgoing;
+        return copy;
     }
 }

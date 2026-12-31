@@ -1,45 +1,39 @@
-import { ContactQueries } from '../../src/sim/sensors/picture/ContactQueries';
-import { cmsPicture } from '../fixtures/sensors';
-import { duel } from '../fixtures/weapons';
 import { expect, test } from 'vitest';
-import { createRng } from '../../src/sim/rng';
-import { rawReturns } from '../../src/sim/sensors/radar';
+import { duel } from '../fixtures/weapons';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
+import { eObservationChannel } from '../../src/sim/sensors/enums';
 import { stepEncounter } from '../../src/sim/ship/encounter';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
-import { eObservationChannel, eTrackStatus } from '../../src/sim/sensors/enums';
 
-test('search paint scatters around the first confirmed estimate, including its error', () =>
+function watch(display: boolean)
 {
     const { player, raider, encounter, order } = duel();
     raider.transponder.Switch(false);
     order({ kind: 'radar', on: true });
-    const picture = cmsPicture(player);
-    const confirmed = () => picture.Records.find(t => t.key === raider.id && t.status === eTrackStatus.Confirmed && t.pos);
-    let time = 0;
-    while (time < 4 * SENSOR_TUNING.radar.scan_s && !confirmed())
+    player.sensors.radar.display = display;
+    const looks = [];
+    for (let t = 1; t <= 4 * SensorTuning.radar.scan_s; t++)
     {
         stepEncounter(encounter, 1);
-        time++;
+        for (const look of player.Cms.Looks)
+            if (look.Channel === eObservationChannel.Search && look.Source === raider.id)
+                looks.push([t, look.Detected, look.Bearing, look.Range_km]);
     }
-    const estimate = ContactQueries.Position(confirmed()!, time)!;
-    const truth = raider.helm.s.pos;
-    const error = Math.hypot(estimate.x - truth.x, estimate.y - truth.y);
-    expect(error).toBeGreaterThan(10);
-    const looks = player.units.avionics.cms.Looks.filter(look =>
-        look.Detected && look.Channel === eObservationChannel.Search && look.Source === raider.id);
-    expect(looks).toHaveLength(1);
-    expect(player.sensors.radar.afterglow.some(dot => dot.time === time)).toBe(true);
+    const row = player.sensors.contacts.Records.find(r => r.key === raider.id);
+    expect(looks.length).toBeGreaterThan(2);
+    expect(row?.pos).toBeTruthy();
+    return { paint: player.sensors.radar.afterglow, looks, point: row!.pos, quality: row!.quality };
+}
 
-    // A single painted dot can land closer to truth by chance. Sample only the display noise.
-    const random = createRng(5);
-    const count = 256;
-    let x = 0;
-    let y = 0;
-    for (let i = 0; i < count; i++)
-    {
-        const [dot] = rawReturns(player.sensors.radar.spec, looks, look => picture.EstimateOf(look.Source!, time), [], random);
-        x += dot.x;
-        y += dot.y;
-    }
-    expect(Math.hypot(x / count - estimate.x, y / count - estimate.y)).toBeLessThan(error / 2);
+test('an echo is painted at its first look, before the contact exists', () =>
+{
+    const live = watch(true);
+    expect(live.paint.length).toBeGreaterThan(0);
+    expect(live.paint[0].time).toBeLessThan(Number(live.looks[2][0]));
+});
+
+test('drawing individual returns cannot alter the observations or the shared estimate', () =>
+{
+    const visible = watch(true);
+    const hidden = watch(false);
+    expect(hidden).toEqual({ ...visible, paint: [] });
 });

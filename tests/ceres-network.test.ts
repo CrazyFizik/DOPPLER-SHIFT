@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createCeresRun } from '../src/game/sector';
 import { eDuty, eDispatch } from '../src/game/ceres/enums';
+import { Formation } from '../src/sim/ai/Formation';
 import { CERES } from '../src/game/ceres/tuning';
 import { eSide } from '../src/sim/ship/enums';
 import { eGroupTemplate } from '../src/sim/ai/enums';
@@ -27,14 +28,14 @@ it('delivers the common order to each receiver, withholds it on a failed link an
   }
   const ship = run.duel.encounter.ships.find(s => s.id === squadron.members[2])!;
   const latest = (id: number) => c.Radio.History.filter(d => d.Kind === eDispatch.Order && d.Ship === id).at(-1);
-  const first = c.Royal.Order(squadron.id)!;
+  const first = c.Empire.Order(squadron.id)!;
   for (const id of squadron.members) expect(latest(id)?.Order).toBe(first.Id);
   ship.units.avionics.comms.Tune(BandPlan.NetOf(eSide.Neutral));
   const now = CERES.minimumTenure + 1;
   const pos = ship.helm.s.pos;
-  c.Royal.Sighting(99, 88, 7, { x: pos.x + 35_000, y: pos.y }, 50, now);
+  c.Empire.Sighting(99, 88, 7, { x: pos.x + 35_000, y: pos.y }, 50, now);
   c.Update(now);
-  const next = c.Royal.Order(squadron.id)!;
+  const next = c.Empire.Order(squadron.id)!;
   expect(next.Duty).toBe(eDuty.Search);
   for (const id of squadron.members) expect(latest(id)?.Order).toBe(id === ship.id ? first.Id : next.Id);
   ship.units.avionics.comms.Tune(BandPlan.NetOf(eSide.Red));
@@ -62,7 +63,9 @@ it('forms a physical convoy after the paid escort meets the carrier', () => {
   const station = guard.controller.orders(guard, 5).find(o => o.kind === 'station');
   expect(station).toMatchObject({ leader: carrier.id, velocity: carrier.helm.s.vel });
   if (station?.kind === 'station') {
-    expect(Math.hypot(station.point.x - bill.Crossing.x, station.point.y - bill.Crossing.y)).toBeCloseTo(CERES.wingOffset);
+    expect(Math.hypot(station.point.x - bill.Crossing.x, station.point.y - bill.Crossing.y)).toBeCloseTo(
+      Math.max(CERES.wingOffset, Formation.Clearance([carrier.blueprint, guard.blueprint])),
+    );
   }
   guard.units.avionics.comms.Tune(BandPlan.NetOf(eSide.Blue));
   const action = guard.controller.orders(guard, 5).find(o => o.kind === 'goTo');
@@ -82,8 +85,8 @@ it('requires the same local identity for a detached AI captain as for the player
   const c = run.ceres;
   const ship = run.duel.encounter.ships.find(s => s !== run.duel.player && s.identity.side === eSide.Blue)!;
   const bill = c.Market.Voyages.find(v => v.Customer === eSide.Red)!;
-  c.Imperial.Confirm(bill.Id);
+  c.Republic.Confirm(bill.Id);
   ship.helm.s.pos = { ...c.Traffic.Carrier(bill)!.helm.s.pos };
-  expect(c.Traffic.Divert(bill, ship, 1, c.Imperial.Certificate(bill.Id))).toBe(false);
+  expect(c.Traffic.Divert(bill, ship, 1, c.Republic.Certificate(bill.Id))).toBe(false);
   expect(c.Market.Lost).toBe(0);
 });

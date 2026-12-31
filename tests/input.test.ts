@@ -478,3 +478,13 @@ test('arrows and WASD pan while held, on any layout; releasing stops the pan', a
   expect(panDirection()).toEqual(vec(1, 0));
   release('KeyD');
 });
+
+test('R can silence the remaining transmitter with one set or the CMS offline', () => {
+  for (const radar of [
+    { available: true, fireControlAvailable: false, on: true, fireControlOn: false },
+    { available: false, fireControlAvailable: true, on: false, fireControlOn: true },
+    { available: false, fireControlAvailable: false, on: true, fireControlOn: false },
+  ]) {
+    expect(radarSwitchOrders(radar)).toEqual([{ kind: 'radar', on: false }, { kind: 'fireControl', on: false }]);
+  }
+});

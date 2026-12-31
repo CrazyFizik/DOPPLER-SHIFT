@@ -59,7 +59,7 @@ it('does not count another captain’s losses as the player’s kills and exempt
   const victim = c.Traffic.Carrier(cargo)!;
   observer(duel.player, victim, false, 20);
   expect(run.collateralHits).toBe(1);
-  c.Imperial.Confirm(cargo.Id);
+  c.Republic.Confirm(cargo.Id);
   observer(duel.player, victim, false, 30);
   expect(run.collateralHits).toBe(1);
   c.Market.Lose(cargo.Id);

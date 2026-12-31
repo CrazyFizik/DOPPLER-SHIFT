@@ -2,8 +2,9 @@ import type { ContactRecord } from '../../src/sim/sensors/picture/ContactRecord'
 import { ContactQueries } from '../../src/sim/sensors/picture/ContactQueries';
 import { wrapAngle, type Vec2 } from '../../src/sim/vec';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
-import type { BearingPlot } from '../../src/sim/sensors/observation';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import type { IBearingPlot } from '../../src/sim/sensors/Observation';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
+import { CmsTuning } from '../../src/sim/sensors/units/CmsTuning';
 
 interface PassiveLook
 {
@@ -37,9 +38,9 @@ export class InfraredAbsence
     }
 
     /** One IRST pass: `plots` are its detected IR bearings, `receiver` the set's state. */
-    public static Record(records: readonly ContactRecord[], plots: readonly BearingPlot[], time: number, origin: Vec2, receiver: PassiveLook): void
+    public static Record(records: readonly ContactRecord[], plots: readonly IBearingPlot[], time: number, origin: Vec2, receiver: PassiveLook): void
     {
-        const ir = SENSOR_TUNING.ir;
+        const ir = SensorTuning.ir;
         for (const record of records)
         {
             if (!InfraredAbsence.Valid(record, time) || receiver.effectiveness <= 0 || record.mode === eTrackMode.Datum)
@@ -56,13 +57,13 @@ export class InfraredAbsence
             const bearing = Math.atan2(at.y - origin.y, at.x - origin.x);
             const distance = Math.max(1, Math.hypot(at.x - origin.x, at.y - origin.y));
             const uncertainty = record.uncertainty;
-            const baffle = SENSOR_TUNING.baffle_deg * Math.PI / 180 + Math.min(Math.PI, 3 * uncertainty / distance);
+            const baffle = SensorTuning.baffle_deg * Math.PI / 180 + Math.min(Math.PI, 3 * uncertainty / distance);
             if (receiver.throttle > 0 && Math.abs(wrapAngle(bearing - receiver.heading - Math.PI)) <= baffle) continue;
             // A heat plot anywhere in the bearing gate defeats absence, whoever it came from.
             const heat = plots.some((plot) =>
             {
                 const predicted = ContactQueries.PredictedBearing(record, plot.origin, time);
-                return wrapAngle(plot.bearing - predicted.bearing) ** 2 / Math.max(1e-12, plot.err ** 2 + predicted.sigma ** 2) <= SENSOR_TUNING.esm.bearingGate;
+                return wrapAngle(plot.bearing - predicted.bearing) ** 2 / Math.max(1e-12, plot.err ** 2 + predicted.sigma ** 2) <= SensorTuning.esm.bearingGate;
             });
             if (heat)
             {
@@ -71,7 +72,6 @@ export class InfraredAbsence
             }
             // The far edge of the position estimate is conservative: uncertainty cannot make absence stronger.
             const range = distance + 3 * uncertainty;
-            if (range > ir.maxRange_km) continue;
             history.misses.push({ time, exposure: (ir.rangeRef_km / range) ** 2 * receiver.effectiveness });
             const limit = Math.ceil(ir.smoothing_s / ir.update_s);
             if (history.misses.length > limit) history.misses.splice(0, history.misses.length - limit);
@@ -81,6 +81,6 @@ export class InfraredAbsence
     private static Valid(record: ContactRecord, time: number): boolean
     {
         return record.status === eTrackStatus.Confirmed && record.pos !== null && record.mode !== eTrackMode.Acquiring
-            && time - record.lastRange <= SENSOR_TUNING.tracker.coast_s;
+            && time - record.lastRange <= CmsTuning.SourceRecent_s[eTrackSource.Radar];
     }
 }

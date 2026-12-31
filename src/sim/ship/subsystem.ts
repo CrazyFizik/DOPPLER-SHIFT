@@ -29,7 +29,7 @@ export interface UnitSpec {
   fitted?: boolean;
   /** Descriptive role shared by models of the same installation. */
   systemType: string;
-  /** Model name: the make fitted (Open-cycle gas-core NTR, Mk II), shown beside the name on ENG. */
+  /** Model name: the make fitted (Gas-Core NTR 3500, FCR-200Ku), shown beside the name on ENG. */
   model: string;
   /** Equipment handbook entry displayed for this model on ENG. */
   description: string;
@@ -44,8 +44,8 @@ export interface UnitSpec {
 export abstract class SubSystem<Spec extends UnitSpec = UnitSpec>
 {
     // Keep fractional draws but subtract whole ticks at both supported step sizes.
-    private _restartTicks = 0;
-    private _restoreTicks = 0;
+    private _repairTicks = 0;
+    private _worn = false;
     private _destroyed = false;
     private _switchedOff = false;
     private _powered = true;
@@ -62,64 +62,65 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec>
     get switchedOff(): boolean { return this._switchedOff; }
     get destroyed(): boolean { return this._destroyed; }
 
-    /** Work is quoted in simulation seconds. Restoration waits for restart. */
-    get restart_s(): number { return this._restartTicks / TICKS_PER_SECOND; }
-    get restore_s(): number { return this._restoreTicks / TICKS_PER_SECOND; }
-    get nextRepair_s(): number { return (this._restartTicks || this._restoreTicks) / TICKS_PER_SECOND; }
-    get fullRepair_s(): number { return (this._restartTicks + this._restoreTicks) / TICKS_PER_SECOND; }
+    /** The crew's work left before the unit runs again, simulation seconds. */
+    get repair_s(): number { return this._repairTicks / TICKS_PER_SECOND; }
+    /** Struck at least once since a yard or a repair ship last restored it. */
+    get worn(): boolean { return this._worn; }
 
     get status(): eUnitStatus
     {
         if (this._destroyed) return eUnitStatus.Destroyed;
-        if (this._restartTicks > 0) return eUnitStatus.Failure;
-        if (this._restoreTicks > 0) return eUnitStatus.Damaged;
+        if (this._repairTicks > 0) return eUnitStatus.Failure;
+        if (this._worn) return eUnitStatus.Damaged;
         return this._switchedOff || !this.installed ? eUnitStatus.Offline : eUnitStatus.Normal;
     }
 
     /** Independent of the electrical bus, so the drive and plant can restart a dark ship. */
     get enabled(): boolean
     {
-        return this.installed && !this._switchedOff && !this._destroyed && this._restartTicks === 0;
+        return this.installed && !this._switchedOff && !this._destroyed && this._repairTicks === 0;
     }
 
     SetSwitchedOff(off: boolean): void
     {
-        if (this.installed && !this._destroyed && this._restartTicks === 0) this._switchedOff = off;
+        if (this.installed && !this._destroyed && this._repairTicks === 0) this._switchedOff = off;
     }
 
-    ApplyFault(event: eUnitStatus.Damaged | eUnitStatus.Failure, increment: () => number): void
+    /**
+     * A struck unit stops until the crew has done `work_s` of repairs. Another hit adds its work to what
+     * is left. The unit then runs DAMAGED: the crew cannot undo the wear, only Restore can.
+     */
+    ApplyFault(work_s: number): void
     {
         if (!this.installed || this._destroyed) return;
-        if (event === eUnitStatus.Failure) this._restartTicks += increment() * TICKS_PER_SECOND;
-        if (event === eUnitStatus.Damaged || this._restoreTicks === 0) this._restoreTicks += increment() * TICKS_PER_SECOND;
+        this._repairTicks += work_s * TICKS_PER_SECOND;
+        this._worn = true;
     }
 
     AdvanceRepair(dt: number): void
     {
         if (!(dt > 0)) return;
-        const ticks = dt * TICKS_PER_SECOND;
-        const spent = Math.min(this._restartTicks, ticks);
-        this._restartTicks -= spent;
-        this._restoreTicks = Math.max(0, this._restoreTicks - (ticks - spent));
+        this._repairTicks = Math.max(0, this._repairTicks - dt * TICKS_PER_SECOND);
     }
 
     /** Permanent loss is a separate scenario event. Ordinary hits only add work. */
     Destroy(): void
     {
         this._destroyed = true;
-        this._restartTicks = this._restoreTicks = 0;
+        this._repairTicks = 0;
     }
 
+    /** The work of a yard, a repair ship or a tug. */
     Restore(): void
     {
-        this._destroyed = false;
-        this._restartTicks = this._restoreTicks = 0;
+        this._destroyed = this._worn = false;
+        this._repairTicks = 0;
     }
 
     protected copyStateTo<T extends SubSystem>(unit: T): T
     {
-        unit._restartTicks = this._restartTicks;
-        unit._restoreTicks = this._restoreTicks;
+        unit._repairTicks = this._repairTicks;
+        unit._worn = this._worn;
         unit._destroyed = this._destroyed;
         unit._switchedOff = this._switchedOff;
         unit._powered = this._powered;
@@ -134,7 +135,7 @@ export abstract class SubSystem<Spec extends UnitSpec = UnitSpec>
     effectiveness(): number
     {
         if (!this.enabled || !this._powered) return 0;
-        return this._restoreTicks > 0 ? this.damagedOutput : 1;
+        return this._worn ? this.damagedOutput : 1;
     }
 
     abstract copy(): SubSystem<Spec>;

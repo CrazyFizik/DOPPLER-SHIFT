@@ -39,7 +39,7 @@ export enum eMissionKind {
 }
 
 /**
- * The player's radio calls up the fleet net (COMM REPORTS): the same reports AI captains send
+ * The player's radio calls up the fleet net (COM REPORTS): the same reports AI captains send
  * their commander (hunter.ts). Values are stable identifiers.
  */
 export enum eRadioCall {
@@ -81,7 +81,7 @@ export enum eMissionStatus {
   Relieved = 'relieved',
 }
 
-/** What the player can ask Fleet Command for on COMM. Values also key service tuning. */
+/** What the player can ask Fleet Command for on COM. Values also key service tuning. */
 export enum eServiceKind {
   /** Replenish propellant, ordnance and countermeasures. */
   Supply = 'supply',
@@ -171,16 +171,14 @@ export enum eReport {
   Away = 'away',
   Hit = 'hit',
   Miss = 'miss',
-  /** Enemy point defence killed our round. */
+  /** Point defence or another burst destroyed our round. */
   ShotDown = 'shotDown',
   /** The round disarmed itself: its Δv spent. */
   SafedFuel = 'safedFuel',
-  /** The round disarmed itself: its target stayed lost. */
-  SafedLost = 'safedLost',
-  /** The round disarmed itself: it never found a target. */
-  SafedNoTarget = 'safedNoTarget',
+  /** The round reached its flight time limit. */
+  SafedLifetime = 'safedLifetime',
   /** Our burst struck a ship that is not hostile. */
-  NeutralHit = 'neutralHit',
+  CollateralHit = 'collateralHit',
   // Radio: the sector, Fleet Command and services.
   OnStation = 'onStation',
   AlongsideBase = 'alongsideBase',
@@ -191,7 +189,7 @@ export enum eReport {
   CivilianLost = 'civilianLost',
   /** Fleet Command fines a non-hostile strike. */
   Fined = 'fined',
-  /** A Royal group sent toward the last fight. */
+  /** An Earth group sent toward the last fight. */
   EnemyInbound = 'enemyInbound',
   Sos = 'sos',
   ComeAlongside = 'comeAlongside',
@@ -221,4 +219,13 @@ export enum eReport {
   FleetRoger = 'fleetRoger',
   /** A Ceres duty, claim or shipping update from an addressed desk. */
   CeresDispatch = 'ceresDispatch',
+}
+
+/** Which names of the NAV chart are written first when the plot is crowded. */
+export enum eCaption
+{
+    Selected = 0,
+    Task = 1,
+    Service = 2,
+    Place = 3,
 }

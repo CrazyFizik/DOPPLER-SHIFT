@@ -12,13 +12,13 @@
   padding: 4px 14px;
   border: 0;
   border-bottom: 2px solid transparent;
-  color: var(--label);
+  color: var(--dim);
 }
 
 #station-tabs [aria-selected="true"] {
-  border-bottom-color: var(--phosphor);
-  color: var(--phosphor);
-  background: #101f15;
+  border-bottom-color: var(--bright);
+  color: var(--bright);
+  background: var(--tint);
 }
 
 #tab-communication, #tab-engineering { position: relative; }
@@ -30,10 +30,10 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--phosphor);
+  background: var(--bright);
 }
 /* Amber while any fitting has active repair work. */
-#tab-engineering[data-alert]::after { background: var(--warn); }
+#tab-engineering[data-alert]::after { background: var(--amber); }
 
 #station-weapon, #station-communication {
   min-height: 0;
@@ -55,7 +55,7 @@
 }
 
 .scope-instrument, .station-grid .instrument, #station-communication .instrument {
-  border: 1px solid var(--rule);
+  border: 1px solid var(--line);
   background: var(--panel);
   padding: 12px;
 }
@@ -66,15 +66,15 @@
   gap: 4px;
   flex-wrap: wrap;
   padding-bottom: 5px;
-  border-bottom: 1px solid var(--rule);
-  color: var(--label);
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
 }
 
 /* The scope is plainly the radar: its title stays for screen readers and leaves the row to the controls. */
 .scope-tools h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .scope-tools h2 + span { margin-inline-start: 6px; }
 .scope-tools label { margin-left: auto; }
-.scope-tools select { min-height: 27px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--rule); }
+.scope-tools select { min-height: 27px; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--line); }
 .scope-tools button { min-width: 32px; font-size: 16px; line-height: 1; }
 .scope-tools .scope-layer, .scope-tools #hud-channel-button { min-height: 27px; padding-inline: 4px; font: inherit; }
 .scope-instrument { min-width: 0; padding: 6px; }
@@ -160,7 +160,7 @@
     grid-template-rows: minmax(0, 2fr) minmax(0, 1fr);
   }
   #plot-station { grid-column: 1; grid-row: 1; }
-  #panel { grid-column: 1; grid-row: 2; border-top: 1px solid var(--rule); }
+  #panel { grid-column: 1; grid-row: 2; border-top: 1px solid var(--line); }
   #station-navigation #sensor-station { grid-column: 2; grid-row: 1 / -1; }
 }
 @media (max-width: 510px) {
@@ -175,20 +175,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: minmax(0, 1fr) auto;
     border-left: 0;
-    border-block: 1px solid var(--rule);
+    border-block: 1px solid var(--line);
   }
   #panel { grid-column: 1; grid-row: 3; border-right: 0; }
   #station-navigation #sensor-station .nav-command-group button {
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 3px;
   }
-  #station-navigation .contact:not(.empty) {
-    grid-template-columns: 5ch minmax(0, 1fr) auto;
-    gap: 3px;
-    padding-inline: 0;
-    font-size: 12px;
-  }
-  #station-navigation .contact:not(.empty) > span { overflow: hidden; text-overflow: ellipsis; }
   .nav-contact-details .contact-wide { grid-template-columns: 5ch minmax(0, 1fr); }
 }
 @media (max-height: 525px) {
@@ -225,24 +218,19 @@
 #station-communication p { margin-bottom: 0; }
 
 .mission-brief { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
-#hunter-phase { color: var(--accent); }
-#hunter-mission[data-phase="resolving"] #hunter-phase { color: #ffd36a; }
-#hunter-mission[data-phase="victory"] #hunter-phase { color: var(--phosphor); }
-#hunter-mission[data-phase="defeat"] #hunter-phase { color: #ff9a88; }
-#hunter-detail { color: var(--label); }
-#hud-hit, #combat-log li { --signal-color: #b8d6f1; }
-#hud-hit[data-kind="damage"] { --signal-color: #ff9a88; }
-#hud-hit[data-kind="hit"], #hud-hit[data-kind="defence"] { --signal-color: #b8ff6a; }
-#hud-hit[data-kind="intercepted"], #hud-hit[data-kind="miss"], #hud-hit[data-kind="expired"] { --signal-color: #ffd36a; }
-#hud-hit[data-kind="collateral"] { --signal-color: #ff9a88; }
+#hud-hit, #combat-log li { --signal-color: var(--white); }
+#hud-hit[data-kind="damage"] { --signal-color: var(--red); }
+#hud-hit[data-kind="hit"], #hud-hit[data-kind="defence"] { --signal-color: var(--bright); }
+#hud-hit[data-kind="intercepted"], #hud-hit[data-kind="miss"], #hud-hit[data-kind="expired"] { --signal-color: var(--amber); }
+#hud-hit[data-kind="collateral"] { --signal-color: var(--red); }
 /* Equipment alerts use the same warning and caution colours as the combat log. */
 #hud-hit[data-kind="casualty"][data-level="warning"],
-#combat-log li[data-level="warning"] { --signal-color: #ff9a88; }
+#combat-log li[data-level="warning"] { --signal-color: var(--red); }
 #hud-hit[data-kind="casualty"][data-level="caution"],
-#combat-log li[data-level="caution"] { --signal-color: #ffd36a; }
+#combat-log li[data-level="caution"] { --signal-color: var(--amber); }
 /* A power loss on the banner: REACTOR DOWN red, POWER DOWN orange. */
-#hud-hit[data-power="scram"] { --signal-color: #ff3b30; font-weight: 700; }
-#hud-hit[data-power="down"] { --signal-color: #ff8c00; font-weight: 700; }
+#hud-hit[data-power="scram"] { --signal-color: var(--red); font-weight: 700; }
+#hud-hit[data-power="down"] { --signal-color: var(--amber); font-weight: 700; }
 .callsign-slot { position: relative; display: block; min-width: 0; }
 .callsign-slot:has(#hud-hit:not([hidden])) .callsign { visibility: hidden; }
 #hud-hit {
@@ -251,17 +239,16 @@
 }
 #combat-log li strong { color: var(--signal-color); }
 #station-communication .instrument + .instrument { margin-top: 12px; }
-#station-communication h3 { margin: 12px 0 4px; color: var(--accent); font-size: 16px; }
+#station-communication h3 { margin: 12px 0 4px; color: var(--white); font-size: 16px; }
 .hunter-orders-list { margin: 8px 0 0; padding-left: 22px; }
 .hunter-orders-list li { padding-top: 6px; }
 #combat-log-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #combat-log { list-style: none; margin: 0; padding: 0; }
-#combat-log-result { margin-top: 8px; color: var(--accent); }
 #combat-log li {
   display: grid; grid-template-columns: 8ch 1fr; gap: 3px 12px;
-  padding: 6px 0; border-bottom: 1px solid var(--rule);
+  padding: 6px 0; border-bottom: 1px solid var(--line);
 }
-.report-time { color: var(--label); }
+.report-time { color: var(--dim); }
 
 @media (max-width: 700px) {
   .station-grid, .weapon-layout { grid-template-columns: minmax(0, 1fr); }
@@ -276,24 +263,24 @@
 }
 
 .run-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
-.run-stats div { border: 1px solid var(--line, #2a4157); padding: 4px 6px; }
-.run-stats dt { color: var(--label); font-size: 0.75em; }
-.run-stats dd { margin: 0; color: var(--accent); font-variant-numeric: tabular-nums; }
+.run-stats div { border: 1px solid var(--line); padding: 4px 6px; }
+.run-stats dt { color: var(--dim); font-size: 0.75em; }
+.run-stats dd { margin: 0; color: var(--white); font-variant-numeric: tabular-nums; }
 .task-board, .task-bulletins { list-style: none; margin: 6px 0 10px; padding: 0; }
-.task-board li { border-left: 3px solid var(--accent); padding: 4px 8px; margin-bottom: 6px; background: rgba(120, 180, 255, 0.05); }
-.task-board li[data-kind="intercept"] { border-left-color: #ffd36a; }
-.task-board li[data-kind="identify"] { border-left-color: #b8d6f1; }
-.task-board li[data-kind="patrol"] { border-left-color: var(--phosphor); }
+.task-board li { border-left: 3px solid var(--white); padding: 4px 8px; margin-bottom: 6px; background: var(--tint); }
+.task-board li[data-kind="intercept"] { border-left-color: var(--amber); }
+.task-board li[data-kind="identify"] { border-left-color: var(--white); }
+.task-board li[data-kind="patrol"] { border-left-color: var(--bright); }
 .task-board li > div { display: flex; justify-content: space-between; gap: 8px; }
-.task-board p { margin: 2px 0; color: var(--label); }
-.task-reward { color: var(--phosphor); }
-.task-note { color: #ffd36a; font-size: 0.85em; }
+.task-board p { margin: 2px 0; color: var(--dim); }
+.task-reward { color: var(--bright); }
+.task-note { color: var(--amber); font-size: 0.85em; }
 /* Services under way head the radio's traffic in friendly blue, their countdown in the time column. */
 .task-bulletins.radio-timers { margin-bottom: 0; }
-.task-bulletins.radio-timers li, .task-bulletins.radio-timers .report-time { color: #78b5ff; font-weight: 700; }
+.task-bulletins.radio-timers li, .task-bulletins.radio-timers .report-time { color: var(--blue); font-weight: 700; }
 .task-bulletins li { display: grid; grid-template-columns: 9ch 1fr; gap: 6px; padding: 2px 0; }
 #run-over { position: fixed; inset: 0; margin: auto; width: min(460px, 90vw); height: fit-content; z-index: 50;
-  background: rgba(4, 10, 16, 0.94); border: 1px solid #ff9a88; padding: 18px 20px; text-align: center; }
-#run-over h2 { color: #ff9a88; letter-spacing: 0.2em; margin: 0 0 8px; }
+  background: color-mix(in srgb, var(--ground) 94%, transparent); border: 1px solid var(--red); padding: 18px 20px; text-align: center; }
+#run-over h2 { color: var(--red); letter-spacing: 0.2em; margin: 0 0 8px; }
 #run-over .run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); text-align: left; }
 #run-new { margin-top: 10px; }

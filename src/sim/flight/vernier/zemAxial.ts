@@ -1,7 +1,8 @@
-import { add, angleOf, dot, length, scale, sub, wrapAngle, type Vec2 } from '../../vec';
+import { add, angleOf, dot, length, scale, sub, wrapAngle } from '../../vec';
+import { arcSwing, pushAt, swingTick, turnAt, type AffineBurn } from '../affineBurn';
 import { onTrack, roundingBound, tolerances, type Goal, type GoalFrame } from '../flightPilot';
 import { attitudeCoastTicks, attitudeTracks, attitudeTurnsIn } from '../attitude';
-import { zemArrivalTicks } from '../vector/zem';
+import { zemArrivalTicks, zemProfile } from '../vector/zem';
 import { directionalAcceleration, vernierAlignsAtEntry, vernierAttitudeLimits, vernierCoastTicks } from './actuator';
 import type { VernierCommand } from './dynamics';
 import type { VernierView } from './pilot';
@@ -36,7 +37,7 @@ interface Gap { from: number; to: number }
  * tick's own spread, so re-planning from any tick of the plan gives back the rest of it and the
  * last ticks never ask for more than planned. For n = 2 it is exactly the two-tick finish.
  */
-export interface AxialZemProfile { c1: Vec2; c2: Vec2; n: number; dt: number; gaps: Gap[] }
+export interface AxialZemProfile extends AffineBurn { gaps: Gap[] }
 
 /** Σ over m' < m of (m' + ½)ʲ for j = 0, 1, 2: the moments of the last m ticks, in units of dt. */
 function tailMoments(m: number): [number, number, number] {
@@ -66,11 +67,6 @@ function solve({ r, w, u }: GoalFrame, n: number, dt: number, gaps: Gap[]): Axia
     c2: scale(sub(scale(zem, m0), scale(zev, m1)), 1 / det),
     n, dt, gaps,
   };
-}
-
-/** The push planned for tick k. */
-function pushAt(p: AxialZemProfile, k: number): Vec2 {
-  return add(p.c1, scale(p.c2, (p.n - k - 0.5) * p.dt));
 }
 
 /** Burning tick ranges [from, to): the n ticks without the gaps, in order. */
@@ -108,57 +104,6 @@ function gapList(wait: number, inner: Gap | null): Gap[] {
     gaps.push(inner);
   }
   return gaps;
-}
-
-/** How far the planned push turns from tick k to tick k + 1, rad. */
-function turnAt(p: AxialZemProfile, k: number): number {
-  return wrapAngle(angleOf(pushAt(p, k + 1)) - angleOf(pushAt(p, k)));
-}
-
-/** The tick where the push c₁ + c₂·s is smallest (its direction swings fastest there), within the arc. */
-function swingTick(p: AxialZemProfile, arc: Gap): number {
-  const b2 = dot(p.c2, p.c2);
-  let s = 0;
-  if (b2 > 0) {
-    s = -dot(p.c1, p.c2) / b2;
-  }
-  return Math.min(arc.to - 1, Math.max(arc.from, Math.round(p.n - 0.5 - s / p.dt)));
-}
-
-/**
- * The fastest swing of the push direction along a burning arc: the largest per-tick turn, and the
- * largest change of that turn between ticks. Along c₁ + c₂·s the direction turns at
- * |c₁×c₂| / |c₁ + c₂·s|², which peaks where the push is smallest, s* = −c₁·c₂/|c₂|²; its rate of
- * change peaks at s* ± m/(√3·|c₂|), m = |c₁ + c₂·s*|. Both are single-peaked about those points,
- * so the ticks next to them (clamped to the arc) hold the largest values.
- */
-function arcSwing(p: AxialZemProfile, arc: Gap): { turn: number; step: number } {
-  const b2 = dot(p.c2, p.c2);
-  if (arc.to - arc.from < 2 || b2 === 0) {
-    return { turn: 0, step: 0 };
-  }
-  const sStar = -dot(p.c1, p.c2) / b2;
-  const off = length(add(p.c1, scale(p.c2, sStar))) / Math.sqrt(3 * b2);
-  let turn = 0;
-  let step = 0;
-  for (const s of [sStar, sStar - off, sStar + off]) {
-    // Clamped first: a nearly constant push puts s* far beyond the arc (and beyond 2⁵³ ticks, where
-    // a tick counter stops counting).
-    const tick = Math.floor(p.n - 0.5 - s / p.dt);
-    let centre = arc.from;
-    if (Number.isFinite(tick)) {
-      centre = Math.min(arc.to, Math.max(arc.from - 2, tick));
-    }
-    for (let i = centre - 2; i <= centre + 2; i++) {
-      const t = Math.min(arc.to - 2, Math.max(arc.from, i));
-      const here = turnAt(p, t);
-      turn = Math.max(turn, Math.abs(here));
-      if (t + 1 <= arc.to - 2) {
-        step = Math.max(step, Math.abs(turnAt(p, t + 1) - here));
-      }
-    }
-  }
-  return { turn, step };
 }
 
 /** On an affine segment that misses zero the thrust direction turns monotonically.
@@ -487,11 +432,9 @@ function constantPushTicks(view: VernierView, frame: GoalFrame, dt: number): num
   return (2 * dot(frame.r, along) + dot(impulse, along) * wait) / size / dt;
 }
 
-/** A collinear closing STOP must not finish by returning backwards through its target.
- * Because u=0, positive final acceleration along r implies negative velocity
- * immediately before arrival. Reject that late-return branch explicitly;
- * increasing the deadline can otherwise find a different, much later pass. */
-function returnsThroughTarget(frame: GoalFrame, profile: AxialZemProfile): boolean {
+/** With zero terminal velocity on a straight approach, a positive last
+ * acceleration along r means the ship is coming back to the destination. */
+function straightApproach(frame: GoalFrame): boolean {
   if (length(frame.u) !== 0 || dot(frame.w, frame.r) <= 0) {
     return false;
   }
@@ -500,10 +443,7 @@ function returnsThroughTarget(frame: GoalFrame, profile: AxialZemProfile): boole
   // Three floating-point operations form this cross product. This only treats
   // numerical collinearity as straight travel; lateral approaches are unrestricted.
   const crossError = roundingBound(3) * (Math.abs(firstProduct) + Math.abs(secondProduct));
-  if (Math.abs(firstProduct - secondProduct) > crossError) {
-    return false;
-  }
-  return dot(pushAt(profile, profile.n - 1), frame.r) > 0;
+  return Math.abs(firstProduct - secondProduct) <= crossError;
 }
 
 /** Choose a verified axial candidate faster than the supplied RCS deadline.
@@ -548,14 +488,35 @@ export function planAxialZem(view: VernierView, frame: GoalFrame, dt: number,
       return checked.get(ticks) ?? null;
     }
     let profile = plan(view, frame, ticks, dt);
-    if (profile && (peak(profile) > view.accel || returnsThroughTarget(frame, profile))) {
+    if (profile && peak(profile) > view.accel) {
       profile = null;
     }
     checked.set(ticks, profile);
     return profile;
   }
+  const seeds = Array.from(candidates).sort((a, b) => a - b);
+  const width = Math.max(1, initial + reversal);
+  if (straightApproach(frame))
+  {
+      const direct = searchDeadline(seeds, first, maximum, width, ticks =>
+      {
+          const p = candidate(ticks);
+          return p && dot(pushAt(p, p.n - 1), frame.r) <= 0 ? p : null;
+      });
+      if (direct) return direct;
+      // Prefer a direct approach on either drive. If the jet-only profile
+      // also returns, compare both returns under the same deadline rule.
+      if (Number.isFinite(maximumTicks) && dot(zemProfile(frame, maximumTicks, dt).last, frame.r) <= 0) return null;
+  }
+  return searchDeadline(seeds, first, maximum, width, candidate);
+}
+
+/** Each search shares the certified phase fits, but starts with a fresh
+ * bracket. Rejecting a return gives no lower bound on a return trip. */
+function searchDeadline(seeds: readonly number[], first: number, maximum: number, width: number,
+  candidate: (ticks: number) => AxialZemProfile | null): AxialZemProfile | null {
   let best: AxialZemProfile | null = null;
-  for (const ticks of Array.from(candidates).sort((a, b) => a - b)) {
+  for (const ticks of seeds) {
     const profile = candidate(ticks);
     if (profile) {
       best = profile;
@@ -564,7 +525,6 @@ export function planAxialZem(view: VernierView, frame: GoalFrame, dt: number,
   }
   let low = first - 1;
   if (!best) {
-    let width = Math.max(1, initial + reversal);
     while (low < maximum) {
       const high = Math.min(maximum, first + width);
       best = candidate(high);

@@ -1,6 +1,6 @@
 import { KESTREL } from '../../src/sim/blueprints';
 import { expect, test } from 'vitest';
-import { addRoutePoint, createFlightState, goToPoint, flightWorldView, stepFlightState, orderStop } from '../../src/sim/ship/flightState';
+import { addRoutePoint, createFlightState, goToPoint, flightWorldView, stepFlightState, orderStop, setAccelLimit } from '../../src/sim/ship/flightState';
 import { comparePilotRoute, plotComparisonRoute } from '../../src/lab/flightComparison';
 import { SIM_DT } from '../../src/sim/clock';
 import { length, sub, vec } from '../../src/sim/vec';
@@ -36,6 +36,7 @@ function residualSpeed(model: eFlightModelId.M5 | eFlightModelId.M6, fuel: numbe
 
 test.each([ePilotKind.Zem, ePilotKind.BangBang, ePilotKind.Reactive] as const)('M6 %s does not certify a continuum-funded tank for a discrete STOP', function (kind) {
   const ship = createFlightState(eFlightModelId.M6, kind);
+  setAccelLimit(ship, Infinity); // The certificate below compares counts at the full rated thrust.
   ship.s.heading = Math.PI;
   ship.s.vel = vec(0.001, 0);
   ship.s.propellant = KESTREL.dryMass * Math.expm1(0.001 / KESTREL.exhaustVelocity);
@@ -54,27 +55,33 @@ for (const model of [eFlightModelId.M5, eFlightModelId.M6] as const) {
     const required = fundedFuel(model, 1);
     for (const shortage of [0, 0.001]) {
       const ship = createFlightState(model, kind);
+      setAccelLimit(ship, Infinity); // fundedFuel and the residual are derived at the full rated thrust.
       ship.s.propellant = required - shortage;
-      const totalTicks = Math.ceil(1 / (ship.flight.propulsion.accelNow(ship.s.propellant) * SIM_DT));
+      const entryMass = ship.flight.propulsion.massOf(ship.s.propellant);
+      const totalTicks = Math.ceil(entryMass / (KESTREL.maxThrust / 1000 * SIM_DT));
       const expectedResidual = residualSpeed(model, ship.s.propellant, 1, totalTicks);
       ship.s.heading = Math.PI;
       ship.s.vel = vec(1, 0);
       orderStop(ship);
       const target = ship.route!.points[0];
-      const trial = plotComparisonRoute(model, ship.s, 0, [target], false);
+      const trial = plotComparisonRoute(model, ship.s, 0, [target], false, undefined, Infinity);
       const replay = comparePilotRoute(trial, kind);
       for (let i = 0; i < totalTicks + 2; i++) {
         stepFlightState(ship, SIM_DT);
       }
       const status = flightWorldView(ship).status;
-      expect(ship.s.propellant).toBe(0);
       expect(length(ship.s.vel)).toBeCloseTo(expectedResidual, 11);
       if (shortage === 0) {
+        // The analytic tank pays for N floating-point debits. Only their
+        // accumulated roundoff may remain after the last funded impulse.
+        expect(ship.s.propellant).toBeGreaterThanOrEqual(0);
+        expect(ship.s.propellant).toBeLessThanOrEqual(required * totalTicks * Number.EPSILON);
         expect(status).toBe('done');
         expect(replay.status).toBe('arrived');
         expect(length(ship.s.vel)).toBeLessThan(1e-11);
         expect(length(sub(ship.s.pos, target))).toBeLessThan(1e-6);
       } else {
+        expect(ship.s.propellant).toBe(0);
         expect(status).toBe('noPropellant');
         expect(replay.status).toBe('dry');
       }

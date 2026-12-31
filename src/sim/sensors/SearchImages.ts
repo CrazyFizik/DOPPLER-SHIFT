@@ -1,8 +1,9 @@
 import { add, fromAngle, type Vec2 } from '../vec';
 import { eSearchPattern } from './enums';
-import type { LookLog } from './Look';
-import type { RadarPlot, RadarSweep } from './radar';
-import { SNR_REF } from './signature';
+import type { ObservationBuffer } from './ObservationBuffer';
+import type { IRadarPlot } from './radar/RadarEcho';
+import type { IRadarSweep } from './units/RadarControls';
+import { Detection } from './signals/Detection';
 import { ContactQueries } from './picture/ContactQueries';
 
 interface IImageHistory
@@ -32,7 +33,7 @@ export class SearchImages
     }
 
     /** Once all channels have reported, settle the search portion of the pass before numbering it. */
-    public Resolve(log: LookLog, from: number, end: number, origin: Vec2, sweep: Pick<RadarSweep, 'range_km' | 'swept'>,
+    public Resolve(log: ObservationBuffer, from: number, end: number, origin: Vec2, sweep: Pick<IRadarSweep, 'range_km' | 'swept'>,
         pattern: eSearchPattern, diffuse?: number): void
     {
         const time = log.Time;
@@ -48,7 +49,6 @@ export class SearchImages
         if (settling) this._remainingArc -= sweep.swept;
         this.OtherRanges(log, end);
         const majority = pattern === eSearchPattern.Majority;
-        const shared = majority ? SearchImages.Shared(log, from, end) : undefined;
         for (const [id, history] of this._history)
             if (time - history.Last > ContactQueries.MemoryDuration) this._history.delete(id);
 
@@ -56,7 +56,7 @@ export class SearchImages
         {
             const look = log.Looks[i];
             if (!look.Detected || !look.Plot) continue;
-            const plot = look.Plot as RadarPlot;
+            const plot = look.Plot as IRadarPlot;
             const fold = plot.fold;
             const source = fold?.source ?? look.Source;
             if (source === null || source === diffuse || (!fold && (look.Absorbed || plot.ghost))) continue;
@@ -66,7 +66,7 @@ export class SearchImages
                 this._history.delete(source);
                 continue;
             }
-            if (!fold && (!majority || shared?.has(plot)))
+            if (!fold && !majority)
             {
                 this._history.delete(source);
                 continue;
@@ -82,7 +82,7 @@ export class SearchImages
             // A second visit in a three-visit window settles a faint reading.
             const age = time - history.Last;
             history.Last = time;
-            if (majority && (look.Snr >= SNR_REF || (age > 0 && Math.round(age / look.Cell.Revisit_s) <= 2)))
+            if (majority && (look.Snr >= Detection.ReferenceSnr || (age > 0 && Math.round(age / look.Cell.Revisit_s) <= 2)))
             {
                 history.Name = undefined;
                 if (fold) log.Image(i, { ...plot, ghost: undefined });
@@ -101,7 +101,7 @@ export class SearchImages
     }
 
     /** Independent positions last until the next expected visit. A bearing cannot supply range. */
-    private OtherRanges(log: LookLog, end: number): void
+    private OtherRanges(log: ObservationBuffer, end: number): void
     {
         for (const [id, until] of this._independent) if (log.Time >= until) this._independent.delete(id);
         for (let i = end; i < log.Looks.length; i++)
@@ -114,16 +114,14 @@ export class SearchImages
         }
     }
 
-    private static Shared(log: LookLog, from: number, end: number): Set<RadarPlot> | undefined
+    public CopyFrom(other: SearchImages): void
     {
-        let shared: Set<RadarPlot> | undefined;
-        for (let i = from; i < end; i++)
-        {
-            const look = log.Looks[i];
-            if (!look.Absorbed || look.Source === null || !look.Plot) continue;
-            shared ??= new Set<RadarPlot>();
-            shared.add(look.Plot as RadarPlot);
-        }
-        return shared;
+        this._serial = other._serial;
+        this._width = other._width;
+        this._remainingArc = other._remainingArc;
+        this._history.clear();
+        this._independent.clear();
+        for (const [id, entry] of other._history) this._history.set(id, { ...entry });
+        for (const [id, at] of other._independent) this._independent.set(id, at);
     }
 }

@@ -9,53 +9,67 @@
 //            at a rate that falls with the target's distance from the post, and breaks off at a
 //            rate that grows with its own. Every helm choice stands for `dwell_s` before it is
 //            weighed again; the moves and the EW suite. The helm never touches the LOCK.
+//            The torpedoes left set the chance to fight at all (`fightWill`). The rest `withdraw`:
+//            they pass the enemy outside a shot's reach on the way to their own goal.
 //   WEAPONS  hold → aim → salvo → hold. A crew works up a fire solution after the alarm: hold →
 //            aim with a constant chance per decision (mean `reaction_s`), so ships answer one by
 //            one, not all at once. From aim a roulette over every torpedo it could fire now and
 //            "wait", weighted by expected damage (weaponChoice.ts), so a good shot is near-certain
 //            and a poor one is sometimes taken, sometimes held for a better track.
-//   LOCK     support, a new shot, identification and going dark compete by weight. Staying is a
-//            weighted choice too, not a compulsory hold. The helm's target is independent.
+//   LOCK     a dependent semi-active shot owns the beam. Otherwise support, a new shot,
+//            identification and silence compete by weight. The helm chooses independently.
 // A crew weighs the observed affiliation once per contact. A new clue can change its choice.
+import { CmsTuning } from '../sensors/units/CmsTuning';
 import { DecisionClock, SIM_DT } from '../clock';
-import { createRng, mix } from '../rng';
+import { cloneRng, createRng, mix } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
-import { lockInterval } from '../sensors/radar';
-import { SENSOR_TUNING } from '../sensors/tuning';
+import { RadarControls } from '../sensors/units/RadarControls';
 import { ContactAffiliation } from '../sensors/picture/ContactAffiliation';
-import { shipView, type ShipView, type TrackView } from '../ship/view';
-import { launchRequiresIllumination, TORPEDO_TYPES, type TorpedoType } from '../weapons/torpedoBlueprints';
-import { TorpedoCatalogue } from '../weapons/TorpedoCatalogue';
-import { hasSeekerTarget, requiresIllumination } from '../weapons/torpedo';
+import { commandView, type CommandView, type TrackView } from '../ship/view';
+import { GuidanceFit } from '../weapons/catalog/GuidanceFit';
+import { TORPEDO_TYPES, TorpedoCatalogue } from '../weapons/catalog/TorpedoCatalogue';
+import type { TorpedoType } from '../weapons/catalog/TorpedoBlueprint';
 import { Cruise, CRUISE_TUNING } from './cruise';
 import { StateMachine, type Choice, type State } from './stateMachine/machine';
 import { fireOptions, loaderPlan, readyTubes, seekerChance, type FireOption } from './weaponChoice';
 import { eFireControlDecision } from './enums';
 import { eGuidanceMode } from '../weapons/enums';
-import type { Vec2 } from '../vec';
+import { add, sub, wrapAngle, type Vec2 } from '../vec';
+import { Formation } from './Formation';
+import { DefenceSearch } from './DefenceSearch';
+import { SensorTuning } from '../sensors/SensorTuning';
 import { type eShipRank, eUnitStatus } from '../ship/enums';
-import { eAffiliation, eCategory, eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
+import { eStandardIdentity, eCategory, eDefenceReason, eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
+import type { IDefenceContact } from '../sensors/picture/DefencePicture';
 
 export const HUNTER_TUNING = {
   decide_s: 5,
   /** Odds for accepting a contact as a target, before helm, reaction time and channel availability. */
   engagement: {
-    assumedFriend: 1 / 100_000,
+    probableFriendly: 1 / 100_000,
     neutral: 1 / 10_000,
-    assumedNeutral: 1 / 1_000,
     unknown: 1 / 200,
-    suspect: 1,
+    probableEnemy: 1,
     attack: 20,
     enemy: 1_000,
     formationFactor: 0.5,
   },
-  /** Defensive deception is cheaper than a shot. Soften the odds and favour reacting to a suspect. */
+  /** Defensive deception is cheaper than a shot. Soften the odds and favour reacting to a probable enemy. */
   drfm: { oddsExponent: 0.5, oddsFactor: 2 },
   /** A datalink torpedo is fired only at a ranged track this close (it rides our track and LOCK). */
   fireRange_km: 12_000,
   /** Salvo of two, then wait. */
   salvo: 2,
   salvoInterval_s: 600,
+  /**
+   * The share of the full torpedo load at which a captain has clearly begun to avoid a fight. The will to
+   * fight is 1 − exp(−(share / lowStock)²): 98% at half a load, 63% at a quarter, 22% at an eighth, none at zero.
+   */
+  lowStock: 0.25,
+  /** A withdrawing ship plans its way this much wider than a shot's reach. A small move of the enemy then calls for no new burn. */
+  berth: 1.1,
+  /** The length of its leg in the same units, long enough to coast past the enemy without braking. */
+  withdrawLeg: 5,
   /** Close to this range of the target, then hold. */
   standoff_km: 7_000,
   /**
@@ -81,6 +95,8 @@ export const HUNTER_TUNING = {
   search_s: 150,
   /** Mean seconds of unresolved evidence before one unfiltered check, per captain. */
   unfiltered_s: { detached: 240, formation: 2_400 },
+  /** Mean seconds a captain bears another set on his carrier as loud as his receiver's own noise before he changes channel. */
+  channel_s: 120,
   /** Dimensionless FC utilities. Every feasible alternative keeps a nonzero chance. */
   fireControl: {
     support: 4,
@@ -102,6 +118,11 @@ export const HUNTER_TUNING = {
   /** A patrol waypoint counts as reached within this distance. */
   reached_km: 20,
   /**
+   * Radar-detected inbound ordnance inside this range triggers evasion and countermeasures even
+   * without an active RWR warning (silent CMD or passive ARM rounds).
+   */
+  inboundAlert_km: 1_500,
+  /**
    * SOS only in distress: hull at or below this percent (one more full SARH burst on a corvette,
    * a fifth of its hull, would leave almost nothing), tanks dry, or no drive or flight computer.
    */
@@ -112,23 +133,36 @@ export const HUNTER_TUNING = {
 function threatOdds(reading: ContactAffiliation, attack: boolean): number
 {
     const scale = HUNTER_TUNING.engagement;
-    if (reading.Verdict === eAffiliation.Friend) return 0;
-    if (reading.Verdict === eAffiliation.Enemy) return scale.enemy;
-    if (attack) return scale.attack;
-    if (reading.Verdict === eAffiliation.Neutral) return scale.neutral;
-    if (reading.Side === eAffiliation.Friend) return scale.assumedFriend;
-    if (reading.Side === eAffiliation.Neutral) return scale.assumedNeutral;
-    if (reading.Side === eAffiliation.Enemy) return scale.suspect;
+    const identity = reading.Tactical;
+    if (identity === eStandardIdentity.Friend) return attack ? scale.attack : 0;
+    if (identity === eStandardIdentity.Hostile || attack) return scale.enemy;
+    if (identity === eStandardIdentity.Neutral) return scale.neutral;
+    if (identity === eStandardIdentity.AssumedFriend) return scale.probableFriendly;
+    if (identity === eStandardIdentity.Suspect) return scale.probableEnemy;
     return scale.unknown;
 }
 
 /** Logistic response to the evidence. Formation discipline shifts the odds at every rung. */
 export function engagementChance(track: TrackView, reading: ContactAffiliation, inFormation: boolean): number
 {
-    if (track.inert || track.broadcastRole === eBroadcastRole.Nav) return 0;
+    // An attributed attack justifies defensive measures even during friendly fire.
+    // It never authorises a deliberate shot at an authenticated friend.
+    if (reading.Tactical === eStandardIdentity.Friend || track.inert || track.broadcastRole === eBroadcastRole.Nav) return 0;
     let odds = threatOdds(reading, !!track.hostileAction);
     if (inFormation) odds *= HUNTER_TUNING.engagement.formationFactor;
     return odds / (1 + odds);
+}
+
+/** The will to fight with `aboard` torpedoes left of `full`, 0 to 1 (`HUNTER_TUNING.lowStock`). A ship that carries none never seeks a fight. */
+export function fightWill(aboard: number, full: number): number
+{
+    return full > 0 ? 1 - Math.exp(-((aboard / full / HUNTER_TUNING.lowStock) ** 2)) : 0;
+}
+
+/** The chance that a captain spends an anti-radiation round on a contact, by the `quality` of its bearing and the `ships` sailing together. */
+export function antiRadiationChance(quality: number, ships: number): number
+{
+    return quality / ships ** 2;
 }
 
 /** The next leg toward a point: the point itself, or `leg_km` along the way to it. */
@@ -171,6 +205,7 @@ export function postPull(post: Post | null, at: Vec2): number {
  * reported enemy; ESCORT a ship, keeping station off it over the formation's datalink (`leader`
  * gives its position, null once it is lost; `alert`, whether the leader is engaged; `post`, the
  * group's post while it holds one). `leads`: the captain leads a group of more than one ship.
+ * `company`: how many ships sail together now, this one and a guarded ship included.
  * A stationary watch reports the same contacts but leaves the helm at rest.
  *
  * Radar discipline in a group: the leader of a group normally searches, which is
@@ -178,9 +213,9 @@ export function postPull(post: Post | null, at: Vec2): number {
  * seeker is on the escort itself. A ship on its own lights its radar on the situation.
  */
 export type CaptainOrder =
-  | { kind: 'patrol'; route: readonly Vec2[]; speed_kms?: number; post?: Post; leads?: () => boolean }
-  | { kind: 'recon' | 'attack'; point: Vec2; leads?: () => boolean }
-  | { kind: 'escort'; leader: () => (Vec2 & { motion?: { leader: number; velocity: Vec2 } }) | null; offset: Vec2; transit?: number; berth?: Vec2; alert?: () => boolean; post?: () => Post | null };
+  | { kind: 'patrol'; route: readonly Vec2[]; speed_kms?: number; post?: Post; leads?: () => boolean; company?: () => number }
+  | { kind: 'recon' | 'attack'; point: Vec2; leads?: () => boolean; company?: () => number }
+  | { kind: 'escort'; company?: () => number; leader: () => (Vec2 & { motion?: { leader: number; velocity: Vec2 } }) | null; offset: Vec2; transit?: number; berth?: Vec2; alert?: () => boolean; post?: () => Post | null };
 
 /**
  * What a captain reports up (fleetCommand.ts):
@@ -205,7 +240,7 @@ export type Report =
 /** What both machines read and write on one decision. */
 interface Decision {
   ship: SpaceShip;
-  view: ShipView;
+  view: CommandView;
   time: number;
   own: Vec2;
   tracks: TrackView[];
@@ -216,9 +251,23 @@ interface Decision {
   target: TrackView | undefined;
   /** The post held now, or null. */
   post: Post | null;
-  /** A LOCK, a launch or a seeker on us: the post's pull no longer holds the captain back. */
+  /** A LOCK, a launch, a seeker or inbound ordnance on us: the post's pull no longer holds the captain back. */
   threat: boolean;
+  /** Closest radar-detected inbound ordnance within alert reach, if any. */
+  inbound: IDefenceContact | undefined;
   orders: Order[];
+}
+
+/** Closest radar-detected closing ordnance within evasion alert reach. */
+function nearestInbound(ship: SpaceShip): IDefenceContact | undefined
+{
+    let best: IDefenceContact | undefined;
+    for (const plot of ship.Cms.Defence)
+    {
+        if (plot.reason !== eDefenceReason.Inbound || plot.range === null || plot.range > HUNTER_TUNING.inboundAlert_km) continue;
+        if (!best || plot.range < best.range!) best = plot;
+    }
+    return best;
 }
 
 const range = (d: Decision, t: TrackView): number => (t.pos ? Math.hypot(t.pos.x - d.own.x, t.pos.y - d.own.y) : Infinity);
@@ -230,6 +279,7 @@ export class AiCaptain implements Controller {
   private freshPatrol = true;
   /** Legs are flown burn, coast, burn: a coasting ship is dark to infrared (cruise.ts). */
   private readonly cruise = new Cruise();
+  private readonly defenceSearch = new DefenceSearch();
   private readonly helm: StateMachine<Decision>;
   /** When the helm last chose (entered a state or chose to fight on), s: for `dwell_s`. */
   private helmSince = -Infinity;
@@ -240,6 +290,12 @@ export class AiCaptain implements Controller {
   private readonly assessmentSeed: number;
   private readonly deceptionRandom: () => number;
   private readonly mtiRandom: () => number;
+  private readonly channelRandom: () => number;
+  private readonly nerveRandom: () => number;
+  /** The draw this encounter's will to fight is held against. */
+  private nerve?: number;
+  /** The straight leg a withdrawing ship holds, and whether it was planned within the enemy's reach. */
+  private outbound: { point: Vec2; heading: number; inside: boolean } | null = null;
   private searchSince?: number;
   private unfilteredUntil = -Infinity;
   private deceptionDraw?: number;
@@ -250,6 +306,8 @@ export class AiCaptain implements Controller {
   private post: Post | null = null;
   /** Whether the captain leads a group now, or null on its own. */
   private leads: (() => boolean) | null = null;
+  /** How many ships sail together, or null when nobody has told the captain. */
+  private company: (() => number) | null = null;
   private opposition = false;
   /** Reports for the commander since the last `takeReports`. */
   private outbox: Report[] = [];
@@ -267,7 +325,49 @@ export class AiCaptain implements Controller {
   private readonly reaction_s: number;
   private readonly decisions: DecisionClock;
 
-  constructor(private patrol: readonly Vec2[], tick = 0, seed = 1, options: { patrolSpeed_kms?: number; reaction_s?: number } = {}) {
+  private patrol: readonly Vec2[];
+
+  constructor(patrol: readonly Vec2[] | AiCaptain, tick = 0, seed = 1, options: { patrolSpeed_kms?: number; reaction_s?: number } = {}) {
+    if (patrol instanceof AiCaptain) {
+      const source = patrol;
+      if (source.leads || source.post?.alert || source.order?.kind === 'escort') throw new Error('Provide a branch controller for fleet orders');
+      this.patrol = structuredClone(source.patrol);
+      this.decisions = source.decisions.Clone();
+      this.random = cloneRng(source.random);
+      this.assessmentSeed = source.assessmentSeed;
+      this.deceptionRandom = cloneRng(source.deceptionRandom);
+      this.mtiRandom = cloneRng(source.mtiRandom);
+      this.channelRandom = cloneRng(source.channelRandom);
+      this.nerveRandom = cloneRng(source.nerveRandom);
+      this.nerve = source.nerve;
+      this.outbound = structuredClone(source.outbound);
+      this.helm = source.helm.Clone(this.helmStates(), this.random);
+      this.weapons = source.weapons.Clone(this.weaponStates(), this.random);
+      this.fireControl = source.fireControl.Clone(this.fireControlStates());
+      this.cruise = source.cruise.Clone();
+      this.defenceSearch = source.defenceSearch.Clone();
+      this.reaction_s = source.reaction_s;
+      this.patrolSpeed = source.patrolSpeed;
+      this.escape = structuredClone(source.escape);
+      this.patrolIndex = source.patrolIndex;
+      this.freshPatrol = source.freshPatrol;
+      this.helmSince = source.helmSince;
+      this.fireControlTarget = source.fireControlTarget;
+      this.fireControlDecided = source.fireControlDecided;
+      this.searchSince = source.searchSince;
+      this.unfilteredUntil = source.unfilteredUntil;
+      this.deceptionDraw = source.deceptionDraw;
+      this.order = structuredClone(source.order);
+      this.post = structuredClone(source.post);
+      this.opposition = source.opposition;
+      this.outbox = structuredClone(source.outbox);
+      this.lastHull = source.lastHull;
+      for (const [id, pos] of source.reported) this.reported.set(id, { ...pos });
+      this.emptyReported = source.emptyReported;
+      this.shipId = source.shipId;
+      return;
+    }
+    this.patrol = patrol;
     this.decisions = new DecisionClock(HUNTER_TUNING.decide_s, tick);
     this.patrolSpeed = options.patrolSpeed_kms ?? CRUISE_TUNING.patrol_kms;
     this.reaction_s = options.reaction_s ?? HUNTER_TUNING.reaction_s;
@@ -275,18 +375,30 @@ export class AiCaptain implements Controller {
     this.assessmentSeed = mix(seed, 0x4944);
     this.deceptionRandom = createRng(mix(seed, 0x4557));
     this.mtiRandom = createRng(mix(seed, 0x4d5449));
+    this.channelRandom = createRng(mix(seed, 0x4348));
+    this.nerveRandom = createRng(mix(seed, 0x4e56));
     this.helm = new StateMachine(this.helmStates(), 'patrol', this.random);
     this.weapons = new StateMachine(this.weaponStates(), 'hold', this.random);
     this.fireControl = new StateMachine(this.fireControlStates(), eFireControlDecision.Idle, createRng(mix(seed, 0x4643)));
   }
 
+  /** A mission controller with fleet callbacks must be rebound by its scenario. */
+  Clone(): AiCaptain {
+    return new AiCaptain(this);
+  }
+
   orders(ship: SpaceShip, dt = SIM_DT): Order[] {
+    return this.defenceSearch.Review(ship, this.decide(ship, dt));
+  }
+
+  private decide(ship: SpaceShip, dt: number): Order[] {
     const time = this.decisions.advance(dt);
     if (time === undefined) return [];
     // The value of supporting our own rounds comes from their telemetry, not enemy truth.
-    const view = shipView(ship, null, time, undefined, ship.weapons.rounds);
+    const view = commandView(ship, ship.PublishPicture(time));
     // The captain sees every held contact; a post weighs its choices (`pull`), it hides nothing.
-    const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker;
+    const inbound = nearestInbound(ship);
+    const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker || inbound !== undefined || ship.Pds.Firing;
     const tracks = view.tracks.filter(t => t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting);
     // Sample a crew's willingness by local lifetime, independent of order, frame rate and
     // other state machines. Re-reading a weak clue every five seconds must not compound it.
@@ -299,29 +411,47 @@ export class AiCaptain implements Controller {
       const draw = createRng(mix(this.assessmentSeed, track.reference ?? track.number))();
       if (draw < engagementChance(track, reading, inFormation)) hostile.push(track);
       // Investigate unknown or suspicious operators even on a recognised public design.
-      else if ((!reading.Side || reading.Side === eAffiliation.Enemy) && !reading.Verdict
+      else if ((reading.Tactical === eStandardIdentity.Unknown || reading.Tactical === eStandardIdentity.Suspect)
         && track.broadcastRole !== eBroadcastRole.Nav && !track.inert
         && (!track.categorySure || track.category === eCategory.Vessel)) investigate.push(track);
     }
-    const d: Decision = { ship, view, time, own: view.own.pos, tracks, hostile, investigate, leading, target: undefined, post: this.holding(), threat, orders: [] };
+    const d: Decision = { ship, view, time, own: ship.helm.s.pos, tracks, hostile, investigate, leading, target: undefined, post: this.holding(), threat, inbound, orders: [] };
     d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
     this.opposition = !!d.post?.ambush && hostile.length > 0;
+    // Draw once per encounter. A fresh draw every few seconds would stop and start the ship until its tank is dry.
+    this.nerve = hostile.length > 0 ? this.nerve ?? this.nerveRandom() : undefined;
     this.report(d);
     if (this.useDrfm(view)) d.orders.push({ kind: 'drfm' });
     if (d.post?.stationary) {
       this.quiet(d);
       if (ship.helm.orderKind !== 'coast') d.orders.push({ kind: 'coast' });
     } else this.helm.step(d);
+    if (!view.cmsAvailable) {
+      this.fireControlTarget = null;
+      this.fireControlDecided = false;
+      return d.orders.filter(order => order.kind !== 'radar' && order.kind !== 'fireControl');
+    }
     // An automatic transfer is the current choice until the captain decides to change it.
     if (this.fireControlTarget !== null && view.lock !== null) this.fireControlTarget = view.lock;
     this.fireControl.step(d);
     this.fireControlDecided = true;
     this.reviewMti(d, inFormation);
+    this.reviewChannel(d);
     this.weapons.step(d);
     return d.orders;
   }
 
-  /** One decision clock covers both receivers and every suspect on this ship. */
+  /** Leave a carrier that another radar drowns. A random delay and a random channel keep two ships from moving together. */
+  private reviewChannel(d: Decision): void
+  {
+      const { on, channel, background = 0 } = d.view.radar;
+      if (!on || background < 1) return;
+      if (this.channelRandom() >= 1 - Math.exp(-HUNTER_TUNING.decide_s / HUNTER_TUNING.channel_s)) return;
+      const step = 1 + Math.floor(this.channelRandom() * (SensorTuning.radar.channels - 1));
+      d.orders.push({ kind: 'channel', channel: (channel + step) % SensorTuning.radar.channels });
+  }
+
+  /** One decision clock covers both receivers and every potential threat on this ship. */
   private reviewMti(d: Decision, inFormation: boolean): void
   {
       if (!d.ship.units.avionics.radar.SupportsMti) return;
@@ -337,8 +467,8 @@ export class AiCaptain implements Controller {
           return;
       }
 
-      const visits = SENSOR_TUNING.tracker.radarVisits;
-      const lockWindow = visits * lockInterval(d.ship.sensors.radar);
+      const visits = CmsTuning.Run;
+      const lockWindow = visits * RadarControls.LockInterval_s(d.ship.sensors.radar);
       let duration = 0;
       // A coasting estimate, or a hit during our own check, cannot justify another one.
       const fresh = (track: TrackView) => d.time - track.age > this.unfilteredUntil;
@@ -365,7 +495,7 @@ export class AiCaptain implements Controller {
   }
 
   /** Hold one decision threshold for a continuous warning. New evidence can change the response. */
-  private useDrfm(view: ShipView): boolean
+  private useDrfm(view: CommandView): boolean
   {
       const { rwr, ew } = view;
       if (!rwr.lock && !rwr.launch) this.deceptionDraw = undefined;
@@ -395,8 +525,8 @@ export class AiCaptain implements Controller {
   // ── HELM ────────────────────────────────────────────────────────────────────────────────────
 
   private helmStates(): Record<string, State<Decision>> {
-    // A seeker of its own or an illuminating radar: a round is homing either way.
-    const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch;
+    // A seeker, an illuminating radar, or radar-detected inbound ordnance / PDS fire: a round is homing either way.
+    const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch || d.inbound !== undefined || d.ship.Pds.Firing;
     // Out of patrol or an order: a seeker sends the ship to evade; a target draws it into contact
     // at the post's rate (`engage`), and otherwise it follows its order, if it has one. Staying
     // put with nothing to weigh is no choice at all (no spin).
@@ -405,7 +535,9 @@ export class AiCaptain implements Controller {
       const away = this.order ? 'order' : 'patrol';
       if (!d.target) return away === from ? [] : [{ to: away, weight: 1 }];
       const go = this.engage(d, d.target.pos!);
-      return [{ to: 'contact', weight: go }, { to: away, weight: 1 - go }];
+      if (this.fights(d)) return [{ to: 'contact', weight: go }, { to: away, weight: 1 - go }];
+      const flee = this.led() || !this.passage(d, d.target.pos!).threatened ? 0 : go;
+      return flee > 0 || away !== from ? [{ to: 'withdraw', weight: flee }, { to: away, weight: 1 - flee }] : [];
     };
     return {
       patrol: {
@@ -457,7 +589,9 @@ export class AiCaptain implements Controller {
               this.order = null;
               return;
             }
-            const station = { x: reference.x + order.offset.x, y: reference.y + order.offset.y };
+            const offset = leader?.motion && order.transit
+              ? Formation.Approach(order.offset, sub(d.own, reference)) : order.offset;
+            const station = add(reference, offset);
             if (leader?.motion && order.transit)
             {
               d.orders.push({ kind: 'station', ...leader.motion, point: station, speed: order.transit, interval: HUNTER_TUNING.decide_s });
@@ -486,6 +620,7 @@ export class AiCaptain implements Controller {
           if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
           // Fight or flight. Fighting on re-enters contact (a choice with data), so it too stands
           // that long.
+          if (!this.fights(d)) return [{ to: seeker(d) ? 'evade' : this.led() ? 'order' : 'withdraw', weight: 1 }];
           if (seeker(d)) return [{ to: 'evade', weight: HUNTER_TUNING.evade }, { to: 'contact', weight: 1 - HUNTER_TUNING.evade, data: 'fight' }];
           // Away from its post the captain breaks off at the rate (1 − w(own)) / `dwell_s`: never
           // inside the post, about once a dwell well beyond a torpedo shot's reach.
@@ -512,28 +647,115 @@ export class AiCaptain implements Controller {
         },
       },
       evade: {
-        // One decoy kit per alarm, a jammer and an escape leg. DRFM follows the current warning.
+        // One decoy pack per alarm, a jammer and an escape leg. DRFM follows the current warning.
         next: (d) => {
           // The escape runs at least `dwell_s`, and on while a seeker is on us.
           if (seeker(d) || d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
-          return [{ to: 'contact', weight: d.target ? 1 : 0 }, { to: 'patrol', weight: d.target ? 0 : 1 }];
+          if (!d.target) return [{ to: 'patrol', weight: 1 }];
+          return [{ to: this.fights(d) ? 'contact' : this.led() ? 'order' : 'withdraw', weight: 1 }];
         },
         enter: (d) => {
           this.helmSince = d.time;
-          if (d.ship.ew.chaff > 0) d.orders.push({ kind: 'chaff' });
+          if (d.ship.Cmee.Ready) d.orders.push({ kind: 'chaff' });
           if (this.patrol.length > 0) this.escape = this.patrol[(this.patrolIndex + 1) % this.patrol.length];
+          else
+          {
+            // Ships without a patrol loop jink perpendicular to the threat axis instead of sitting stationary.
+            const axis = d.inbound?.bearing ?? d.view.rwr.launchBearings[0] ?? d.view.rwr.lockBearings[0]
+              ?? (d.target?.pos ? Math.atan2(d.target.pos.y - d.own.y, d.target.pos.x - d.own.x) : d.ship.helm.s.heading);
+            const heading = axis + (this.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
+            this.escape = {
+              x: d.own.x + HUNTER_TUNING.leg_km * Math.cos(heading),
+              y: d.own.y + HUNTER_TUNING.leg_km * Math.sin(heading),
+            };
+          }
         },
         act: (d) => {
           if (!d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: true });
           if (this.escape) d.orders.push(...this.cruise.to(d.ship, this.escape, CRUISE_TUNING.evade_kms));
         },
       },
+      // No will to fight this enemy: pass it at a distance and go on.
+      withdraw: {
+        next: (d) => {
+          if (seeker(d)) return [{ to: 'evade', weight: 1 }];
+          const away = this.order ? 'order' : 'patrol';
+          if (!d.target) return [{ to: away, weight: 1 }];
+          if (d.time - this.helmSince < HUNTER_TUNING.dwell_s) return [];
+          if (this.fights(d)) return [{ to: 'contact', weight: 1 }];
+          return this.passage(d, d.target.pos!, HUNTER_TUNING.berth).clear ? [{ to: away, weight: 1 }] : [];
+        },
+        enter: (d) => {
+          this.helmSince = d.time;
+          this.cruise.reset();
+          this.outbound = null;
+        },
+        act: (d) => {
+          this.quiet(d);
+          d.orders.push(...this.cruise.to(d.ship, this.breakaway(d, d.target!.pos!), Math.max(CRUISE_TUNING.evade_kms, this.patrolSpeed)));
+        },
+      },
     };
+  }
+
+  private fights(d: Decision): boolean {
+    const { Bay, blueprint } = d.ship;
+    const full = Object.values(blueprint.loadout).reduce((sum, count) => sum + count, 0);
+    return this.nerve !== undefined && this.nerve < fightWill(Bay.Total, full);
+  }
+
+  /** A wing in touch with its leader stays with it. The leader takes the group in or out. */
+  private led(): boolean {
+    return this.order?.kind === 'escort' && this.order.leader() !== null;
+  }
+
+  /** Where the ship was going before the enemy appeared, if anywhere. */
+  private goal(): Vec2 | null {
+    if (this.order?.kind === 'escort') return this.order.berth ?? null;
+    return this.order?.point ?? this.patrol[this.patrolIndex] ?? null;
+  }
+
+  /**
+   * The end of the leg the ship withdraws on. It stays where it is while the leg is safe: following the
+   * circle, or a point carried ahead of the ship, would make the pilot start its turn again on every decision.
+   */
+  private breakaway(d: Decision, enemy: Vec2): Vec2 {
+    const reach = HUNTER_TUNING.fireRange_km;
+    const plan = this.passage(d, enemy, HUNTER_TUNING.berth);
+    const held = this.outbound;
+    const slack = CRUISE_TUNING.driftLimit_deg * Math.PI / 180;
+    if (held && held.inside === plan.inside && Math.hypot(held.point.x - d.own.x, held.point.y - d.own.y) > reach
+      && Math.abs(wrapAngle(held.heading - plan.out)) <= plan.limit + slack) return held.point;
+    const leg = HUNTER_TUNING.withdrawLeg * reach;
+    const point = { x: d.own.x + leg * Math.cos(plan.heading), y: d.own.y + leg * Math.sin(plan.heading) };
+    this.outbound = { point, heading: plan.heading, inside: plan.inside };
+    return point;
+  }
+
+  /**
+   * The course nearest to the ship's own that keeps out of a circle round the enemy, `scale` times a
+   * shot's reach. `out` points straight away from the enemy and `limit` is how far the course may turn
+   * off it: to the tangent from outside, by 90° · r/R from within. `clear`: the ship's own course already
+   * keeps out. `threatened`: the enemy is within the circle now or the ship's own course leads there. A goal inside
+   * the circle has to wait: until the enemy leaves, the ship just opens the range.
+   */
+  private passage(d: Decision, enemy: Vec2, scale = 1): { heading: number; out: number; limit: number; inside: boolean; clear: boolean; threatened: boolean } {
+    const reach = scale * HUNTER_TUNING.fireRange_km;
+    const goal = this.goal();
+    const out = Math.atan2(d.own.y - enemy.y, d.own.x - enemy.x);
+    const r = Math.hypot(d.own.x - enemy.x, d.own.y - enemy.y);
+    const inside = r < reach;
+    const limit = inside ? Math.PI / 2 * r / reach : Math.PI - Math.asin(reach / r);
+    if (!goal || Math.hypot(goal.x - enemy.x, goal.y - enemy.y) < reach) return { heading: out, out, limit, inside, clear: false, threatened: inside };
+    const turn = wrapAngle(Math.atan2(goal.y - d.own.y, goal.x - d.own.x) - out);
+    const clear = Math.abs(turn) <= limit;
+    return { heading: out + Math.max(-limit, Math.min(limit, turn)), out, limit, inside, clear, threatened: !clear };
   }
 
   /** An order from the commander. */
   command(order: CaptainOrder): void {
     this.opposition = false;
+    this.company = order.company ?? null;
     if (order.kind === 'patrol') {
       this.patrol = order.route.map((point) => ({ ...point }));
       this.patrolIndex = 0;
@@ -558,10 +780,10 @@ export class AiCaptain implements Controller {
   /** A group cue can precede a position. It does not assert an engagement. */
   get alerted(): boolean
   {
-    return this.engaged || this.opposition;
+    return this.engaged || this.helm.state === 'withdraw' || this.opposition;
   }
 
-  /** A local encounter is in progress. */
+  /** The ship is fighting or under attack. A ship that is breaking off no longer is. */
   get engaged(): boolean {
     return this.helm.state === 'contact' || this.helm.state === 'evade';
   }
@@ -589,11 +811,10 @@ export class AiCaptain implements Controller {
     return 1 - Math.exp(-HUNTER_TUNING.decide_s * w / this.reaction_s);
   }
 
-  /** An escort's radar stays dark until the leader is engaged or a radar or seeker is on it. */
+  /** An escort's radar stays dark until the leader is engaged or a threat is on it. */
   private dark(d: Decision): boolean {
     if (this.order?.kind !== 'escort') return false;
-    const rwr = d.view.rwr;
-    return !(rwr.lock || rwr.launch || rwr.seeker || this.order.alert?.());
+    return !(d.threat || this.order.alert?.());
   }
 
   /**
@@ -622,7 +843,7 @@ export class AiCaptain implements Controller {
   private report(d: Decision): void {
     const base = { from: d.ship.id, time: d.time };
     this.shipId = d.ship.id;
-    const hull = d.ship.weapons.hull;
+    const hull = d.ship.Hull;
     const hit = this.lastHull !== null && hull < this.lastHull;
     this.lastHull = hull;
     if (hit) this.outbox.push({ kind: 'damage', ...base, pos: { ...d.own }, hull });
@@ -654,7 +875,7 @@ export class AiCaptain implements Controller {
       this.reported.delete(number);
       this.outbox.push({ kind: 'lost', ...base, pos: { ...pos }, track: number });
     }
-    const empty = d.ship.weapons.magazine === 0 && d.ship.blueprint.tubes > 0;
+    const empty = d.ship.Bay.Total === 0 && d.ship.blueprint.tubes > 0;
     if (empty && !this.emptyReported) this.outbox.push({ kind: 'winchester', ...base, pos: { ...d.own } });
     this.emptyReported = empty;
   }
@@ -672,9 +893,8 @@ export class AiCaptain implements Controller {
 
   private quiet(d: Decision): void {
     // A ship sailing with its transponder on (a convoy) switches it off at the first threat: an
-    // enemy or an unidentified contact about, or a radar's LOCK, illumination or seeker on us.
-    const rwr = d.view.rwr;
-    const threat = d.hostile.length > 0 || d.investigate.length > 0 || rwr.lock || rwr.launch || rwr.seeker;
+    // enemy or an unidentified contact about, or a radar's LOCK, illumination, seeker or inbound round on us.
+    const threat = d.hostile.length > 0 || d.investigate.length > 0 || d.threat;
     if (d.ship.transponder.On && threat && !d.ship.beacon.On) d.orders.push({ kind: 'transponder', on: false });
     if (d.ship.ew.jammer) d.orders.push({ kind: 'jammer', on: false });
     const search = this.search(d);
@@ -715,31 +935,62 @@ export class AiCaptain implements Controller {
     };
   }
 
+  /** A live dependency has priority over any queued release. Never transfer it to a reused number. */
+  private beamCommitment(ship: SpaceShip): { track: number; reference: number } | null
+  {
+      for (const round of ship.OwnRounds)
+      {
+          if (round.needsIllumination && round.trackReference !== undefined
+              && GuidanceFit.DependsOnIllumination(TorpedoCatalogue.ForRound(round)))
+              return { track: round.trackNumber, reference: round.trackReference };
+      }
+      const { Launches, Salvo } = ship.Wcs;
+      if (!Launches.length && !Salvo) return null;
+      const tubes = ship.Bay.Tubes;
+      const dependent = (index: number) =>
+      {
+          const type = tubes[index]?.loaded;
+          return !!type && GuidanceFit.DependsOnIllumination(TorpedoCatalogue.Get(type, ship.blueprint.tubeSize));
+      };
+      for (const shot of Launches)
+          if (shot.tube === null ? tubes.some((_, i) => dependent(i)) : dependent(shot.tube)) return shot;
+      return Salvo?.pending.some(dependent) ? Salvo : null;
+  }
+
   private fireControlChoices(d: Decision): Choice[] {
+    const required = this.beamCommitment(d.ship);
+    if (required)
+    {
+        const held = d.tracks.find(t => t.number === required.track && t.reference === required.reference);
+        return held?.fireControlEligible && d.view.radar.fireControlAvailable
+            ? [{ to: eFireControlDecision.Track, weight: 1, data: held.number }]
+            : [{ to: eFireControlDecision.Idle, weight: 1 }];
+    }
     if (this.concealed(d) || !d.view.radar.fireControlAvailable) return [{ to: eFireControlDecision.Idle, weight: 1 }];
     const tuning = HUNTER_TUNING.fireControl;
     const weights = new Map<number, number>();
     const reachable = d.tracks.filter(t => t.pos && range(d, t) <= d.view.radar.fireControlRange_km);
-    for (const round of d.ship.weapons.rounds) {
-      if (!requiresIllumination(round)) continue;
-      const track = reachable.find(t => t.number === round.trackNumber);
+    for (const round of d.ship.OwnRounds) {
+      if (!round.needsIllumination) continue;
+      const track = reachable.find(t => t.number === round.trackNumber && t.reference === round.trackReference);
       if (!track) continue;
       const autonomous = round.seekerOn && round.mode !== eGuidanceMode.SemiActive
-        && (hasSeekerTarget(round) || round.mode === eGuidanceMode.Command);
+        && (round.tracking || round.mode === eGuidanceMode.Command);
       const value = tuning.support * seekerChance(round.type, track, d.ship) * (autonomous ? tuning.autonomousSupport : 1);
       weights.set(track.number, (weights.get(track.number) ?? 0) + value);
     }
-    if (d.time - d.ship.weapons.lastLaunch_s > HUNTER_TUNING.salvoInterval_s) {
+    if (d.time - d.ship.Wcs.LastLaunch > HUNTER_TUNING.salvoInterval_s) {
       const attacks = new Map<number, number>();
-      for (const option of fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km)) {
+      for (const option of this.shots(d)) {
         const spec = TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize);
-        if (!launchRequiresIllumination(spec)) continue;
+        if (!GuidanceFit.RequiresIllumination(spec)) continue;
         const value = tuning.attack * option.value / spec.warhead.damage;
         attacks.set(option.track, Math.max(attacks.get(option.track) ?? 0, value));
       }
       for (const [number, value] of attacks) weights.set(number, (weights.get(number) ?? 0) + value);
     }
-    const dark = tuning.dark + (d.threat ? tuning.threatenedDark : 0) + (this.dark(d) ? tuning.escortDark : 0);
+    const rwrThreat = d.view.rwr.lock || d.view.rwr.launch || d.view.rwr.seeker;
+    const dark = tuning.dark + (rwrThreat ? tuning.threatenedDark : 0) + (this.dark(d) ? tuning.escortDark : 0);
     const combat = [...weights.values()].some(weight => weight > 0);
     // A return seen only with the filter open cannot keep an identification probe
     // alive on extrapolation alone. Attack and support have their own weights.
@@ -771,7 +1022,23 @@ export class AiCaptain implements Controller {
   /** Fire control on and the LOCK on the target: it refines the track and guides SARH. */
   private holdLock(d: Decision, target: TrackView): void {
     if (!d.view.radar.fireControlOn) d.orders.push({ kind: 'fireControl', on: true });
-    if (d.view.lock !== target.number) d.orders.push({ kind: 'lock', track: target.number });
+    if (d.view.lock !== target.number) d.orders.push({ kind: 'lock', track: target.number, reference: target.reference });
+  }
+
+  /**
+   * What the crew would fire now. An anti-radiation round needs no range and gives no warning, but its head
+   * takes any other signal once it loses its own, and in company that is often a friend. The crew settles it
+   * once per contact with the chance q / n²: q, the share of the bearing error within the head's field of
+   * view (`FireOption.value` over the full warhead), and n, the ships sailing together. A better bearing or a smaller
+   * company can still win the same draw later.
+   */
+  private shots(d: Decision): FireOption[] {
+    // An escort sails with its charge at the least.
+    const ships = Math.max(1, this.company?.() ?? (d.leading || this.order?.kind === 'escort' ? 2 : 1));
+    return fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km).filter(option =>
+      !TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize).seeker.antiRadiation
+      || createRng(mix(mix(this.assessmentSeed, 0x41524d), option.reference ?? option.track))()
+        < antiRadiationChance(option.value / (option.value + option.shortfall), ships));
   }
 
   // ── WEAPONS ─────────────────────────────────────────────────────────────────────────────────
@@ -781,8 +1048,8 @@ export class AiCaptain implements Controller {
       hold: {
         act: (d) => this.setLoaders(d),
         next: (d): Choice[] => {
-          if (d.time - d.ship.weapons.lastLaunch_s <= HUNTER_TUNING.salvoInterval_s) return [];
-          if (fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km).length === 0) return [];
+          if (d.time - d.ship.Wcs.LastLaunch <= HUNTER_TUNING.salvoInterval_s) return [];
+          if (this.shots(d).length === 0) return [];
           // A shot is possible: the crew works up its solution, a constant chance per decision.
           const ready = 1 - Math.exp(-HUNTER_TUNING.decide_s / this.reaction_s);
           return [{ to: 'aim', weight: ready }, { to: 'hold', weight: 1 - ready }];
@@ -791,15 +1058,15 @@ export class AiCaptain implements Controller {
       aim: {
         act: (d) => this.setLoaders(d),
         next: (d): Choice[] => {
-          const options = fireOptions(d.ship, d.time, d.own, d.hostile, HUNTER_TUNING.fireRange_km);
+          const options = this.shots(d);
           // The shot is gone (the track lost, out of range, tubes empty): the solution with it.
           if (options.length === 0) return [{ to: 'hold', weight: 1 }];
           // Do not queue a semi-active launch on the LOCK this decision is releasing or moving.
-          const ready = options.filter((option) => !launchRequiresIllumination(TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize))
+          const ready = options.filter((option) => !GuidanceFit.RequiresIllumination(TorpedoCatalogue.Get(option.type, d.ship.blueprint.tubeSize))
             || (d.view.radar.fireControlReady && d.view.lock === option.track && this.fireControlTarget === option.track));
           if (ready.length === 0) return [{ to: 'aim', weight: 1 }];
-          // Waiting can at best turn the best shot now into a perfect one: that is what it is worth.
-          const best = options.reduce((a, b) => (b.value > a.value ? b : a));
+          // Value waiting against the best shot we can actually fire on this decision.
+          const best = ready.reduce((a, b) => (b.value > a.value ? b : a));
           return [
             ...ready.map((option) => ({ to: 'salvo', weight: option.value, data: option })),
             { to: 'aim', weight: best.shortfall },
@@ -810,7 +1077,7 @@ export class AiCaptain implements Controller {
         enter: (d, data) => {
           const option = data as FireOption;
           for (const tube of readyTubes(d.ship, d.time, option.type).slice(0, HUNTER_TUNING.salvo)) {
-            d.orders.push({ kind: 'launch', track: option.track, tube });
+            d.orders.push({ kind: 'launch', track: option.track, reference: option.reference, tube });
           }
         },
         next: () => [{ to: 'hold', weight: 1 }],
@@ -825,10 +1092,12 @@ export class AiCaptain implements Controller {
    * already hold the planned type are changed; out of contact the captain pays the reload.
    */
   private setLoaders(d: Decision): void {
-    const w = d.ship.weapons;
-    const aboard = Object.fromEntries(TORPEDO_TYPES.map((type) => [type, w.stores[type] + w.tubes.filter((tube) => tube.loaded === type).length])) as Record<TorpedoType, number>;
-    const plan = loaderPlan(w.tubes.length, aboard);
-    for (const [index, tube] of w.tubes.entries()) {
+    const wcs = d.ship.Wcs;
+    if (wcs.Salvo || wcs.Launches.length) return;
+    const bay = d.ship.Bay;
+    const aboard = Object.fromEntries(TORPEDO_TYPES.map((type) => [type, bay.Aboard(type)])) as Record<TorpedoType, number>;
+    const plan = loaderPlan(bay.Tubes.length, aboard);
+    for (const [index, tube] of bay.Tubes.entries()) {
       const type = plan[index];
       if (!type || tube.load === type) continue;
       if (d.hostile.length === 0 || tube.loaded === null || tube.loaded === type) d.orders.push({ kind: 'tubeLoad', tube: index, type });

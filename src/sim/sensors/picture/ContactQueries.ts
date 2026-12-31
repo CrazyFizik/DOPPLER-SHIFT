@@ -1,9 +1,10 @@
+import { CmsTuning } from '../units/CmsTuning';
 import { add, scale, wrapAngle, type Vec2 } from '../../vec';
-import { eTrackSource, eTrackStatus } from '../enums';
-import { SENSOR_TUNING } from '../tuning';
+import { eTrackMode, eTrackSource, eTrackStatus } from '../enums';
+import { SensorTuning } from '../SensorTuning';
 import type { BridgeContact, ContactRecord } from './ContactRecord';
 
-export interface BearingCandidate
+export interface IBearingCandidate
 {
     track: ContactRecord;
     bearing: number;
@@ -24,11 +25,18 @@ export class ContactQueries
     /** Age in game seconds beyond which a history and its last fleet report both expire. */
     public static get MemoryDuration(): number
     {
-        return SENSOR_TUNING.tracker.lost_s + SENSOR_TUNING.tracker.retention_s;
+        return CmsTuning.Lost_s + CmsTuning.Retention_s;
+    }
+
+    /** Only the prediction continues inside the filter. A datum is a fixed area for all consumers. */
+    public static Velocity(record: BridgeContact): Vec2
+    {
+        return record.mode === eTrackMode.Datum ? { x: 0, y: 0 } : record.vel;
     }
 
     public static Position(record: BridgeContact, time: number): Vec2 | null
     {
+        if (record.mode === eTrackMode.Datum) return record.datum?.pos ?? record.pos;
         if (record.pos === null || record.status === eTrackStatus.Lost || record.publishedAt === time) return record.pos;
         return add(record.pos, scale(record.vel, time - record.publishedAt));
     }
@@ -36,9 +44,13 @@ export class ContactQueries
     /** The publication already includes error at its own tick. Grow only the unsampled gap. */
     public static ErrorAt(record: BridgeContact, time: number, error: number): number
     {
+        if (record.mode === eTrackMode.Datum && record.datum) return record.datum.radius;
         const gap = time - record.publishedAt;
         if (record.pos === null || gap <= 0 || record.status === eTrackStatus.Lost) return error;
-        return Math.hypot(error, gap * Math.sqrt(2 * record.velocityVariance));
+        // A first beam fix can constrain only the radial rate. Propagate the finite part of
+        // the covariance between publications, as the contact does during initialization.
+        const variance = Number.isFinite(record.velocityVariance) ? 2 * record.velocityVariance : record.radialVariance;
+        return variance !== undefined && Number.isFinite(variance) ? Math.hypot(error, gap * Math.sqrt(variance)) : error;
     }
 
     public static RecentSources(record: BridgeContact, time: number): eTrackSource[]
@@ -49,7 +61,7 @@ export class ContactQueries
     public static HasRecentSource(record: BridgeContact, sensor: eTrackSource, time: number): boolean
     {
         const hit = record.sourceSeen[sensor];
-        return hit !== undefined && time - hit <= SENSOR_TUNING.tracker.sourceRecent_s[sensor];
+        return hit !== undefined && time - hit <= CmsTuning.SourceRecent_s[sensor];
     }
 
     public static PredictedBearing(record: ContactRecord, origin: Vec2, time: number): { bearing: number; sigma: number }
@@ -74,7 +86,7 @@ export class ContactQueries
     {
         const variance = ContactQueries.AxisVariance(errorA) + ContactQueries.AxisVariance(errorB);
         const distance2 = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-        return distance2 <= SENSOR_TUNING.tracker.gatePosition * variance * bound ** 2;
+        return distance2 <= CmsTuning.Gate * variance * bound ** 2;
     }
 
     public static InGate(record: BridgeContact, origin: Vec2, at: Vec2, time: number): boolean
@@ -93,13 +105,13 @@ export class ContactQueries
                 angles[index] ??= Math.atan2(at.y - origin.y, at.x - origin.x), 0);
         }
         const variance = ContactQueries.AxisVariance(ContactQueries.ErrorAt(record, time, record.gateError));
-        return at => ((at.x - p.x) ** 2 + (at.y - p.y) ** 2) / variance <= SENSOR_TUNING.tracker.gatePosition;
+        return at => ((at.x - p.x) ** 2 + (at.y - p.y) ** 2) / variance <= CmsTuning.Gate;
     }
 
     public static Candidates(records: readonly ContactRecord[], origin: Vec2, time: number,
-        accept: (record: ContactRecord) => boolean): BearingCandidate[]
+        accept: (record: ContactRecord) => boolean): IBearingCandidate[]
     {
-        const candidates: BearingCandidate[] = [];
+        const candidates: IBearingCandidate[] = [];
         for (const track of records)
         {
             if (track.status === eTrackStatus.Lost || track.status === eTrackStatus.Tentative || !accept(track)) continue;
@@ -108,7 +120,7 @@ export class ContactQueries
         return candidates;
     }
 
-    public static OnBearing(candidates: readonly BearingCandidate[], bearing: number, err: number): ContactRecord[]
+    public static OnBearing(candidates: readonly IBearingCandidate[], bearing: number, err: number): ContactRecord[]
     {
         const result: ContactRecord[] = [];
         for (const candidate of candidates)
@@ -120,6 +132,6 @@ export class ContactQueries
 
     public static Matches(a: number, errorA: number, b: number, errorB: number): boolean
     {
-        return wrapAngle(a - b) ** 2 / Math.max(1e-12, errorA ** 2 + errorB ** 2) <= SENSOR_TUNING.esm.bearingGate;
+        return wrapAngle(a - b) ** 2 / Math.max(1e-12, errorA ** 2 + errorB ** 2) <= SensorTuning.esm.bearingGate;
     }
 }

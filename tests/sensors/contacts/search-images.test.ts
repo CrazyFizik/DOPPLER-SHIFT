@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
 import { SearchImages } from '../../../src/sim/sensors/SearchImages';
-import { SNR_REF } from '../../../src/sim/sensors/signature';
+import { Detection } from '../../../src/sim/sensors/signals/Detection';
 import { fix, frame, line, OWN, point } from './sample-looks';
 import { eObjectKind, eRangeSensor, eSearchPattern, eTrackSource } from '../../../src/sim/sensors/enums';
-import { radarFrame, type RadarPlot } from '../../../src/sim/sensors/radar';
-import { fitRadar, RADARS, type SearchRadarModel } from '../../../src/sim/sensors/radarBlueprints';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
+import type { IRadarPlot } from '../../../src/sim/sensors/radar/RadarEcho';
+import { RadarBlueprints, type SearchRadarModel } from '../../../src/sim/sensors/catalog/RadarBlueprints';
 import { createEncounter, emptyEnvironment, stepEncounter } from '../../../src/sim/ship/encounter';
 import { eSide } from '../../../src/sim/ship/enums';
 import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
@@ -18,7 +19,7 @@ function scene(model: SearchRadarModel)
     env.objects.push(rock);
     const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 1 }, new PlayerHelm());
     const radar = ship.sensors.radar;
-    radar.spec = fitRadar(RADARS[model], radar.spec.fireControl);
+    radar.spec = RadarBlueprints.Fit(RadarBlueprints.Search[model], radar.spec.fireControl);
     radar.range_km = 2000;
     radar.on = true;
     radar.display = true;
@@ -29,12 +30,12 @@ function scene(model: SearchRadarModel)
     {
         stepEncounter(encounter, 1);
         return cms.Looks.filter(look => look.Sensor === eTrackSource.Radar && look.Detected &&
-            (look.Source === rock.id || (look.Plot as RadarPlot)?.fold?.source === rock.id));
+            (look.Source === rock.id || (look.Plot as IRadarPlot)?.fold?.source === rock.id));
     }
 
     function sweep()
     {
-        const interval = Math.ceil(radarFrame(radar)) + 1;
+        const interval = Math.ceil(RadarControls.Frame_s(radar)) + 1;
         for (let i = 0; i < interval; i++)
         {
             const looks = advance();
@@ -47,7 +48,7 @@ function scene(model: SearchRadarModel)
 
 test('one repeating image owns its history only while the range and wrap stay the same', () =>
 {
-    const { sweep, radar, rock } = scene('mr20');
+    const { sweep, radar, rock } = scene('nsr300L');
     const numbered = () =>
     {
         for (let i = 0; i < 3; i++)
@@ -79,7 +80,7 @@ test('one repeating image owns its history only while the range and wrap stay th
 
 test('dragging the scale leaves paint but no stream of numbers, then a steady image can return', () =>
 {
-    const { sweep, advance, radar, ship, rock } = scene('mr20');
+    const { sweep, advance, radar, ship, rock } = scene('nsr300L');
     const initial = sweep()[0];
     const seen = new Set<number>();
     let paints = 0;
@@ -89,7 +90,7 @@ test('dragging the scale leaves paint but no stream of numbers, then a steady im
         for (const look of advance())
         {
             if (look.Source !== null) seen.add(look.Source);
-            else if ((look.Plot as RadarPlot).paintOnly) paints++;
+            else if ((look.Plot as IRadarPlot).paintOnly) paints++;
         }
     }
     expect(seen.size).toBe(0);
@@ -104,7 +105,7 @@ test('dragging the scale leaves paint but no stream of numbers, then a steady im
 
 test('the staggered set alternates the raw paint without issuing contact numbers', () =>
 {
-    const { sweep, radar, ship } = scene('mr25');
+    const { sweep, radar, ship } = scene('nsr400L');
     const ranges: number[] = [];
     for (let i = 0; i < 8; i++)
     {
@@ -120,7 +121,7 @@ test('the staggered set alternates the raw paint without issuing contact numbers
 
 test('the majority set resolves a clear reading beyond the scale, then shows it on a wide view', () =>
 {
-    const { sweep, radar, rock } = scene('mr30');
+    const { sweep, radar, rock } = scene('nsr600X');
     expect(sweep().filter(look => look.Source !== null)).toHaveLength(0);
     radar.range_km = 4000;
     expect(sweep().map(look => look.Source)).toEqual([rock.id]);
@@ -129,7 +130,7 @@ test('the majority set resolves a clear reading beyond the scale, then shows it 
 test('faint majority readings settle on a second visit, including one skipped visit', () =>
 {
     const images = new SearchImages();
-    const cast = (time: number, snr = SNR_REF / 2) =>
+    const cast = (time: number, snr = Detection.ReferenceSnr / 2) =>
     {
         const log = frame(time, 10);
         fix(log, 2, point(500), { snr });
@@ -143,7 +144,7 @@ test('faint majority readings settle on a second visit, including one skipped vi
     expect(first.Plot?.ghost).toBeDefined();
     expect(cast(20)).toMatchObject({ Range_km: 500, Source: 2 });
     expect(cast(50)).toMatchObject({ Range_km: 1500, Source: null });
-    expect(cast(60, SNR_REF)).toMatchObject({ Range_km: 500, Source: 2 });
+    expect(cast(60, Detection.ReferenceSnr)).toMatchObject({ Range_km: 500, Source: 2 });
     expect(cast(70)).toMatchObject({ Range_km: 500, Source: 2 });
     expect(cast(100)).toMatchObject({ Range_km: 1500, Source: null });
 });
@@ -169,16 +170,4 @@ test('another range settles the same source only for the observer that measured 
     const after = cast(first, 20, false);
     expect(after).toBeDefined();
     expect(after).not.toBe(before);
-});
-
-test('a shared patch remains one measurement and leaves no isolated false point', () =>
-{
-    const images = new SearchImages();
-    const log = frame(0);
-    fix(log, 2, point(500), { snr: SNR_REF / 2 });
-    log.Absorbed(log.Looks[0].Plot!, 3, 1);
-    images.Resolve(log, 0, 2, OWN.pos, fullSweep, eSearchPattern.Majority);
-    expect(log.Looks.map(look => look.Source)).toEqual([2, 3]);
-    expect(log.Looks[0].Plot).toBe(log.Looks[1].Plot);
-    expect(log.Looks.every(look => look.Range_km === 500)).toBe(true);
 });

@@ -17,7 +17,8 @@ function planning() {
 
 it('assigns a verified incident only to a group strong enough and forgets stale evidence', () => {
   const { command, member } = planning();
-  const reported = { x: 130_000, y: -90_000 };
+  // Within the distance a ship covers at cruise speed before the report goes stale.
+  const reported = { x: 80_000, y: -60_000 };
   command.Sighting(7, 119, 4, reported, 180, 20);
   expect(command.Choose(member, 200).Duty).not.toBe(eDuty.Search);
   const strong = { ...member, Rating: 250 };

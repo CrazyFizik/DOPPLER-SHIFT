@@ -2,9 +2,12 @@ import { fix, frame } from '../contacts/sample-looks';
 import { expect, test } from 'vitest';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
-import { eSide, eUnitStatus } from '../../../src/sim/ship/enums';
-import { lockInterval, type RadarPlot } from '../../../src/sim/sensors/radar';
+import { eSide } from '../../../src/sim/ship/enums';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
+import type { IRadarPlot } from '../../../src/sim/sensors/radar/RadarEcho';
 import { SHIPS } from '../../../src/sim/blueprints';
+import { DAMAGE_TUNING } from '../../../src/sim/ship/damageTuning';
+import { wear } from '../../fixtures/faults';
 
 test('frequent ESM bearings preserve the FCR velocity estimate on a silent transponder', () =>
 {
@@ -18,7 +21,7 @@ test('frequent ESM bearings preserve the FCR velocity estimate on a silent trans
     applyOrder(observer, { kind: 'radar', on: true });
     applyOrder(observer, { kind: 'fireControl', on: true });
     applyOrder(observer, { kind: 'radarRange', km: 13000 });
-    for (let i = 0; i < 60; i++) stepEncounter(encounter, 1);
+    for (let i = 0; i < 240 && !observer.sensors.contacts.RecordByKey(target.id)?.pos; i++) stepEncounter(encounter, 1);
     const track = observer.sensors.contacts.RecordByKey(target.id)!.number;
     applyOrder(observer, { kind: 'lock', track });
     for (let i = 0; i < 120; i++) stepEncounter(encounter, 1);
@@ -38,7 +41,7 @@ function fireControlLook(searchHealth: number, fireControlHealth: number, search
   target.helm.s.pos = { x: 5_000, y: 0 };
   const units = owner.units.avionics;
   if (!searchHealth) units.radar.Destroy();
-  if (fireControlHealth < 1) units.fireControl.ApplyFault(eUnitStatus.Damaged, () => 3600);
+  if (fireControlHealth < 1) wear(units.fireControl);
   for (const unit of [units.esm, units.irst, units.pcl]) unit.Destroy();
   for (const time of [-2, -1, 0]) {
     const log = frame(time);
@@ -48,9 +51,9 @@ function fireControlLook(searchHealth: number, fireControlHealth: number, search
   const track = owner.sensors.contacts.Records[0];
   applyOrder(owner, { kind: 'fireControl', on: true });
   applyOrder(owner, { kind: 'lock', track: track.number });
-  owner.sensors.radar.lockPhase = lockInterval(owner.sensors.radar);
+  owner.sensors.radar.lockPhase = RadarControls.LockInterval_s(owner.sensors.radar);
   stepEncounter(createEncounter(3, [owner, target]), 1);
-  return owner.units.avionics.cms.Looks.map(look => look.Plot as RadarPlot | null).find(plot => plot?.lock) ?? undefined;
+  return owner.units.avionics.cms.Looks.map(look => look.Plot as IRadarPlot | null).find(plot => plot?.lock) ?? undefined;
 }
 
 test('a healthy fire-control receiver keeps measuring when the independent search radar is destroyed', () => {
@@ -62,10 +65,11 @@ test('a healthy fire-control receiver keeps measuring when the independent searc
 
 test('fire-control receiver damage degrades its own echo even with an intact search radar', () => {
   const healthy = fireControlLook(1, 1)!;
-  const damaged = fireControlLook(1, 0.5)!;
+  const share = DAMAGE_TUNING.damagedOutput;
+  const damaged = fireControlLook(1, share)!;
   expect(damaged).toBeDefined();
-  expect(damaged.snr).toBeCloseTo(healthy.snr * 0.5, 8);
-  expect(damaged.errRadial).toBeCloseTo(healthy.errRadial! * Math.SQRT2, 8);
+  expect(damaged.snr).toBeCloseTo(healthy.snr * share, 8);
+  expect(damaged.errRadial).toBeCloseTo(healthy.errRadial! / Math.sqrt(share), 8);
 });
 
 test('the same fire-control model keeps its echo power when the fitted search transmitter changes', () => {

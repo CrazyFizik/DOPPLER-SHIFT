@@ -1,13 +1,16 @@
 import { expect, test } from 'vitest';
 import { createFlight, InertialFlight } from '../src/sim/flight/installed';
-import { KESTREL } from '../src/sim/blueprints';
+import { KESTREL, KESTREL_BLUEPRINT } from '../src/sim/blueprints';
 import { SIM_DT as dt } from '../src/sim/clock';
 import { atGoal } from '../src/sim/flight/flightPilot';
 import { add, fromAngle, scale, sub, vec, wrapAngle } from '../src/sim/vec';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 
 test.each([eFlightModelId.M5, eFlightModelId.M6] as const)('%s reactive pilot makes one flip on an aligned 500 m transfer', (model) => {
-  const flight = createFlight(model, ePilotKind.Reactive);
+  // With 2.8 MN on the corvette, about 0.23 g, inside a band where both models flip once. At other
+  // thrusts this research pilot can add a second flip on short transfers; the game's M8 pilots do not.
+  const thrust = 2800 / KESTREL_BLUEPRINT.thruster.engine.thrust_kN;
+  const flight = createFlight(model, ePilotKind.Reactive, undefined, thrust, 1, KESTREL_BLUEPRINT);
   let state = { pos: vec(0, 0), vel: vec(0, 0), heading: 0, angVel: 0, propellant: KESTREL.propellantCapacity };
   const goal = { pos: vec(0.5, 0) };
   expect(flight.estimate(state, goal, dt)).toEqual({ ticks: Infinity, deltaV: Infinity });

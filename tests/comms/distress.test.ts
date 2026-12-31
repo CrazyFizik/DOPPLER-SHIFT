@@ -9,7 +9,7 @@ import { BandPlan } from '../../src/sim/comms/BandPlan';
 import { CommsNet } from '../../src/sim/comms/CommsNet';
 import { LinkBudget } from '../../src/sim/comms/LinkBudget';
 import { FleetCommand } from '../../src/sim/ai/fleetCommand';
-import { fingerprintOf } from '../../src/sim/sensors/emission';
+import { Emission } from '../../src/sim/sensors/signals/Emission';
 import { eEmitterKind } from '../../src/sim/sensors/enums';
 import { eSide } from '../../src/sim/ship/enums';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../../src/sim/ship/spaceShip';
@@ -70,7 +70,7 @@ test('a station hears the beacon within its larger reach only, and only while it
 
 test('ESM hears the call as a burst on the distress carrier in the next ESM look', () => {
   const caller = ship(1, eSide.Neutral, 0);
-  const fingerprint = fingerprintOf('test', eEmitterKind.Datalink);
+  const fingerprint = Emission.Fingerprint('test', eEmitterKind.Datalink);
   caller.beacon.Switch(true);
   call(caller, 10);
   expect(caller.beacon.Transmissions(10, fingerprint)).toEqual([]);

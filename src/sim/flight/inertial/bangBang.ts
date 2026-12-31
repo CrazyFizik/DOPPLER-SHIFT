@@ -1,5 +1,6 @@
 import { coastArrivalTicks, copyGoal, FlightPilot, sameGoal, ZERO, type Goal, type LegEstimate, atGoal, type VectorView, endpointRouteVelocity, goalFrame } from '../flightPilot';
-import { scale, sub, type Vec2 } from '../../vec';
+import { length, scale, sub, type Vec2 } from '../../vec';
+import { TerminalImpulse } from '../TerminalImpulse';
 import type { InertialCommand, InertialView } from './dynamics';
 import type { AttitudeLimits } from '../attitude';
 import { inertialAlignsAtEntry, inertialAttitudeLimits, inertialCoastTicks } from './actuator';
@@ -123,6 +124,17 @@ export class InertialBangBangPilot extends FlightPilot<InertialView, InertialCom
       }
       this.brakeWait = undefined;
     }
+    // A single final kick does not require the zero spin of a sustained burn.
+    if (!this.plan || this.ticksLeft === 0)
+    {
+        const single = TerminalImpulse.Inertial(view, goal, dt);
+        if (single)
+        {
+            this.plan = null;
+            this.ticksLeft = 0;
+            return { accel: single };
+        }
+    }
     const turns = new InertialBurnTurns(view, dt);
     const plannedGoal = numericalGoal(view, goal, dt);
     let plan = this.plan;
@@ -175,6 +187,8 @@ export class InertialBangBangPilot extends FlightPilot<InertialView, InertialCom
     if (brake) {
       return inertialBrakeEstimate(view, goal, dt, brake);
     }
+    const single = TerminalImpulse.Inertial(view, goal, dt);
+    if (single) return { ticks: 1, deltaV: length(single) * dt };
     const plan = planTwoBurns(view, numericalGoal(view, goal, dt), dt, new InertialBurnTurns(view, dt));
     if (!plan) {
       return { ticks: 0, deltaV: Infinity };

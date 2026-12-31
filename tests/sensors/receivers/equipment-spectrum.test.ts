@@ -9,7 +9,8 @@ import { createDefaultFlight } from '../../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { allUnits } from '../../../src/sim/ship/units';
 import { LinkMargin } from '../../../src/sim/sensors/LinkMargin';
-import { stepEsm } from '../../../src/sim/sensors/passive';
+import { EsmReceiver } from '../../../src/sim/sensors/units/EsmReceiver';
+import { SensorSuite } from '../../../src/sim/sensors/catalog/SensorSuite';
 import { createRng } from '../../../src/sim/rng';
 import { at } from '../../fixtures/sensors';
 
@@ -19,20 +20,35 @@ test('a quiet Burevestnik leaks equipment lines at medium range, loses them at d
   expect(transmissions.length).toBeGreaterThan(0);
   expect(transmissions.every(line => line.kind === eEmitterKind.Equipment)).toBe(true);
   const observer = at(1, 0, 0);
-  const hear = (distance: number) => stepEsm(observer, [at(2, distance, 0, { transmissions })], 1, createRng(19));
+  const hear = (distance: number) => EsmReceiver.Receive(observer, [at(2, distance, 0, { transmissions })], 1, createRng(19));
   expect(hear(500).length).toBeGreaterThan(0);
   // Nominal reach and a stochastic detection are different quantities.
   expect(transmissions.some(line => LinkMargin.Esm(1_000, line.power, 1) >= 1)).toBe(true);
   expect(transmissions.every(line => LinkMargin.Esm(2_000, line.power, 1) < 1)).toBe(true);
   expect(hear(15_000)).toHaveLength(0);
   for (const unit of allUnits(ship.units)) unit.powered = false;
-  expect(stepEsm(observer, [at(2, 500, 0, { transmissions: equipmentTransmissions(ship) })], 1, createRng(19))).toHaveLength(0);
+  expect(EsmReceiver.Receive(observer, [at(2, 500, 0, { transmissions: equipmentTransmissions(ship) })], 1, createRng(19))).toHaveLength(0);
 });
 
 test.each(Object.values(SHIPS))('$id has an explicit spectrum for every fitted component', (bp) => {
   const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 1 }, createDefaultFlight(bp), new PlayerHelm());
   for (const unit of allUnits(ship.units)) expect(() => equipmentLines(unit.spec.installationId, unit.spec.modelId)).not.toThrow();
   expect(equipmentEmissions(bp).length).toBeGreaterThan(0);
+});
+
+test.each(Object.entries(SensorSuite.Models))('%s has an explicit spectrum before any ship carries it', (model, unit) => {
+  expect(equipmentLines(unit.role, model).length).toBeGreaterThan(0);
+});
+
+test.each(Object.values(SHIPS))('$id leaks little against the load behind each set', (bp) => {
+  const idle = (slot: 'radar' | 'fireControl' | 'ew' | 'mainEngine', model: string) => equipmentLines(slot, model).reduce((sum, line) => sum + line.eirp_W, 0);
+  const { radar } = bp;
+  // Standby electronics: at most a thousandth of the set's own hotel load.
+  expect(idle('radar', radar.id)).toBeLessThanOrEqual(radar.hotel_kW);
+  expect(idle('fireControl', radar.fireControl.id)).toBeLessThanOrEqual(radar.fireControl.hotel_kW);
+  expect(idle('ew', bp.ew.id)).toBeLessThanOrEqual(bp.ew.hotel_kW);
+  // An idle drive: at most a ten-thousandth of what its generator can deliver.
+  expect(idle('mainEngine', bp.thruster.engine.id)).toBeLessThanOrEqual(bp.powerPlant.electric_MW * 100);
 });
 
 test('nominal equipment models are shared immutable catalogue entries', () => {

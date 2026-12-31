@@ -7,21 +7,21 @@ import { eShipRank } from '../src/sim/ship/enums';
 describe('installed electrical capacity', () => {
   it.each(Object.values(SHIPS))('$id sustains every fitted emitter and both identification bursts', (bp) => {
     const budget = electricalBudget(bp);
-    // The loudest interrogator (Red: 4.5 kW average / 0.2 + 30 kW) and a reply (1.35 kW / 0.2 + 10 kW).
-    expect(budget.burstReserve_MW).toBeCloseTo(0.0525 + 0.01675, 12);
+    // The loudest interrogator (Red: 36 W average / 0.3 + 30 kW) and a reply (10.8 W / 0.3 + 10 kW).
+    expect(budget.burstReserve_MW).toBeCloseTo(0.03012 + 0.010036, 12);
     expect(budget.maximum_MW).toBeLessThanOrEqual(budget.available_MW);
   });
 
   it('prices the reference corvette independently of radar pulse timing', () => {
     const budget = electricalBudget(SHIPS.burevestnik);
     expect(budget.hotel_MW).toBe(3);
-    // Each transmitter draws its average output over 20 % efficiency plus its hotel load:
-    // MR-25 480/0.2 + 50 kW, Mk II 200/0.2 + 20 kW, the 2 kW jammer 2/0.2 + 40 kW.
-    expect(budget.radar_MW).toBeCloseTo(2.45, 12);
-    expect(budget.fireControl_MW).toBeCloseTo(1.02, 12);
-    expect(budget.jammer_MW).toBeCloseTo(0.05, 12);
-    expect(budget.maximum_MW).toBeCloseTo(6.59);
-    expect(budget.spare_MW).toBeCloseTo(3.41);
+    // Each transmitter draws its average output over 30 % efficiency plus its hotel load:
+    // NSR-400L 100/0.3 + 50 kW, FCR-200Ku 20/0.3 + 20 kW, the 0.5 kW jammer 0.5/0.3 + 40 kW.
+    expect(budget.radar_MW).toBeCloseTo(0.1 / 0.3 + 0.05, 12);
+    expect(budget.fireControl_MW).toBeCloseTo(0.02 / 0.3 + 0.02, 12);
+    expect(budget.jammer_MW).toBeCloseTo(0.0005 / 0.3 + 0.04, 12);
+    expect(budget.maximum_MW).toBeCloseTo(3.55);
+    expect(budget.spare_MW).toBeCloseTo(6.45);
     const changedPulse = { ...SHIPS.burevestnik, radar: { ...SHIPS.burevestnik.radar,
       emission: { ...SHIPS.burevestnik.radar.emission, prf_kHz: 4, pulse_us: 5 } } };
     expect(electricalBudget(changedPulse)).toEqual(budget);

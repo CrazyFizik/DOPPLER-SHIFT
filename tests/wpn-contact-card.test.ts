@@ -7,8 +7,8 @@ import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../src/sim/ship/view';
 import { trackRelation } from '../src/sim/ship/registry';
-import { eRelation, eShipType, eShipRank, eShipTypeCode, eStandardIdentity, eSide } from '../src/sim/ship/enums';
-import { eCategory, eFireControlMode, eSearchStage, eTrackMode, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
+import { eShipType, eShipRank, eShipTypeCode, eSide } from '../src/sim/ship/enums';
+import { eStandardIdentity, eCategory, eFireControlMode, eSearchStage, eTrackMode, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 
 const ship = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm());
 const view = shipView(ship);
@@ -27,21 +27,32 @@ const values = (entry: TrackView) => Object.fromEntries(card(entry).fields.map((
 test('WPN adds the firing solution to the NAV box: error and closest approach, one fact per row', () => {
   expect(card({ ...track, iff }).id).toBe('◇ T12');
   expect(card({ ...track, iff }).fields.map((field) => field.label))
-    .toEqual(['NAME', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD', 'CHN']);
+    .toEqual(['NAME', 'TYP', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'TQ', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD', 'CHN']);
   expect(values({ ...track, iff })).toMatchObject({
-    NAME: 'F72 VIGILANT', CLS: 'FF III', BRG: '037°', RNG: '500 km', ERR: '±12 km', RV: '−0.12 km/s', LCD: 'TRK',
+    NAME: 'F72 VIGILANT', TYP: 'FRIGATE III', CLS: '—', BRG: '037°', RNG: '500 KM', ERR: '±25 KM', RV: '−0.12 KM/S', LCD: 'TRK',
   });
   // An opening contact has no closest approach ahead.
   expect(values({ ...track, vel: { x: 1, y: 1 } })).toMatchObject({ CPA: '—', TCPA: '—' });
 });
 
-test('WPN values are upper case and class names are type codes, with no closing/opening words', () => {
+test('tracking quality alone cannot reveal a velocity vector or a closest approach', () => {
+  const slow = { ...track, quality: 0.91, vel: { x: -0.2, y: -0.1 }, velocitySigma: 0.4 };
+  expect(values(slow)).toMatchObject({ LCD: 'TRK', SPD: '—', CRS: '—', CPA: '—', TCPA: '—' });
+  expect(values({ ...slow, velocitySigma: undefined })).toMatchObject({ CPA: '—', TCPA: '—' });
+  const stationary = { ...slow, vel: { x: 0, y: 0 } };
+  const moving = { ...view, own: { ...view.own, vel: { x: 0.6, y: 0.8 } }, tracks: [stationary] };
+  const fields = wpnContactDetails(moving, selected)!.fields;
+  expect(Object.fromEntries(fields.map(f => [f.label, f.value]))).toMatchObject({ SPD: '—', CRS: '—', CPA: '0 KM' });
+});
+
+test('WPN values are upper case with separate TYP and CLS fields, and no closing/opening words', () => {
   const ladder = { ...track, category: eCategory.Vessel, classGuess: 'Corvette', classSure: false, rankGuess: eShipRank.III, rankSure: true,
+    designGuess: 'Burevestnik-class corvette', designSure: true,
     identity: eStandardIdentity.AssumedFriend };
-  expect(values(ladder)).toMatchObject({ NAME: '—', CLS: 'FS? III', IFF: 'FRIEND?' });
+  expect(values(ladder)).toMatchObject({ NAME: '—', TYP: 'CORVETTE? III', CLS: 'BUREVESTNIK-CLASS', IFF: 'FRIENDLY?' });
   expect(values({ ...track, iff: null })).toMatchObject({ NAME: 'NO REPLY', IFF: 'UNKNOWN' });
   for (const field of card(ladder).fields) {
-    expect(field.value.replace(/km(\/s)?/g, '')).toBe(field.value.replace(/km(\/s)?/g, '').toUpperCase());
+    expect(field.value).toBe(field.value.toUpperCase());
     expect(field.value).not.toMatch(/CLOSING|OPENING/);
   }
 });
@@ -61,52 +72,53 @@ test('affiliation can precede a class, an attributed action is independent and a
   const base = { ...track, category: eCategory.Vessel, identity: eStandardIdentity.Unknown };
   for (const [observed, label] of [
     [base, 'UNKNOWN'],
-    [{ ...base, hostileAction: true }, 'HOSTILE'],
-    [{ ...base, identity: eStandardIdentity.AssumedFriend, hostileAction: true, idSide: eSide.Blue }, 'HOSTILE'],
-    [{ ...base, identity: eStandardIdentity.Suspect, hostileAction: true, idSide: eSide.Red }, 'HOSTILE'],
-    [{ ...base, identity: eStandardIdentity.Friend, hostileAction: true }, 'FRIEND'],
-    [{ ...base, identity: eStandardIdentity.Neutral, hostileAction: true }, 'NEUTRAL'],
     [{ ...base, category: eCategory.Rock }, 'UNKNOWN'],
-    [{ ...base, identity: eStandardIdentity.Hostile, hostileAction: true, idSide: eSide.Red, sideSure: true }, 'ENEMY'],
-    [{ ...base, identity: eStandardIdentity.Hostile, hostileAction: true, idSide: eSide.Red, sideSure: false }, 'HOSTILE'],
-    [{ ...base, identity: eStandardIdentity.Hostile, hostileAction: true, idSide: eSide.Neutral, sideSure: true }, 'HOSTILE'],
     [{ ...base, unresolvedBearing: true }, 'UNKNOWN'],
     [{ ...base, identity: eStandardIdentity.Neutral }, 'NEUTRAL'],
-    [{ ...base, idSide: eSide.Neutral, sideSure: false }, 'NEUTRAL?'],
-    [{ ...base, identity: eStandardIdentity.AssumedFriend }, 'FRIEND?'],
-    [{ ...base, identity: eStandardIdentity.Friend }, 'FRIEND'],
+    [{ ...base, idSide: eSide.Neutral, sideSure: false }, 'UNKNOWN'],
+    [{ ...base, identity: eStandardIdentity.AssumedFriend }, 'FRIENDLY?'],
+    [{ ...base, identity: eStandardIdentity.Friend }, 'FRIENDLY'],
     [{ ...base, identity: eStandardIdentity.Suspect, idSide: eSide.Red }, 'ENEMY?'],
     [{ ...base, identity: eStandardIdentity.Hostile, idSide: eSide.Red }, 'ENEMY'],
-    [{ ...base, identity: eStandardIdentity.Hostile, hostileAction: true }, 'HOSTILE'],
-    [{ ...base, identity: eStandardIdentity.Hostile }, 'UNKNOWN'],
-  ] as const) {
-    const relation = label === 'HOSTILE' || label === 'ENEMY' ? eRelation.Hostile : label === 'FRIEND'
-      ? eRelation.Friendly : label === 'NEUTRAL' ? eRelation.Neutral : eRelation.Unknown;
-    const entry: TrackView = observed;
+    [{ ...base, identity: eStandardIdentity.Hostile }, 'ENEMY'],
+    [{ ...base, category: eCategory.Ordnance }, 'UNKNOWN'],
+  ] as const) for (const hostileAction of [false, true]) {
+    const hostile = hostileAction && label !== 'FRIENDLY' && label !== 'ENEMY';
+    const relation = hostile || label === 'ENEMY' ? eStandardIdentity.Hostile : label === 'FRIENDLY'
+      ? eStandardIdentity.Friend : label === 'NEUTRAL' ? eStandardIdentity.Neutral : eStandardIdentity.Unknown;
+    const entry: TrackView = { ...observed, hostileAction };
     expect(trackRelation(view.identity.side, entry)).toBe(relation);
-    // The operator can see a tentative side without upgrading the tactical verdict.
-    const mark = label.startsWith('FRIEND') ? '○' : label.startsWith('NEUTRAL') ? '△'
-      : label.startsWith('ENEMY') || label === 'HOSTILE' ? '◇' : '□';
-    expect(card(observed).id).toBe(mark + ' T12');
-    expect(navContactDetails({ ...view, tracks: [observed] }, selected)!.id).toBe(mark + ' T12');
-    const row = contactRows({ ...view, tracks: [observed] }, 'navigation')[0];
-    expect(row.color).toBe(card(observed).color);
+    const mark = hostile ? '◇' : label.startsWith('FRIENDLY') ? '○' : label.startsWith('NEUTRAL') ? '△'
+      : label.startsWith('ENEMY') ? '◇' : '□';
+    const nav = navContactDetails({ ...view, tracks: [entry] }, selected)!;
+    const id = mark + ' T12';
+    expect(card(entry).id).toBe(id);
+    expect(nav.id).toBe(id);
+    const row = contactRows({ ...view, tracks: [entry] }, 'navigation')[0];
+    expect(row.color).toBe(card(entry).color);
     expect(row.cells[1].match(/^[○△◇]/)?.[0] ?? '□').toBe(mark);
-    expect(values(observed).IFF).toBe(label);
-    expect(card(observed).description).toBe(label + ' contact T12');
-    expect(navContactDetails({ ...view, tracks: [observed] }, selected)!.description).toBe(label + ' contact T12');
-    expect(contactRows({ ...view, tracks: [observed] })[0].identification).toContain('/ ' + label);
-    expect(navContactDetails({ ...view, tracks: [observed] }, selected)!.fields.find(f => f.label === 'IFF')!.value).toBe(label);
+    expect(row.cells[0]).toBe(hostileAction ? 'T12!' : 'T12 ');
+    expect(contactRows({ ...view, tracks: [entry] }, 'weapon')[0].cells[0]).toBe(row.cells[0]);
+    const indication = hostile ? 'HOSTILE' : label;
+    expect(values(entry).IFF).toBe(indication);
+    const restored = { ...entry, hostileAction: false };
+    expect(row.color).toBe(card(hostile ? { ...restored, identity: eStandardIdentity.Hostile } : restored).color);
+    expect(values(restored).IFF).toBe(label);
+    const description = indication + ' contact T12';
+    expect(card(entry).description).toBe(description);
+    expect(nav.description).toBe(description);
+    expect(row.identification).toContain('/ ' + indication);
+    expect(nav.fields.find(f => f.label === 'IFF')!.value).toBe(indication);
   }
 });
 
 test('identifying a decoy retires the ship label, including an unanswered previous interrogation', () => {
   const decoy = { ...track, iff: null, lastIff: iff, inert: true, category: eCategory.Decoy, categorySure: true,
     identity: eStandardIdentity.Unknown };
-  expect(values(decoy)).toMatchObject({ NAME: '—', CLS: 'DECOY', IFF: '—' });
+  expect(values(decoy)).toMatchObject({ NAME: '—', TYP: 'DECOY', CLS: '—', IFF: '—' });
   const scene = { ...view, tracks: [decoy] };
   const nav = navContactDetails(scene, selected)!;
-  expect(nav.fields.slice(0, 3).map(f => f.value)).toEqual(['—', 'DECOY', '—']);
+  expect(nav.fields.slice(0, 4).map(f => f.value)).toEqual(['—', 'DECOY', '—', '—']);
   expect(contactRows(scene, 'navigation')[0].cells[1]).toBe('DECOY');
   expect(contactRows(scene, 'weapon')[0].identification).not.toContain('F72');
 });
@@ -125,4 +137,32 @@ test('CHN distinguishes the search stage from FCR without adding controls or lam
     expect(beam.title).not.toContain('NSR');
     expect(beam.title).toContain('FCR ILLUM');
   }
+});
+
+test('both cards and the list bind to a contact lifetime', () => {
+  const frame = { ...view, tracks: [{ ...track, reference: 74 }] };
+  const old = { ...selected, reference: 73 };
+  expect(navContactDetails(frame, old)).toBeNull();
+  expect(wpnContactDetails(frame, old)).toBeNull();
+  expect(contactRows(frame)[0].selection.reference).toBe(74);
+});
+
+test('report a historical acceleration lower bound on the existing speed line', () => {
+  const entry = { ...track, acceleration: .007298, accelerationSpan: 61, accelerationAge: 702 };
+  const speed = (fields: { label: string; title?: string }[]) => fields.find(x => x.label === 'SPD')!;
+  const detail = 'Observed ≥7.2 m/s² over 01:01 / 11:42 ago';
+  expect(speed(card(entry).fields).title).toBe(detail);
+  expect(speed(navContactDetails({ ...view, tracks: [entry] }, selected)!.fields).title).toBe(detail);
+  expect(speed(card({ ...track, acceleration: .007 }).fields).title).toBeUndefined();
+});
+
+test('WPN shows an angular error for a bearing and preserves quality below unity', () => {
+  const bearing = { ...track, mode: eTrackMode.Bearing, pos: null, errCross: Math.PI / 60, mature: false };
+  expect(values(bearing)).toMatchObject({ RNG: '—', ERR: '±6.0°' });
+  expect(values({ ...track, quality: 0 }).TQ).toBe('0.00');
+  expect(values({ ...track, quality: .00001 }).TQ).toBe('<0.01');
+  expect(values({ ...track, quality: .01 }).TQ).toBe('0.01');
+  expect(values({ ...track, quality: .9985 }).TQ).toBe('>0.99');
+  expect(values({ ...track, quality: 1 }).TQ).toBe('1.00');
+  expect(values({ ...bearing, mode: eTrackMode.Lost, status: eTrackStatus.Lost }).ERR).toBe('—');
 });

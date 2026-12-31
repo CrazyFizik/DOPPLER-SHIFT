@@ -43,7 +43,11 @@ export class StationKeeping
         {
             // Cancel the residual velocity once, then let both ships drift without perpetual trim.
             const accel = length(slip) < Tuning.Drift_kms ? { x: 0, y: 0 } : scale(slip, 1 / dt);
-            return { accel, dampRotation: true };
+            // Face the braking vector while coasting on station. Waiting for the first
+            // measured deceleration costs a half turn against an already braking guide.
+            const targetHeading = length(velocity) > Tuning.Trim_kms
+                ? Math.atan2(-velocity.y, -velocity.x) : undefined;
+            return { accel, targetHeading, dampRotation: true };
         }
 
         // Critical damping near station. Limit recovery speed by both transit and stopping distance.

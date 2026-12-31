@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { bandOf, spectrumPeaks, SPECTRUM_LIVE_S } from '../../src/render/spectrum';
-import type { EmitterEstimate } from '../../src/sim/sensors/emission';
+import { ChannelPlan } from '../../src/sim/sensors/ChannelPlan';
+import { equipmentCandidates } from '../../src/sim/ship/electromagneticSignature';
+import type { IEmitterEstimate } from '../../src/sim/sensors/signals/Emission';
 import { eEmitterKind, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
 import { eFlightModelId } from '../../src/sim/flight/enums';
 import { createDefaultFlight, setFlightModel } from '../../src/sim/ship/flightState';
@@ -10,7 +12,7 @@ import { ePowerState, eSide } from '../../src/sim/ship/enums';
 import { spectrumReadout } from '../../src/ui/hud';
 import { SpectrumHistory } from '../../src/ui/SpectrumHistory';
 
-const heard = (kind: eEmitterKind, carrier_GHz: number, snr: number | undefined, heardAt: number, prf_kHz = 1): EmitterEstimate => ({
+const heard = (kind: eEmitterKind, carrier_GHz: number, snr: number | undefined, heardAt: number, prf_kHz = 1): IEmitterEstimate => ({
   kind, carrier_GHz, carrierSigma: 0.01, prf_kHz, pulse_us: 10, weight: 1e4, heard: heardAt, since: 0, snr,
 });
 
@@ -70,9 +72,47 @@ test('the spectrum panel names its contact and says why it is empty', () => {
   const loud = { ...at, tracks: [{ ...track, emitters: [heard(eEmitterKind.Radar, 9.6, 1000, 50)] }] };
   const readout = spectrumReadout(loud, { kind: 'track', number: 7 });
   expect(readout.message).toBeUndefined();
-  expect(readout.html).toContain('9.600 GHz');
+  expect(readout.html).toContain('9.600 GHZ');
   expect(readout.html).toContain('LIVE');
   expect(spectrumReadout({ ...loud, esmAvailable: false }, { kind: 'track', number: 7 })).toMatchObject({ message: 'ESM OFFLINE' });
+});
+
+test('EQ names the catalogue receiver once and keeps all compatible alternatives', () => {
+  const { view, track, selected, history } = spectrumScene();
+  const emitters = [0.03, 0.1554, 0.2409, 0.8981].map(f => heard(eEmitterKind.Equipment, f, 20, 4, 0));
+  const frame = { ...view, time: 4, tracks: [{ ...track, emitters }] };
+  history.Observe(frame);
+  for (const source of [undefined, history]) {
+    const { html } = spectrumReadout(frame, selected, source);
+    expect(html).toContain('POSSIBLE CMS');
+    expect(html).not.toContain('CMS CMS');
+    expect(html).toContain('POSSIBLE ESM-80 / ESM-90 / ESM-100');
+    expect(html).toContain('POSSIBLE PCL-77');
+    expect(html).toContain('POSSIBLE IRST / IRST LW / IRST WIDE');
+  }
+});
+
+test('live EQ caps hold different visits while HIST shows only simultaneous peaks', () => {
+  const { view, track, selected, history } = spectrumScene();
+  const peakSnr = Array<number>(ChannelPlan.Channels).fill(0);
+  const emitters = [heard(eEmitterKind.Equipment, 1.118, 20, 1, 0), heard(eEmitterKind.Equipment, 0.3736, 10, 4, 0)];
+  peakSnr[ChannelPlan.ChannelOf(1.118)] = 20;
+  peakSnr[ChannelPlan.ChannelOf(0.3736)] = 50;
+  const frame = { ...view, time: 4, tracks: [{ ...track, emitters, peakSnr }] };
+  history.Observe(frame);
+  const live = spectrumReadout(frame, selected);
+  expect(live.peakSnr).toEqual(peakSnr);
+  expect(live.html).toContain('POSSIBLE NSR-400L');
+  expect(live.html).toContain('OPEN GAS 3500');
+  expect(live.html).toContain('OPEN GAS 20000');
+  expect(equipmentCandidates(0.3736)).toHaveLength(4);
+  expect(equipmentCandidates(90)).toHaveLength(0);
+  const snapshot = spectrumReadout(frame, selected, history);
+  expect(snapshot.peakSnr).toBeUndefined();
+  expect(snapshot.peaks).toHaveLength(1);
+  expect(spectrumReadout(frame, { ...selected, reference: 43 }).peaks).toEqual([]);
+  expect(spectrumReadout({ ...frame, esmAvailable: false }, selected).peakSnr).toBeUndefined();
+  expect(spectrumReadout({ ...view, tracks: [{ ...track, peakSnr, unresolvedBearing: true }] }, selected).peakSnr).toBeUndefined();
 });
 
 test('HIST freezes the loudest observed frame, never assembling a spectrum from individual maxima', () => {

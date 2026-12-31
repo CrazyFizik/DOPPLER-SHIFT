@@ -1,20 +1,32 @@
+import { eRoundFormat } from '../../../src/sim/weapons/enums';
 import { expect, test } from 'vitest';
 import { eTubeSize } from '../../../src/sim/ship/enums';
 import { eGuidanceLaw, eGuidanceMode } from '../../../src/sim/weapons/enums';
-import { Steering } from '../../../src/sim/weapons/Steering';
-import { guidance, guidanceLaw, type Torpedo } from '../../../src/sim/weapons/torpedo';
-import { TorpedoCatalogue } from '../../../src/sim/weapons/TorpedoCatalogue';
-import { TorpedoFlight } from '../../../src/sim/weapons/TorpedoFlight';
-import { validateRound, type TorpedoType } from '../../../src/sim/weapons/torpedoBlueprints';
+import { PurePursuit } from '../../../src/sim/weapons/guidance/PurePursuit';
+import { AugmentedProportionalNavigation } from '../../../src/sim/weapons/guidance/AugmentedProportionalNavigation';
+import type { RoundState } from '../../../src/sim/weapons/torpedo/RoundState';
+import type { AimPoint } from '../../../src/sim/weapons/guidance/AimPoint';
+import { guidance, direction, point } from '../../fixtures/guidance';
+import { Torpedo } from '../../../src/sim/weapons/torpedo/Torpedo';
+import { TorpedoCatalogue, TORPEDO_TYPES } from '../../../src/sim/weapons/catalog/TorpedoCatalogue';
+import { TargetEstimate } from '../../../src/sim/weapons/guidance/TargetEstimate';
+import { TorpedoAssembly } from '../../../src/sim/weapons/catalog/TorpedoAssembly';
+import type { TorpedoType } from '../../../src/sim/weapons/catalog/TorpedoBlueprint';
 
-function shot(type: TorpedoType, size = eTubeSize.Standard): Torpedo
+function observe(round: RoundState, fix: AimPoint, time: number, dt: number): void
+{
+    const guidance = new AugmentedProportionalNavigation();
+    round.aim = guidance.Observe(point(round.aim), fix, time, dt);
+}
+
+function shot(type: TorpedoType, size = eTubeSize.Standard): RoundState
 {
     const model = TorpedoCatalogue.Get(type, size);
     return {
-        id: 99, ownerId: 1, launchNumber: 1, trackNumber: 2, type, size, launched: 0, closest: null,
+        format: eRoundFormat.Split, id: 99, ownerId: 1, launchNumber: 1, trackNumber: 2, type, size, launched: 0, closest: null,
         launchVelocity: { x: 0, y: 0 }, pos: { x: 0, y: 0 }, vel: { x: 8, y: 0 },
         mode: model.midcourse?.mode ?? null, seekerOn: !model.midcourse, homing: null, burning: false,
-        aim: { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 0 }, time: 0 },
+        aim: type === 'cmd' ? { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 0 }, time: 0 } : direction(),
         deltaVLeft: model.motor.deltaV_kms,
     };
 }
@@ -26,27 +38,29 @@ test('a receiver switch or a command dropout leaves the fitted law in control', 
         const arm = shot('arm', size);
         const sarh = shot('sarh', size);
         const cmd = shot('cmd', size);
-        expect(guidanceLaw(sarh)).toBe('augmented');
-        expect(guidanceLaw({ ...sarh, seekerOn: true, mode: eGuidanceMode.Active })).toBe('augmented');
-        expect(guidanceLaw(arm)).toBe(eGuidanceLaw.Proportional);
-        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.Infrared })).toBe(eGuidanceLaw.Proportional);
-        expect(guidanceLaw({ ...arm, mode: eGuidanceMode.AntiRadiation })).toBe(eGuidanceLaw.Proportional);
-        expect(guidanceLaw({ ...cmd, mode: eGuidanceMode.Command })).toBe('proportional');
-        expect(guidanceLaw(cmd)).toBe('proportional');
+        expect(Torpedo.Restore(sarh).Guidance.Law).toBe(eGuidanceLaw.TrueProportional);
+        expect(Torpedo.Restore({ ...shot('dual', size), seekerOn: true, mode: eGuidanceMode.Active }).Guidance.Law).toBe(eGuidanceLaw.TrueProportional);
+        expect(Torpedo.Restore(arm).Guidance.Law).toBe(eGuidanceLaw.PureProportional);
+        expect(Torpedo.Restore({ ...arm, mode: eGuidanceMode.Infrared }).Guidance.Law).toBe(eGuidanceLaw.PureProportional);
+        expect(Torpedo.Restore({ ...arm, mode: eGuidanceMode.AntiRadiation }).Guidance.Law).toBe(eGuidanceLaw.PureProportional);
+        expect(Torpedo.Restore({ ...cmd, mode: eGuidanceMode.Command }).Guidance.Law).toBe(eGuidanceLaw.LeadPursuit);
+        expect(Torpedo.Restore(cmd).Guidance.Law).toBe(eGuidanceLaw.LeadPursuit);
     }
 });
 
 test('the catalogue rejects an unknown steering law at load time', () =>
 {
     const model = TorpedoCatalogue.Get('arm', eTubeSize.Standard);
-    expect(() => validateRound('trial.json', 'trial', { ...model, law: 'typo' as typeof model.law })).toThrow(/trial\.law/);
+    expect(() => TorpedoAssembly.Validate('trial.json', 'trial', { ...model, law: 'typo' as typeof model.law })).toThrow(/trial\.law/);
 });
 
 test('pure pursuit damps drift independently of the target bearing rate', () =>
 {
     for (const rate of [-0.00025, 0.00025])
     {
-        expect(Steering.Lateral(eGuidanceLaw.Pursuit, 0.02, 8, rate, 0)).toBeCloseTo(-0.004, 10);
+        expect(new PurePursuit().Request({
+            Own: { x: 8, y: 0.02 }, Target: null, Cruise: 4, DeltaVLeft: 0, Closure: 8, BearingRate: rate, TargetAcceleration: 0,
+        }).y).toBeCloseTo(-0.004, 10);
     }
 });
 
@@ -58,94 +72,96 @@ test('ARM leads a crossing on either side regardless of common drift', () =>
         arm.mode = eGuidanceMode.AntiRadiation;
         arm.launchVelocity.y = drift;
         arm.vel.y = drift;
-        arm.aim.vel.y = drift + 2;
-        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(0.008, 10);
-        arm.aim.vel.y = drift - 2;
-        expect(guidance(arm, arm.aim, 1).y).toBeCloseTo(-0.008, 10);
-        arm.aim.vel.y = drift;
-        expect(guidance(arm, arm.aim, 1).y).toBe(0);
+        const turn = (rate: number) => guidance(arm, { bearing: { Angle_rad: 0, Rate_rad_s: rate } }, 1).y;
+        expect(turn(0.00025)).toBeCloseTo(0.008, 10);
+        expect(turn(-0.00025)).toBeCloseTo(-0.008, 10);
+        expect(turn(0)).toBe(0);
     }
 });
 
 test('PN leads the observed crossing, APN also responds to the observed transverse acceleration', () =>
 {
-    const cmd = shot('cmd');
+    const arm = shot('arm');
     const sarh = shot('sarh');
     const aim = { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 2 }, acceleration: { x: 0.002, y: -0.001 } };
     // 8 km/s closing, 0.00025 rad/s turn. Only the normal acceleration affects lead.
-    expect(guidance(cmd, aim, 1).y).toBeCloseTo(0.008, 10);
+    expect(guidance(arm, aim, 1).y).toBeCloseTo(0.008, 10);
     expect(guidance(sarh, { ...aim, acceleration: undefined }, 1).y).toBeCloseTo(0.008, 10);
-    expect(guidance(sarh, aim, 1).y).toBeCloseTo(0.006, 10);
+    expect(guidance(sarh, aim, 1).y).toBeCloseTo(0.008, 10);
+    const spare = { ...TorpedoCatalogue.ForRound(sarh), law: eGuidanceLaw.Augmented };
+    expect(guidance(sarh, aim, 1, spare).y).toBeCloseTo(0.006, 10);
 });
 
-test('early steering uses the fitted cruise reference without giving the motor extra thrust or speed', () =>
+test('PN starts forward from rest while LP immediately cancels crossing velocity on a pure crossing', () =>
 {
     for (const size of [eTubeSize.Standard, eTubeSize.Medium, eTubeSize.Heavy])
     {
-        const sarh = shot('sarh', size);
-        const cmd = shot('cmd', size);
-        const arm = shot('arm', size);
-        const { motor } = TorpedoCatalogue.ForRound(sarh);
-        const aim = { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 1 } };
-        sarh.vel.x = cmd.vel.x = arm.vel.x = 0;
-        const turn = guidance(sarh, aim, 1);
-        expect(turn.y).toBeCloseTo(4 * motor.cruise_kms / 8000, 10);
-        expect(guidance(cmd, aim, 1).y).toBeCloseTo(4 * 0.5 / 8000, 10);
-        expect(guidance(arm, aim, 1).y).toBeCloseTo(4 * 0.5 / 8000, 10);
-        expect(turn.x).toBeGreaterThan(0);
-        expect(Math.hypot(turn.x, turn.y)).toBeCloseTo(motor.accel_kms2, 10);
-        expect(sarh.vel.x).toBe(0);
+        for (const type of TORPEDO_TYPES)
+        {
+            const round = shot(type, size);
+            const { motor } = TorpedoCatalogue.ForRound(round);
+            const aim = { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 1 } };
+            round.vel.x = 0;
+            const turn = guidance(round, aim, 1);
+            if (type === 'cmd')
+            {
+                expect(turn.y).toBeGreaterThan(0);
+                expect(turn.x).toBeGreaterThanOrEqual(0);
+            }
+            else
+            {
+                expect(turn.y).toBeCloseTo(0, 10);
+                expect(turn.x).toBeGreaterThan(0);
+            }
+            expect(Math.hypot(turn.x, turn.y)).toBeCloseTo(motor.accel_kms2, 10);
+            expect(round.vel.x).toBe(0);
+        }
     }
 });
 
-test('the minimum turn reference is a finite share of cruise speed', () =>
+test('a navigation constant must be finite and positive', () =>
 {
     const model = TorpedoCatalogue.Get('sarh', eTubeSize.Standard);
-    for (const turnFloorFraction of [-0.1, 1.1, NaN])
+    for (const navigationConstant of [-0.1, 0, NaN, Infinity])
     {
-        expect(() => validateRound('trial.json', 'trial', { ...model, turnFloorFraction })).toThrow(/trial\.turnFloorFraction/);
+        expect(() => TorpedoAssembly.Validate('trial.json', 'trial', { ...model, navigationConstant })).toThrow(/trial\.navigationConstant/);
     }
 });
 
 test.each([1, 1 / 60])('APN learns from successive fixes and drops the correction on a stale fix at dt=%f', dt =>
 {
-    const sarh = shot('sarh');
+    const trial = shot('cmd');
     for (let i = 0; i <= Math.round(60 / dt); i++)
     {
         const time = i * dt;
-        TorpedoFlight.Observe(sarh, { pos: sarh.aim.pos, vel: { x: 0, y: time * 0.001 } }, time, dt);
+        observe(trial, { pos: point(trial.aim).pos, vel: { x: 0, y: time * 0.001 } }, time, dt);
     }
-    const current = TorpedoFlight.Estimate(sarh, 60);
+    const current = TargetEstimate.Project(trial, 60);
     expect(current.acceleration?.y).toBeCloseTo(0.001, 4);
-    const stale = TorpedoFlight.Estimate(sarh, 60 + dt);
+    const stale = TargetEstimate.Project(trial, 60 + dt);
     expect(stale.acceleration).toBeUndefined();
-    expect(stale.vel.y).toBeCloseTo(0.06);
-    TorpedoFlight.Observe(sarh, { pos: sarh.aim.pos, vel: { x: 0, y: -1 } }, 60 + 2 * dt, dt);
-    expect(sarh.aim.acceleration).toBeUndefined();
+    expect(stale.vel?.y).toBeCloseTo(0.06);
+    observe(trial, { pos: point(trial.aim).pos, vel: { x: 0, y: -1 } }, 60 + 2 * dt, dt);
+    expect(trial.aim.acceleration).toBeUndefined();
 });
 
-test('APN follows a false echo and smooths the same velocity jump on any receiver or track', () =>
+test('within a continuous series APN smooths the same reported velocity jump on real and virtual echoes', () =>
 {
-    const real = shot('sarh');
-    const ghost = shot('sarh');
+    const real = shot('cmd');
+    const ghost = shot('cmd');
+    ghost.trackNumber++;
     for (const round of [real, ghost])
     {
-        round.seekerOn = true;
-        round.homing = 7;
-        TorpedoFlight.Observe(round, round.aim, 0, 1);
+        observe(round, point(round.aim), 0, 1);
     }
-    ghost.trackNumber++;
-    ghost.mode = eGuidanceMode.Active;
-    ghost.homing = null;
-    ghost.virtualHoming = 8;
     const echo = { pos: { x: 8010, y: 10 }, vel: { x: 0, y: 0.2 } };
-    for (const round of [real, ghost]) TorpedoFlight.Observe(round, echo, 1, 1);
+    for (const round of [real, ghost]) observe(round, echo, 1, 1);
     expect(ghost.aim.pos).toEqual(echo.pos);
     expect(ghost.aim.acceleration).toBeDefined();
     expect(ghost.aim.acceleration).toEqual(real.aim.acceleration);
     const jump = ghost.aim.acceleration!.y;
     expect(jump).toBeGreaterThan(0);
     expect(jump).toBeLessThan(0.2);
-    for (let s = 2; s <= 41; s++) TorpedoFlight.Observe(ghost, echo, s, 1);
+    for (let s = 2; s <= 41; s++) observe(ghost, echo, s, 1);
     expect(Math.abs(ghost.aim.acceleration!.y)).toBeLessThan(jump / 100);
 });

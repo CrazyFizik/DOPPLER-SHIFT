@@ -50,7 +50,7 @@ export class ConstantMassVernier extends FlightModel<VernierState, VernierComman
     if (propellant <= 0) {
       return 0;
     }
-    return this.ratings.thrust / (1000 * this.wetMass);
+    return Math.min(this.ratings.thrust / (1000 * this.wetMass), this.ratings.accelLimit ?? Infinity);
   }
 
   rcsAccelNow(propellant: number): number {
@@ -111,7 +111,7 @@ export class VariableMassVernier extends FlightModel<VernierState, VernierComman
     if (propellant <= 0) {
       return 0;
     }
-    return this.ratings.thrust / (1000 * this.massOf(propellant));
+    return Math.min(this.ratings.thrust / (1000 * this.massOf(propellant)), this.ratings.accelLimit ?? Infinity);
   }
 
   rcsAccelNow(propellant: number): number {

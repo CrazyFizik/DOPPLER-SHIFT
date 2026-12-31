@@ -1,10 +1,14 @@
-import { TrackProjection } from './TrackProjection';
-import type { DisplayReading } from '../sensors/InformationLadder';
-import { ewEffectiveness, fireControlEffectiveness, fireControlMode, fireControlTrack, lockedTrack, radarEffectiveness, sensorEffectiveness } from './spaceShip';
-import { radarFrame } from '../sensors/radar';
-import { esmPowerOf, esmReach_km, searchRange } from '../sensors/radarEquation';
-import { irstReach_km, SNR_REF } from '../sensors/signature';
-import { hullRcs } from '../sensors/classifier';
+import type { WeaponSignal } from '../weapons/reports/WeaponSignals';
+import type { IDefenceContact } from '../sensors/picture/DefencePicture';
+import type { TacticalPicture } from '../sensors/picture/TacticalPicture';
+import type { DefenceReadout } from '../weapons/defence/PointDefence';
+import type { ShipStatus } from './core/SpaceShip';
+import type { IDisplayReading } from '../sensors/InformationLadder';
+import { ewEffectiveness, fireControlEffectiveness, fireControlMode, radarEffectiveness, sensorEffectiveness } from './spaceShip';
+import { RadarControls } from '../sensors/units/RadarControls';
+import { RadarEquation } from '../sensors/radar/RadarEquation';
+import { Detection } from '../sensors/signals/Detection';
+import { Signature, type ISignature } from '../sensors/signals/Signature';
 import { powerState } from './units';
 // ShipView: everything a ship's own displays may show — its flight telemetry, its register entry,
 // its sensors and electronic warfare, the charted debris fields and its own tracks. The HUD, the
@@ -15,27 +19,26 @@ import { TICKS_PER_SECOND } from '../clock';
 
 import type { WorldView } from '../worldView';
 import type { Environment } from '../environment';
-import { ChartedIdentity, type ChartEntry } from '../sensors/picture/ChartedIdentity';
+import { ChartedIdentity, type IChartEntry } from '../sensors/picture/ChartedIdentity';
 
-import type { Signature } from '../sensors/signature';
-import type { EmitterEstimate } from '../sensors/emission';
+import type { IEmitterEstimate } from '../sensors/signals/Emission';
 import { flightWorldView, type RouteBudget } from './flightState';
 import type { IffReply, InterrogationReply, ShipIdentity } from './registry';
 
-import type { Rwr, SpaceShip } from './spaceShip';
-import { guidanceLaw, hasSeekerTarget, type Torpedo } from '../weapons/torpedo';
+import type { SpaceShip } from './spaceShip';
+import type { IRwr } from '../sensors/units/EsmReceiver';
 
-import type { TorpedoType } from '../weapons/torpedoBlueprints';
-import type { ePowerState, eShipRank, eSide, eStandardIdentity, eTubeSize } from './enums';
-import { eFireControlMode, type eSearchStage, eSensorUnitKey, type eEmitterKind, type eAssessment, type eTrackMode, type eTrackSource, eTrackStatus, type eCategory } from '../sensors/enums';
-import { type eGuidanceLaw, eGuidanceMode } from '../weapons/enums';
+import type { TorpedoType } from '../weapons/catalog/TorpedoBlueprint';
+import type { ePowerState, eShipRank, eSide, eTubeSize } from './enums';
+import { type eStandardIdentity, eFireControlMode, type eSearchStage, eSensorUnitKey, type eEmitterKind, type eAssessment, type eTrackMode, type eTrackSource, eTrackStatus, type eCategory } from '../sensors/enums';
+import { type eFixSource, type eGuidanceLaw, eGuidanceMode, type eGuidanceState, type eNavigationPhase, type eThrustPhase } from '../weapons/enums';
 
 /** One of the ship's own tracks, as its tracker holds it. */
 export interface TrackView {
   number: number;
   /** Observer-local history key assigned before the permanent display number. */
   reference?: number;
-  /** FC reach at this view's time, from the track estimate rather than its smoothed symbol. */
+  /** FC reach from the same published estimate used by weapon control. */
   fireControlEligible?: boolean;
   /** Only present while the NSR contributes to this contact. */
   searchStage?: eSearchStage;
@@ -54,15 +57,31 @@ export interface TrackView {
   velocitySigma?: number;
   radialSigma?: number;
   /** Optional bridge-only graduation for this snapshot. The measured value and error stay unchanged. */
-  radialDisplay?: DisplayReading | null;
+  radialDisplay?: IDisplayReading | null;
   /** Largest observed acceleration in km/s squared. No claim about the current burn. */
   acceleration?: number;
+  /** Duration of the supporting interval and age of its end, in seconds. */
+  accelerationSpan?: number;
+  accelerationAge?: number;
+  /** Sensor times on the ship clock. A predicted radial rate carries no measurement time. */
+  bearingAt?: number;
+  rateAt?: number;
+  replyAt?: number;
+  supported?: boolean;
+  rangeHeld?: boolean;
+  /** Shortest active range revisit in seconds and per-axis motion uncertainty in km/s². */
+  rangePeriod?: number;
+  manoeuvreSigma?: number;
   /** One-sigma errors along and across the line of sight, km (across: radians for a bearing-only track). */
   errAlong: number;
   errCross: number;
   /** The direction of the errAlong axis, radians, fixed in space between looks; unset: `bearing`. */
   errAxis?: number;
+  /** Track quality, 0 to 1, where the contact core reports one. */
+  quality?: number;
   bearing: number;
+  /** False when the predicted position spans the full circle around us. */
+  bearingAvailable?: boolean;
   origin: Vec2;
   /** Seconds since the last plot: the LDT. */
   age: number;
@@ -75,6 +94,8 @@ export interface TrackView {
   /** Actual visible angular support, including the source cell and unresolved neighbours. */
   bearingHalfWidth?: number;
   unresolvedBearing?: boolean;
+  /** Received strength of the signal that draws the bearing, over its receiver's threshold (1: barely heard or seen). */
+  bearingSignal?: number;
   /** Seconds since the last ranged plot (radar or passive radar); absent for a hand-built view. */
   sinceRange?: number;
   /**
@@ -94,7 +115,11 @@ export interface TrackView {
   emitter?: eEmitterKind;
   /** Emitter kinds heard recently; remembered fingerprints remain in `emitters`. */
   activeEmitters?: readonly eEmitterKind[];
-  broadcastRole?: Signature['broadcastRole'];
+  /** A fresh heat bearing. The receiver history outlives this cue. */
+  activeInfrared?: boolean;
+  /** Radiant IR intensity inferred from IRST looks once ranged, in reference plume units. */
+  irRadiant?: number;
+  broadcastRole?: ISignature['broadcastRole'];
   /** The contact's IFF reply; null when it stays silent; undefined before interrogation. */
   iff?: InterrogationReply | null;
   lastIff?: InterrogationReply;
@@ -103,8 +128,10 @@ export interface TrackView {
   /** The classifier's ladder: each rung once likely, `…Sure` once firm; the hull from its fingerprint. */
   category?: eCategory;
   categorySure?: boolean;
-  /** Firmly a rock, debris or a decoy: no threat, drawn muted, and the vessel filter hides it. */
+  /** Firmly a rock, debris or a decoy: no threat, a small grey mark, and the vessel filter hides it. */
   inert?: boolean;
+  /** Inert, and known for the dead ship it was: it keeps the symbol, the name and the colour of that ship. */
+  wreck?: boolean;
   rankGuess?: eShipRank;
   rankSure?: boolean;
   classGuess?: string;
@@ -121,14 +148,16 @@ export interface TrackView {
   /** Open self-report overheard by this observer. */
   claim?: { reply: IffReply; time: number };
   claimStale?: boolean;
-  /** Standard identity: PENDING, UNKNOWN, ASSUMED FRIEND, FRIEND, NEUTRAL, SUSPECT, HOSTILE. */
+  /** The observer's estimate of the operator, independent of any current attack. */
   identity?: eStandardIdentity;
   /** This observer currently attributes a guidance beam to this contact. */
   hostileAction?: boolean;
   /** The evidence the classifier weighed, one line each. */
   clues?: readonly string[];
   /** The emitters its intercepts resolved, as measured: carrier, pulses, latest level (the WPN spectrum). */
-  emitters?: readonly Readonly<EmitterEstimate>[];
+  emitters?: readonly Readonly<IEmitterEstimate>[];
+  /** Maximum measured equipment leakage by ESM channel over this contact lifetime. */
+  peakSnr?: readonly number[];
 }
 
 export interface OwnTorpedoView {
@@ -147,15 +176,28 @@ export interface OwnTorpedoView {
   mode: eGuidanceMode | null;
   /** Steering law of the loaded model, independent of the receiver in use. */
   law: eGuidanceLaw;
+  navigationPhase: eNavigationPhase;
+  thrustPhase: eThrustPhase;
+  guidanceState: eGuidanceState;
+  seekerState: eGuidanceState | null;
   /** The fuse is armed (clear of its launcher); false: still safe. */
   armed: boolean;
   flightTime: number;
   targetTrack: number;
-  /** The assigned contact is still on our plot. A confirmed bearing can have no range. */
+  /** The assigned contact is still on our plot, including a bearing between observations. */
   trackAvailable: boolean;
+  hasSeeker: boolean;
+  linked: boolean;
+  /** Packet arrival and the age of the observation it carries are distinct. */
+  lastShipUpdate: number | null;
+  lastSource: eFixSource;
+  sourceTime: number;
+  rangedAt: number | null;
+  rangeHeld: boolean;
 }
 
 export interface ShipView extends WorldView {
+  readonly shipStatus: ShipStatus;
   identity: ShipIdentity;
   readonly lastHit: Readonly<NonNullable<SpaceShip['lastHit']>> | null;
   navigationEffectiveness: number;
@@ -169,10 +211,12 @@ export interface ShipView extends WorldView {
     maxRange_km: number;
     /**
      * Where this frame sees a hull like ours in profile half the time (the radar equation, Pd 0.5),
-     * km, no farther than RANGE; and healthy reference ESM-90 sidelobe reach, not a
+     * km, no farther than RANGE, through the background it measures; and healthy reference ESM-90 sidelobe reach, not a
      * prediction of an unknown observer's fitted receiver or baffles. Absent in a hand-built view.
      */
     sees_km?: number; heard_km?: number;
+    /** Foreign noise all round over the receiver's own: jammers and other sets on our carrier. Absent in a hand-built view. */
+    background?: number;
     /** The fire-control radar works (a separate unit from the search radar). */
     fireControlAvailable: boolean;
     /** The fire-control radar's range, km: no LOCK farther, and the WPN scope's widest RANGE. */
@@ -193,17 +237,20 @@ export interface ShipView extends WorldView {
   irSeen_km?: number;
   /** The combat management system works: without it no return becomes a track. */
   cmsAvailable: boolean;
-  ew: { available: boolean; jammer: boolean; drfmActive: boolean; drfmReadyIn: number; chaff: number };
+  ew: { available: boolean; jammer: boolean; drfmActive: boolean; drfmReadyIn: number };
+  cmee: { available: boolean; packs: number; busy: boolean; readyIn_s: number };
   /** Charted debris fields. */
   fields: readonly { center: Vec2; radius: number }[];
   /** Public navigation aids and buoys, independent of numbered contacts. */
-  charted: readonly ChartEntry[];
+  charted: readonly IChartEntry[];
   tracks: readonly TrackView[];
+  defenceContacts: readonly IDefenceContact[];
   /** Temporary display ownership. A split restores the selected lifetime. */
   bearingOwners?: ReadonlyMap<number, number>;
   /** Raw radar plots in the afterglow: position and age, s. */
   plots: readonly { pos: Vec2; age: number }[];
   weapons: {
+    readonly signals: readonly WeaponSignal[];
     tubesReady: number;
     tubes: number;
     tubeSize: eTubeSize;
@@ -211,6 +258,8 @@ export interface ShipView extends WorldView {
     tubeReadyIn: readonly number[];
     /** The type in each tube, in tube order (null: empty). */
     tubeLoads: readonly (TorpedoType | null)[];
+    /** Loaded positions committed to the ship release queue. */
+    tubeQueued: readonly boolean[];
     /** A salvo is firing. */
     salvo: boolean;
     /** Game seconds until the first occupied tube finishes, or zero when all are ready. */
@@ -223,12 +272,10 @@ export interface ShipView extends WorldView {
     /** The type each tube's loader feeds, in tube order. */
     tubeLoaders: readonly TorpedoType[];
     /** Point defence: mounts, those able to fire now, loaded and reserve seconds of fire, effectiveness. */
-    pds: { mounts: number; ready: number; reloading: number; loaded_s: number; reserve_s: number; effectiveness: number };
-    hull: number;
-    destroyed: boolean;
+    pds: DefenceReadout;
     bayEffectiveness: number;
   };
-  rwr: Readonly<Rwr>;
+  rwr: Readonly<IRwr>;
   /**
    * SOS calls our comms terminal's guard receiver decodes: the caller's broadcast position (when it
    * called) and its class prefix and pennant.
@@ -240,80 +287,97 @@ export interface ShipView extends WorldView {
   torpedoes: readonly OwnTorpedoView[];
 }
 
+/** Both helms use the same instruments and detached picture at decision time. */
+export type CommandView = Pick<ShipView, 'tracks' | 'identity' | 'radar' | 'ew' | 'cmee' | 'cmsAvailable' | 'rwr' | 'lock'>;
+
+export function commandView(ship: SpaceShip, picture: TacticalPicture): CommandView
+{
+  const time = picture.Time;
+  const radar = ship.sensors.radar;
+  const fcMode = fireControlMode(ship, ship.OwnRounds, time);
+  const power = radarEffectiveness(ship);
+  const transmitter = power > 0;
+  const frame = RadarControls.Frame_s(radar);
+  const background = ship.units.avionics.radar.Background;
+  const fireControlAvailable = fireControlEffectiveness(ship) > 0;
+  const drfm = ship.ew.drfm;
+  // The programme can outlive a power interruption. Report only effective transmission.
+  const ewAvailable = ewEffectiveness(ship) > 0;
+  return {
+    tracks: picture.Tracks, identity: { ...ship.identity },
+    radar: { on: radar.on && transmitter, fireControlOn: fcMode !== eFireControlMode.Off,
+      available: transmitter && picture.Available, channel: radar.channel, background, mti: radar.mti, range_km: radar.range_km, frame_s: frame, maxRange_km: radar.spec.maxRange_km,
+      sees_km: !picture.Available ? 0 : Math.min(radar.range_km, RadarEquation.SearchRange(radar.spec, frame, Signature.HullRcs(ship.blueprint), Detection.ReferenceSnr, power / (1 + background))),
+      heard_km: RadarEquation.EsmReach_km(RadarEquation.SearchEsmPower(radar.spec, power)),
+      fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
+      fireControlReady: picture.SupportedTarget !== null,
+      fireControlMode: fcMode, illuminating: fcMode === eFireControlMode.Illuminate },
+    cmsAvailable: picture.Available,
+    ew: { available: ewAvailable, jammer: ewAvailable && ship.ew.jammer, drfmActive: ewAvailable && drfm.ghosts.length > 0,
+      drfmReadyIn: Math.max(0, drfm.ready - time) },
+    cmee: { available: !ship.Destroyed && ship.Cmee.effectiveness() > 0, packs: ship.Cmee.Packs,
+      busy: ship.Cmee.Busy, readyIn_s: ship.Cmee.ReadyIn_s },
+    rwr: { ...ship.rwr, lockReferences: [...ship.rwr.lockReferences], launchReferences: [...ship.rwr.launchReferences],
+      lockBearings: [...ship.rwr.lockBearings], launchBearings: [...ship.rwr.launchBearings], seekerBearings: [...ship.rwr.seekerBearings] },
+    lock: picture.Lock,
+  };
+}
+
 /**
  * The view at encounter time `time`, s (coasting tracks are predicted to it). `snapshot`, the
  * encounter's last sensor snapshot, supplies our own emitted signature for the exposure rings.
  */
 export function shipView(ship: SpaceShip, budget?: RouteBudget | null, time = ship.helm.timeTicks / TICKS_PER_SECOND, environment?: Environment,
-  torpedoes: readonly Torpedo[] = [], snapshot?: readonly Signature[]): ShipView {
+  snapshot?: readonly ISignature[]): ShipView {
   let own: WorldView;
   if (budget === undefined) own = flightWorldView(ship.helm);
   else own = flightWorldView(ship.helm, budget);
-  const radar = ship.sensors.radar;
-  const fcMode = fireControlMode(ship, torpedoes, time);
-  const radarAvailable = radarEffectiveness(ship) > 0;
-  const tracks = ship.sensors.contacts.BridgeRecords.map(track => TrackProjection.Create(track, time, {
-    eligible: fireControlTrack(ship, track.number, time) !== undefined,
-    hostileAction: ship.rwr.launchReferences.includes(track.reference),
-    searchOn: radar.on && radarAvailable,
-  }));
-  const fireControlAvailable = fireControlEffectiveness(ship) > 0;
-  const drfm = ship.ew.drfm;
-  const tubeReadyIn = ship.weapons.tubes.map(tube => tube.loaded ? Math.max(0, tube.readyAt - time) : 0);
+  const telemetry = ship.OwnRounds;
+  const picture = ship.PublishPicture(time);
+  // Radial graduation belongs to the station. Leave the published estimates untouched.
+  const tracks = picture.Tracks.map(row => ({ ...row }));
+  const tubeReadyIn = ship.Bay.Tubes.map(tube => tube.loaded ? Math.max(0, tube.readyAt - time) : 0);
   const reloading = tubeReadyIn.filter(seconds => seconds > 0);
-  const loadedReady = ship.weapons.tubes.filter(tube => tube.loaded && tube.readyAt <= time).length;
+  const wcs = ship.Wcs;
+  const tubeQueued = ship.Bay.Tubes.map((_, index) =>
+    wcs.Launches.some(shot => shot.tube === index) || !!wcs.Salvo?.pending.includes(index));
+  const loadedReady = ship.Bay.Tubes.filter((tube, i) => !tubeQueued[i] && tube.loaded && tube.readyAt <= time).length;
   return {
     // A wreck's helm stops ticking while the encounter and evacuation continue.
-    ...own, time, identity: ship.identity, transponderOn: ship.transponder.On,
+    ...own, time, shipStatus: ship.CreateStatus(), ...commandView(ship, picture), transponderOn: ship.transponder.On,
     lastHit: ship.lastHit && { ...ship.lastHit }, navigationEffectiveness: ship.units.flight.computer.effectiveness(),
     power: powerState(ship.units),
-    radar: { on: radar.on && radarAvailable, fireControlOn: radar.fireControlOn && fireControlAvailable,
-      available: radarAvailable, channel: radar.channel, mti: radar.mti, range_km: radar.range_km, frame_s: radarFrame(radar), maxRange_km: radar.spec.maxRange_km,
-      sees_km: Math.min(radar.range_km, searchRange(radar.spec, radarFrame(radar), hullRcs(ship.blueprint), SNR_REF, radarEffectiveness(ship))),
-      heard_km: esmReach_km(esmPowerOf(radar.spec, false, radarEffectiveness(ship))),
-      fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
-      fireControlReady: radar.lock !== null && !!lockedTrack(ship, radar.lock, time),
-      fireControlMode: fcMode, illuminating: fcMode === eFireControlMode.Illuminate },
     esmAvailable: sensorEffectiveness(ship, eSensorUnitKey.Esm) > 0,
     irSeen_km: ownInfrared(ship, snapshot),
-    cmsAvailable: sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0,
-    ew: { available: ewEffectiveness(ship) > 0, jammer: ship.ew.jammer, drfmActive: drfm.ghosts.length > 0,
-      drfmReadyIn: Math.max(0, drfm.ready - time), chaff: ship.ew.chaff },
     fields: (environment?.fields ?? []).map((field) => ({ center: { ...field.center }, radius: field.radius_km })),
     charted: ChartedIdentity.Entries(environment?.objects ?? []),
-    tracks, bearingOwners: new Map(ship.sensors.contacts.BearingOwners),
+    tracks, defenceContacts: picture.DefenceContacts, bearingOwners: picture.CopyOwners(),
     plots: ship.sensors.radar.afterglow.map((plot) => ({ pos: { ...plot.pos }, age: time - plot.time })),
     weapons: {
-      tubesReady: ship.weapons.destroyed || ship.units.weapons.bay.effectiveness() === 0 ? 0 : loadedReady,
-      tubeReadyIn, tubeLoads: ship.weapons.tubes.map(tube => tube.loaded), salvo: ship.weapons.salvo !== null, nextTubeReadyIn: reloading.length ? Math.min(...reloading) : 0,
-      tubes: ship.weapons.tubes.length, tubeSize: ship.blueprint.tubeSize, bayEffectiveness: ship.units.weapons.bay.effectiveness(),
-      magazine: ship.weapons.magazine, stores: { ...ship.weapons.stores }, families: ship.weapons.families,
-      tubeLoaders: ship.weapons.tubes.map(tube => tube.load),
-      pds: {
-        mounts: ship.weapons.pds.mounts.length,
-        ready: ship.weapons.pds.mounts.filter((mount) => mount.ammo_s > 0 && mount.reloadUntil === 0).length,
-        reloading: ship.weapons.pds.mounts.filter((mount) => mount.reloadUntil > 0).length,
-        loaded_s: ship.weapons.pds.mounts.reduce((sum, mount) => sum + mount.ammo_s, 0),
-        reserve_s: ship.weapons.pds.reserve_s,
-        effectiveness: ship.weapons.destroyed ? 0 : ship.units.weapons.pds.effectiveness(),
-      }, hull: ship.weapons.hull, destroyed: ship.weapons.destroyed,
+      signals: ship.WeaponSignals,
+      tubesReady: ship.Destroyed || ship.units.weapons.bay.effectiveness() === 0 ? 0 : loadedReady,
+      tubeReadyIn, tubeQueued, tubeLoads: ship.Bay.Tubes.map(tube => tube.loaded), salvo: wcs.Salvo !== null, nextTubeReadyIn: reloading.length ? Math.min(...reloading) : 0,
+      tubes: ship.Bay.Tubes.length, tubeSize: ship.blueprint.tubeSize, bayEffectiveness: ship.units.weapons.bay.effectiveness(),
+      magazine: ship.Bay.Total, stores: { ...ship.Bay.Stores }, families: ship.Bay.Families,
+      tubeLoaders: ship.Bay.Tubes.map(tube => tube.load),
+      pds: ship.Pds.CreateView(ship.Destroyed),
     },
-    rwr: { ...ship.rwr },
     distress: ship.units.avionics.comms.Distress(time).map((call) => ({ id: call.From, pos: { ...call.Pos }, label: call.Caller ?? '' })),
-    lock: radar.fireControlOn && fireControlAvailable ? radar.lock : null,
-    torpedoes: torpedoes.filter((t) => t.ownerId === ship.id).map((t) => ({
-      launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, size: t.size, mode: t.mode, law: guidanceLaw(t), armed: t.armed === true,
-      tracking: hasSeekerTarget(t), burning: t.burning, deltaVLeft: t.deltaVLeft,
+    torpedoes: telemetry.map((t) => ({
+      launchNumber: t.launchNumber, pos: { ...t.pos }, vel: { ...t.vel }, seekerOn: t.seekerOn, type: t.type, size: t.size, mode: t.mode, law: t.law, armed: t.armed === true,
+      navigationPhase: t.navigationPhase, thrustPhase: t.thrustPhase, guidanceState: t.guidanceState, seekerState: t.seekerState,
+      tracking: t.tracking, burning: t.burning, deltaVLeft: t.deltaVLeft,
       flightTime: time - t.launched,
-      targetTrack: t.trackNumber,
-      trackAvailable: tracks.some(track => track.number === t.trackNumber
-        && (track.status === eTrackStatus.Confirmed || (track.pos !== null && track.status === eTrackStatus.Coasting))),
+      targetTrack: t.trackNumber, hasSeeker: t.hasSeeker, linked: t.linked,
+      lastShipUpdate: t.lastShipUpdate, lastSource: t.lastSource, sourceTime: t.sourceTime, rangedAt: t.rangedAt, rangeHeld: t.rangeHeld,
+      trackAvailable: tracks.some(track => track.number === t.trackNumber && track.reference === t.trackReference
+        && track.status !== eTrackStatus.Lost),
     })),
   };
 }
 
 /** IR SEEN: the reference IRST's reach on our own signature as the snapshot emitted it. */
-function ownInfrared(ship: SpaceShip, snapshot: readonly Signature[] | undefined): number | undefined {
+function ownInfrared(ship: SpaceShip, snapshot: readonly ISignature[] | undefined): number | undefined {
   const own = snapshot?.find(signature => signature.id === ship.id);
-  return own ? irstReach_km(own.ir) : undefined;
+  return own ? Detection.IrstReach_km(own.ir) : undefined;
 }

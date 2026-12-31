@@ -3,11 +3,38 @@ import { KESTREL } from '../src/sim/blueprints';
 import { SIM_DT } from '../src/sim/clock';
 import { attitudeAlignsIn, attitudeCoastTicks, attitudeStep, attitudeTracks, attitudeTurnsIn, reach, slewTicks, type AttitudeLimits } from '../src/sim/flight/attitude';
 import { createRng } from '../src/sim/rng';
-import { wrapAngle } from '../src/sim/vec';
+import { arcSwing } from '../src/sim/flight/affineBurn';
+import { vec, wrapAngle } from '../src/sim/vec';
 
 const dt = SIM_DT;
 const lim: AttitudeLimits = { accel: KESTREL.maxAngAccel, rate: KESTREL.maxAngRate };
 const deg = (d: number): number => (d * Math.PI) / 180;
+
+test('the affine bearing bounds include consecutive turns at both edges of a powered arc', () =>
+{
+    // Compare the analytic extrema with all discrete bearings, including
+    // profiles whose continuous extrema precede or follow the powered arc.
+    for (const centre of [-50, 0, 4.25, 11, 18.75, 22, 70])
+    {
+        for (const count of [1, 2, 3, 8, 16])
+        {
+            const arc = { from: 4, to: 4 + count };
+            const profile = { n: 24, dt: 1, c1: vec(centre - 23.5, 2), c2: vec(1, 0) };
+            const turns: number[] = [];
+            const steps: number[] = [];
+            const bearing = (k: number) => Math.atan2(2, centre - k);
+            for (let k = arc.from; k + 1 < arc.to; k++)
+            {
+                const turn = wrapAngle(bearing(k + 1) - bearing(k));
+                if (turns.length) steps.push(Math.abs(turn - turns[turns.length - 1]));
+                turns.push(turn);
+            }
+            const bounds = arcSwing(profile, arc);
+            expect(bounds.turn).toBeCloseTo(Math.max(0, ...turns.map(Math.abs)), 13);
+            expect(bounds.step).toBeCloseTo(Math.max(0, ...steps), 13);
+        }
+    }
+});
 
 test.each([
   { limits: { rate: 1e-12, accel: 0.01 }, angle: 0.01 },

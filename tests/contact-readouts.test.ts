@@ -38,36 +38,37 @@ test('PCL does not masquerade as measured receiver Doppler, and solved motion is
   const solved = { ...pcl, radialAvailable: true, radialEstimated: true };
   expect(contactRows({ ...view, tracks: [solved] })[0].cells[3]).toBe('~+0.75');
   const details = navContactDetails({ ...view, tracks: [solved] }, { kind: 'track', number: 1 })!;
-  expect(details.fields.find(row => row.label === 'RV EST')?.value).toBe('+0.75 km/s');
+  expect(details.fields.find(row => row.label === 'RV EST')?.value).toBe('+0.75 KM/S');
 });
 
 test('the project hint distinguishes a statement from an independent estimate under the same reply', () =>
 {
     const iff = { side: eSide.Blue, prefix: eShipTypeCode.FS, pennant: 'F14',
         name: 'Juniper', shipType: eShipType.Corvette };
-    const track = { ...bearing, iff, designGuess: 'Burevestnik', designSure: true };
-    expect(ContactReadout.ClassLabel(track, false).title).toBe('Project estimate / Burevestnik');
-    const declared = { ...track, iff: { ...iff, shipClass: 'Burevestnik' } };
-    expect(ContactReadout.ClassLabel(declared, false).title).toBe('Declared project / Burevestnik');
+    const track = { ...bearing, iff, designGuess: 'Burevestnik-class corvette', designSure: true };
+    expect(ContactReadout.ProjectLabel(track)).toMatchObject({ value: 'BUREVESTNIK-CLASS', title: 'Project estimate / BUREVESTNIK-CLASS' });
+    const declared = { ...track, iff: { ...iff, shipClass: 'Burevestnik-class corvette' } };
+    expect(ContactReadout.ProjectLabel(declared)).toMatchObject({ value: 'BUREVESTNIK-CLASS', title: 'Declared project / BUREVESTNIK-CLASS' });
 });
 
-test('a wreck displays its inferred parent project on the card without borrowing a live type', () =>
+test('a wreck displays its inferred parent project in CLS without borrowing a live type in TYP', () =>
 {
     const track = { ...bearing, category: eCategory.Debris, categorySure: true, designGuess: 'Raven-class patrol ship' };
     for (const designSure of [false, true])
     {
         const card = navContactDetails({ ...view, tracks: [{ ...track, designSure }] }, { kind: 'track', number: 1 })!;
-        expect(card.fields.find(row => row.label === 'CLS')?.value).toBe(designSure ? 'DEBRIS · Raven' : 'DEBRIS · Raven?');
+        expect(card.fields.find(row => row.label === 'TYP')?.value).toBe('DEBRIS');
+        expect(card.fields.find(row => row.label === 'CLS')?.value).toBe(designSure ? 'RAVEN-CLASS' : 'RAVEN-CLASS?');
     }
 });
 
-test('a class known only from an old IFF reply is marked stale along with the name', () => {
+test('a type known only from an old IFF reply is marked stale along with the name', () => {
   const lastIff = { side: eSide.Red, prefix: eShipTypeCode.FF, pennant: 'F72',
     name: 'Vigilant', shipType: eShipType.Frigate };
   const fields = (track: TrackView) => navContactDetails({ ...view, tracks: [track] },
     { kind: 'track', number: track.number })!.fields;
   const remembered = { ...bearing, iff: null, lastIff };
-  expect(fields(remembered).find(row => row.label === 'CLS')).toMatchObject({ value: 'Frigate', stale: true });
-  expect(fields({ ...remembered, classGuess: 'Corvette', classSure: false }).find(row => row.label === 'CLS'))
-    .toMatchObject({ value: 'Corvette?', stale: false });
+  expect(fields(remembered).find(row => row.label === 'TYP')).toMatchObject({ value: 'FRIGATE', stale: true });
+  expect(fields({ ...remembered, classGuess: 'Corvette', classSure: false }).find(row => row.label === 'TYP'))
+    .toMatchObject({ value: 'CORVETTE?', stale: false });
 });

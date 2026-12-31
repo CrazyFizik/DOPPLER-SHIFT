@@ -4,6 +4,7 @@ import {
   addRoutePoint, createFlightState, goToPoint, flightDeltaV, flightMaxAccel, stepFlightState, toggleKeepCourse,
 } from '../../src/sim/ship/flightState';
 import { SIM_DT } from '../../src/sim/clock';
+import { KESTREL } from '../../src/sim/blueprints';
 import { atGoal } from '../../src/sim/flight/flightPilot';
 import { length, sub, vec } from '../../src/sim/vec';
 import { ePilotKind, eFlightModelId } from '../../src/sim/flight/enums';
@@ -23,7 +24,12 @@ test('appending plotted waypoints and changing COURSE preserves the trial start 
   expect(edited.state).toEqual(oldState);
   expect(edited.goals[0]).toHaveProperty('via', true);
   expect(edited.goals[1]).not.toHaveProperty('via', true);
-  expect(edited.goals[0].arrive.x).toBeCloseTo(Math.sqrt(acceleration * 2), 14);
+  // The rate-limited hull must fit a flip on the shorter adjacent leg.
+  // The final COURSE still takes the unrestricted departure speed.
+  const pass = edited.goals[0].arrive;
+  expect(pass.x).toBeGreaterThan(0);
+  expect(pass.y).toBe(0);
+  expect(pass.x ** 2 / acceleration + pass.x * Math.PI / KESTREL.maxAngRate).toBeCloseTo(2, 13);
   expect(edited.goals[1].arrive.x).toBeCloseTo(Math.sqrt(acceleration * 3), 14);
   expect(first.goals[0].arrive).toEqual(vec(0, 0));
   waypoint.x = 100;

@@ -1,4 +1,4 @@
-import { massBudget, SHIPS, type ShipBlueprint } from '../blueprints';
+import { massBudget, SHIPS, structureMass_t, type ShipBlueprint } from '../blueprints';
 import { powerAvailable } from '../ship/units';
 import type { SpaceShip } from '../ship/spaceShip';
 
@@ -18,13 +18,13 @@ export class ShipRating
     /** The equipment allocations are proxies. Unarmed carriers and auxiliaries add no combat cover. */
     public static Design(bp: ShipBlueprint): number
     {
-        if (bp.payload.weapons_t === 0) return 0;
+        if (bp.tubes === 0) return 0;
         const ref = SHIPS.burevestnik;
         const w = ShipRating.Weights;
         return Math.round(100 * (
             w.Mission * Math.sqrt(bp.payload.weapons_t / ref.payload.weapons_t)
             + w.Observation * Math.sqrt(bp.payload.sensors_t / ref.payload.sensors_t)
-            + w.Structure * Math.sqrt(bp.structure.mass_t / ref.structure.mass_t)
+            + w.Structure * Math.sqrt(structureMass_t(bp) / structureMass_t(ref))
             + w.Endurance * ShipRating.Endurance(bp) / ShipRating.Endurance(ref)
         ));
     }
@@ -32,7 +32,7 @@ export class ShipRating
     /** Reported by the ship. Opposing commanders may estimate a design, never its hidden readiness. */
     public static Available(ship: SpaceShip): number
     {
-        if (ship.weapons.destroyed || !powerAvailable(ship.units)) return 0;
+        if (ship.Destroyed || !powerAvailable(ship.units)) return 0;
         const readiness = Math.min(1, ship.helm.s.propellant / (ship.blueprint.propellant.capacity_t * ShipRating.Reserve),
             ship.units.flight.mainEngine.effectiveness(), ship.units.flight.computer.effectiveness());
         const sensors = ship.units.avionics;

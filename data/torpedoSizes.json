@@ -1,5 +1,20 @@
 {
-  "1": { "code": "S1", "linearScale": 1,   "fullMass_kg": 500 },
-  "2": { "code": "S2", "linearScale": 1.5, "fullMass_kg": 1700 },
-  "4": { "code": "S3", "linearScale": 2,   "fullMass_kg": 4000 }
+  "1": {
+    "code": "S1",
+    "linearScale": 1,
+    "fullMass_kg": 1000,
+    "structure_kg": 5
+  },
+  "2": {
+    "code": "S2",
+    "linearScale": 1.5,
+    "fullMass_kg": 3500,
+    "structure_kg": 11
+  },
+  "4": {
+    "code": "S3",
+    "linearScale": 2,
+    "fullMass_kg": 8000,
+    "structure_kg": 20
+  }
 }

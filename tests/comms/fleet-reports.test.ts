@@ -9,7 +9,7 @@ import { CommsNet } from '../../src/sim/comms/CommsNet';
 import type { ReportInputs } from '../../src/sim/comms/CommsTerminal';
 import { eFleetReport } from '../../src/sim/comms/enums';
 import { FleetCommand } from '../../src/sim/ai/fleetCommand';
-import { fingerprintOf } from '../../src/sim/sensors/emission';
+import { Emission } from '../../src/sim/sensors/signals/Emission';
 import { eEmitterKind } from '../../src/sim/sensors/enums';
 import { eSide } from '../../src/sim/ship/enums';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../../src/sim/ship/spaceShip';
@@ -55,7 +55,7 @@ test('events report at most once every 12 s, the most important waiting one firs
   expect(terminal.Outgoing).toBeNull();
   terminal.Report(inputs(sender, { Thrusting: true, Lock: 7, Launches: 1 }), 16);
   expect(terminal.Outgoing?.Kind).toBe(eFleetReport.Launch);
-  expect(terminal.Transmissions(17, fingerprintOf('test', eEmitterKind.Datalink)).map((burst) => burst.kind)).toEqual([eEmitterKind.Datalink]);
+  expect(terminal.Transmissions(17, Emission.Fingerprint('test', eEmitterKind.Datalink)).map((burst) => burst.kind)).toEqual([eEmitterKind.Datalink]);
   // Nothing else waits: silence until the next event.
   terminal.Report(inputs(sender, { Thrusting: true, Lock: 7, Launches: 1 }), 40);
   expect(terminal.Outgoing).toBeNull();

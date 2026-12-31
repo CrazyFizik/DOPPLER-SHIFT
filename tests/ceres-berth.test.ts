@@ -34,7 +34,7 @@ it.each([eGroupTemplate.Squadron, eGroupTemplate.EscortGroup])(
     ship.helm.s.pos = { x: spot.x + 46_000 + offset.x, y: spot.y + offset.y };
     ship.helm.s.propellant = ship.blueprint.propellant.capacity_t * 0.35;
   }
-  const task = c.Royal.Issue(group.id, { Duty: eDuty.Return, Port: base.id, Label: base.name, Point: base.pos,
+  const task = c.Empire.Issue(group.id, { Duty: eDuty.Return, Port: base.id, Label: base.name, Point: base.pos,
     Reason: 'Test', Radius: CERES.stationRadius, Voyage: null, Weight: 1, Cause: null }, 1);
   const plan = (): Vec2 => {
     if (group.task.kind !== 'patrol') throw Error('Missing arrival');
@@ -59,19 +59,19 @@ it.each([eGroupTemplate.Squadron, eGroupTemplate.EscortGroup])(
     c.Update(t);
     if (t === 3 * CERES.review) expect(plan()).toEqual(point);
     last = t;
-    if (c.Royal.Order(group.id)?.Id !== task.Id) break;
+    if (c.Empire.Order(group.id)?.Id !== task.Id) break;
   }
   expect(last).toBeLessThan(deadline);
   expect(minimum).toBeGreaterThan(0.02);
   expect(pair.every(s => CeresYard.Reserve(s) > 0.98)).toBe(true);
   expect(pair.every(s => CeresYard.Alongside(s, base))).toBe(true);
-  expect(c.Royal.Order(group.id)).toBeNull();
+  expect(c.Empire.Order(group.id)).toBeNull();
   expect(pair.some(s => r.duel.encounter.ships.includes(s))).toBe(false);
   const old = new Set(r.duel.encounter.ships.map(s => s.id));
   c.Update(CERES.replacementDelay + CERES.review + 1);
   const arrivals = r.duel.encounter.ships.filter(s => !old.has(s.id) && s.identity.side === pair[0].identity.side);
   expect(arrivals.length).toBeGreaterThan(0);
-  const home = r.map.bases[c.Royal.Home];
+  const home = r.map.bases[c.Empire.Home];
   for (const ship of arrivals) expect(Math.hypot(ship.helm.s.pos.x - home.pos.x, ship.helm.s.pos.y - home.pos.y)).toBeGreaterThan(90_000);
 });
 

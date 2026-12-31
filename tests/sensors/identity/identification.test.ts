@@ -2,30 +2,35 @@ import { expect, test } from 'vitest';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { createRng } from '../../../src/sim/rng';
-import { eShipType, eShipTypeCode, eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
-import { eBearingSensor, eCategory, eEmitterKind, eIdentityFeature, eObjectKind, eSpectralClass, eTrackStatus } from '../../../src/sim/sensors/enums';
+import { eShipType, eShipTypeCode, eSide } from '../../../src/sim/ship/enums';
+import { eStandardIdentity, eBearingSensor, eCategory, eEmitterKind, eIdentityFeature, eObjectKind, eSpectralClass, eTrackStatus } from '../../../src/sim/sensors/enums';
+import { IdentityCatalogue } from '../../../src/sim/sensors/identity/IdentityCatalogue';
 import { HullIdentification } from '../../../src/sim/sensors/identity/HullIdentification';
-import { Track } from '../../../src/sim/sensors/picture/Track';
+import { ContactPublisher } from '../../../src/sim/sensors/contact/ContactPublisher';
 import { frame, fix, line, point } from '../contacts/sample-looks';
 import { KESTREL_BLUEPRINT, SHIPS } from '../../../src/sim/blueprints';
-import type { ClassifierContext } from '../../../src/sim/sensors/classifier';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
-import type { Look } from '../../../src/sim/sensors/Look';
+import type { IClassifierContext } from '../../../src/sim/sensors/identity/ContactIdentity';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
+import type { IObservation } from '../../../src/sim/sensors/Observation';
 
 const reply = { side: eSide.Red, shipType: eShipType.PatrolShip, name: 'Test', pennant: 'P43', prefix: eShipTypeCode.PG };
 function contact(blueprintId = 'ravenIIB', kind = eObjectKind.Ship)
 {
-    const history = new Track(1, 2, 0);
+    const history = new ContactPublisher(1, 2, 0);
     history.Assign(1);
     Object.assign(history.Record, { status: eTrackStatus.Confirmed, pos: point(500).pos });
-    const context: ClassifierContext = {
+    const context: IClassifierContext = {
         side: eSide.Blue, time: 0,
         library: [{ source: 2, blueprintId, reply, emitters: [] }],
-        samples: new Map([[2, { kind, blueprintId }]]), receiver: KESTREL_BLUEPRINT.radar, seed: 7,
+        receiver: KESTREL_BLUEPRINT.radar, seed: 7,
     };
-    const review = (time: number, look?: Look, creditRate = 1) =>
+    const review = (time: number, look?: IObservation, creditRate = 1) =>
     {
-        if (look) history.Identity.Observe(look);
+        if (look)
+        {
+            IdentityCatalogue.Shared.Capture(look, { kind, blueprintId });
+            history.Identity.Observe(look);
+        }
         history.Record.lastUpdate = time;
         history.Identity.Update({ ...context, time, creditRate });
         return history.Record;
@@ -33,7 +38,7 @@ function contact(blueprintId = 'ravenIIB', kind = eObjectKind.Ship)
     return { review, history, context };
 }
 
-function echo(time: number, distance: number, lock = false, snr = 100, noise = 1): Look
+function echo(time: number, distance: number, lock = false, snr = 100, noise = 1): IObservation
 {
     const log = frame(time);
     fix(log, 2, point(distance), { ...(lock ? { lock: true as const } : {}), snr: snr / noise, profileQuality: 1 / noise });
@@ -112,6 +117,7 @@ test('a second channel between two deliveries of the same observation cannot dup
     line(log, 2, 0, 0.01, { emitter: eEmitterKind.Radar });
     for (const look of log.Looks)
     {
+        IdentityCatalogue.Shared.Capture(look, { kind: eObjectKind.Ship, blueprintId: 'ravenIIB' });
         ordinary.history.Identity.Observe(look);
         repeated.history.Identity.Observe(look);
     }
@@ -175,14 +181,13 @@ test.each(['pike', undefined])('a close profile of a separate fragment can revea
     expect(fragment.hull ?? fragment.idSide ?? fragment.classGuess).toBeUndefined();
 });
 
-test('a public statement establishes the operator immediately and expires without new observations', () =>
+test('a public statement establishes the operator immediately and outlives the broadcast', () =>
 {
     const { review, history } = contact();
     history.Identity.HearClaim({ ...reply, shipClass: 'Raven II' }, 1);
     expect(review(1)).toMatchObject({ classSure: true, designGuess: 'Raven II', idSide: eSide.Red });
     expect(review(1).identity).toBe(eStandardIdentity.Hostile);
-    expect(review(1_000).designGuess).toBeUndefined();
-    expect(history.Record.identity).toBe(eStandardIdentity.Unknown);
+    expect(review(1_000)).toMatchObject({ classSure: true, designGuess: 'Raven II', idSide: eSide.Red, identity: eStandardIdentity.Hostile });
 });
 
 test('a declaration supplies type and allegiance but no project or borrowed name', () =>
@@ -192,8 +197,8 @@ test('a declaration supplies type and allegiance but no project or borrowed name
     expect(review(1)).toMatchObject({ classGuess: 'Patrol ship', classSure: true, idSide: eSide.Red });
     expect(history.Record.designGuess ?? history.Record.hull ?? history.Record.posterior).toBeUndefined();
     history.Record.iff = undefined;
-    expect(review(2).identity).toBe(eStandardIdentity.Unknown);
-    expect(history.Record.classGuess ?? history.Record.designGuess ?? history.Record.idSide).toBeUndefined();
+    expect(review(2)).toMatchObject({ classGuess: 'Patrol ship', idSide: eSide.Red, identity: eStandardIdentity.Hostile });
+    expect(history.Record.designGuess ?? history.Record.hull).toBeUndefined();
 });
 
 test('breaking the association withdraws the reply before any following classifier pass', () =>
@@ -221,10 +226,10 @@ test('a conflicting public identification breaks authentication without reviving
     history.Identity.HearClaim({ ...reply, pennant: 'P78', name: 'Corsair' }, 3);
     expect(review(3).identity).toBe(eStandardIdentity.Hostile);
     expect(row.lastIff).toBeUndefined();
-    expect(review(4 + SENSOR_TUNING.iff.burst_s).identity).toBe(eStandardIdentity.Unknown);
+    expect(review(4 + SensorTuning.iff.burst_s).identity).toBe(eStandardIdentity.Hostile);
 });
 
-test('coasting cannot turn observations predating a signed identification into a new contradiction', () =>
+test('no match with a file revokes a signed identification, before or after a gap', () =>
 {
     const { review, history } = contact('sentinel');
     const row = history.Record;
@@ -237,8 +242,8 @@ test('coasting cannot turn observations predating a signed identification into a
     expect(review(422)).toMatchObject({ identity: eStandardIdentity.Friend, designGuess: SHIPS.pike.name });
     row.status = eTrackStatus.Confirmed;
     review(423, echo(423, 200, true));
-    expect(row.lastIff).toBeUndefined();
-    expect(row.identity).toBe(eStandardIdentity.Hostile);
+    expect(row.lastIff).toBeDefined();
+    expect(row.identity).toBe(eStandardIdentity.Friend);
 });
 
 test('sustained contrary profiles displace a remembered ship, a first inconclusive echo does not', () =>
@@ -266,7 +271,7 @@ test('a partial reply leaves room for a compatible observed project without repo
     expect(row.designSure).toBe(true);
     expect(row.iff?.shipClass ?? row.hull).toBeUndefined();
     row.iff = undefined;
-    expect(review(13).designGuess).toBe(SHIPS.pike.name);
+    expect(review(13, echo(13, 500, true)).designGuess).toBe(SHIPS.pike.name);
     expect(row.hull).toEqual(reply);
     expect(row.hullSure).toBe(true);
     row.iff = reply;
@@ -279,16 +284,18 @@ test('a partial reply leaves room for a compatible observed project without repo
     expect(review(17).designGuess).toBe(SHIPS.pike.name);
 });
 
-test('a current claim masks an independent identification only until expiry', () =>
+test('an incompatible public claim remains a clue without undoing a confirmed hull', () =>
 {
     const { review, history } = contact();
     for (let t = 1; t <= 10; t++) review(t, echo(t, 500, true));
     const before = history.Record.posterior;
     const merchant = { name: 'Seagull', side: eSide.Neutral, shipType: eShipType.Merchant, pennant: 'M12', prefix: eShipTypeCode.MS };
     history.Identity.HearClaim(merchant, 11);
-    expect(review(11)).toMatchObject({ classGuess: 'Merchant', identity: eStandardIdentity.Neutral });
-    expect(history.Record.designGuess ?? history.Record.hull).toBeUndefined();
-    expect(review(12 + SENSOR_TUNING.iff.burst_s)).toMatchObject({ designGuess: SHIPS.ravenIIB.name, idSide: eSide.Red, hull: reply });
+    expect(review(11)).toMatchObject({ designGuess: SHIPS.ravenIIB.name, idSide: eSide.Red, hull: reply,
+        hullSure: true, sideSure: true, identity: eStandardIdentity.Hostile });
+    expect(history.Record.clues?.join(' ')).toContain('M12');
+    expect(history.Record.claim).toBeUndefined();
+    expect(review(12 + SensorTuning.iff.burst_s)).toMatchObject({ designGuess: SHIPS.ravenIIB.name, idSide: eSide.Red, hull: reply });
     expect(history.Record.posterior).toEqual(before);
     expect(history.Record.clues?.join(' ')).not.toContain('M12');
 });
@@ -316,7 +323,7 @@ test('one individual observation cannot name a hull, including on a repeated rea
     const second = echo(2, 200, true);
     const result = review(2, second);
     expect(result.designSure).toBe(true);
-    expect(result.posterior!.hull).toBeGreaterThan(SENSOR_TUNING.classifier.firm);
+    expect(result.posterior!.hull).toBeGreaterThan(SensorTuning.classifier.firm);
     expect(result.hull).toBeUndefined();
     const posterior = result.posterior;
     expect(review(2, second).posterior).toBe(posterior);
@@ -354,7 +361,11 @@ test('interrogation and search heard together describe a radio set, not an ident
                 const params = { carrier_GHz: 1, prf_kHz: 1, pulse_us: 1, sigma: 0.01 };
                 line(log, 2, 0, 0.01, { emitter, snr: 25, params });
             }
-            for (const look of log.Looks) history.Identity.Observe(look);
+            for (const look of log.Looks)
+            {
+                IdentityCatalogue.Shared.Capture(look, { kind: eObjectKind.Ship, blueprintId: blueprint });
+                history.Identity.Observe(look);
+            }
             const track = review(time);
             expect(track.identity).toBe(eStandardIdentity.Unknown);
             expect(track.designGuess ?? track.classGuess ?? track.hull ?? track.idSide).toBeUndefined();
@@ -367,7 +378,7 @@ test('a wreck needs independent evidence of its parent and reports only the proj
     const { review, history } = contact('ravenIIB', eObjectKind.Debris);
     for (let t = 1; t <= 10; t++) expect(review(t, echo(t, 8_000)).designGuess).toBeUndefined();
     for (let t = 11; t <= 20; t++) review(t, echo(t, 300, true));
-    expect(history.Record.posterior!.design).toBeGreaterThan(SENSOR_TUNING.classifier.firm);
+    expect(history.Record.posterior!.design).toBeGreaterThan(SensorTuning.classifier.firm);
     expect(history.Record.designGuess).toEqual(SHIPS.ravenIIB.name);
     expect(history.Record.idSide ?? history.Record.hull ?? history.Record.classGuess ?? history.Record.rankGuess).toBeUndefined();
 });
@@ -377,7 +388,7 @@ test('repeated infrared looks cannot reuse a single acceleration observation', (
     const hot = contact(), fresh = contact();
     for (const c of [hot, fresh])
     {
-        Object.assign(c.history.Record, { accel: 0.001, accelerationAt: 1 });
+        Object.assign(c.history.Record, { accel: 0.001, accelerationAt: 1, accelerationSpan: 1 });
         const log = frame(1);
         line(log, 2, 0, 0.01, { kind: eBearingSensor.Ir, spectral: eSpectralClass.Ntr, snr: 1_000 });
         c.review(1, log.Looks[0]);
@@ -473,9 +484,13 @@ test.each([eSide.Red, eSide.Blue, eSide.Neutral])('a recognised patrol ship take
     if (side === eSide.Neutral) expect(history.Record.identity).toBe(eStandardIdentity.Neutral);
     if (side === eSide.Red) expect(history.Record.identity).toBe(eStandardIdentity.Hostile);
     if (side === eSide.Blue) expect(history.Record.identity).toBe(eStandardIdentity.AssumedFriend);
+    const stamp = history.Record.hullObservedAt;
     context.library = [];
-    expect(review(11).idSide).toBeUndefined();
-    expect(history.Record.hull).toBeUndefined();
+    expect(review(11)).toMatchObject({ idSide: side, hull: registration, hullSure: true, hullObservedAt: stamp });
+    history.Identity.Reacquire();
+    expect(review(12)).toMatchObject({ idSide: side, hull: registration, hullObservedAt: stamp });
+    history.Identity.BreakAssociation();
+    expect(history.Record.idSide ?? history.Record.hull).toBeUndefined();
 });
 
 test('many size samples alone give a contact category at most, including an inert reflector', () =>
@@ -496,20 +511,22 @@ test('many size samples alone give a contact category at most, including an iner
     }
 });
 
-test('a tentative pennant stays visible across a shallow dip while the same file keeps a majority', () =>
+test('a tentative pennant survives a shallow dip before registration confirms', () =>
 {
     const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+    // Isolate the fingerprint vote with a coarser range floor so registration waits for later sweeps.
+    const radar = observer.sensors.radar;
+    radar.spec = { ...radar.spec, accuracy_km: 5 };
     const vessel = createSpaceShip(2, { side: eSide.Red, hullNumber: 12, blueprint: SHIPS.sentinel }, new PlayerHelm());
     observer.helm.s.heading = 0;
-    vessel.helm.s.pos = point(400).pos;
+    vessel.helm.s.pos = point(150).pos;
     for (const ship of [observer, vessel])
     {
         applyOrder(ship, { kind: 'transponder', on: false });
         applyOrder(ship, { kind: 'radar', on: true });
     }
     applyOrder(observer, { kind: 'radarRange', km: 1_000 });
-    // Acquire at close range. Widen the sweep so the crew has only passive clues between fixes.
-    const encounter = createEncounter(28, [observer, vessel]);
+    const encounter = createEncounter(19, [observer, vessel]);
     let proposed: string | undefined;
     let dipped = false;
     for (let t = 1; t <= 120; t++)
@@ -522,13 +539,65 @@ test('a tentative pennant stays visible across a shallow dip while the same file
         const support = track.posterior.hull;
         if (!proposed && track.hull)
         {
-            expect(support).toBeGreaterThanOrEqual(SENSOR_TUNING.classifier.show);
+            expect(track.hullSure).toBe(false);
+            expect(support).toBeGreaterThanOrEqual(SensorTuning.classifier.show);
             proposed = track.hull.pennant;
         }
-        if (proposed && track.designSure && support > 1 - support && support < SENSOR_TUNING.classifier.show)
+        if (proposed && track.designSure && support > 1 - support && support < SensorTuning.classifier.show)
         {
             expect(track.hull?.pennant).toBe(proposed);
             expect(track.hullSure).toBe(false);
+            dipped = true;
+        }
+    }
+    expect(dipped).toBe(true);
+    expect(observer.sensors.contacts.RecordByKey(vessel.id)?.hullSure).toBe(true);
+});
+
+test('a registered pennant survives a shallow dip in posterior support', () =>
+{
+    const observer = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+    const vessel = createSpaceShip(2, { side: eSide.Red, hullNumber: 12, blueprint: SHIPS.sentinel }, new PlayerHelm());
+    observer.helm.s.heading = 0;
+    vessel.helm.s.pos = point(2_000).pos;
+    for (const ship of [observer, vessel])
+    {
+        applyOrder(ship, { kind: 'transponder', on: false });
+        applyOrder(ship, { kind: 'radar', on: true });
+    }
+    applyOrder(observer, { kind: 'radarRange', km: 3_000 });
+    // Brief fire-control lock settles Registration quality (above 0.80) before widening to passive-only clues.
+    const encounter = createEncounter(19, [observer, vessel]);
+    let locked = false;
+    let proposed: string | undefined;
+    let dipped = false;
+    for (let t = 1; t <= 240; t++)
+    {
+        stepEncounter(encounter, 1);
+        const track = observer.sensors.contacts.RecordByKey(vessel.id);
+        if (!track) continue;
+        if (!locked && track.pos)
+        {
+            applyOrder(observer, { kind: 'fireControl', on: true });
+            applyOrder(observer, { kind: 'lock', track: track.number });
+            locked = true;
+        }
+        if (locked && track.updates >= 4 && observer.sensors.radar.fireControlOn)
+        {
+            applyOrder(observer, { kind: 'fireControl', on: false });
+            applyOrder(observer, { kind: 'radarRange', km: 60_000 });
+        }
+        if (!track.posterior) continue;
+        const support = track.posterior.hull;
+        if (!proposed && track.hull)
+        {
+            expect(track.hullSure).toBe(true);
+            proposed = track.hull.pennant;
+        }
+        if (proposed && track.designSure && support > 1 - support && support < SensorTuning.classifier.show)
+        {
+            expect(track.hull?.pennant).toBe(proposed);
+            expect(track.hullSure).toBe(true);
             dipped = true;
         }
     }
@@ -561,4 +630,39 @@ test('a second identical file makes the fingerprint ambiguous until a profile re
     id.Review([second, first]);
     expect(id.Name).toEqual(reply);
     expect(id.Support).toBeCloseTo(support, 12);
+});
+
+test('a guess at the project names no enemy before the type is settled, and a side once shown stays', () =>
+{
+    const { review, history } = contact('burevestnik');
+    let shown = false;
+    for (let t = 1; t <= 60; t++)
+    {
+        const row = review(t, echo(t, 500, true, 20, 4));
+        if (row.idSide !== undefined)
+        {
+            shown = true;
+            expect(row.classSure).toBe(true);
+        }
+        else expect(shown).toBe(false);
+    }
+    expect(shown).toBe(true);
+    const side = history.Record.idSide;
+    // The same source now looks like nothing in particular. The CMS no longer supports a project, the side remains.
+    for (let t = 61; t <= 90; t++) review(t);
+    expect(history.Record.idSide).toBe(side);
+});
+
+test('a statement accepted from a source outlives a wrong match with a model', () =>
+{
+    const { review, history } = contact('ravenIIB');
+    const merchant = { name: 'Seagull', side: eSide.Neutral, shipType: eShipType.Merchant, pennant: 'M12', prefix: eShipTypeCode.MS };
+    history.Identity.HearClaim(merchant, 1);
+    expect(review(1).identity).toBe(eStandardIdentity.Neutral);
+    for (let t = 2; t <= 20; t++)
+    {
+        history.Identity.HearClaim(merchant, t);
+        expect(review(t, echo(t, 500, true)).identity).toBe(eStandardIdentity.Neutral);
+    }
+    expect(review(500)).toMatchObject({ identity: eStandardIdentity.Neutral, classGuess: 'Merchant' });
 });

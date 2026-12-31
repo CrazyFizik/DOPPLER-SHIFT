@@ -2,6 +2,7 @@ import { eCeresRequest, eDuty } from '../game/ceres/enums';
 import { CERES } from '../game/ceres/tuning';
 import { ShipRating } from '../sim/ai/ShipRating';
 import { eSide } from '../sim/ship/enums';
+import { sideNames } from '../sim/factions';
 import type { SectorRun } from '../game/sector';
 import type { CeresSector } from '../game/ceres/CeresSector';
 
@@ -24,7 +25,7 @@ export class CeresPanel
                 <h3 id="ceres-title"></h3>
                 <div class="ceres-actions">
                     <button type="button" id="comm-plot">PLOT ON NAV</button>
-                    <button type="button" id="comm-chart">SHOW ON ASTRO</button>
+                    <button type="button" id="comm-chart">SHOW ON MAP</button>
                 </div>
             </div>
             <p id="ceres-purpose"></p>
@@ -87,12 +88,12 @@ export class CeresPanel
             const row = document.createElement('div');
             const name = document.createElement('span');
             name.title = sailing.Name;
-            name.textContent = '#' + sailing.Id + '  ' + sailing.Name.split(' ')[0];
+            name.textContent = '#' + sailing.Id + '  ' + sailing.Name.split(' ')[0].toUpperCase();
             const line = document.createElement('span');
-            line.textContent = from.name + ' → ' + to.name + (time > sailing.Due ? ' / LATE' : '');
+            line.textContent = from.name.toUpperCase() + ' → ' + to.name.toUpperCase() + (time > sailing.Due ? ' / LATE' : '');
             const status = document.createElement('strong');
             const side = sector.Certificate(sailing.Id);
-            status.textContent = side === eSide.Red ? 'ROYAL' : side === eSide.Blue ? 'IMPERIAL' : side === null ? 'SEALED' : 'CIVIL';
+            status.textContent = side === null ? 'SEALED' : side === eSide.Neutral ? 'CIVIL' : sideNames(side).label;
             status.dataset.flag = side ?? '';
             const key = document.createElement('button');
             key.type = 'button';
@@ -130,7 +131,7 @@ export class CeresPanel
             const retask = key.dataset.request === eCeresRequest.Retask || key.dataset.request === eCeresRequest.Nearby;
             key.disabled = !linked || retask && current.Duty === eDuty.Return;
         }
-        this.Label('ceres-link', linked ? 'IMPERIAL NET / LINKED' : 'NET OFFLINE');
+        this.Label('ceres-link', linked ? sideNames(eSide.Blue).label + ' NET / LINKED' : 'NET OFFLINE');
         this.Label('ceres-serial', 'STANDING ORDER  /  ' + current.Id);
         this.Label('ceres-title', current.Title);
         this.Label('ceres-purpose', offer.Reason);
@@ -146,27 +147,27 @@ export class CeresPanel
             const response = sector.AlliedOrders.some(o => o.Offer.Cause === zone.Cause);
             const relevant = current.Covers(zone.Point)
                 || Math.hypot(zone.Point.x - offer.Point.x, zone.Point.y - offer.Point.y) <= CERES.area * 2;
-            this.Label('ceres-alert', 'FLEET CONTACT  /  ' + km + ' km to fix  ·  ' + age
-                + ' min ago.' + (response ? ' Support assigned.' : relevant ? ' Continue alone or request SUPPORT.' : ''));
+            this.Label('ceres-alert', 'FLEET CONTACT / ' + km + ' KM TO FIX / ' + age
+                + ' MIN AGO.' + (response ? ' SUPPORT ASSIGNED.' : relevant ? ' CONTINUE ALONE OR REQUEST SUPPORT.' : ''));
         }
         const waiting = current.Duty === eDuty.Escort && !current.Met;
         const visit = waiting ? sector.Sailings.find(s => s.Id === offer.Voyage) : null;
         const mins = visit ? Math.ceil(((offer.MeetAt ?? visit.Crosses) - time) / 60) : 0;
-        const status = visit ? (mins > 0 ? 'MEET IN ' + Math.floor(mins / 60) + 'h ' + mins % 60 + 'm' : 'AWAIT CARRIER') : '';
+        const status = visit ? (mins > 0 ? 'MEET IN ' + Math.floor(mins / 60) + 'H ' + mins % 60 + 'M' : 'AWAIT CARRIER') : '';
         const yard = sector.Service(time);
         const funds = sector.Market.Balance(eSide.Blue);
         const refit = yard ? yard.Name.toUpperCase() + ' / ' + (yard.Stock === 0 ? 'AWAITING STORES'
             : linked && funds < CERES.serviceCost ? 'AWAITING CREDIT'
                 : Math.floor(yard.Seconds / 60) + ' / ' + (CERES.serviceSeconds / 60) + ' MIN') : '';
-        const proof = departure ? current.CanComplete ? 'AWAITING LINK' : 'OUTBOUND' : current.CanComplete ? 'READY TO REPORT' : watch ? (status ? status + '  ·  ' : 'WATCH  ') + Math.floor(Math.min(current.Watch, current.Seconds) / 60)
+        const proof = departure ? current.CanComplete ? 'AWAITING LINK' : 'OUTBOUND' : current.CanComplete ? 'READY TO REPORT' : watch ? (status ? status + ' / ' : 'WATCH  ') + Math.floor(Math.min(current.Watch, current.Seconds) / 60)
             + ' / ' + (current.Watch / 60) + ' MIN' : current.Duty === eDuty.Return ? refit || 'BERTH / 30 MIN' : 'BILL ' + offer.Voyage;
         const enRoute = !current.CanComplete && range > offer.Radius && current.Seconds === 0 && current.RangeAtIssue > offer.Radius;
         const approach = Math.floor(100 * current.Approach(ship.helm.s.pos));
         const underway = current.Covers(ship.helm.s.pos) && !departure ? 'ON SURVEY ROAD' : 'TRANSIT';
         const phase = departure ? 'GATE' : status || underway;
         this.Label('ceres-proof', enRoute ? phase + '  ' + approach + '%' : proof);
-        this.Label('ceres-range', (range <= offer.Radius ? 'INSIDE' : Math.round(range).toLocaleString('en-US') + ' km')
-            + '  /  R ' + offer.Radius.toLocaleString('en-US') + ' km');
+        this.Label('ceres-range', (range <= offer.Radius ? 'INSIDE' : Math.round(range).toLocaleString('en-US') + ' KM')
+            + '  /  R ' + offer.Radius.toLocaleString('en-US') + ' KM');
         const bar = document.getElementById('ceres-watch') as HTMLProgressElement;
         const servicing = current.Duty === eDuty.Return && !!yard;
         bar.hidden = !enRoute && !watch && !servicing;
@@ -180,7 +181,7 @@ export class CeresPanel
         const info = yard ? refit : depot.name.toUpperCase() + ' ' + sector.Market.Stock(depot.id) + ' LOTS';
         const ledger = linked ? 'FLEET ' + funds + ' CR  /  ' + info + '  /  REFIT ' + CERES.serviceCost
             + ' CR + 1 LOT' : refit || 'NO LEDGER LINK';
-        this.Label('ceres-treasury', 'F11 RATING ' + ShipRating.Available(ship) + '  ·  ' + ledger);
+        this.Label('ceres-treasury', (run.docked ? 'ALONGSIDE  /  ' : '') + 'F11 RATING ' + ShipRating.Available(ship) + ' / ' + ledger);
         this.Timetable(sector, linked, time);
     }
 }

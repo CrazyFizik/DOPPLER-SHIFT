@@ -17,7 +17,6 @@ const modelLabels: Record<string, string> = {
     'Hot-hydrogen thruster cluster': 'H₂ THRUSTERS',
     'Ship-service Brayton generator': 'BRAYTON GEN',
     'Bimodal Brayton turbo-alternator': 'BIMODAL BRAYTON',
-    'Derated nuclear salt-water drive': 'NSWR',
     '2-tube torpedo launcher': '2-TUBE LAUNCHER',
     '1-tube torpedo launcher': '1-TUBE LAUNCHER',
 };
@@ -49,7 +48,7 @@ export function workLabel(seconds: number, active: boolean): string
 const impairment: Record<InstallationId, string> = {
     esm: 'RX ↓', irst: 'RX ↓', pcl: 'RX ↓', radar: 'TX / ACC ↓', fireControl: 'TX / ACC ↓',
     ew: 'JAM ↓', computer: '—', cms: `ID ×${DAMAGE_TUNING.identificationRate}`, habitat: 'O₂ ↓', comms: 'TX ↓',
-    bay: 'RELOAD ↓', pds: 'RATE ↓', rcs: 'THR ↓', tank: 'LEAK',
+    bay: 'RELOAD ↓', pds: 'RATE ↓', cmee: 'EJECT ↓', rcs: 'THR ↓', tank: 'LEAK',
     powerPlant: 'GEN ↓', mainEngine: 'THR ↓ FUEL ↑', structure: '—',
 };
 
@@ -58,7 +57,7 @@ export function serviceLoss(unit: SubSystem, units: ShipUnits): string | null
 {
     if (unit === units.energy.powerPlant && !unit.effectiveness()) return 'NO OUTPUT';
     if (unit === units.flight.mainEngine && !unit.enabled) return 'SCRAM';
-    if (!unit.enabled) return unit.switchedOff && !unit.restart_s ? 'OFF' : 'OFFLINE';
+    if (!unit.enabled) return unit.switchedOff && !unit.repair_s ? 'OFF' : 'OFFLINE';
     if (!unit.powered) return 'NO POWER';
     if ((unit === units.flight.mainEngine || unit === units.flight.rcs) && !units.flight.tank.enabled) return 'NO FEED';
     if (unit === units.avionics.fireControl && !units.avionics.cms.enabled) return 'NO CMS';
@@ -68,7 +67,7 @@ export function serviceLoss(unit: SubSystem, units: ShipUnits): string | null
 export function effectLabel(unit: SubSystem, units: ShipUnits): string
 {
     // Closing the feed or losing bus power does not seal the tank.
-    if (unit === units.flight.tank && unit.status === eUnitStatus.Damaged) return impairment.tank;
+    if (unit === units.flight.tank && unit.worn && !unit.destroyed) return impairment.tank;
     const loss = serviceLoss(unit, units);
     if (loss) return loss === 'OFFLINE' || loss === 'OFF' ? '—' : loss;
     return unit.status === eUnitStatus.Damaged ? impairment[unit.spec.installationId] : '—';
@@ -86,17 +85,17 @@ export function firstRepair(fittings: readonly SubSystem[]): SubSystem | undefin
     let first: SubSystem | undefined;
     for (const fitting of fittings)
     {
-        if (fitting.nextRepair_s && (!first || fitting.nextRepair_s < first.nextRepair_s)) first = fitting;
+        if (fitting.repair_s && (!first || fitting.repair_s < first.repair_s)) first = fitting;
     }
     return first;
 }
 
-const tonnes = (t: number) => `${Number(t.toFixed(2))} t`;
+const tonnes = (t: number) => `${Number(t.toFixed(2))} T`;
 
 export function sectionDetails(ship: SpaceShip, section: eSection)
 {
     const structure = ship.units.hull.structure;
-    const frame = structure.spec.mass_t * (structure.spec.sectionShare[section] ?? 0);
+    const frame = structure.spec.sectionFrame_t[section];
     const remaining = structure.sections[section] ?? 0;
     const maximum = sectionMax(ship, section);
     let next: SubSystem | undefined;
@@ -110,11 +109,11 @@ export function sectionDetails(ship: SpaceShip, section: eSection)
         if (unit.status === eUnitStatus.Failure || unit.destroyed) failures++;
         if (serviceLoss(unit, ship.units)) outages++;
         if (unit.switchedOff) isolated++;
-        if (unit.fullRepair_s === 0) continue;
-        full = Math.max(full, unit.fullRepair_s);
-        if (ship.weapons.destroyed) continue;
+        if (unit.repair_s === 0) continue;
+        full = Math.max(full, unit.repair_s);
+        if (ship.Destroyed) continue;
         jobs++;
-        if (!next || unit.nextRepair_s < next.nextRepair_s) next = unit;
+        if (!next || unit.repair_s < next.repair_s) next = unit;
     }
     const readings: EquipmentReading[] = [
         ['FRAME', tonnes(frame)], ['FITTINGS', tonnes(installed)],
@@ -181,22 +180,22 @@ export function createEquipmentCard(parent: HTMLElement, move: (step: number) =>
         }
     }
 
-    function drawWork(label: string, first: number, total: number, active: boolean): void
+    /** A section shows its first and its last repair, a unit its own. */
+    function drawWork(first: number, last: number, active: boolean): void
     {
-        // Show only distinct transitions. A single restorative stage needs just FULL.
-        if (work.hidden !== !total) work.hidden = !total;
-        if (!total) return;
-        const showFirst = active && first > 0 && first < total;
-        nextStep.toggleAttribute('hidden', !showFirst);
-        write(boundary, label);
-        write(restart, workLabel(first, active));
-        write(finish, active ? 'FULL' : 'REPAIR');
-        write(full, workLabel(total, active));
+        if (work.hidden !== !last) work.hidden = !last;
+        if (!last) return;
+        const several = active && first > 0 && first < last;
+        nextStep.toggleAttribute('hidden', !several);
+        write(boundary, 'NEXT');
+        write(restart, workLabel(first, true));
+        write(finish, several ? 'LAST' : 'REPAIR');
+        write(full, workLabel(last, active));
     }
 
     return (ship: SpaceShip, view: ShipView, selection: Selection, at: number, count: number, docked: boolean): void =>
     {
-        const active = !ship.weapons.destroyed;
+        const active = !ship.Destroyed;
         const section = typeof selection === 'string';
         write(index, `${at + 1} / ${count}`);
         up.disabled = at <= 0;
@@ -213,7 +212,7 @@ export function createEquipmentCard(parent: HTMLElement, move: (step: number) =>
             write(model, `${Math.ceil(remaining)} / ${Math.ceil(maximum)}`);
             write(state, status === eUnitStatus.Normal ? 'INTACT' : status.toUpperCase());
             write(effect, '');
-            drawWork('NEXT', next?.nextRepair_s ?? 0, details.full, active);
+            drawWork(next?.repair_s ?? 0, details.full, active);
             drawReadings(details.readings);
         }
         else
@@ -229,7 +228,7 @@ export function createEquipmentCard(parent: HTMLElement, move: (step: number) =>
             write(state, label);
             const consequence = effectLabel(unit, ship.units);
             write(effect, consequence === '—' ? '' : consequence);
-            drawWork('RESTART', unit.restart_s, unit.fullRepair_s, active);
+            drawWork(0, unit.repair_s, active);
             drawReadings(equipmentReadings(unit, ship, view, docked));
         }
         if (card.dataset.status !== status) card.dataset.status = status;

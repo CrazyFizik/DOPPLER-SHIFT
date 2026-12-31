@@ -172,7 +172,7 @@ export class Assignment
             case eDuty.Escort:
                 return 'Cover the marked passage for ' + watch + '. Meet this carrier within 9,000 km inside the circle, then send COMPLETE.';
             case eDuty.Interdict:
-                return 'Identify the carrier locally and call DIVERT on COMM. Your group must divert or stop this load. The return leg is civil.';
+                return 'Identify the carrier locally and call DIVERT on COM. Your group must divert or stop this load. The return leg is civil.';
             case eDuty.Ambush:
                 return 'Hold the approach for ' + watch + '. Engage identified opposing fleet traffic.';
             case eDuty.Guard:

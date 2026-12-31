@@ -1,0 +1,42 @@
+{
+  "light": {
+    "name": "CMEE-8/240",
+    "description": "Twin broadside dispensers. Each pack scatters paired radar reflectors and infrared flares clear of the bow and engine.",
+    "mass_t": 1,
+    "packs": 8,
+    "charges": 8,
+    "rcs_m2": 240,
+    "interval_s": 2,
+    "eject_kms": 0.1
+  },
+  "standard": {
+    "name": "CMEE-16/320",
+    "description": "Twin broadside dispensers. Each pack scatters paired radar reflectors and infrared flares clear of the bow and engine.",
+    "mass_t": 2,
+    "packs": 16,
+    "charges": 8,
+    "rcs_m2": 320,
+    "interval_s": 2,
+    "eject_kms": 0.1
+  },
+  "heavy": {
+    "name": "CMEE-32/1600",
+    "description": "Twin broadside dispensers. Each pack scatters paired radar reflectors and infrared flares clear of the bow and engine.",
+    "mass_t": 4,
+    "packs": 32,
+    "charges": 8,
+    "rcs_m2": 1600,
+    "interval_s": 2,
+    "eject_kms": 0.1
+  },
+  "fleet": {
+    "name": "CMEE-32/3200",
+    "description": "Twin broadside dispensers. Each pack scatters paired radar reflectors and infrared flares clear of the bow and engine.",
+    "mass_t": 6,
+    "packs": 32,
+    "charges": 8,
+    "rcs_m2": 3200,
+    "interval_s": 2,
+    "eject_kms": 0.1
+  }
+}

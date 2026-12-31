@@ -1,3 +1,4 @@
+import { Formation } from '../../sim/ai/Formation';
 import { createRng, mix } from '../../sim/rng';
 import { eGroupTemplate } from '../../sim/ai/enums';
 import { SHIPS } from '../../sim/blueprints';
@@ -69,7 +70,7 @@ export class CeresTraffic
     {
         return this._market.Voyages.filter(bill => this.Carrier(bill)).map(bill => ({
             Template: eGroupTemplate.Transport, Voyage: bill.Id, PrizeShip: bill.Carrier,
-            Escorts: this._fleet.filter(op => op.Captain.Joined && !op.Ship.weapons.destroyed
+            Escorts: this._fleet.filter(op => op.Captain.Joined && !op.Ship.Destroyed
                 && op.Captain.Task?.Offer.Voyage === bill.Id).map(op => op.Ship.id),
         }));
     }
@@ -78,7 +79,7 @@ export class CeresTraffic
 
     public Carrier(bill: Waybill): SpaceShip | null
     {
-        return this._fleet.find(o => o.Ship.id === bill.Carrier && !o.Ship.weapons.destroyed)?.Ship ?? null;
+        return this._fleet.find(o => o.Ship.id === bill.Carrier && !o.Ship.Destroyed)?.Ship ?? null;
     }
 
     private Launch(port: number, carrier: boolean): void
@@ -118,7 +119,7 @@ export class CeresTraffic
         const dy = end.y - bill.Origin.y;
         const distance = Math.hypot(dx, dy);
         const speed = Passage.Speed(ship.blueprint);
-        const ramp = CERES.burnScale_s * Math.E;
+        const ramp = Passage.Ramp(ship.blueprint, speed);
         const seconds = -bill.Departure - ramp / 2;
         const vel = { x: speed * dx / distance, y: speed * dy / distance };
         const state = ship.helm.s;
@@ -132,7 +133,8 @@ export class CeresTraffic
     {
         const berth = this._run.map.bases[bill.To].pos;
         const course = Math.atan2(berth.y - bill.Origin.y, berth.x - bill.Origin.x);
-        const offset = fromAngle(course + Math.PI / 2, CERES.wingOffset);
+        const clearance = Formation.Clearance([ship.blueprint, hire.Ship.blueprint]);
+        const offset = fromAngle(course + Math.PI / 2, Math.max(CERES.wingOffset, clearance));
         hire.Captain.Join(ship, offset, add(berth, offset));
         this._guarded.add(bill.Id);
         return offset;
@@ -233,7 +235,7 @@ export class CeresTraffic
     /** A funded escort or a naval watch must actually be present when the carrier passes. */
     private Covered(bill: Waybill, ship: SpaceShip): boolean
     {
-        const near = (s: SpaceShip): boolean => !s.weapons.destroyed && this.Distance(s, ship.helm.s.pos) <= CERES.rendezvous;
+        const near = (s: SpaceShip): boolean => !s.Destroyed && this.Distance(s, ship.helm.s.pos) <= CERES.rendezvous;
         const hire = this._fleet.find(o => o.Captain.Task?.Duty === eDuty.Escort
             && o.Captain.Task.Offer.Voyage === bill.Id && near(o.Ship));
         const hired = !!hire;
@@ -259,7 +261,7 @@ export class CeresTraffic
     {
         const carrier = this.Carrier(bill);
         const raid = actor.identity.side === eSide.Neutral;
-        if (!carrier || actor.weapons.destroyed || !this._market.Voyages.includes(bill)) return false;
+        if (!carrier || actor.Destroyed || !this._market.Voyages.includes(bill)) return false;
         if (raid && this.Distance(actor, bill.Crossing) > CERES.area) return false;
         if (raid && !this._fleet.some(o => o.Ship === actor && o.Captain.Task?.Duty === eDuty.Raid
             && o.Captain.Task.Offer.Voyage === bill.Id)) return false;
@@ -289,7 +291,7 @@ export class CeresTraffic
         this._radio.Notice(time, 'BILL ' + bill.Id + ' / ' + terminal + ' / ' + result + receipt);
         for (const op of this._fleet)
         {
-            if (op.Captain.Task?.Offer.Voyage !== bill.Id || op.Ship.weapons.destroyed) continue;
+            if (op.Captain.Task?.Offer.Voyage !== bill.Id || op.Ship.Destroyed) continue;
             this._radio.Send(op.Ship, time, op.Captain.Task.Id, eDispatch.Result, result);
             this.Home(op, time);
         }
@@ -302,7 +304,7 @@ export class CeresTraffic
             const ship = op.Ship;
             const task = op.Captain.Task;
             const bill = this._market.Voyages.find(v => v.Id === task?.Offer.Voyage || v.Carrier === ship.id);
-            if (ship.weapons.destroyed)
+            if (ship.Destroyed)
             {
                 if (op.Carrier && bill)
                 {
@@ -316,7 +318,7 @@ export class CeresTraffic
             }
             if (!task) continue;
             const berth = this._run.map.bases[task.Offer.Port];
-            const service = CeresYard.Reserve(ship) < CERES.convoyServiceReserve;
+            const service = CeresYard.Reserve(ship) < CERES.convoyServiceReserve || CeresYard.Worn(ship);
             if (task.Duty === eDuty.Recover)
             {
                 if (this._yard.Visit(ship, berth, time, service)) op.Captain.Command(null);

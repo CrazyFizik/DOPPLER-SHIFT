@@ -5,6 +5,8 @@ import type { CeresChart } from './CeresChart';
 import type { CeresMarket } from './CeresMarket';
 import { eCeresPort, eDuty } from './enums';
 import { CERES } from './tuning';
+import { eSide } from '../../sim/ship/enums';
+import { sideNames } from '../../sim/factions';
 
 /** A contested trade road at commissioning. Neither staff needs the other fleet's orders. */
 export class KhivaApproach
@@ -39,7 +41,7 @@ export class KhivaApproach
         const along = sample(CERES.forwardRange);
         const post = point(along, sample(CERES.forwardSpread) * (random() < 0.5 ? -1 : 1));
         this.Patrol = { Duty: eDuty.Ambush, Port: port, Point: post, Road: point(along), Label: road + ' APPROACH',
-            Reason: 'Ambush Imperial ships on the supply road.', Radius: CERES.approachRadius, Watch: CERES.forwardWatch,
+            Reason: `Ambush ${sideNames(eSide.Blue).adjective} ships on the supply road.`, Radius: CERES.approachRadius, Watch: CERES.forwardWatch,
             Voyage: null, Cause: null, Weight: 1 };
         // Use the reporting line when the whole watch is ahead of the gate and covers the patrol road.
         this.SurveyStart = point(CERES.approachRange[0] + CERES.approachRadius);

@@ -60,6 +60,8 @@ export enum eFireControlMode {
   Standby = 'STBY',
   Track = 'TRACK',
   Illuminate = 'ILLUM',
+  /** Transmitting at a fixed hull bearing while the receiver is unavailable. */
+  Fixed = 'FIXED',
 }
 
 /** Physical object kind in simulation truth, never a sensor conclusion. Values are stable serialized identifiers. */
@@ -148,7 +150,6 @@ export enum eIdentityFeature
 {
     Size = 0,
     Heat = 1,
-    Acceleration = 3,
     Search = 4,
     Tracking = 5,
     Jammer = 6,
@@ -211,16 +212,19 @@ export enum eSensorUnitKey {
   Pcl = 'pcl',
 }
 
-/** Per-channel existence law. Values double as the stable scenario identifiers. */
-export enum eExistenceModel {
-  /** A: Wald's sequential test, one roll per look at the channel's revisit. */
-  Sequential = 'A',
-  /** B: consecutive radar visits, sequential evidence on other channels. */
-  RadarVisits = 'B',
-  /** C: a chain of hits and a run of misses using the events sampled by the receiver. */
-  Hazard = 'C',
-  /** D: conditional evidence against one threshold drawn per sighting. */
-  Evidence = 'D',
+/** How an ordinary receiver first holds a source. The subsequent estimate ages independently. */
+export enum eContactActivation
+{
+    Run = 'run',
+    MedianLook = 'medianLook',
+}
+
+/** Strongest live support for a contact. Higher values take precedence across receivers. */
+export enum eContactHold
+{
+    None = 0,
+    Bearing = 1,
+    Range = 2,
 }
 
 /** Tracker lifecycle, distinct from the bridge's eTrackMode. Values are stable serialized identifiers. */
@@ -231,7 +235,7 @@ export enum eTrackStatus {
   Confirmed = 'confirmed',
   /** The contact is remembered without a recent observation. */
   Coasting = 'coasting',
-  /** The retention deadline passed; its last position is displayed temporarily. */
+  /** The estimate has expired. The CMS can still remember the number and identification. */
   Lost = 'lost',
 }
 
@@ -258,11 +262,18 @@ export enum eTrackMode {
   Lost = 'LOST',
 }
 
-/** Our relationship to the estimated side, independent of actions. */
-export enum eAffiliation {
+/** Observed operator identity. Only an authenticated reply establishes a friend. A current attack is separate. */
+export enum eStandardIdentity {
+  /** The CMS has yet to evaluate the return. The bridge shows UNKNOWN. */
+  Pending = 'PENDING',
+  Unknown = 'UNKNOWN',
+  AssumedFriend = 'ASSUMED FRIEND',
   Friend = 'FRIEND',
   Neutral = 'NEUTRAL',
-  Enemy = 'ENEMY',
+  /** Probable enemy on operator evidence. An incoming weapon alone cannot establish this. */
+  Suspect = 'SUSPECT',
+  /** Identified enemy. The bridge uses HOSTILE only when the attack itself is decisive. */
+  Hostile = 'HOSTILE',
 }
 
 /** A change in the contact picture the CMS calls out to the bridge. Stable serialized values. */
@@ -273,7 +284,7 @@ export enum eContactCall {
   Recovered = 'recovered',
   /** Its class became firm. */
   Classified = 'classified',
-  /** Its standard identity became hostile, friend or neutral. */
+  /** The operator was identified as friendly, neutral or enemy. */
   Identified = 'identified',
   /** The track passed its retention deadline. */
   Lost = 'lost',
@@ -305,4 +316,54 @@ export enum eCategory {
   Beacon = 'NAV BEACON',
   /** A charted electronic-warfare buoy. This label alone implies no affiliation. */
   JammerBuoy = 'EW BUOY',
+}
+
+/** Why this observation can or cannot justify automatic defensive fire. */
+export enum eDefenceReason {
+  Inbound = 'INBOUND',
+  NoRange = 'NO RANGE',
+  Stale = 'STALE',
+  Unclassified = 'UNCLASSIFIED',
+  Other = 'NON-WEAPON',
+  NoClosure = 'NO CLOSURE',
+  Friendly = 'FRIENDLY',
+}
+
+/** Independent sources of measured approach. */
+export enum eClosureSource {
+  Doppler = 'DOPPLER',
+  Range = 'RANGE TREND',
+}
+
+/** Components measured by one exposure. A bistatic rate is not radial speed. */
+export enum eMeasurement
+{
+    None = 0,
+    Bearing = 1,
+    Range = 2,
+    Radial = 4,
+    Projection = 8,
+    Spectrum = 16,
+}
+
+/** Single-knob (1 g) step-invariant manoeuvre uncertainty law shared by all observers. */
+export enum eMotionNoiseModel
+{
+    /** Schmidt-Kalman consider acceleration renewed along each sensor's observed axes (default). */
+    DwnaRenewal = 'dwnaRenewal',
+    /** Schmidt-Kalman consider acceleration retained without renewal resets across looks. */
+    Persistent = 'persistent',
+    /** Continuous white-noise acceleration scaled by per-axis effective revisit (consider fallback in silence). */
+    CwnaRevisit = 'cwnaRevisit',
+}
+
+/** Spatial track-quality normalization mapping current covariance onto [0, 1]. */
+export enum eTrackQualityModel
+{
+    /** Continuous Link 16-style logarithmic RMS radius sqrt(tr(P_pp)) against last measured range (default). */
+    LogHypot = 'logHypot',
+    /** Rotation-invariant 2D ellipse differential entropy across both principal semi-axes against R / sqrt(2). */
+    AreaEntropy = 'areaEntropy',
+    /** Linear RMS radius normalization retained beside logarithmic scales for comparisons. */
+    LinearHypot = 'linearHypot',
 }

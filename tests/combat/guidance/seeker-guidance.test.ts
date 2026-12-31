@@ -1,11 +1,16 @@
+import '../../fixtures/coldShips';
+import { direction } from '../../fixtures/guidance';
+import { encounterTime } from '../../../src/sim/ship/encounter';
+import { Torpedo } from '../../../src/sim/weapons/torpedo/Torpedo';
 import { eTubeSize } from '../../../src/sim/ship/enums';
 import { duel, placedRound } from '../../fixtures/weapons';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../../../src/sim/clock';
-import { type Order, stockPds } from '../../../src/sim/ship/spaceShip';
+import { type Order } from '../../../src/sim/ship/spaceShip';
 import { shipView } from '../../../src/sim/ship/view';
 import { WEAPON_TUNING } from '../../../src/sim/weapons/tuning';
-import { irPickupRange, TORPEDOES } from '../../../src/sim/weapons/torpedoBlueprints';
+import { irPickupRange } from '../../../src/sim/weapons/physics/seekerSignals';
+import { TORPEDOES } from '../../../src/sim/weapons/catalog/TorpedoCatalogue';
 import { combatFeedback } from '../../../src/game/combatFeedback';
 import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { ePastEstimate, eGuidanceMode } from '../../../src/sim/weapons/enums';
@@ -18,57 +23,57 @@ const weaponFeedback = (encounter: Parameters<typeof combatFeedback>[0], shipId:
 
 test('an anti-radiation round falls back to infrared, chases a fleeing burning ship and hits', () => {
   const { player, raider, encounter, step } = duel();
-  stockPds(raider, 0);
+  raider.Pds.Issue(0);
   // The raider runs down the line of sight with its drive lit and its radar off.
   let ordered = false;
-  raider.controller = { orders: () => (ordered ? [] : (ordered = true, [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }])) };
+  raider.AssignController({ orders: () => (ordered ? [] : (ordered = true, [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }])) });
   step(30);
   expect(raider.helm.thrust).toBeGreaterThan(0);
   const at = raider.helm.s.pos;
-  encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', size: eTubeSize.Standard, mode: eGuidanceMode.AntiRadiation,
+  encounter.AddRounds(Torpedo.Restore({
+    id: encounter.AllocateRoundId(), ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', size: eTubeSize.Standard, mode: eGuidanceMode.AntiRadiation,
     closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
-    homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
-    launched: encounter.tick * SIM_DT,
-  });
+    homing: null, seekerOn: true, burning: false, aim: direction(0, encounterTime(encounter)),
+    launched: encounterTime(encounter),
+  }));
   const laws = new Set<string>();
   let homed = false;
   for (let s = 0; s < 2_000 && encounter.torpedoes.length > 0; s++) {
     step(1);
-    for (const view of shipView(player, null, encounter.tick * SIM_DT, encounter.environment, encounter.torpedoes).torpedoes) laws.add(`${view.mode}:${view.law}`);
+    for (const view of shipView(player, null, encounterTime(encounter), encounter.environment).torpedoes) laws.add(`${view.mode}:${view.law}`);
     homed ||= encounter.torpedoes.some((torpedo) => torpedo.homing === raider.id);
   }
   expect(homed).toBe(true);
-  expect(laws).toContain('infrared:proportional');
+  expect(laws).toContain('infrared:pureProportional');
   // One hit; a burst from astern on the drive may blow its reactor too (a flash in our log).
   const kinds = weaponFeedback(encounter, player.id).map((event) => event.kind);
   expect(kinds.filter((kind) => kind === 'hit')).toHaveLength(1);
   expect(kinds.every((kind) => kind === 'hit' || kind === 'blast')).toBe(true);
-  expect(raider.weapons.hull).toBeLessThan(WEAPON_TUNING.hull.points);
+  expect(raider.Hull).toBeLessThan(WEAPON_TUNING.hull.points);
 });
 
 test('a flare dropped by a target that cuts its drive takes an infrared seeker; the fuse bursts at the decoy', () => {
   const { player, raider, encounter, step } = duel();
-  stockPds(raider, 0);
+  raider.Pds.Issue(0);
   // As in the tail chase above: the raider runs away burning, an ARM falls back to infrared.
   let orders: Order[] = [{ kind: 'goTo', point: { x: 200_000, y: 1_000 } }];
-  raider.controller = { orders: () => orders.splice(0) };
+  raider.AssignController({ orders: () => orders.splice(0) });
   step(30);
   const at = raider.helm.s.pos;
-  encounter.torpedoes.push({
-    id: encounter.nextTorpedoId++, ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', size: eTubeSize.Standard, mode: eGuidanceMode.AntiRadiation,
+  encounter.AddRounds(Torpedo.Restore({
+    id: encounter.AllocateRoundId(), ownerId: player.id, launchNumber: 1, trackNumber: 1, type: 'arm', size: eTubeSize.Standard, mode: eGuidanceMode.AntiRadiation,
     closest: null, pos: { x: at.x - 1_500, y: at.y }, vel: { x: 4, y: 0 }, launchVelocity: { x: 0, y: 0 }, deltaVLeft: TORPEDOES.arm.motor.deltaV_kms,
-    homing: null, seekerOn: true, burning: false, aim: { pos: { ...at }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT },
-    launched: encounter.tick * SIM_DT,
-  });
+    homing: null, seekerOn: true, burning: false, aim: direction(0, encounterTime(encounter)),
+    launched: encounterTime(encounter),
+  }));
   const round = encounter.torpedoes.at(-1)!;
   const range = () => Math.hypot(round.pos.x - raider.helm.s.pos.x, round.pos.y - raider.helm.s.pos.y);
   for (let s = 0; s < 2_000 && range() > 150; s++) step(1);
   expect(round.homing).toBe(raider.id);
-  // Close in, the raider drops a decoy kit (chaff and a flare) and cuts its drive: a flare is
-  // cooler than a full plume (SENSOR_TUNING.flare), so it only wins against a dark drive.
+  // The raider starts a pack and cuts its drive. Each flare is cooler than a full plume
+  // (SensorTuning.flare), so it only wins against a dark drive.
   orders = [{ kind: 'chaff' }, { kind: 'coast' }];
-  step(1);
+  step(raider.blueprint.cmee.interval_s);
   const flare = encounter.environment.objects.find((object) => object.kind === eObjectKind.Flare)!;
   expect(flare).toBeDefined();
   let decoyed = false;
@@ -77,12 +82,12 @@ test('a flare dropped by a target that cuts its drive takes an infrared seeker; 
   for (let k = 0; k < 600 / SIM_DT && encounter.torpedoes.includes(round); k++) {
     lastPos = { ...round.pos };
     step(SIM_DT);
-    decoyed ||= round.homing === flare.id;
+    decoyed ||= encounter.environment.objects.some(o => o.kind === eObjectKind.Flare && o.id === round.homing);
   }
   expect(decoyed).toBe(true);
   expect(encounter.torpedoes).not.toContain(round);
   // A fuse burst, not a disarm, within the proximity distance (plus one tick's run) of the
-  // nearest body. The flare leaves the ship at 0.05 km/s, so the flare, the chaff and the raider
+  // nearest body. The pack has barely started to spread, so the flares, chaff and raider
   // sit within a couple of km: whichever enters the proximity distance first sets the fuse off.
   expect(encounter.disarmed).toEqual([]);
   const bodies = [...encounter.environment.objects.map((o) => o.pos), raider.helm.s.pos];
@@ -92,31 +97,25 @@ test('a flare dropped by a target that cuts its drive takes an infrared seeker; 
   expect(Math.hypot(lastPos.x - flare.pos.x, lastPos.y - flare.pos.y)).toBeLessThan(10);
 });
 
-test('past its estimate with nothing in its seeker, a round seeks back or coasts on, as set; it is no miss', () => {
+test('a lost direction has no pass, reversal or miss under either point policy', () => {
   const guidanceTuning = WEAPON_TUNING.guidance as { pastEstimate: ePastEstimate };
   const saved = guidanceTuning.pastEstimate;
   try {
     for (const behaviour of [ePastEstimate.Seek, ePastEstimate.Coast] as const) {
       guidanceTuning.pastEstimate = behaviour;
       const { player, encounter, step } = duel();
-      // Far from every ship, seeker open, running at an empty estimate 500 km ahead.
-      const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, TORPEDOES.sarh.motor.deltaV_kms, true);
-      Object.assign(round, { seekerOn: true, mode: 'active', vel: { x: 5, y: 0 } });
-      round.aim = { pos: { x: -49_500, y: -50_000 }, vel: { x: 0, y: 0 }, time: encounter.tick * SIM_DT };
-      for (let s = 0; s < 400 && !round.passed; s++) step(1);
-      expect(round.passed, behaviour).toBe(true);
-      const at = { vel: { ...round.vel }, deltaV: round.deltaVLeft };
-      step(120);
+      const round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, TORPEDOES.sarh.motor.deltaV_kms, {
+        held: true, seekerOn: true, mode: eGuidanceMode.Active, vel: { x: 5, y: 0 },
+        aim: direction(0, encounterTime(encounter)),
+      });
+      const fuel = round.deltaVLeft;
+      step(400);
       expect(encounter.torpedoes, behaviour).toContain(round);
-      if (behaviour === ePastEstimate.Coast) {
-        // Straight on: no thrust, no Δv spent.
-        expect(round.vel).toEqual(at.vel);
-        expect(round.deltaVLeft).toBe(at.deltaV);
-      } else {
-        // Back toward the estimate: it brakes its run away from it.
-        expect(round.vel.x).toBeLessThan(at.vel.x);
-        expect(round.deltaVLeft).toBeLessThan(at.deltaV);
-      }
+      expect(round.passed).toBe(false);
+      expect(round.pos.x).toBeCloseTo(-48_000, 6);
+      expect(round.pos.y).toBe(-50_000);
+      expect(round.vel).toEqual({ x: 5, y: 0 });
+      expect(round.deltaVLeft).toBe(fuel);
       expect(weaponFeedback(encounter, player.id)).toHaveLength(0);
     }
   } finally {
@@ -126,10 +125,17 @@ test('past its estimate with nothing in its seeker, a round seeks back or coasts
 
 test('an infrared seeker picks a plume up as far as its brightness allows: the range grows with its square root', () => {
   // Full Kestrel plume: the rated range; a quarter of it: half the range; a coasting drive: nothing.
-  expect(irPickupRange('arm', 1)).toBe(TORPEDOES.arm.seeker.infrared!.range_km);
-  expect(irPickupRange('arm', 0.25)).toBeCloseTo(TORPEDOES.arm.seeker.infrared!.range_km / 2, 9);
-  expect(irPickupRange('arm', 0)).toBe(0);
+  const receiver = TORPEDOES.arm.seeker.infrared!;
+  expect(irPickupRange(receiver, 1)).toBe(receiver.range_km);
+  expect(irPickupRange(receiver, 0.25)).toBeCloseTo(receiver.range_km / 2, 9);
+  expect(irPickupRange(receiver, 0)).toBe(0);
   // SARH has no infrared seeker and cannot see the plume.
   expect(TORPEDOES.sarh.seeker.infrared).toBeUndefined();
-  expect(irPickupRange('sarh', 1)).toBe(0);
+  expect(irPickupRange(TORPEDOES.sarh.seeker.infrared, 1)).toBe(0);
+});
+
+test('infrared range follows the fitted receiver independently of the stock model', () => {
+  const receiver = { range_km: 160 };
+  expect(irPickupRange(receiver, 0.25)).toBe(80);
+  expect(irPickupRange({ range_km: 2 * receiver.range_km }, 0.25)).toBe(160);
 });

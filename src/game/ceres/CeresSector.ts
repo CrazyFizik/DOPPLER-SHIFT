@@ -5,6 +5,7 @@ import type { SpaceObject } from '../../sim/environment';
 import { eObjectKind } from '../../sim/sensors/enums';
 import { encounterTime } from '../../sim/ship/encounter';
 import { eSide } from '../../sim/ship/enums';
+import { sideNames } from '../../sim/factions';
 import type { SpaceShip } from '../../sim/ship/spaceShip';
 import type { SectorRun } from '../sector';
 import type { Base } from '../sectorMap';
@@ -43,11 +44,11 @@ export class CeresSector
     public readonly Radio: CeresRadio;
     public readonly Market: CeresMarket;
     public readonly Traffic: CeresTraffic;
-    public readonly Imperial: CeresCommand;
-    public readonly Royal: CeresCommand;
+    public readonly Republic: CeresCommand;
+    public readonly Empire: CeresCommand;
     private readonly _yard: CeresYard;
-    private readonly _imperial: CeresDesk;
-    private readonly _royal: CeresDesk;
+    private readonly _republic: CeresDesk;
+    private readonly _empire: CeresDesk;
     private readonly _beacons: SpaceObject[];
     private _review: number = CERES.review;
     private _time = 0;
@@ -67,22 +68,22 @@ export class CeresSector
         this.Traffic = new CeresTraffic(_run, this.Market, this.Radio, this._yard);
         const road = new KhivaApproach(_run.seed, Chart, this.Market);
         const deployment = new CeresDeployment(_run.seed, _run.map, this.Market, roster);
-        this.Imperial = new CeresCommand(eSide.Blue, Chart, this.Market, {
+        this.Republic = new CeresCommand(eSide.Blue, Chart, this.Market, {
             Gate: road.Gate, SurveyStart: road.SurveyStart, Crossing: road.Crossing, Depot: road.Depot, Bill: road.Bill,
         });
-        this.Royal = new CeresCommand(eSide.Red, Chart, this.Market);
+        this.Empire = new CeresCommand(eSide.Red, Chart, this.Market);
         const escort = new CeresEscort(Chart, this.Market, this.Traffic, this.Radio);
         const desk = (staff: CeresCommand): CeresDesk =>
         {
-            const net = staff === this.Imperial ? _run.imperial : _run.command;
+            const net = staff === this.Republic ? _run.republic : _run.command;
             const fleet = new CeresFleet(_run, staff, net, this._yard, this.Market, this.Radio, deployment, escort,
-                staff === this.Royal ? road.Patrol : null);
+                staff === this.Empire ? road.Patrol : null);
             return new CeresDesk(_run, fleet, this.Radio, this.Market, this.Traffic, this._yard);
         };
-        this._imperial = desk(this.Imperial);
-        this._royal = desk(this.Royal);
-        this._imperial.Review(0);
-        this._royal.Review(0);
+        this._republic = desk(this.Republic);
+        this._empire = desk(this.Empire);
+        this._republic.Review(0);
+        this._empire.Review(0);
         this.Dock(0);
         _run.duel.encounter.onDamage = (source, target, lost, time) => this.Account(source, target, lost, time);
     }
@@ -90,11 +91,11 @@ export class CeresSector
     /** Attribute only direct outcomes. A freight certificate ends with the named crossing. */
     private Account(source: SpaceShip, target: SpaceShip, lost: boolean, time: number): boolean
     {
-        if (source === target || this._run.over || this._run.duel.player.weapons.destroyed) return false;
+        if (source === target || this._run.over || this._run.duel.player.Destroyed) return false;
         const side = source.identity.side;
         const player = source === this._run.duel.player;
         const other = target.identity.side;
-        const staff = side === eSide.Blue ? this.Imperial : side === eSide.Red ? this.Royal : null;
+        const staff = side === eSide.Blue ? this.Republic : side === eSide.Red ? this.Empire : null;
         if (staff && other !== side && other !== eSide.Neutral)
         {
             if (lost && player)
@@ -117,7 +118,8 @@ export class CeresSector
             this._run.collateralHits++;
             if (lost && other === eSide.Neutral) this._run.civiliansLost++;
             this._run.score -= CERES.incidentPenalty;
-            this.Radio.Display(time, 'LOG', 'INCIDENT / ' + target.identity.pennant + ' / FINE ' + fine + ' CR');
+            // A fine discloses a charge, not the identity of an unseen hull.
+            this.Radio.Display(time, 'LOG', 'INCIDENT / FINE ' + fine + ' CR');
         }
         return false;
     }
@@ -126,11 +128,11 @@ export class CeresSector
     public Moored(side: eSide): readonly SpaceShip[][]
     {
         if (side === eSide.Neutral) return [];
-        return (side === eSide.Blue ? this._imperial : this._royal).Fleet.Moored;
+        return (side === eSide.Blue ? this._republic : this._empire).Fleet.Moored;
     }
 
-    public get Current(): Assignment { return this.Imperial.Order(this._run.playerGroup.id)!; }
-    public get Completed(): number { return this._imperial.Completed; }
+    public get Current(): Assignment { return this.Republic.Order(this._run.playerGroup.id)!; }
+    public get Completed(): number { return this._republic.Completed; }
     public get Fields(): readonly { center: Vec2; radius_km: number }[]
     {
         return this._run.duel.encounter.environment.fields;
@@ -140,7 +142,7 @@ export class CeresSector
     /** Only delivered destinations are shared. There is no live track of the allied ships. */
     public get AlliedOrders(): readonly Assignment[]
     {
-        return this.Connected ? this.Imperial.Orders.filter(o => o.Group !== this._run.playerGroup.id) : [];
+        return this.Connected ? this.Republic.Orders.filter(o => o.Group !== this._run.playerGroup.id) : [];
     }
 
     /** The bridge repeats a recent fleet report. An opponent's assignment stays private. */
@@ -148,7 +150,7 @@ export class CeresSector
     {
         if (!this.Connected) return null;
         const own = this._run.duel.player.id;
-        return this.Imperial.Fixes(this._time).filter(report => report.Source !== own && report.Cause > 0
+        return this.Republic.Fixes(this._time).filter(report => report.Source !== own && report.Cause > 0
             && !report.Lost && this._time - report.Time <= CERES.advisory).at(-1) ?? null;
     }
 
@@ -163,18 +165,18 @@ export class CeresSector
         });
     }
 
-    public Certificate(bill: number): eSide | null { return this.Imperial.Certificate(bill); }
+    public Certificate(bill: number): eSide | null { return this.Republic.Certificate(bill); }
 
     public Request(request: eCeresRequest, voyage: number | null = null): boolean
     {
         if (this._run.over || !this.Connected) return false;
-        return this._imperial.Send(this._run.duel.player, { Request: request, Voyage: voyage }, encounterTime(this._run.duel.encounter));
+        return this._republic.Send(this._run.duel.player, { Request: request, Voyage: voyage }, encounterTime(this._run.duel.encounter));
     }
 
     public Report(report: Report): boolean
     {
         if (this._run.over || report.from !== this._run.duel.player.id) return false;
-        return this._imperial.Send(this._run.duel.player, report, report.time);
+        return this._republic.Send(this._run.duel.player, report, report.time);
     }
 
     /** A registry search never doubles as a range finder. Only the local picture unlocks a call. */
@@ -279,7 +281,7 @@ export class CeresSector
         const previous = ports.map(p => this.Market.Option(p, time - 1));
         const review = time >= this._review;
         if (review) this._review = time + CERES.review;
-        for (const desk of [this._imperial, this._royal])
+        for (const desk of [this._republic, this._empire])
         {
             desk.News(results, time);
             desk.Update(time, review);
@@ -288,7 +290,7 @@ export class CeresSector
         {
             const next = this.Market.Option(port, time);
             if (next === previous[i]) continue;
-            const bid = next === eSide.Blue ? 'IMPERIAL FIRST BID' : next === eSide.Red ? 'ROYAL FIRST BID' : 'OPEN CHARTERS';
+            const bid = next === eSide.Neutral ? 'OPEN CHARTERS' : sideNames(next).label + ' FIRST BID';
             this.Radio.Notice(time, this.Chart.Map.bases[port].name.toUpperCase() + ' / ' + bid);
         }
         this.Dock(time);

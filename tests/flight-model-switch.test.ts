@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest';
-import { TRADER_BLUEPRINT } from '../src/sim/blueprints';
+import { designAcceleration, TRADER_BLUEPRINT } from '../src/sim/blueprints';
 import { eFlightModelId, ePilotKind } from '../src/sim/flight/enums';
 import { createFlight } from '../src/sim/flight/installed';
 import { eIntegrationMethod } from '../src/sim/physics/enums';
 import {
     addRoutePoint, createDefaultFlight, createFlightForecast, createFlightState, goToPoint, orderRendezvous,
-    orderStation, orderStop, setFlightEffectiveness, setFlightModel, setFlightStep, stepFlightState, toggleKeepCourse,
+    orderStation, orderStop, setAccelLimit, setFlightEffectiveness, setFlightModel, setFlightStep, setIntegrationMethod,
+    setPilot, stepFlightState, toggleKeepCourse, type FlightState,
 } from '../src/sim/ship/flightState';
 
 test('M8 to M7 and back continues the burn from the current position, tank and clock', () =>
@@ -58,7 +59,7 @@ test('changing family retains the active leg, pilot, integration, spin and damag
     ship.s.angVel = 0.01;
     setFlightModel(ship, eFlightModelId.M6);
     const expected = createFlight(eFlightModelId.M6, ePilotKind.Reactive, eIntegrationMethod.Rk4,
-        0.5, 0.25, TRADER_BLUEPRINT, 0.4);
+        0.5, 0.25, TRADER_BLUEPRINT, 0.4, designAcceleration(TRADER_BLUEPRINT));
     expect(ship.flight.propulsion.ratings).toEqual(expected.propulsion.ratings);
     expect(ship.flight.integrationMethod).toBe(eIntegrationMethod.Rk4);
     expect(ship.flight.pilot.kind).toBe(ePilotKind.Reactive);
@@ -85,6 +86,46 @@ test.each([true, false])('a switch on the arrival tick credits the old pilot for
     stepFlightState(ship);
     expect(ship.route!.index).toBe(via ? 1 : 0);
     expect(ship.route!.finished).toBe(!via);
+});
+
+function atCappedHandover(): FlightState
+{
+    const ship = createDefaultFlight();
+    setFlightStep(ship, 1);
+    goToPoint(ship, { x: 3_600, y: 0 }, 1.5);
+    addRoutePoint(ship, { x: 3_600, y: 3_600 }, 1.5);
+    for (let tick = 0; tick < 5_000 && ship.route!.cruise?.turn?.left !== 0; tick++) stepFlightState(ship);
+    expect(ship.route!.cruise?.turn?.left).toBe(0);
+    expect(ship.route!.index).toBe(0);
+    return ship;
+}
+
+test.each([
+    ['pilot', (ship: FlightState) => setPilot(ship, ePilotKind.Zem)],
+    ['model', (ship: FlightState) => setFlightModel(ship, eFlightModelId.M5)],
+    ['step', (ship: FlightState) => setFlightStep(ship, 1 / 60)],
+    ['integrator', (ship: FlightState) => setIntegrationMethod(ship, eIntegrationMethod.Rk4)],
+    ['thrust', (ship: FlightState) => setAccelLimit(ship, 0.002)],
+    ['damage', (ship: FlightState) => setFlightEffectiveness(ship, 0.5, 0.5)],
+    ['order limit', (ship: FlightState) => addRoutePoint(ship, { x: 0, y: 3_600 }, 1)],
+] as const)('changing %s at a capped handover credits the completed VIA exactly once', (_, change) =>
+{
+    const ship = atCappedHandover();
+    const state = structuredClone(ship.s);
+    change(ship);
+    expect(ship.s).toEqual(state);
+    stepFlightState(ship);
+    expect(ship.route!.index).toBe(1);
+    expect(ship.route!.legOrder?.goal.pos).toEqual({ x: 3_600, y: 3_600 });
+});
+
+test('a scheduled handover without the required velocity does not credit the VIA on a switch', () =>
+{
+    const ship = atCappedHandover();
+    ship.s.vel = { x: 0, y: 0 };
+    setPilot(ship, ePilotKind.Zem);
+    stepFlightState(ship);
+    expect(ship.route!.index).toBe(0);
 });
 
 test('switching to vector flight keeps the age of a moving rendezvous fix', () =>

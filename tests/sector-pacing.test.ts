@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { advanceSectorFrame, createSectorRun, openMission, openMissions, openRound, radioTimers, SECTOR_TUNING, sendSos } from '../src/game/sector';
 import { eMissionKind, eMissionStatus, eReport } from '../src/game/enums';
-import { eSide, eUnitStatus } from '../src/sim/ship/enums';
+import { eSide } from '../src/sim/ship/enums';
+import { wear } from './fixtures/faults';
 
 /** SOS, then Fleet Command's answer at once: the tug puts out. */
 function sosAnswered(run: Parameters<typeof sendSos>[0]): void {
@@ -53,7 +54,7 @@ test.each([1, 7, 19])('seed %s progresses through bounded patrol rounds with rol
     advanceSectorFrame(run, 1);
     run.nextMission_s = 0;
     advanceSectorFrame(run, 1);
-    expect(run.duel.encounter.ships.filter(ship => ship.identity.side === eSide.Red && !ship.weapons.destroyed).length).toBeLessThanOrEqual(8);
+    expect(run.duel.encounter.ships.filter(ship => ship.identity.side === eSide.Red && !ship.Destroyed).length).toBeLessThanOrEqual(8);
     expect(run.duel.encounter.ships.length).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax);
   }
 });
@@ -85,7 +86,7 @@ test('population pressure keeps the SOS slot and retries a blocked round or rein
   for (let i = 0; i < 12; i++) openMission(run, [3_500, 5_500], 'hunt');
   // Squadrons come whole: search pairs fill what the zones leave.
   for (let i = 0; i < 4; i++) openMission(run, [3_500, 5_500], 'searcher');
-  expect(run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red).length).toBeGreaterThanOrEqual(SECTOR_TUNING.royalMax - 1);
+  expect(run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red).length).toBeGreaterThanOrEqual(SECTOR_TUNING.empireMax - 1);
   const before = run.duel.encounter.ships.length;
   expect(before).toBeLessThanOrEqual(SECTOR_TUNING.shipsMax - SECTOR_TUNING.rescueSlots);
   expect(run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red).length).toBeLessThanOrEqual(8);
@@ -126,7 +127,7 @@ test('reinforcement dispatch respects both its open mission and the elapsed cool
 test.each([false, true])('SOS does not duplicate a %s damaged-ship rescue after arrival', damaged => {
   const run = createSectorRun();
   run.duel.player.helm.s.pos = { x: 2_000, y: 0 };
-  if (damaged) run.duel.player.units.flight.mainEngine.ApplyFault(eUnitStatus.Damaged, () => 3600);
+  if (damaged) wear(run.duel.player.units.flight.mainEngine);
   sosAnswered(run);
   const state = run.tug!.Ship.helm.s;
   state.pos = { ...run.duel.player.helm.s.pos };

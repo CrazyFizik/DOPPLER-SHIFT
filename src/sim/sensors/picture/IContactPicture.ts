@@ -1,11 +1,11 @@
 import type { IffReply } from '../../ship/registry';
 import type { Vec2 } from '../../vec';
-import type { Look } from '../Look';
+import type { IObservation } from '../Observation';
 import type { ContactCalls } from './ContactCalls';
 import type { BridgeContact, ContactRecord } from './ContactRecord';
 
 /** Where a body is and how it moves: own ship, or the source behind a look (internal only). */
-export interface Kinematics
+export interface IKinematics
 {
     readonly pos: Vec2;
     readonly vel: Vec2;
@@ -15,7 +15,7 @@ export interface Kinematics
  * A report a source sends of itself: a transponder reply or a fleet-net report, from its
  * own navigation, exact at the time it was sent; its only error is its age.
  */
-export interface CooperativeReport
+export interface ICooperativeReport
 {
     /** When it was sent, s. */
     readonly Time: number;
@@ -26,19 +26,19 @@ export interface CooperativeReport
 }
 
 /** A source as the simulation knows it, and its transponder's reply on the air, if any. */
-export interface SourceState extends Kinematics
+export interface ISourceState extends IKinematics
 {
-    readonly reply?: CooperativeReport;
+    readonly reply?: ICooperativeReport;
 }
 
 /** The source behind a look as the simulation knows it: the picture's internal side channel. */
-export type TruthLookup = (source: number) => SourceState | undefined;
+export type TruthLookup = (source: number) => ISourceState | undefined;
 
 /** A report heard on the fleet net: the sender's own word of where it is. */
-export interface NetReport
+export interface INetReport
 {
     readonly Source: number;
-    readonly Report: CooperativeReport;
+    readonly Report: ICooperativeReport;
 }
 
 /**
@@ -68,8 +68,8 @@ export interface IContactPicture
 
     /** Reserve display numbers held by retained frames elsewhere on the bridge. */
     SetReservations(numbers: ReadonlySet<number>): void;
-    /** Publish one pass and return the continuation of an existing LOCK through any grouping change. */
-    Integrate(incoming: readonly Look[], time: number, own: Kinematics, truth: TruthLookup, reports?: readonly NetReport[],
+    /** Publish one pass and return the echo followed by the beam, if any. */
+    Integrate(incoming: readonly IObservation[], time: number, own: IKinematics, truth: TruthLookup, reports?: readonly INetReport[],
         lock?: number | null): number | null;
     /** CLR: discard only the stale positions `keep` refuses while a newer direction exists. */
     ClearStale(keep: (record: ContactRecord) => boolean): void;

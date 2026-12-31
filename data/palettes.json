@@ -1,0 +1,22 @@
+{
+  "green": {
+    "name": "GREEN",
+    "colors": {
+      "ground": "#050a08", "panel": "#08110d", "line": "#1c3326", "edge": "#35604a",
+      "dim": "#5f8a66", "text": "#9fd08a", "bright": "#b8ff6a",
+      "echo": "#58e878", "white": "#eef6f2", "grey": "#a3a9a6",
+      "red": "#ff5a50", "amber": "#ffb938", "blue": "#62b0ff",
+      "violet": "#8f74ff", "magenta": "#ff62d6", "teal": "#22cdb6"
+    }
+  },
+  "amber": {
+    "name": "AMBER",
+    "colors": {
+      "ground": "#0a0704", "panel": "#120c06", "line": "#38260f", "edge": "#6b4a1c",
+      "dim": "#9a7236", "text": "#e0a95a", "bright": "#ffc766",
+      "echo": "#ff9a3c", "white": "#fff4e2", "grey": "#aaa49a",
+      "red": "#ff5548", "amber": "#fff08a", "blue": "#62b0ff",
+      "violet": "#9a80ff", "magenta": "#ff62d6", "teal": "#22cdb6"
+    }
+  }
+}

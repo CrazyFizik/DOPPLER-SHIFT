@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { TubeGlass } from '../src/render/TubeGlass';
 import { createWeaponScope } from '../src/render/weaponScope';
 
 function setUp() {
@@ -20,7 +21,7 @@ function setUp() {
     zoomOut: zoomOut as unknown as HTMLButtonElement,
     echoes: echoes as unknown as HTMLButtonElement,
     vectors: vectors as unknown as HTMLButtonElement,
-  }, selectAt);
+  }, new TubeGlass(), selectAt);
   function wheel(notches: number, modifiers: WheelEventInit = {}) {
     const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: notches * 100, ...modifiers });
     canvas.dispatchEvent(event);

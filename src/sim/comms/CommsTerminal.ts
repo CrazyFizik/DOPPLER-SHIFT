@@ -1,10 +1,10 @@
 import type { EquipmentLine } from '../ship/electromagneticSignature';
 import { SubSystem } from '../ship/subsystem';
-import { emittedParams, type Fingerprint } from '../sensors/emission';
+import { Emission, type IFingerprint } from '../sensors/signals/Emission';
 import { eEmitterKind } from '../sensors/enums';
-import { eirp_W, esmPowerOfEirp } from '../sensors/radarEquation';
-import type { Transmission } from '../sensors/signature';
-import { SENSOR_TUNING } from '../sensors/tuning';
+import { RadarEquation } from '../sensors/radar/RadarEquation';
+import type { ITransmission } from '../sensors/signals/Signature';
+import { SensorTuning } from '../sensors/SensorTuning';
 import { BandPlan, type TerminalModel } from './BandPlan';
 import { LinkBudget } from './LinkBudget';
 import { eFleetReport, type eCommsNet } from './enums';
@@ -174,12 +174,12 @@ export class CommsTerminal extends SubSystem
      * after the tick's snapshot, so it shows in the snapshots of the following ESM interval, where
      * every ESM in range hears it once whatever the simulation step.
      */
-    public Transmissions(time: number, fingerprint: Fingerprint): Transmission[]
+    public Transmissions(time: number, fingerprint: IFingerprint): ITransmission[]
     {
-        if (!this.CanLink || !(time > this._lastBurst && time - this._lastBurst <= SENSOR_TUNING.esm.update_s)) return [];
+        if (!this.CanLink || !(time > this._lastBurst && time - this._lastBurst <= SensorTuning.esm.update_s)) return [];
         const model = this.Transmitter;
-        return [{ kind: eEmitterKind.Datalink, power: esmPowerOfEirp(eirp_W(model.burstPower_kW, model.gain_dBi), this.Band_GHz),
-            params: emittedParams(BandPlan.BurstEmission(this._net!), fingerprint) }];
+        return [{ kind: eEmitterKind.Datalink, power: RadarEquation.EsmPowerOfEirp(RadarEquation.Eirp_W(model.burstPower_kW, model.gain_dBi), this.Band_GHz),
+            params: Emission.Transmit(BandPlan.BurstEmission(this._net!), fingerprint) }];
     }
 
     /** The receiver's leak as an equipment line, scaled by the unit's effectiveness like every other. */

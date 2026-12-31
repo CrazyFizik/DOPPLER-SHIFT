@@ -1,3 +1,5 @@
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
 import { ContactQueries } from '../sim/sensors/picture/ContactQueries';
 // Developer view (TRUTH [Y], dev builds or `?dev` only): the simulation's ground truth over the
 // NAV plot, to compare with what the ship's sensors make of it. Every ship (a wreck marked as
@@ -12,7 +14,6 @@ import { strokeVisibleSegmentPx } from './trackExtension';
 import { eTrackStatus } from '../sim/sensors/enums';
 
 /** White with a cyan cast: apart from every contact, task and bearing colour. */
-const TRUTH_COLOR = '#c8fbff';
 
 interface TruthMark {
   pos: Vec2;
@@ -24,7 +25,7 @@ function marks(encounter: Encounter, observer: SpaceShip): Map<number, TruthMark
   const all = new Map<number, TruthMark>();
   for (const ship of encounter.ships) {
     if (ship === observer) continue;
-    const wreck = ship.weapons.destroyed;
+    const wreck = ship.Destroyed;
     all.set(ship.id, {
       pos: ship.helm.s.pos, shape: wreck ? 'wreck' : 'ship',
       label: `#${ship.id} ${wreck ? "WRECK " : ""}${ship.identity.pennant} ${ship.identity.name} ${ship.identity.side}`,
@@ -59,9 +60,9 @@ function drawShape(ctx: CanvasRenderingContext2D, p: Vec2, shape: TruthMark['sha
 export function drawTruth(ctx: CanvasRenderingContext2D, cam: Camera, encounter: Encounter, observer: SpaceShip, time: number): void {
   const truth = marks(encounter, observer);
   ctx.save();
-  ctx.strokeStyle = TRUTH_COLOR;
-  ctx.fillStyle = TRUTH_COLOR;
-  ctx.font = '10px monospace';
+  ctx.strokeStyle = Palette.White;
+  ctx.fillStyle = Palette.White;
+  ctx.font = Typeface.Of(10);
   ctx.lineWidth = 1;
   // Each track to the object it follows: a dotted tie, labelled with the track number.
   ctx.globalAlpha = 0.55;

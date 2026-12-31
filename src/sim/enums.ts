@@ -17,8 +17,10 @@ export enum eStreamPurpose {
   Tracker = 'tracker',
   /** Reserved captain stream; its index must not be reused. */
   Ai = 'ai',
-  /** Chaff, flare and electronic-countermeasure variation. */
+  /** Electronic-countermeasure variation. */
   Ew = 'ew',
+  /** Broadside ejection order and scatter, independent of DRFM. */
+  Cmee = 'cmee',
   /** Point-defence interception rolls. */
   Weapons = 'weapons',
   /** Hit locations, unit damage and wreck fragments. */
@@ -31,12 +33,10 @@ export enum eStreamPurpose {
   Events = 'events',
   /** Time to evacuate the complete crew after a survivable hull loss. Append only. */
   Crew = 'crew',
-  /** Ghost looks of the contact picture: folded and reflected echoes, false-alarm births and re-hits. Append only. */
+  /** Strength and colour of folded and reflected echoes. Append only. */
   Ghost = 'ghost',
   /** The radar display's raw returns: per-look noise around the estimates and false returns from the laws. Append only. */
   Display = 'display',
-  /** Contact existence thresholds, independent of the receiver and estimation streams. */
-  Existence = 'existence',
   /** One observer's seed for recognition, independent of contact creation order. */
   Identification = 'identification',
 }

@@ -6,7 +6,7 @@ import { eTrackSource } from '../../src/sim/sensors/enums';
 
 
 
-test('restoring the CMS cannot replay an old bright IR integration as a new observation', () => {
+test('restoring the CMS cannot replay an old infrared bearing as a new observation', () => {
   const owner = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
   const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, new PlayerHelm());
   // Close enough for the IRST to hold the idle hull's radiators from the first look.
@@ -18,9 +18,10 @@ test('restoring the CMS cannot replay an old bright IR integration as a new obse
   owner.units.avionics.cms.SetSwitchedOff(true);
   target.helm.s.pos = { x: 1_000_000, y: 0 };
   stepEncounter(world, 1);
-  expect(owner.sensors.irst.spots.size).toBe(0);
   owner.units.avionics.cms.SetSwitchedOff(false);
   stepEncounter(world, 1);
-  expect(track.sourceSeen[eTrackSource.Infrared]).toBe(4);
-  expect(Number.isFinite(track.bearing)).toBe(true);
+  expect(owner.sensors.contacts.RecordByKey(target.id)).toBe(track);
+  expect(track.lastUpdate).toBe(4);
+  expect(track.sourceSeen[eTrackSource.Infrared]).toBeUndefined();
+  expect(track.bearingAvailable).toBe(false);
 });

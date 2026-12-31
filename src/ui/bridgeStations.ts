@@ -70,16 +70,17 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     '#hud-xpdr-button', '#hud-drfm-button']) {
     ewKeys.append(document.querySelector<HTMLElement>(selector)!);
   }
+  // Its keys now stand on the keypad and beside the scope.
+  document.getElementById('hud-sensor-buttons')!.remove();
   sensorControls.append(ewKeys);
-  document.getElementById('hud-sensors-title')!.textContent = 'EW & COUNTERMEASURES';
 
   // Each tactical station: the plot or scope, then two columns. The inner one, next to the
-  // instrument, is our own ship: own ship, helm, EW and the log. The outer one is the fight from
+  // instrument, is our own ship: own ship, helm, warnings, EW, point defence and the log. The outer one is the fight from
   // the top down: weapon control, the selected target, and the contacts to pick from.
   const LAYOUT: Record<string, { inner: string[]; outer: string[] }> = {
-    'station-navigation': { inner: ['nav', 'helm', 'sensors', 'log'], outer: ['weapon', 'target', 'contacts'] },
+    'station-navigation': { inner: ['nav', 'helm', 'rwr', 'sensors', 'log'], outer: ['weapon', 'target', 'contacts'] },
     // NAV's WEAPON CONTROL and WPN's WEAPONS are separate panels: WEAPONS has a loader per tube.
-    'station-weapon': { inner: ['nav', 'sensors', 'spectrum', 'log'], outer: ['weapons', 'target', 'contacts'] },
+    'station-weapon': { inner: ['nav', 'rwr', 'sensors', 'pds', 'spectrum', 'log'], outer: ['weapons', 'target', 'contacts'] },
   };
   const boxes = new Map([...document.querySelectorAll<HTMLElement>('[data-box]')].map(box => [box.dataset.box!, box]));
   const columns = new Map<HTMLElement, { inner: HTMLElement; outer: HTMLElement }>();
@@ -153,6 +154,19 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     });
   });
 
+  window.addEventListener('keydown', event => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented || event.repeat) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.isContentEditable || target?.closest?.('form, dialog, [role="dialog"], select, input, textarea, [role="textbox"]')) return;
+    const match = /^Digit([1-5])$/.exec(event.code);
+    if (!match) return;
+    const index = Number(match[1]) - 1;
+    if (index >= 0 && index < panels.length) {
+      event.preventDefault();
+      activate(index);
+    }
+  });
+
   return {
     get active() { return active; },
     /** Open a station by its panel id. */
@@ -163,7 +177,7 @@ export function createBridgeStations(onSwitch: (next: string) => void) {
     shortcutAvailable(key: string): boolean {
       if (key === 'pan') return active === navigation.id;
       const buttons = document.querySelectorAll<HTMLButtonElement>(`button[data-key="${key}"]:enabled`);
-      return [...buttons].some(button => !button.closest('[hidden]'));
+      return [...buttons].some(button => !button.closest('[hidden], [inert]') && !button.closest('dialog:not([open])'));
     },
   };
 }

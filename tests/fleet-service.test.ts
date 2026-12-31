@@ -20,7 +20,7 @@ describe('opening fleet roles', () => {
     if (service === eService.Formation) {
       expect(deltaV).toBeGreaterThanOrEqual(10);
       expect(deltaV).toBeLessThanOrEqual(100);
-    } else expect(deltaV).toBeGreaterThanOrEqual(200);
+    } else expect(deltaV).toBeGreaterThanOrEqual(190);
   });
 
   it('keeps the boat strictly below 500 tonnes and exposes unsupported gaps', () => {

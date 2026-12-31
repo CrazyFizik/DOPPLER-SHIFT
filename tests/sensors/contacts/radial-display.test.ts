@@ -82,7 +82,7 @@ test('list and card use the same digit without changing the observation or its p
     instrument.Update(view.tracks);
     expect(contactRows(view)[0].cells[3]).toBe('−0.40');
     const card = navContactDetails(view, { kind: 'track', number: row.number })!;
-    expect(card.fields.find(field => field.label === 'RV')?.value).toBe('−0.40 km/s');
+    expect(card.fields.find(field => field.label === 'RV')?.value).toBe('−0.40 KM/S');
     expect(row).toMatchObject({ radial: -0.37, radialSigma: 0.024 });
     instrument.Update([]);
     const next = sample(-0.37, 0.024);

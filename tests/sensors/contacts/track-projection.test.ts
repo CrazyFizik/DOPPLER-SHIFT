@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { commandView, shipView } from '../../../src/sim/ship/view';
+import { Scene } from '../contact/scene';
 import { TrackProjection } from '../../../src/sim/ship/TrackProjection';
 import { eShipType, eShipTypeCode, eSide } from '../../../src/sim/ship/enums';
 import type { ContactRecord } from '../../../src/sim/sensors/picture/ContactRecord';
@@ -27,6 +29,8 @@ test('a station keeps the coordinates and identity of its own frame', () => {
     expect(frame.pos).not.toBe(record.pos);
     expect(frame.age).toBe(2);
     expect(frame.recordAge).toBe(15);
+    expect(frame.observedAt).toBe(18);
+    expect(frame.rangedAt).toBe(18);
     reply.name = 'Later';
     record.clues!.push('next');
     expect(frame.clues).toEqual(['test']);
@@ -44,4 +48,24 @@ test('a datum retains the last area while a live point advances', () => {
     expect(frame.pos).toEqual({ x: 2, y: 3 });
     expect(frame.uncertainty).toBe(8);
     expect(frame.mature).toBe(false);
+});
+
+test('the captain shares the published tracks while the bridge owns its display fields', () =>
+{
+    const scene = new Scene([{ Pos: { x: 1000, y: 0 }, Vel: { x: 0.4, y: 0.1 } }]);
+    scene.Listen({});
+    scene.Order({ kind: 'radar', on: true });
+    scene.Run(90);
+
+    const picture = scene.Own.PublishPicture(scene.Time);
+    const captain = commandView(scene.Own, picture);
+    const bridge = shipView(scene.Own, null, scene.Time);
+    expect(captain.tracks).toBe(picture.Tracks);
+    expect(bridge).toMatchObject(captain);
+    expect(bridge.tracks[0].pos).toBeTruthy();
+    expect(bridge.tracks[0]).not.toBe(picture.Tracks[0]);
+    expect(Object.isFrozen(picture.Tracks[0])).toBe(true);
+    expect(Object.isFrozen(bridge.tracks[0])).toBe(false);
+    bridge.tracks[0].radialDisplay = null;
+    expect(captain.tracks[0].radialDisplay).toBeUndefined();
 });

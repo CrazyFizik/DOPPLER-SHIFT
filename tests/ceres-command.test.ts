@@ -5,7 +5,7 @@ import { eSide } from '../src/sim/ship/enums';
 import { ShipRating } from '../src/sim/ai/ShipRating';
 import { CeresChart } from '../src/game/ceres/CeresChart';
 import { CERES } from '../src/game/ceres/tuning';
-import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
+import { SensorTuning } from '../src/sim/sensors/SensorTuning';
 import { CeresCommand } from '../src/game/ceres/CeresCommand';
 
 it('rates work a hull can do independently of class lettering and current damage', () => {
@@ -17,7 +17,7 @@ it('rates work a hull can do independently of class lettering and current damage
   expect(ShipRating.Design(SHIPS.bogatyr)).toBe(0);
   const ship = createSpaceShip(41, { side: eSide.Blue, hullNumber: 41 }, { orders: () => [] });
   expect(ShipRating.Available(ship)).toBe(fresh);
-  ship.weapons.hull = 30;
+  ship.units.hull.structure.SetIntegrityFraction(30 / 100);
   expect(ShipRating.Available(ship)).toBeLessThan(fresh / 2);
   ship.helm.s.propellant = 0;
   expect(ShipRating.Available(ship)).toBe(0);
@@ -37,7 +37,7 @@ it('derives berth positions from absolute time and keeps all long lanes usable',
       expect(radius).toBeLessThanOrEqual(far);
       expect(radius).toBeGreaterThanOrEqual(near);
       // No station picture reaches the inner depots.
-      expect(radius - CERES.orbits[1]).toBeGreaterThanOrEqual(SENSOR_TUNING.contactRange_km);
+      expect(radius - CERES.orbits[1]).toBeGreaterThanOrEqual(SensorTuning.contactRange_km);
       expect(Math.hypot(port.pos.x, port.pos.y)).toBeLessThan(chart.Map.radius_km);
     }
     chart.Update(60);

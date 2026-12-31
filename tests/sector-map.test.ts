@@ -20,7 +20,7 @@ describe('sector chart', () => {
     expect(generateSectorMap(8).bases.map(b => b.pos)).not.toEqual(a.bases.map(b => b.pos));
   });
 
-  it('puts every Royal base beyond the search radar of New Khiva and the ports on the flanks', () => {
+  it('puts every Earth base beyond the search radar of New Khiva and the ports on the flanks', () => {
     for (let seed = 1; seed <= 50; seed++) {
       const map = generateSectorMap(seed);
       expect(map.bases[0]).toMatchObject({ name: 'New Khiva', side: eSide.Blue, pos: { x: 0, y: 0 } });
@@ -39,7 +39,7 @@ describe('sector chart', () => {
     }
   });
 
-  it('garrisons Royal bases with Swift squadrons, a Raven and the far frigate', () => {
+  it('garrisons Earth bases with Swift squadrons, a Raven and the far frigate', () => {
     const map = generateSectorMap(3);
     for (const base of map.bases) {
       if (base.side !== eSide.Red) expect(base.garrison).toEqual([]);

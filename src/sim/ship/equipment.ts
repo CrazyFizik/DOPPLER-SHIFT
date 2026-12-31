@@ -2,18 +2,18 @@ import hullLayouts from '../../../data/hullLayouts.json';
 import engines from '../../../data/engines.json';
 import unitModels from '../../../data/unitModels.json';
 import { checkOneOf, checkShape, dataError, freezeData, withIds } from '../data';
-import { SENSOR_UNITS } from '../sensors/sensorSuite';
+import { SensorSuite } from '../sensors/catalog/SensorSuite';
 import { HULL_SECTIONS } from './subsystem';
 import { eSensorUnitKey } from '../sensors/enums';
-import { ePropulsionCycle, type eSection, eStation } from './enums';
+import { eDriveCode, ePropulsionCycle, type eSection, eStation } from './enums';
 
 export type HullLayoutId = keyof typeof hullLayouts.layouts;
 export type SizedUnitRole = keyof typeof unitModels;
-export type InstallationId = SizedUnitRole | eSensorUnitKey | 'mainEngine' | 'radar' | 'fireControl' | 'ew' | 'pds';
+export type InstallationId = SizedUnitRole | eSensorUnitKey | 'mainEngine' | 'radar' | 'fireControl' | 'ew' | 'pds' | 'cmee';
 
 const installationIds = [
   'mainEngine', 'rcs', 'tank', 'computer', 'powerPlant', eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl, 'radar',
-  'fireControl', 'ew', 'bay', 'pds', 'structure', 'habitat', 'comms',
+  'fireControl', 'ew', 'bay', 'pds', 'cmee', 'structure', 'habitat', 'comms',
 ] as const satisfies readonly InstallationId[];
 const stations = Object.values(eStation);
 const sensorRoles = [eSensorUnitKey.Cms, eSensorUnitKey.Esm, eSensorUnitKey.Irst, eSensorUnitKey.Pcl] as const;
@@ -23,17 +23,22 @@ export interface EngineModel {
   name: string;
   description: string;
   cycle: ePropulsionCycle;
+  /** Drive class in the Atomic Rockets Drive Table coding. */
+  driveCode: eDriveCode;
   /** Relative receiver-band response per unit jet power; a calibrated proxy, not radiative efficiency. */
   plumeResponse: number;
   mass_t: number;
   thrust_kN: number;
   exhaustVelocity_kms: number;
+  /** Heat the drive's own radiators reject at full thrust: what neither the exhaust nor the incoming propellant carries away. */
+  radiatorHeat_GW: number;
 }
 
-checkShape('engines.json', engines, { name: '', description: '', cycle: '', plumeResponse: 0, mass_t: 0, thrust_kN: 0, exhaustVelocity_kms: 0 });
+checkShape('engines.json', engines, { name: '', description: '', cycle: '', driveCode: '', plumeResponse: 0, mass_t: 0, thrust_kN: 0, exhaustVelocity_kms: 0, radiatorHeat_GW: 0 });
 const engineModels: Readonly<Record<string, EngineModel>> = freezeData(Object.fromEntries(
   Object.entries(withIds(engines)).map(([id, engine]) => [id, {
     ...engine, cycle: checkOneOf('engines.json', `${id}.cycle`, engine.cycle, Object.values(ePropulsionCycle)),
+    driveCode: checkOneOf('engines.json', `${id}.driveCode`, engine.driveCode, Object.values(eDriveCode)),
   }]),
 ));
 for (const engine of Object.values(engineModels)) {
@@ -42,6 +47,8 @@ for (const engine of Object.values(engineModels)) {
   }
   if (!Number.isFinite(engine.plumeResponse) || engine.plumeResponse < 0)
     dataError('engines.json', `${engine.id}.plumeResponse`, 'expected a finite non-negative band response');
+  if (!Number.isFinite(engine.radiatorHeat_GW) || engine.radiatorHeat_GW < 0)
+    dataError('engines.json', `${engine.id}.radiatorHeat_GW`, 'expected a finite non-negative heat');
 }
 
 export function engineModel(id: string, at: string): EngineModel {
@@ -113,7 +120,7 @@ export function resolveHullLayout(name: string, defaults: RawPlacements, overrid
     if (sizedRole(installationId)) {
       sizedModel(installationId, node.model ?? '');
     } else if (sensorRole(installationId)) {
-      if (!node.model || SENSOR_UNITS[node.model]?.role !== installationId) {
+      if (!node.model || SensorSuite.Models[node.model]?.role !== installationId) {
         dataError(file, at, `unknown ${installationId} model "${node.model ?? ''}"`);
       }
     } else if (node.model !== undefined) {
@@ -121,42 +128,9 @@ export function resolveHullLayout(name: string, defaults: RawPlacements, overrid
     }
     fitted[installationId] = { installationId, section, station, slot, model: node.model };
   }
-  const sensorShare = sensorRoles.reduce((sum, role) => sum + SENSOR_UNITS[fitted[role].model!].share, 0);
+  const sensorShare = sensorRoles.reduce((sum, role) => sum + SensorSuite.Models[fitted[role].model!].share, 0);
   if (Math.abs(sensorShare - 1) > 1e-9) dataError(file, name, 'the fitted passive sensors and CMS must share one sensor mass budget');
   return freezeData(fitted);
-}
-
-type FrameShares = Readonly<Record<eSection, number>>;
-
-/** A frame distribution: every section a positive share, summing to one. */
-function checkFrame(at: string, raw: unknown): FrameShares {
-  const file = 'hullLayouts.json';
-  if (typeof raw !== 'object' || !raw || Array.isArray(raw)) dataError(file, at, 'expected the share of the frame in each section');
-  const shares = raw as Record<string, unknown>;
-  for (const key of Object.keys(shares)) checkOneOf(file, at, key, HULL_SECTIONS);
-  let sum = 0;
-  for (const section of HULL_SECTIONS) {
-    const share = shares[section];
-    if (typeof share !== 'number' || !Number.isFinite(share) || share <= 0) dataError(file, `${at}.${section}`, 'expected a positive share');
-    sum += share as number;
-  }
-  if (Math.abs(sum - 1) > 1e-9) dataError(file, at, 'the section shares must sum to 1');
-  return freezeData({ ...shares } as Record<eSection, number>);
-}
-
-const defaultFrame = checkFrame('frame', hullLayouts.frame);
-const frameOverrides: Readonly<Record<string, FrameShares>> = freezeData(Object.fromEntries(
-  Object.entries(hullLayouts.frameOverrides as Record<string, unknown>).map(([id, raw]) => {
-    checkOneOf('hullLayouts.json', 'frameOverrides', id, Object.keys(hullLayouts.layouts));
-    return [id, checkFrame(`frameOverrides.${id}`, raw)];
-  })));
-
-/**
- * How a hull's frame is shared among its sections: its strength in each.
- * A design parameter, not the fitted mass: the bow is built to keep the crew alive.
- */
-export function frameShares(layout: HullLayoutId): FrameShares {
-  return frameOverrides[layout] ?? defaultFrame;
 }
 
 export const HULL_LAYOUTS: Readonly<Record<HullLayoutId, HullLayout>> = freezeData(

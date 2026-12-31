@@ -1,79 +1,99 @@
 # DOPPLER SHIFT
 
-A stealth hunt in space for **GitHub Game Off 2026**. Command *Burevestnik*, a nuclear-powered corvette of the Imperial Fleet, and raid the Royal Fleet across an open sector. No shields, no lasers, no second chances: just your sensors, your torpedoes and the patience to use them. Every echo tells you where they are. Every ping tells them where you are.
-
-The setting is hard science fiction: space warfare in the 22nd century. Imperial and Royal navies play a Great Game around Ceres with scientifically grounded technology. There is no faster-than-light travel and no artificial gravity. Space is vast, so a battle is a problem of detection and targeting.
-
-The jam release uses the ship’s former name, *Kestrel*.
+A stealth hunt in space for **GitHub Game Off 2026**. Command *Burevestnik*, a nuclear-powered corvette of the Martian Republic, and raid Earth's fleet across an open sector. No shields, no lasers, no second chances: just your sensors, your torpedoes and the patience to use them. Every echo tells you where they are. Every ping tells them where you are.
 
 ## How the hunt works
 
-- **You are a detached captain.** Command gives you one standing order, such as a survey, a patrol, an escort or an interdiction. You choose how to carry it out. Withdrawal or a new objective needs headquarters' approval. Both fleets keep sailing, trading and reinforcing while you work.
-- **Listen first.** ESM hears transmitters and IR sees heat. Both give a bearing without revealing you, but often no range or identity.
-- **Transmitting gives you range and gives you away.** Radar SEARCH and fire control sharpen the picture, and every ship listening hears them. Coasting with the drive cut hides the main plume, but not all of your heat.
-- **Read the shift.** On NAV and WPN, **RV** shows whether a contact is closing (negative) or opening (positive). **RV EST** means the bridge inferred the radial speed from the track's motion.
-- **The plot is an estimate.** Close ships can merge into one contact until the sensors separate them. A lost bearing fades out over ten game minutes. A remembered identity is not a fresh reply.
-- **Three kinds of torpedo.** SARH homes on the echo of your fire-control radar, which gives the attack away. ARM homes on the target's own emissions and needs a recent ESM or IR bearing. CMD is steered by your CMS and needs a confirmed position.
-- **Defend yourself.** Point defence fires automatically while it has ammunition. **CHAFF** releases radar reflectors and a heat flare to draw a torpedo off.
-- **Every manoeuvre spends Δv.** Propellant, stores and repairs come from friendly or neutral stations, tenders or the tug *Bogatyr*, and each refit costs your fleet supplies and credits.
-- **Score** comes from completed duties and enemy naval losses you cause. An unjustified hit costs points and fleet credits.
-- **The run ends with your crew.** Some hull losses kill the crew at once. Others start an evacuation, and the run ends when it finishes. **NEW RUN [N]** opens a fresh sector.
+Listen for radio traffic and look for engine heat. Once you have a bearing, you can use radar to measure range. The other ship can hear the ping. The Doppler shift tells you whether the contact is closing (**RV** below zero) or pulling away (**RV** above zero).
+
+Fleet Command sets your objective. You choose the route and when to break radio silence. Every burn costs propellant, so leave enough to brake or return for supplies.
 
 ## Your first commission
 
-1. **Leave New Khiva.** COMM opens on your standing order. Choose **PLOT ON NAV**, confirm **GO TO** and fly out through the gate marked 6,000 km from the harbour. Command then sends your next order.
-2. **Plan on ASTRO.** Right-click to start a route and Shift + right-click to add waypoints. For a multi-point route, choose **SEND ROUTE TO NAV**, then **CONFIRM ROUTE** on NAV. The amber arc, ETA and propellant reserve are estimates.
-3. **Fly on NAV.** Right-click a destination or add waypoints. **KEEP [K]** flies through the last point; switch it off to arrive at rest, or press **STOP [H]** to brake now.
-4. **Build a contact.** Wait for bearings: magenta for ESM, violet for IR. Switch on **RADAR [R]** when you need range and accept being heard.
-5. **Attack.** Select a contact on NAV or WPN. A green `RDY` key fires a tube; yellow `NO CHN` means the loaded round cannot be guided to that contact. Check the target before you fire, because merged echoes can pull fire control onto another ship.
+1. [Start the game](https://crazyfizik.itch.io/doppler-shift) and read **DEPART / NEW KHIVA** on **COM**.
+2. Choose **PLOT ON NAV**, then **CONFIRM GO TO**. The autopilot flies you through the departure gate and reports to Fleet Command.
+3. Open **COM** for your next order. **SHOW ON MAP** lets you inspect the destination before you commit to a course.
 
-## Stations
+## Battle Stations
 
-| Station | What it is for |
-|---|---|
-| COMM | Standing order, reports, requests to command, port registry, inbox, combat log, sound and the SOS beacon |
-| ASTRO | The whole sector: stations, moving berths, trade and route planning |
-| NAV | Helm and local chart, contacts and their cards, radar and electronic warfare |
-| WPN | Radar scope centred on the ship and the torpedo loaders. Contact selection is shared with NAV |
-| ENG | Hull sections, installations, propulsion and power. Damaged installations repair themselves in parallel |
-
-Switching to COMM, ASTRO or ENG sets time to ×1. NAV and WPN set ×60, where one game minute passes each second. The header buttons override the rate until the next station change. A hidden browser tab pauses the game.
+| Station | Keys | What you can do |
+|---|---|---|
+| **NAV** · Navigation | Alt+1 | Fly the ship, plot waypoints, pursue contacts and fire loaded torpedoes. |
+| **WPN** · Weapons | Alt+2 | Work the radar scope, inspect signals, load and fire each tube and monitor point defence. |
+| **ENG** · Engineering | Alt+3 | Inspect hull sections, power, propulsion and repairs. Switch equipment on or off. |
+| **COM** · Communications | Alt+4 | Read orders and radio traffic, file reports, request support, check cargo and call for rescue. |
+| **MAP** · Sector map | Alt+5 | Inspect ports, orbits and traffic. Plan a route and send it to NAV for approval. |
 
 ## Controls
 
-| Control | Action |
+Use **×1** or **×60** to change speed. **SFX** and **HIT SOUNDS** on COM share one sound switch. **SETTINGS** opens display options. **Esc** closes them. With a station tab focused, ← / → cycle through stations and Home / End jump to NAV / MAP.
+
+### Navigation
+
+| Station | Button or gesture | Key | Action |
+|---|---|---|---|
+| NAV, MAP, WPN | + / − or wheel | + / − | Zoom the chart or change radar range. |
+| NAV, MAP | Drag | WASD or arrows on NAV | Pan the chart. |
+| NAV | CENTER SHIP | V | Follow your ship. Pan to release it. |
+| NAV | OBJ / LANES | O for OBJ | Toggle lines to objectives or show trade lanes and orbits. |
+| NAV, WPN | Right-click empty space | — | Fly to that point immediately. |
+| NAV | COURSE | C | Set a destination with the next left-click. |
+| NAV | PLOT | T | Add a waypoint with each left-click. Shift+right-click also appends a point. |
+| NAV | KEEP | K | Fly through the final point. Switch off to arrive at rest. |
+| NAV | STOP / COAST | H / Q | Brake to a stop or cut thrust and drift. |
+| NAV, WPN | Right-click a ranged contact | — | Pursue at 1,000 km, or hold the current distance if closer, subject to the safety minimum. |
+| NAV | PURSUE | `;` | Set a hold range in km. **CONFIRM** (Enter) accepts it. **CANCEL** (Esc) keeps the current order. |
+
+### Planning on MAP
+
+- **SECTOR** shows the whole sector. **ORBITS** centres on the stations around Ceres.
+- For one destination, click a point and choose **SEND TO NAV**.
+- For a route, use **SET** (right-click) and **ADD** (Shift+right-click). Edit with **UNDO** or **CLEAR**, then choose **SEND ROUTE TO NAV**.
+- On NAV, choose **CONFIRM GO TO**, **CONFIRM ROUTE** or **CANCEL**. Confirming a plan from COM or MAP switches KEEP off.
+
+### Sensors and weapons
+
+Select a contact on the chart, scope or **CONTACTS** list. Use ↑ / ↓ in the list. NAV and WPN share the selection. Check **IFF** before firing.
+
+| Button | Key | Action |
+|---|---|---|
+| RADAR | R | Toggle search and fire control. Select a ranged contact to request a lock. |
+| MTI / XPDR | N / X | Filter radar clutter or toggle transponder replies. |
+| JAM / DRFM | J / G | Jam with noise or transmit false radar returns. |
+| CHAFF | Z | Release radar and infrared decoys on both sides. |
+| VE | L | Hide known rocks, debris, decoys and lost contacts. Selected and locked tracks stay visible. |
+| CLR | E | Clear DR and DATUM positions and confirmed wrecks. |
+| Tube 1 / 2 | 1 / 2 | Fire that tube when its **RDY** button is enabled. |
+| SALVO | Space | Queue all eligible ready tubes. Launches are one game minute apart. |
+| CH · WPN | F | Change radar channel. |
+| HIST · WPN | 0 | Switch between live emissions and the strongest recorded spectrum for the selected contact. |
+
+On **WPN**, set **RANGE** and toggle **ECHOES** or **VECTORS**. Use the loader beside each tube to choose a torpedo. **DUAL** needs a lock to launch and can use its own radar if illumination stops. **CMD** needs a position. **ARM** can search for radio or heat along a bearing.
+
+### Fleet and ship
+
+- **COM reports** · Report a **CONTACT** or mark it **LOST**. Send **COMPLETE** to submit your evidence. **DAMAGE**, **WINCHESTER** and **READY** report hull damage, an empty torpedo magazine and readiness for orders.
+- **COM requests** · Use **NEARBY**, **RETASK**, **SUPPORT** or **WITHDRAW** to request new instructions or help. **SUPPLY** and **REPAIR** arrange a rendezvous. **SOS** broadcasts your position publicly to call a rescue tug.
+- **PORT REGISTRY** · **VERIFY** checks a cargo manifest. **DIVERT** can turn back a nearby, unprotected ship on a confirmed enemy charter.
+- **ENG** · Select a section or fitting and use ↑ / ↓ to inspect the others. Use **ON** or **OFF** to switch available equipment.
+- **Loss screen** · Choose **NEW RUN** or press **N** for a fresh sector.
+
+## Contact symbols and warnings
+
+| Mark | Meaning |
 |---|---|
-| Left-click | Inspect a mark or select a contact |
-| Right-click / Shift + right-click | Set a destination / add a waypoint |
-| Right-click a ranged contact on NAV | Start PURSUE immediately. |
-| `;` or PURSUE | Set the hold range in whole km. Enter confirms and Esc cancels. |
-| WASD, arrows or drag | Pan the chart. **V** follows the ship |
-| + / − or wheel | Zoom the chart or change the scope range |
-| T / C / H / K | PLOT waypoints / COURSE to one point / STOP / KEEP flying through the last point |
-| Q | COAST: cut main thrust and drift |
-| R / F | Radar on or off / next radar channel |
-| N / X | Moving-target filter / transponder replies |
-| J / G / Z | Jammer / false radar targets / one chaff-and-flare kit |
-| 1 / 2 / Space | Fire tube 1 or 2 / fire every ready tube |
-| E / L / O | Clear stale contacts / hide rocks, debris and decoys / lines to task markers |
-| M / B / P / I / U | SETTINGS: flight dynamics, mass law, autopilot, integrator, simulation step |
+| Blue ○ / white △ | Friendly / neutral |
+| Red ◇ / grey □ | Enemy or attacker / unknown |
+| Bare × | Predicted position (**DR**) or last known position (**DATUM**) |
+| One slash through a ship | **MIA** means the ship went silent after a hit and shows no drive plume. |
+| Two slashes through a ship | **KIA** means destruction was confirmed. |
+| Dashed ring and crosshair | PURSUE hold range and approach point. Amber previews the order. White shows the active order. |
 
-## Reading the plot
+**IFF** shows allegiance. A question mark means the assessment is tentative. **HOSTILE** flags an attributed attack. **RV EST** means the bridge inferred radial speed from the contact’s motion.
 
-**PURSUE** closes to 1,000 km or holds the current distance if already closer. Right-clicking the same contact again keeps your chosen range. To change it, select the contact and press **PURSUE**. The dashed ring follows the contact estimate. The crosshair marks the nearest point on that ring. Amber shows a draft and white shows the order in force. M8 matches the contact's velocity and coasts on station. The minimum covers the largest fragment radius aboard. If only a bearing or a search area (DATUM) remains, the ship coasts until the next fix. Losing the track ends pursuit.
+**LCD** shows how well you hold the contact. **TEN** is an unconfirmed return. **BRG** gives direction only. **ACQ** gives a first position. **TRK** means a steady track. In **PSV** the bearing is still live and the range is estimated. **LOST** means the estimate has expired.
 
-| Symbol | Meaning |
-|---|---|
-| Blue circle | Friend |
-| Red diamond | Enemy, or a contact that attacked |
-| White triangle | Neutral |
-| Grey square | Unknown |
-| Thin outline / strong outline | ACQ, a new acquisition / TRK, a track with a motion vector |
-| Slashed symbol / cross | MIA, contact lost / KIA, confirmed destroyed |
-
-A question mark, as in **ENEMY?**, marks a tentative assessment. **HOSTILE** means the contact has attacked. Yellow RWR bearings warn that you are tracked; red ones mean illumination or an active seeker.
-
-A ship identifies itself as type, pennant and rank: **FS F11 III** is a corvette, ship 11 in group F, rank III by mass. **SETTINGS → KEY PARAMETERS** compares the eight active designs: the Burevestnik corvette, Swift patrol boat, Raven and Raven II patrol ships, Resolute frigate, Herald light cruiser, Pelican merchant and Verny auxiliary.
+Watch the warning lamps. **SIGNAL** means a radar has swept you, **LOCK** means it is tracking you and **LAUNCH** warns that a torpedo is being guided at you. **PDS** lights when your own point defence fires.
 
 ## Build and run
 
@@ -88,7 +108,7 @@ npm run preview    # Serve the production build
 npm run release    # Full tests, lint, build and the itch.io ZIP
 ```
 
-Every page load generates a new sector. COMM and the loss screen show its seed; add `?seed=N` to the game URL to replay it. **Flight Lab** (`npm run lab`) compares autopilots on the same hull and route. The [test guide](tests/README.md) explains the fast and nightly suites, and the [enum guide](src/ENUMS.md) indexes the domain definitions.
+Every page load generates a new sector. SETTINGS and the loss screen show its seed. COPY LINK in SETTINGS gives an address that opens the same sector, or add `?seed=N` to the game URL. SETTINGS also holds the GREEN and AMBER palettes and a switch for each screen effect. 
 
 ## Release and credits
 

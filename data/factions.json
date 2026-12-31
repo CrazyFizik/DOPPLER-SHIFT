@@ -1,0 +1,11 @@
+{
+  "note": "Official names of the setting's factions, as the game shows them. The key is the faction's concept name (eFaction), fixed in code and documents; the names may change. adjective qualifies fleets, ports and freight; label tags the faction on bridge controls; prefix stands before the name of a commissioned warship.",
+  "factions": {
+    "independent": { "name": "Independent", "adjective": "independent", "label": "INDEP", "prefix": "" },
+    "solarEmpire": { "name": "Earth", "adjective": "Earth", "label": "EARTH", "prefix": "ANS" },
+    "martianRepublic": { "name": "Martian Republic", "adjective": "Martian", "label": "MARS", "prefix": "" },
+    "tradeUnion": { "name": "Union of the Long Haul", "adjective": "Union", "label": "UNION", "prefix": "" },
+    "venusTechnate": { "name": "Technate of Venus", "adjective": "Venusian", "label": "VENUS", "prefix": "" },
+    "spacePirates": { "name": "Pirates", "adjective": "pirate", "label": "PIRATE", "prefix": "" }
+  }
+}

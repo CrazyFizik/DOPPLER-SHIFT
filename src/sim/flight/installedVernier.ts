@@ -1,6 +1,7 @@
-import { atGoal, tolerances, ZERO, type Goal } from './flightPilot';
+import { atGoal, ZERO, type Goal } from './flightPilot';
 import { limitCommand, type CruiseLeg } from './speedLimit';
-import { add, length, scale } from '../vec';
+import { length, scale } from '../vec';
+import { TerminalImpulse } from './TerminalImpulse';
 import type { HullState, HullStep } from './hull';
 import { ConstantMassVernier, VariableMassVernier, RCS_CHANNEL_SHARE, type VernierModel, type VernierCommand } from './vernier/dynamics';
 
@@ -73,11 +74,7 @@ export class VernierFlight {
         const next = drive.step(s, { accel, dampRotation: true }, dt).state;
         const authority = Math.max(drive.accelNow(s.propellant), drive.rcsAccelNow(s.propellant),
           drive.accelNow(next.propellant), drive.rcsAccelNow(next.propellant));
-        let moved = goal;
-        if (goal.vel) {
-          moved = { ...goal, pos: add(goal.pos, scale(goal.vel, dt)) };
-        }
-        return atGoal({ ...next, accel: authority }, moved, dt);
+        return TerminalImpulse.Reaches({ ...next, accel: authority }, goal, dt);
       },
     };
   }
@@ -86,8 +83,9 @@ export class VernierFlight {
     // Keep the arrival resolution meaningful when the last impulse empties the tank.
     const ratings = this.propulsion.ratings;
     const mass = this.propulsion.massOf(s.propellant);
-    const accel = (ratings.thrust + ratings.rcsThrust * RCS_CHANNEL_SHARE) / (1000 * mass);
-    return length(s.vel) <= tolerances({ ...s, accel }, { pos: s.pos }, dt).vel;
+    const accel = Math.min(ratings.thrust / (1000 * mass), ratings.accelLimit ?? Infinity)
+      + ratings.rcsThrust * RCS_CHANNEL_SHARE / (1000 * mass);
+    return atGoal({ ...s, accel, availableDeltaV: this.translationBudget(s) }, { pos: s.pos }, dt);
   }
 
   brake(s: HullState, dt: number): HullStep {
@@ -125,7 +123,9 @@ export class VernierFlight {
       const axialHeading = control && this.propulsion.rcsAccelNow(s.propellant) === 0 ? s.heading : undefined;
       command = limitCommand(control?.command ?? this.pilot.steer(this.view(s), goal, dt), s.vel, dt, control, axialHeading);
     }
-    return this.propulsion.step(s, { ...command, dampRotation: true }, dt);
+    const delivered = this.propulsion.step(s, { ...command, dampRotation: true }, dt);
+    if (this.pilot instanceof VernierBangBangPilot) this.pilot.RecordExit(delivered.state, dt);
+    return delivered;
   }
 
   /** Optimistic upper bound: spend all propellant through the more efficient nozzle. */

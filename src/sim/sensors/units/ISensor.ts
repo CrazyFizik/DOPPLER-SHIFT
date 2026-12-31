@@ -1,5 +1,5 @@
-import type { LookLog } from '../Look';
-import type { SenseContext } from './SenseContext';
+import type { ObservationBuffer } from '../ObservationBuffer';
+import type { ISenseContext } from './ISenseContext';
 
 /**
  * A sensor the CMS runs once a tick. `Observe` writes this tick's looks, detected
@@ -7,5 +7,5 @@ import type { SenseContext } from './SenseContext';
  */
 export interface ISensor
 {
-    Observe(context: SenseContext, time: number, dt: number, log: LookLog): void;
+    Observe(context: ISenseContext, time: number, dt: number, log: ObservationBuffer): void;
 }

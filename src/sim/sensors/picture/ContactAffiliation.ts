@@ -1,44 +1,58 @@
-import { eRelation, eSide, eStandardIdentity } from '../../ship/enums';
-import { eAffiliation } from '../enums';
+import { eSide } from '../../ship/enums';
+import { eStandardIdentity } from '../enums';
 import type { BridgeContact } from './ContactRecord';
 
 export type AffiliationSource = Pick<BridgeContact, 'identity' | 'idSide' | 'sideSure' | 'inert' | 'iff' | 'lastIff'>
     & { readonly hostileAction?: boolean };
 
-/** One assessment for reports, both cards, the plot and the captain. Only Verdict identifies an operator. */
+/** One operator estimate for both cards, the captain and defence. An attack is a separate observation. */
 export class ContactAffiliation
 {
-    public readonly Side?: eAffiliation;
-    public readonly Verdict?: eAffiliation;
-    public readonly Relation: eRelation = eRelation.Unknown;
+    /** Observed operator estimate. A current attack never rewrites the CMS evidence. */
+    public readonly Operator: eStandardIdentity;
+    /** Current tactical reading for the observer, including an attributed attack. */
+    public readonly Tactical: eStandardIdentity;
 
     public constructor(track: AffiliationSource, observer: eSide)
     {
-        if (track.inert) return;
-        const identity = track.identity;
-        // A partial report may contain only a reply. A reviewed track owns its decision even after silence.
-        const reply = identity === undefined ? track.iff ?? track.lastIff : undefined;
-        const side = reply?.side ?? track.idSide;
-        if (identity === eStandardIdentity.Neutral || side === eSide.Neutral)
+        this.Operator = ContactAffiliation.Read(track, observer);
+        this.Tactical = track.hostileAction && this.Operator !== eStandardIdentity.Friend ? eStandardIdentity.Hostile : this.Operator;
+    }
+
+    /** An identification report needs firm operator evidence, even during an attributed attack. */
+    public get Verdict(): eStandardIdentity | undefined { return ContactAffiliation.Confirmed(this.Operator); }
+
+    public static Confirmed(value: eStandardIdentity): eStandardIdentity | undefined
+    {
+        if (value === eStandardIdentity.Friend || value === eStandardIdentity.Neutral || value === eStandardIdentity.Hostile) return value;
+        return undefined;
+    }
+
+    /** Only an authenticated reply establishes a friend. A public statement can identify an opponent. */
+    public static Declared(observer: eSide, operator: eSide, authenticated: boolean): eStandardIdentity
+    {
+        if (operator === observer && observer !== eSide.Neutral && authenticated) return eStandardIdentity.Friend;
+        return ContactAffiliation.Estimate(observer, operator, true);
+    }
+
+    public static Estimate(observer: eSide, operator?: eSide, firm = false): eStandardIdentity
+    {
+        if (operator === undefined) return eStandardIdentity.Unknown;
+        if (operator === eSide.Neutral) return firm ? eStandardIdentity.Neutral : eStandardIdentity.Unknown;
+        if (observer === eSide.Neutral) return eStandardIdentity.Unknown;
+        if (operator === observer) return eStandardIdentity.AssumedFriend;
+        return firm ? eStandardIdentity.Hostile : eStandardIdentity.Suspect;
+    }
+
+    private static Read(track: AffiliationSource, observer: eSide): eStandardIdentity
+    {
+        if (track.inert || track.identity === eStandardIdentity.Pending) return eStandardIdentity.Unknown;
+        if (track.identity === undefined)
         {
-            this.Side = eAffiliation.Neutral;
-            if (identity === eStandardIdentity.Neutral || reply) this.Verdict = this.Side;
+            const reply = track.iff ?? track.lastIff;
+            if (reply) return ContactAffiliation.Declared(observer, reply.side, !reply.publicOnly);
         }
-        else if (identity === eStandardIdentity.Friend || identity === eStandardIdentity.AssumedFriend)
-        {
-            this.Side = eAffiliation.Friend;
-            if (identity === eStandardIdentity.Friend) this.Verdict = this.Side;
-        }
-        else if (side && observer !== eSide.Neutral)
-        {
-            this.Side = side === observer ? eAffiliation.Friend : eAffiliation.Enemy;
-            const confirmed = identity === eStandardIdentity.Hostile && track.sideSure !== false;
-            if (reply && !reply.publicOnly || this.Side === eAffiliation.Enemy && (reply || confirmed)) this.Verdict = this.Side;
-        }
-        // A present, attributed attack permits self-defence. It supplies no flag or permanent report.
-        if (this.Verdict === eAffiliation.Friend) this.Relation = eRelation.Friendly;
-        else if (this.Verdict === eAffiliation.Neutral) this.Relation = eRelation.Neutral;
-        else if (this.Verdict === eAffiliation.Enemy || track.hostileAction) this.Relation = eRelation.Hostile;
-        else if (observer === eSide.Neutral && side) this.Relation = eRelation.Neutral;
+        if (track.identity && track.identity !== eStandardIdentity.Unknown) return track.identity;
+        return ContactAffiliation.Estimate(observer, track.idSide, track.sideSure);
     }
 }

@@ -1,3 +1,4 @@
+import '../../fixtures/coldShips';
 import { bridgeFixture } from '../../fixtures/sensors';
 import { onWatchDuel, stepHunterDuel, contact, DECIDE_TICKS } from '../../fixtures/hunter';
 import { expect, test } from 'vitest';
@@ -7,8 +8,8 @@ import { createEncounter, emptyEnvironment, stepEncounter, TORPEDO_IDS } from '.
 import { createDefaultFlight } from '../../../src/sim/ship/flightState';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { shipView } from '../../../src/sim/ship/view';
-import { eSide, eStandardIdentity } from '../../../src/sim/ship/enums';
-import { eObjectKind, eTrackSource } from '../../../src/sim/sensors/enums';
+import { eSide } from '../../../src/sim/ship/enums';
+import { eEmitterKind, eStandardIdentity, eObjectKind, eTrackSource } from '../../../src/sim/sensors/enums';
 
 test.each([false, true])('a distant ally firing on the same bearing cannot turn a local contact friendly, chaff %s', cloud =>
 {
@@ -54,7 +55,7 @@ test.each([false, true])('a distant ally firing on the same bearing cannot turn 
         stepEncounter(encounter, 1);
         if (second > fired) expect(local()?.identity).not.toBe(eStandardIdentity.Friend);
     }
-    expect(ally.weapons.totalLaunches).toBe(1);
+    expect(ally.Wcs.TotalLaunches).toBe(1);
     expect(local()?.nContacts).toBe(1);
     expect(local()?.iff ?? null).toBeNull();
     if (!cloud) expect(local()?.hull?.pennant).toBe('P22');
@@ -67,11 +68,11 @@ test('a distant launch cannot create an observation, position or pennant for a s
   observer.helm.s.pos = { x: 40_000, y: 0 };
   shooter.transponder.Switch(false);
   // Supply the launcher's own passive observation. The other ship still sees no emitter.
-  bridgeFixture(shooter).tracks = [contact(14, { key: 2, pos: { x: 4000, y: 0 }, sources: [eTrackSource.Esm] })];
+  bridgeFixture(shooter).tracks = [contact(14, { key: 2, pos: { x: 4000, y: 0 }, emitter: eEmitterKind.Radar, sources: [eTrackSource.Esm] })];
   const encounter = createEncounter(1, [shooter, observer]);
   applyOrder(shooter, { kind: 'launch', track: 14 });
   for (let i = 0; i < 125 / SIM_DT; i++) stepEncounter(encounter, SIM_DT);
-  expect(shooter.weapons.totalLaunches).toBe(1);
+  expect(shooter.Wcs.TotalLaunches).toBe(1);
   const tracks = observer.sensors.contacts.Records;
   expect(tracks.some(t => t.key === shooter.id)).toBe(false);
   expect(tracks.filter(t => t.key >= TORPEDO_IDS).every(t => !t.iff && !t.lastIff)).toBe(true);

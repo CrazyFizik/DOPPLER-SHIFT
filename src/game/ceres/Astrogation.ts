@@ -59,7 +59,7 @@ export class Astrogation
     public get CanConfirm(): boolean
     {
         const ship = this._run.duel.player;
-        return !!this._pending && !this._pending.some(mark => this.Stale(mark)) && !this._run.over && !ship.weapons.destroyed
+        return !!this._pending && !this._pending.some(mark => this.Stale(mark)) && !this._run.over && !ship.Destroyed
             && powerAvailable(ship.units) && ship.units.flight.computer.effectiveness() >= 1;
     }
 
@@ -77,8 +77,8 @@ export class Astrogation
     {
         const post = this._run.ceres.AlliedOrders.find(o => o.Id === id);
         if (!post) return false;
-        const unit = post.Unit ? post.Unit.Call + ' · ' + post.Unit.Roster + ' / ' : '';
-        this._selected = { Point: { ...post.Offer.Point }, Label: '№' + id + ' ' + unit + post.Title, Order: null,
+        const unit = post.Unit ? post.Unit.Call + ' / ' + post.Unit.Roster + ' / ' : '';
+        this._selected = { Point: { ...post.Offer.Point }, Label: 'ORDER ' + id + ' ' + unit + post.Title, Order: null,
             Port: post.Duty === eDuty.Return ? post.Offer.Port : null, Post: id };
         return true;
     }
@@ -139,7 +139,7 @@ export class Astrogation
     public Undo(): void { this._plan.pop(); }
     public Clear(): void { this._plan.length = 0; }
 
-    /** A direct COMM handoff must neither include nor erase a separate ASTRO plan. */
+    /** A direct COM handoff must neither include nor erase a separate MAP plan. */
     /** The order's checkpoints come first, then its destination. */
     public TransferOrder(): void
     {
@@ -199,6 +199,7 @@ export class Astrogation
         const time = encounterTime(this._run.duel.encounter);
         const flight = helm.flight;
         const bp = this._run.duel.player.blueprint;
+        const ceiling = Passage.Ceiling(bp);
         const reserve = CERES.reserveMargin * flight.propulsion.deltaVLeft(helm.s.propellant);
         const orbits = marks.map(mark => chart.Orbits.find(o => o.Base === mark.Port));
         let points = marks.map(mark => mark.Point);
@@ -208,7 +209,7 @@ export class Astrogation
         let delta = 0;
         for (let pass = 0; pass < 6; pass++)
         {
-            const route = createRoute(helm.s.pos, points);
+            const route = createRoute(helm.s.pos, points, ceiling);
             let state = { ...helm.s };
             seconds = distance = delta = 0;
             let settled = true;
@@ -222,8 +223,7 @@ export class Astrogation
                 const speed = Math.hypot(state.vel.x, state.vel.y);
                 const fuel = state.propellant / bp.propellant.capacity_t;
                 const certified = Number.isFinite(estimate.ticks) && Number.isFinite(estimate.deltaV);
-                // A leg the fastest transfer would fly above the level ceiling is flown at it (speedLimit.ts).
-                const ceiling = Passage.Ceiling;
+                // A leg the fastest transfer would fly above the cruise speed is flown at it (speedLimit.ts).
                 const capped = view.accel > 0 && Math.sqrt(view.accel * d) > ceiling;
                 seconds += capped ? Math.ceil(d / ceiling + (ceiling + speed) / view.accel)
                     : certified ? estimate.ticks * helm.dt

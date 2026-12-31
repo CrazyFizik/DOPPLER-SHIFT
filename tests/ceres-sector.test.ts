@@ -19,15 +19,15 @@ describe('Ceres opening', () => {
     const run = runAt(7);
     const ships = run.duel.encounter.ships;
     expect(ships.filter(s => s.identity.side === eSide.Neutral).length).toBeGreaterThanOrEqual(2);
-    expect(run.imperial.groups.filter(g => g.members.length === 1).length).toBeGreaterThanOrEqual(2);
+    expect(run.republic.groups.filter(g => g.members.length === 1).length).toBeGreaterThanOrEqual(2);
     // A contracted Swift belongs to commercial traffic. Fleet service applies to commissioned units.
     for (const ship of ships.filter(s => s.blueprint.service === eService.Formation)) {
       if (ship.identity.side === eSide.Neutral) {
         expect(ship.blueprint).toBe(SHIPS.swift);
-        expect(run.imperial.groupOf(ship.id) ?? run.command.groupOf(ship.id)).toBeUndefined();
+        expect(run.republic.groupOf(ship.id) ?? run.command.groupOf(ship.id)).toBeUndefined();
         continue;
       }
-      const command = ship.identity.side === eSide.Blue ? run.imperial : run.command;
+      const command = ship.identity.side === eSide.Blue ? run.republic : run.command;
       expect(command.groupOf(ship.id)?.members.length).toBeGreaterThan(1);
     }
     expect(run.orders).toHaveLength(0);
@@ -42,7 +42,7 @@ describe('Ceres opening', () => {
       const home = run.map.bases[eCeresPort.Crown].pos;
       const away = red.filter(s => {
         const g = run.command.groupOf(s.id)!;
-        return g.template === eGroupTemplate.EscortGroup && run.ceres.Royal.Order(g.id)?.Duty === eDuty.Ambush
+        return g.template === eGroupTemplate.EscortGroup && run.ceres.Empire.Order(g.id)?.Duty === eDuty.Ambush
           && distance(s.helm.s.pos, home) > 50_000;
       });
       expect(away).toHaveLength(3);

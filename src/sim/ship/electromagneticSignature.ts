@@ -1,17 +1,17 @@
 import profiles from '../../../data/emSignatures.json';
 import type { ShipBlueprint } from '../blueprints';
 import { checkShape, dataError, freezeData } from '../data';
-import { emittedParams, fingerprintOf, type Emission } from '../sensors/emission';
+import { Emission, type IEmission } from '../sensors/signals/Emission';
 import { eEmitterKind } from '../sensors/enums';
-import { esmPowerOfEirp } from '../sensors/radarEquation';
-import type { Transmission } from '../sensors/signature';
+import { RadarEquation } from '../sensors/radar/RadarEquation';
+import type { ITransmission } from '../sensors/signals/Signature';
 import { HULL_LAYOUTS, type InstallationId } from './equipment';
 import type { SpaceShip } from './spaceShip';
-import { allUnits } from './units';
+import type { SubSystem } from './subsystem';
 import { CommsTerminal } from '../comms/CommsTerminal';
 import { ChannelPlan } from '../sensors/ChannelPlan';
 
-/** One unintentional tone a fitted model leaks, as effective radiated power in watts (radarEquation.esmPowerOfEirp). */
+/** One unintentional tone a fitted model leaks, as effective radiated power in watts (RadarEquation.EsmPowerOfEirp). */
 export interface EquipmentLine {
   band_GHz: number;
   /** Online electronics leakage, W EIRP, independent of deliberate transmitter state. */
@@ -21,6 +21,7 @@ export interface EquipmentLine {
 }
 
 const catalogue: Readonly<Record<string, Readonly<Record<string, readonly EquipmentLine[]>>>> = freezeData(profiles);
+const candidates = Array.from({ length: ChannelPlan.Channels }, () => [] as { slot: string; model: string }[]);
 for (const [slot, models] of Object.entries(catalogue)) {
   for (const [model, lines] of Object.entries(models)) {
     if (!Array.isArray(lines)) dataError('emSignatures.json', `${slot}.${model}`, 'expected a line array');
@@ -31,8 +32,18 @@ for (const [slot, models] of Object.entries(catalogue)) {
         dataError('emSignatures.json', `${slot}.${model}`, 'expected a positive frequency and non-negative leakage powers');
       }
       if (!ChannelPlan.OnCentre(line.band_GHz)) dataError('emSignatures.json', `${slot}.${model}.${index}`, 'expected a line on an ESM channel centre (ChannelPlan)');
+      if (line.eirp_W > 0 || line.thrustEirp_W > 0)
+        candidates[ChannelPlan.ChannelOf(line.band_GHz)].push({ slot, model });
     }
   }
+}
+
+freezeData(candidates);
+
+/** All equipment profiles compatible with this measured channel. No knowledge of the fitted ship. */
+export function equipmentCandidates(carrier_GHz: number): readonly { readonly slot: string; readonly model: string }[] {
+  if (!(carrier_GHz >= ChannelPlan.Low_GHz && carrier_GHz <= ChannelPlan.High_GHz)) return [];
+  return candidates[ChannelPlan.ChannelOf(carrier_GHz)];
 }
 
 /** Every fitted model has an explicit profile, including empty profiles for passive structures. */
@@ -48,7 +59,7 @@ export function designLines(bp: ShipBlueprint): readonly EquipmentLine[] {
   const fitted = HULL_LAYOUTS[bp.layout];
   const selected: Partial<Record<InstallationId, string>> = {
     mainEngine: bp.thruster.engine.id, radar: bp.radar.id, fireControl: bp.radar.fireControl.id,
-    ew: bp.ew.id, pds: bp.pds.id,
+    ew: bp.ew.id, pds: bp.pds.id, cmee: bp.cmee.id,
   };
   const result = Object.values(fitted).flatMap((installation) =>
     equipmentLines(installation.installationId, selected[installation.installationId] ?? installation.model!));
@@ -62,10 +73,10 @@ export function commsModelOf(bp: ShipBlueprint): string | undefined {
   return Object.values(HULL_LAYOUTS[bp.layout]).find((installation) => installation.installationId === 'comms')?.model;
 }
 
-const nominal = new WeakMap<ShipBlueprint, readonly Readonly<Emission>[]>();
-const nominalLines = new WeakMap<EquipmentLine, Readonly<Emission>>();
+const nominal = new WeakMap<ShipBlueprint, readonly Readonly<IEmission>[]>();
+const nominalLines = new WeakMap<EquipmentLine, Readonly<IEmission>>();
 /** One immutable catalogue model per installed tone, shared by every blueprint that fits it. */
-function nominalEmission(line: EquipmentLine): Readonly<Emission> {
+function nominalEmission(line: EquipmentLine): Readonly<IEmission> {
   let model = nominalLines.get(line);
   if (!model) {
     model = Object.freeze({ band_GHz: line.band_GHz, prf_kHz: 0, pulse_us: 0, draw_MW: 0 });
@@ -75,42 +86,44 @@ function nominalEmission(line: EquipmentLine): Readonly<Emission> {
 }
 
 /** Immutable nominal tones for classification; no hull identity or manufacturing fingerprint. */
-export function equipmentEmissions(bp: ShipBlueprint): readonly Readonly<Emission>[] {
+export function equipmentEmissions(bp: ShipBlueprint): readonly Readonly<IEmission>[] {
   const cached = nominal.get(bp);
   if (cached) return cached;
-  const result: readonly Readonly<Emission>[] = Object.freeze(designLines(bp).map(nominalEmission));
+  const result: readonly Readonly<IEmission>[] = Object.freeze(designLines(bp).map(nominalEmission));
   nominal.set(bp, result);
   return result;
 }
 
-type InstalledLine = { unit: ReturnType<typeof allUnits>[number]; line: EquipmentLine; params: Transmission['params'] };
+type InstalledLine = { unit: SubSystem; line: EquipmentLine; params: ITransmission['params'] };
 const installed = new WeakMap<SpaceShip, readonly InstalledLine[]>();
 
 /**
  * Weak module leakage, inspired by the component spectrum in Objects in Space. Values are our
- * own game parameters. Distinctive tones carry about 1,000–1,500 km on a healthy
- * reference receiver. The rest mostly overlap or require shorter distances.
+ * own game parameters, kept small against the load behind them: an idle radar, fire-control or EW
+ * set leaks at most a thousandth of its hotel load, an idle drive a ten-thousandth of the plant's
+ * rating. A healthy reference receiver hears an idle drive or the plant to about 700–1,400 km and
+ * the electronics to about 40–300 km, so designs that share a drive part only at close range.
  * Switching a unit off or losing its power removes its lines. Passive receivers are not radars;
  * these tiny local-oscillator leaks supply no illumination to passive coherent location.
  */
-export function equipmentTransmissions(ship: SpaceShip): Transmission[] {
-  if (ship.weapons.destroyed) return [];
+export function equipmentTransmissions(ship: SpaceShip): ITransmission[] {
+  if (ship.Destroyed) return [];
   let lines = installed.get(ship);
   if (!lines) {
     // The comms terminal's leak lies on the net it is tuned to, so it comes from the unit, not the catalogue.
-    lines = allUnits(ship.units).flatMap((unit) => [...equipmentLines(unit.spec.installationId, unit.spec.modelId),
+    lines = ship.units.index.all.flatMap((unit) => [...equipmentLines(unit.spec.installationId, unit.spec.modelId),
       ...(unit instanceof CommsTerminal ? unit.LeakLines() : [])]
-      .map((line, index) => ({ unit, line, params: emittedParams({ band_GHz: line.band_GHz,
-        prf_kHz: 0, pulse_us: 0, draw_MW: 0 }, fingerprintOf(
+      .map((line, index) => ({ unit, line, params: Emission.Transmit({ band_GHz: line.band_GHz,
+        prf_kHz: 0, pulse_us: 0, draw_MW: 0 }, Emission.Fingerprint(
         `${ship.identity.side}:${ship.identity.pennant}:${ship.identity.name}`, `${unit.spec.installationId}:${index}`)) })));
     installed.set(ship, lines);
   }
-  const out: Transmission[] = [];
+  const out: ITransmission[] = [];
   for (const { unit, line, params } of lines) {
     const effectiveness = unit.effectiveness();
     // Applied thrust already includes engine damage; do not apply that derating twice.
     const eirp = effectiveness * line.eirp_W + (effectiveness > 0 ? line.thrustEirp_W * ship.helm.thrust : 0);
-    if (eirp > 0) out.push({ kind: eEmitterKind.Equipment, power: esmPowerOfEirp(eirp, line.band_GHz), params });
+    if (eirp > 0) out.push({ kind: eEmitterKind.Equipment, power: RadarEquation.EsmPowerOfEirp(eirp, line.band_GHz), params });
   }
   return out;
 }

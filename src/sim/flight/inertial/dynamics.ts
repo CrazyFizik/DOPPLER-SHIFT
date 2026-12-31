@@ -5,7 +5,7 @@ import { resolveInertialActuation, type InertialCommand } from './actuator';
 import { stepInertialPhysics, type InertialState } from './physics';
 import { DEFAULT_INTEGRATION_METHOD } from '../../physics/integrator';
 
-import type { VectorView } from '../flightPilot';
+import type { Goal, VectorView } from '../flightPilot';
 import type { eIntegrationMethod } from '../../physics/enums';
 
 export type { InertialCommand } from './actuator';
@@ -13,6 +13,8 @@ export type { InertialState } from './physics';
 
 /** Propulsion and attitude authority at the start of this tick. */
 export interface InertialView extends VectorView {
+  /** Test a terminal impulse through the installed actuator at this entry bearing. */
+  reachesInOneTick?: (accel: InertialCommand['accel'], goal: Goal, dt: number) => boolean;
   heading: number;
   angVel: number;
   turnRate: number;
@@ -35,6 +37,8 @@ export interface InertialRatings {
   maxTorque: number;
   /** rad/s, commanded slew rate limit */
   maxTurnRate: number;
+  /** km/s². Commanded ceiling on main-drive acceleration; the drive's capability stays in `thrust`. */
+  accelLimit?: number;
 }
 
 /** M5 adds angular momentum to the axial engine. A bounded torque and rate determine when
@@ -69,7 +73,7 @@ export class ConstantMassInertial extends FlightModel<InertialState, InertialCom
     if (propellant <= 0) {
       return 0;
     }
-    return this.ratings.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.ratings.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -82,7 +86,8 @@ export class ConstantMassInertial extends FlightModel<InertialState, InertialCom
 
   step(state: InertialState, command: InertialCommand, dt: number): FlightStep<InertialState> {
     const limits = { accel: this.angularAccelNow(state.propellant), rate: this.maxTurnRate, positionWeight: 1 };
-    return stepInertial(state, command, dt, limits, this.fullFlow, this.massLaw, this.ratings.exhaustVelocity, false, this.integrationMethod);
+    const flowLimit = Math.min(this.fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.ratings.exhaustVelocity);
+    return stepInertial(state, command, dt, limits, this.fullFlow, flowLimit, this.massLaw, this.ratings.exhaustVelocity, false, this.integrationMethod);
   }
 }
 
@@ -119,7 +124,7 @@ export class VariableMassInertial extends FlightModel<InertialState, InertialCom
     if (propellant <= 0) {
       return 0;
     }
-    return this.ratings.thrust / this.massOf(propellant) / 1000;
+    return Math.min(this.ratings.thrust / this.massOf(propellant) / 1000, this.ratings.accelLimit ?? Infinity);
   }
 
   deltaVLeft(propellant: number): number {
@@ -134,18 +139,20 @@ export class VariableMassInertial extends FlightModel<InertialState, InertialCom
     // Command constant angular acceleration over a tick using the starting inertia.
     // Required torque can only fall as the tank drains. Expelled mass carries its share of spin.
     const limits = { accel: this.angularAccelNow(state.propellant), rate: this.maxTurnRate, positionWeight: 1 };
-    return stepInertial(state, command, dt, limits, this.fullFlow, this.massLaw, this.ratings.exhaustVelocity, true, this.integrationMethod);
+    // The acceleration ceiling caps the flow at the entry mass.
+    const flowLimit = Math.min(this.fullFlow, (this.ratings.accelLimit ?? Infinity) * this.massOf(state.propellant) / this.ratings.exhaustVelocity);
+    return stepInertial(state, command, dt, limits, this.fullFlow, flowLimit, this.massLaw, this.ratings.exhaustVelocity, true, this.integrationMethod);
   }
 }
 
 /** Compatibility composition for existing callers: resolve the requested command, then
  * integrate only the resulting physical inputs. Neither layer calls the other in reverse. */
 function stepInertial(
-  state: InertialState, command: InertialCommand, dt: number, limits: AttitudeLimits, fullFlow: number, massLaw: MassLaw,
+  state: InertialState, command: InertialCommand, dt: number, limits: AttitudeLimits, fullFlow: number, flowLimit: number, massLaw: MassLaw,
   exhaustVelocity: number, variableMass: boolean, method: eIntegrationMethod,
 ): FlightStep<InertialState> {
   const parameters = { mass: massLaw.massOf(state.propellant), exhaustVelocity, variableMass };
-  const resolved = resolveInertialActuation(state, command, dt, limits, fullFlow, parameters);
+  const resolved = resolveInertialActuation(state, command, dt, limits, flowLimit, parameters);
   const result = stepInertialPhysics(state, resolved.actuation, dt, parameters, method);
   let throttle = 0;
   if (result.usedFuel > 0) {

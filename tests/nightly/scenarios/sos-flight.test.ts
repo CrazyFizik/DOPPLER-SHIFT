@@ -31,7 +31,8 @@ test('from 57,838 km the physical rescue pilot catches F11 before the inbound pa
     expect(tug.Ship.helm.s.propellant).toBeGreaterThan(0);
     expect(caller.s.propellant).toBe(0);
     stepSectorRun(run);
-    expect(caller.s.propellant).toBe(820);
+    expect(run.propellantCapacity).toBeGreaterThan(0);
+    expect(caller.s.propellant).toBe(run.propellantCapacity);
     expect(run.sos).toBeNull();
 });
 

@@ -31,15 +31,15 @@ it('requires actual time on station AND a dispatch, then chooses a new job in th
   expect(sector.Current.Id).not.toBe(current.Id);
   expect(run.over).toBe(false);
   expect(run.score).toBe(posted.reward);
-  expect(sector.Imperial.Control(current.Offer.Port, current.Watch + 2)).toBe(1);
+  expect(sector.Republic.Control(current.Offer.Port, current.Watch + 2)).toBe(1);
 });
 
 it('uses a lighter reserve TG and an independent Resolute within the lost groupâ€™s budget', () => {
   const run = createCeresRun(undefined, 9);
   const { ceres, command } = run;
-  const ships = run.duel.encounter.ships;
+  const opening = run.duel.encounter.ships;
   const original = command.groups.find(g => g.members.length === 1)!.leader;
-  const independent = () => ships.filter(s => s.id !== original && !s.weapons.destroyed && s.blueprint === SHIPS.sentinel
+  const independent = () => run.duel.encounter.ships.filter(s => s.id !== original && !s.Destroyed && s.blueprint === SHIPS.sentinel
     && command.groupOf(s.id)?.members.length === 1);
   const tg = command.groups.find(g => g.template === eGroupTemplate.TacticalGroup)!;
   const reserve = ceres.Moored(eSide.Red);
@@ -48,13 +48,16 @@ it('uses a lighter reserve TG and an independent Resolute within the lost groupâ
   expect(spare).toHaveLength(3);
   expect(tg.members).toHaveLength(5);
   const balance = ceres.Market.Balance(eSide.Red);
-  for (const id of tg.members) shipLost(run.duel.encounter, ships.find(s => s.id === id)!, eShipLoss.Derelict, 1);
+  for (const id of tg.members) shipLost(run.duel.encounter, opening.find(s => s.id === id)!, eShipLoss.Derelict, 1);
   ceres.Update(1);
   ceres.Update(CERES.review);
   expect(independent()).toHaveLength(0);
   expect(ceres.Market.Balance(eSide.Red)).toBe(balance);
   ceres.Update(CERES.replacementDelay + 1);
   expect(command.groupOf(spare[0].id)?.members).toEqual(spare.map(s => s.id));
+  expect(run.duel.encounter.FindShip(frigate.id)).toBe(frigate);
+  expect(run.duel.encounter.ships).toContain(frigate);
+  expect(opening).not.toContain(frigate);
   expect(independent().map(s => s.id)).toEqual([frigate.id]);
   expect(independent()[0]).toBe(frigate);
   expect(ceres.Market.Balance(eSide.Red)).toBe(balance - 4 * CERES.serviceCost);

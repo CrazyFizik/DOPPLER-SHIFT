@@ -44,25 +44,29 @@ it('diverts only a live, verified cargo from the local picture without replacing
   for (let i = 0; i < 60 && !c.CanDivert(v.Id); i++) stepSectorRun(run);
   expect(c.Certificate(v.Id)).toBe(eSide.Red);
   expect(c.CanDivert(v.Id)).toBe(true);
+  // The carrier kept moving while the radar confirmed it; close the range again before the call.
+  const q = carrier.helm.s.pos;
+  run.duel.player.helm.s.pos = { x: q.x + 1_000, y: q.y + 500 };
   // The local escort can refuse diversion. Its assignment does not give the player a hidden position report.
   const escort = run.command.groups.find(g => g.template === eGroupTemplate.EscortGroup)!;
-  expect(c.Royal.Order(escort.id)?.Offer.Voyage).toBe(v.Id);
+  expect(c.Empire.Order(escort.id)?.Offer.Voyage).toBe(v.Id);
   expect(c.Divert(v.Id)).toBe(false);
   expect(c.Market.Voyages).toContain(v);
-  for (const id of escort.members) {
-    const guard = run.duel.encounter.ships.find(s => s.id === id)!;
-    guard.helm.s.pos = { x: carrier.helm.s.pos.x + CERES.rendezvous * 2, y: carrier.helm.s.pos.y };
+  // Clear every Red warship from the carrier: the faster carrier now passes a garrison, which covers it too.
+  for (const guard of run.duel.encounter.ships.filter(s => s.identity.side === eSide.Red)) {
+    if (Math.hypot(guard.helm.s.pos.x - carrier.helm.s.pos.x, guard.helm.s.pos.y - carrier.helm.s.pos.y) <= CERES.rendezvous
+      || escort.members.includes(guard.id)) guard.helm.s.pos = { x: carrier.helm.s.pos.x + CERES.rendezvous * 2, y: carrier.helm.s.pos.y };
   }
   expect(c.Divert(v.Id)).toBe(true);
   expect(c.Divert(v.Id)).toBe(false);
   expect(c.Certificate(v.Id)).toBeNull();
   expect(c.Market.Danger(v.To, 61)).toBe(true);
   expect(c.Market.Lost).toBe(1);
-  expect(carrier.weapons.destroyed).toBe(false);
+  expect(carrier.Destroyed).toBe(false);
   stepSectorRun(run);
   expect(c.Current).toBe(order);
-  expect(c.Royal.Order(escort.id)?.Duty).toBe(eDuty.Return);
-  expect(c.Royal.Commitment(61)).toBeGreaterThan(c.Imperial.Commitment(61));
+  expect(c.Empire.Order(escort.id)?.Duty).toBe(eDuty.Return);
+  expect(c.Empire.Commitment(61)).toBeGreaterThan(c.Republic.Commitment(61));
 });
 
 it('charges the same lot and credits for emergency replenishment, even with no private net', () => {
@@ -78,7 +82,7 @@ it('charges the same lot and credits for emergency replenishment, even with no p
   sendSos(run);
   expect(ship.beacon.On).toBe(true);
   const answer = run.sos!.reply_s;
-  run.duel.encounter.timeTicks = Math.floor(answer) * 60;
+  run.duel.encounter.RestoreClock(Math.floor(answer) * 60);
   stepSectorRun(run);
   expect(run.sos!.launched).toBe(true);
   expect(c.Market.Stock(eCeresPort.Khiva)).toBe(before - 1);
@@ -97,13 +101,13 @@ it('queues a distress call without credit and launches once from a stocked frien
   player.helm.s.propellant = 0;
   Market.Pay(eSide.Blue, Market.Balance(eSide.Blue));
   sendSos(run);
-  run.duel.encounter.timeTicks = Math.floor(run.sos!.reply_s) * 60;
+  run.duel.encounter.RestoreClock(Math.floor(run.sos!.reply_s) * 60);
   stepSectorRun(run);
   expect(run.sos!.launched).toBe(false);
   expect(run.tugShipId).toBeNull();
   expect(player.beacon.On).toBe(true);
   expect(Market.Stock(port.id)).toBe(before);
-  run.duel.encounter.timeTicks = CERES.creditPeriod * 60;
+  run.duel.encounter.RestoreClock(CERES.creditPeriod * 60);
   stepSectorRun(run);
   expect(run.sos!.launched).toBe(true);
   expect(run.tug!.Ship.helm.s.pos).toEqual(port.pos);

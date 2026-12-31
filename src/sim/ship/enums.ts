@@ -104,14 +104,78 @@ export enum eHullType {
 /** Licensing of a design. Public yards can sell the same fitted project to any operator. */
 export enum eShipyard {
   Public = 'public',
-  Imperial = 'imperial',
-  Royal = 'royal',
+  /** Martian yards build for the Martian Republic only. */
+  MartianRepublic = 'martianRepublic',
+  /** Earth's yards build for the Solar Empire only. */
+  SolarEmpire = 'solarEmpire',
 }
 
-/** Commissioning navy used to select a project roster, separate from observed contact affiliation. */
-export enum eNavy {
-  Imperial = 'imperial',
-  Royal = 'royal',
+/**
+ * A faction of the setting: the military and political side a ship, a yard or a radio net serves.
+ * Members are the factions' concept names, fixed in code and documents; the game shows each
+ * faction's official name from data/factions.json. Each faction but Independent is the face of
+ * one party. Separate from the encounter side and from observed contact affiliation.
+ */
+export enum eFaction {
+  /** The default, first so that it takes 0 in the C# port: no faction, acting on its own. */
+  Independent = 'independent',
+  /** Earth's formal empire: the face of the BlueParty. */
+  SolarEmpire = 'solarEmpire',
+  /** Mars, on the brink of its war of independence: the face of the RedParty. */
+  MartianRepublic = 'martianRepublic',
+  /** The network union of traders, miners and mercenaries: the face of the GreenParty. */
+  TradeUnion = 'tradeUnion',
+  /** The Technate of Venus, ruled by scientists and engineers: the face of the WhiteParty. Not yet in a scenario. */
+  VenusTechnate = 'venusTechnate',
+  /** Pirates, gangs and revolutionaries: the face of the BlackParty. Not yet in a scenario. */
+  SpacePirates = 'spacePirates',
+}
+
+/** A party of the setting: a group of Earth's elites, named by its colour. */
+export enum eParty {
+  /** Aristocrats: the old aristocracy and its hereditary bureaucracy. Seated on Earth. */
+  BlueParty = 'blueParty',
+  /** The military. Seated on Mars. */
+  RedParty = 'redParty',
+  /** Traders: merchants and craftsmen. Seated on the Moon. */
+  GreenParty = 'greenParty',
+  /** Scientists: research and expeditions. Seated on Venus. */
+  WhiteParty = 'whiteParty',
+  /** Against all: pirates, separatists and anarchists. Unofficial, with no seat in the Senate. */
+  BlackParty = 'blackParty',
+}
+
+/**
+ * A corporation of the setting: a body that builds, hauls, sells or fights. The game shows its
+ * official name and the faction it serves from data/corporations.json. Not yet in a scenario.
+ */
+export enum eCorporation {
+  /** Rent on the mining of fissile ores and rare-earth metals. */
+  VestalTrust = 'vestalTrust',
+  /** Banks and investment funds; the currency and credit of Earth. */
+  SolidusBank = 'solidusBank',
+  /** Land rent: Earth's estates and its orbital slots. */
+  AgerPublicus = 'agerPublicus',
+  /** All the industry of Mars and the administration of its colonists' lives. */
+  MartianCorporation = 'martianCorporation',
+  /** A lunar merchant house: hulls, freighters, banking and insurance. */
+  SeleneGroup = 'seleneGroup',
+  /** The network union: mining craft, tugs, crews and mercenaries. */
+  TradeUnion = 'tradeUnion',
+  /** The largest chartered company: the fuel and chemistry of the Saturn system. */
+  JohnCompany = 'johnCompany',
+  /** A league of self-governing moons of Jupiter and beyond. */
+  RingLeague = 'ringLeague',
+  /** The system's greatest laboratory, on Venus. */
+  LomonosovInstitute = 'lomonosovInstitute',
+  /** The regulated monopoly on interplanetary links. */
+  MaxwellLabs = 'maxwellLabs',
+  /** Optics and infrared sensors. */
+  MuranoOptics = 'muranoOptics',
+  /** The interplanetary scientific body: orbit catalogue, names, quarantine. */
+  ResearchCommittee = 'researchCommittee',
+  /** The pirates' own body, before it splits into clans, gangs and brotherhoods. */
+  SpacePirates = 'spacePirates',
 }
 
 /** Scenario assignments that accept related ship classes; values are stable fleet-roster keys. */
@@ -128,41 +192,12 @@ export enum eCombatSlot {
 
 /** Actual fleet membership. Values also key IFF tuning and faction display tables. */
 export enum eSide {
-  /** Player's Imperial Fleet. */
+  /** The player's side: the Martian Republic at Ceres. */
   Blue = 'blue',
-  /** Opposing Royal Fleet. */
+  /** The opposing side: the Solar Empire at Ceres. */
   Red = 'red',
   /** Civilian traders and other non-belligerents. */
   Neutral = 'neutral',
-}
-
-/** Affiliation relative to an observer, inferred from the evidence on a contact. */
-export enum eRelation {
-  /** Same navy as the observer. */
-  Friendly = 'friendly',
-  /** Opposing navy or contact assessed as a threat. */
-  Hostile = 'hostile',
-  /** A civilian, or a relationship observed by a neutral ship. */
-  Neutral = 'neutral',
-  /** Insufficient affiliation evidence. */
-  Unknown = 'unknown',
-}
-
-/**
- * Standard identity (APP-6 / STANAG 1241), its own axis beside the class. PENDING: not yet
- * evaluated. UNKNOWN: evaluated, nothing to say. ASSUMED FRIEND: the evidence points to our navy,
- * no IFF. FRIEND: a secure IFF reply. NEUTRAL: a trader by firm evidence. SUSPECT: the evidence
- * points to the enemy navy, or an unknown round. The standard HOSTILE is displayed as ENEMY
- * for a confirmed opponent. Active illumination is a separate RWR observation.
- */
-export enum eStandardIdentity {
-  Pending = 'PENDING',
-  Unknown = 'UNKNOWN',
-  AssumedFriend = 'ASSUMED FRIEND',
-  Friend = 'FRIEND',
-  Neutral = 'NEUTRAL',
-  Suspect = 'SUSPECT',
-  Hostile = 'HOSTILE',
 }
 
 /** Functional station responsible for an installed unit; values are blueprint identifiers. */
@@ -249,7 +284,8 @@ export enum eRepairDifficulty
 }
 
 /** Shared electrical interlock. A repairable reactor outage is distinct from destruction. */
-export enum ePowerState {
+export enum ePowerState
+{
   /** Drive reactor and electrical plant are available. */
   On = 'on',
   /** Drive reactor is offline, removing both thrust and electrical supply. */
@@ -259,17 +295,69 @@ export enum ePowerState {
 }
 
 /** Reactor and exhaust cycle of a fitted main drive; these are equipment properties, not observed identification. */
-export enum ePropulsionCycle {
+export enum ePropulsionCycle
+{
   /** Fission heats hydrogen through a solid reactor core. */
-  NuclearSolid = 'nuclear-solid',
+  NuclearSolid = 'nuclear-solid',           // Solid-Core NTR
+  /** Fission heats the propellant through a liquid core. */
+  NuclearLiquid = 'nuclear-liquid',         // Liquid-Core NTR
+  /** Fission heats the propellant through a vapor core. */
+  NuclearVapor = 'nuclear-vapor',           // Vapor-Core NTR
   /** Gaseous fission fuel directly heats hydrogen; some reactor material can escape with the exhaust. */
-  NuclearOpen = 'nuclear-open',
+  NuclearOpen = 'nuclear-open',             // Gas-Core NTR
   /** A contained gas core radiatively heats hydrogen through the lightbulb wall. */
-  NuclearClosed = 'nuclear-closed',
+  NuclearClosed = 'nuclear-closed',         // Gas-Core NTR
   /** A speculative fission chain reaction heats and expels a flowing nuclear salt-water solution. */
-  NuclearSaltWater = 'nuclear-salt-water',
+  NuclearSaltWater = 'nuclear-salt-water',  // NSWR
   /** Fusion products drive a magnetic exhaust, with added reaction mass where specified by the model. */
   Fusion = 'fusion',
+}
+
+/**
+ * Drive class of a fitted engine, as the Atomic Rockets Drive Table codes its engines
+ * (https://projectrho.com/public_html/rocket/engineintro.php#id--The_Drive_Table).
+ * Values are the table's codes verbatim and are stable serialized identifiers.
+ */
+export enum eDriveCode
+{
+    /** Other chemical propellants: metastable and free-radical. */
+    Chem = 'CHEM',
+    /** Liquid chemical propellants. */
+    ChemLiq = 'CHEM LIQ',
+    /** Solid chemical propellant. */
+    ChemSolid = 'CHEM SOLID',
+    /** Electrostatic thrusters: ion, Hall, colloid. */
+    Estat = 'ESTAT',
+    /** Electromagnetic plasma thrusters: MPD, VASIMR. */
+    Emag = 'EMAG',
+    /** Electrothermal thrusters: resistojet, arcjet, microwave. */
+    Etherm = 'ETHERM',
+    /** Beamed or collected power heats the propellant: laser or solar thermal. */
+    Beam = 'BEAM',
+    /** Fission heats the propellant through a solid core. */
+    NtrSolid = 'NTR SOLID',
+    /** Fission heats the propellant through molten fuel. */
+    NtrLiquid = 'NTR LIQUID',
+    /** Fission heats the propellant through fuel vapour. */
+    NtrVapor = 'NTR VAPOR',
+    /** Closed-cycle gas core: fissioning plasma behind a transparent wall. */
+    NtrGasClosed = 'NTR GAS CL',
+    /** Open-cycle gas core, nuclear salt water included: fuel leaves with the exhaust. */
+    NtrGasOpen = 'NTR GAS OP',
+    /** Fission fragments are the exhaust. */
+    NtrFrag = 'NTR FRAG',
+    /** Steady or quasi-steady fusion: magnetic, electrostatic or flow-stabilized pinch confinement. */
+    Fusion = 'FUSION',
+    /** Separate explosions or pulses: nuclear pulse, pulsed pinch and inertial fusion, antimatter-catalysed. */
+    Pulse = 'PULSE',
+    /** Antimatter heats the propellant through a solid core. */
+    AmSolid = 'AM SOLID',
+    /** Antimatter heats a plasma. */
+    AmPlasma = 'AM PLASMA',
+    /** Annihilation products are the exhaust. */
+    AmBeam = 'AM BEAM',
+    /** Any other reaction drive, such as a mass driver. */
+    Other = 'OTHER',
 }
 
 /** Name pools indexed by hull scale and registered mass. */
@@ -282,10 +370,10 @@ export enum eSizeTag {
   HeavyStarCruiser = 'HeavyStarCruiser',
 }
 
-/** Which rendering a fleet uses: transliterated (Imperial) or English (Royal). */
+/** Which rendering a fleet uses: transliterated (Martian Republic) or English (Solar Empire). */
 export enum eNameStyle {
-  /** Imperial rendering from the first member of each catalogue pair. */
+  /** Martian rendering from the first member of each catalogue pair. */
   Transliterated = 'transliterated',
-  /** Royal rendering from the second member of each catalogue pair. */
+  /** Earth rendering from the second member of each catalogue pair. */
   English = 'english',
 }

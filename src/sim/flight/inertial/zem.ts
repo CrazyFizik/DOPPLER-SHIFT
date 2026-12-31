@@ -1,8 +1,9 @@
 import { add, angleOf, dot, length, scale, sub, wrapAngle, type Vec2 } from '../../vec';
+import { arcSwing, pushAt, swingTick, turnAt, type AffineBurn } from '../affineBurn';
 import { clampLength, coastArrivalTicks, copyGoal, deadbeat, FLOAT32_EPSILON, goalFrame, onTrack, sameGoal, tolerances, velocityOnly, ZERO, type Goal, type GoalFrame, type LegEstimate, FlightPilot, atGoal, type VectorView, endpointRouteVelocity } from '../flightPilot';
 import { attitudeCoastTicks, attitudeTracks, attitudeTurnsIn } from '../attitude';
 import { inertialBrakeEstimate, inertialRocketBrake } from './rocketBrake';
-import { fitsOneTick } from '../vector/oneTick';
+import { TerminalImpulse } from '../TerminalImpulse';
 import type { InertialCommand, InertialView } from './dynamics';
 import { inertialAlignsAtEntry, inertialAttitudeLimits, inertialCoastTicks } from './actuator';
 import { ePilotKind } from '../enums';
@@ -44,28 +45,6 @@ function pointing(view: InertialView, a: Vec2, spin: number | undefined, dt: num
   return inertialCoastTicks(view, angleOf(a), spin, dt);
 }
 
-/** The terminal velocity fixes the entire impulse of a single tick. Check its displacement
- * and whether the nose can fire on this tick. The final impulse imposes no tracking spin. */
-function oneTickBurn(view: InertialView, frame: GoalFrame, dt: number): Vec2 | null {
-  const impulse = sub(frame.u, frame.w);
-  const deltaV = length(impulse);
-  if (!(view.accel > 0) || deltaV > (view.availableDeltaV ?? Infinity)) {
-    return null;
-  }
-  let budget = view.availableDeltaV ?? Infinity;
-  const ve = view.exhaustVelocity;
-  if (ve !== undefined) {
-    budget = -ve * Math.expm1(-budget / ve);
-  }
-  if (deltaV > budget || !fitsOneTick(frame, view.accel, dt)) {
-    return null;
-  }
-  if (deltaV > 0 && !inertialAlignsAtEntry(view, angleOf(impulse), undefined, 0, dt)) {
-    return null;
-  }
-  return scale(impulse, 1 / dt);
-}
-
 /** Ticks [from, to) from now in which the drive is dark while the nose turns. */
 interface Gap { from: number; to: number }
 
@@ -80,7 +59,7 @@ interface Gap { from: number; to: number }
  * tick's own spread, so re-planning from any tick of the plan gives back the rest of it and the
  * last ticks never ask for more than planned. For n = 2 it is exactly the two-tick finish.
  */
-interface Profile { c1: Vec2; c2: Vec2; n: number; dt: number; gaps: Gap[] }
+interface Profile extends AffineBurn { gaps: Gap[] }
 
 /** Σ over m' < m of (m' + ½)ʲ for j = 0, 1, 2: the moments of the last m ticks, in units of dt. */
 function tailMoments(m: number): [number, number, number] {
@@ -110,11 +89,6 @@ function solve({ r, w, u }: GoalFrame, n: number, dt: number, gaps: Gap[]): Prof
     c2: scale(sub(scale(zem, m0), scale(zev, m1)), 1 / det),
     n, dt, gaps,
   };
-}
-
-/** The push planned for tick k. */
-function pushAt(p: Profile, k: number): Vec2 {
-  return add(p.c1, scale(p.c2, (p.n - k - 0.5) * p.dt));
 }
 
 /** Burning tick ranges [from, to): the n ticks without the gaps, in order. */
@@ -152,57 +126,6 @@ function gapList(wait: number, inner: Gap | null): Gap[] {
     gaps.push(inner);
   }
   return gaps;
-}
-
-/** How far the planned push turns from tick k to tick k + 1, rad. */
-function turnAt(p: Profile, k: number): number {
-  return wrapAngle(angleOf(pushAt(p, k + 1)) - angleOf(pushAt(p, k)));
-}
-
-/** The tick where the push c₁ + c₂·s is smallest (its direction swings fastest there), within the arc. */
-function swingTick(p: Profile, arc: Gap): number {
-  const b2 = dot(p.c2, p.c2);
-  let s = 0;
-  if (b2 > 0) {
-    s = -dot(p.c1, p.c2) / b2;
-  }
-  return Math.min(arc.to - 1, Math.max(arc.from, Math.round(p.n - 0.5 - s / p.dt)));
-}
-
-/**
- * The fastest swing of the push direction along a burning arc: the largest per-tick turn, and the
- * largest change of that turn between ticks. Along c₁ + c₂·s the direction turns at
- * |c₁×c₂| / |c₁ + c₂·s|², which peaks where the push is smallest, s* = −c₁·c₂/|c₂|²; its rate of
- * change peaks at s* ± m/(√3·|c₂|), m = |c₁ + c₂·s*|. Both are single-peaked about those points,
- * so the ticks next to them (clamped to the arc) hold the largest values.
- */
-function arcSwing(p: Profile, arc: Gap): { turn: number; step: number } {
-  const b2 = dot(p.c2, p.c2);
-  if (arc.to - arc.from < 2 || b2 === 0) {
-    return { turn: 0, step: 0 };
-  }
-  const sStar = -dot(p.c1, p.c2) / b2;
-  const off = length(add(p.c1, scale(p.c2, sStar))) / Math.sqrt(3 * b2);
-  let turn = 0;
-  let step = 0;
-  for (const s of [sStar, sStar - off, sStar + off]) {
-    // Clamped first: a nearly constant push puts s* far beyond the arc (and beyond 2⁵³ ticks, where
-    // a tick counter stops counting).
-    const tick = Math.floor(p.n - 0.5 - s / p.dt);
-    let centre = arc.from;
-    if (Number.isFinite(tick)) {
-      centre = Math.min(arc.to, Math.max(arc.from - 2, tick));
-    }
-    for (let i = centre - 2; i <= centre + 2; i++) {
-      const t = Math.min(arc.to - 2, Math.max(arc.from, i));
-      const here = turnAt(p, t);
-      turn = Math.max(turn, Math.abs(here));
-      if (t + 1 <= arc.to - 2) {
-        step = Math.max(step, Math.abs(turnAt(p, t + 1) - here));
-      }
-    }
-  }
-  return { turn, step };
 }
 
 /** On an affine segment that misses zero the thrust direction turns monotonically.
@@ -770,9 +693,12 @@ export class InertialZemPilot extends FlightPilot<InertialView, InertialCommand>
       this.ticksLeft = 0;
       return { accel: ZERO, dampRotation: true };
     }
-    if (newGoal) {
-      const burn = oneTickBurn(view, k, dt);
+    // A refusal belongs to the previous bearing. A freely spinning body
+    // can gain one usable sample without regaining any steering authority.
+    if (newGoal || !Number.isFinite(this.ticksLeft)) {
+      const burn = TerminalImpulse.Inertial(view, goal, dt);
       if (burn) {
+        this.ticksLeft = 0;
         return { accel: burn };
       }
     }
@@ -928,7 +854,7 @@ export class InertialZemPilot extends FlightPilot<InertialView, InertialCommand>
       return { ticks: 0, deltaV: 0 };
     }
     const k = numericalFrame(view, goal, dt);
-    const single = oneTickBurn(view, k, dt);
+    const single = TerminalImpulse.Inertial(view, goal, dt);
     if (single) {
       return { ticks: 1, deltaV: length(single) * dt };
     }

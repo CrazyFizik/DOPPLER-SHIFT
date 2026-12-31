@@ -1,5 +1,5 @@
 import { dot, fromAngle, length, scale, sub, wrapAngle, type Vec2 } from '../../vec';
-import { attitudeAlignsIn, attitudeCoastTicks, attitudeOnBearing, attitudeStep, type AttitudeLimits } from '../attitude';
+import { attitudeStep } from '../attitude';
 import { roundingBound } from '../flightPilot';
 import type { VernierModel } from './dynamics';
 import { RCS_CHANNEL_SHARE, stepVernierPhysics, type VernierActuation, type VernierState, type VernierStep } from './physics';
@@ -20,28 +20,11 @@ export interface VernierCommand {
   dampRotation?: boolean;
 }
 
-interface AttitudeView { heading: number; angVel: number; angularAccel: number; turnRate: number }
-
-export function vernierAttitudeLimits(view: AttitudeView): AttitudeLimits {
-  return { accel: view.angularAccel, rate: view.turnRate, positionWeight: 1 };
-}
-
-/** SIE samples thrust at entry, before this tick's angular acceleration is applied. */
-export function vernierAlignsAtEntry(view: AttitudeView, target: number, spin: number | undefined, wait: number, dt: number): boolean {
-  const limits = vernierAttitudeLimits(view);
-  if (wait === 0) {
-    return attitudeOnBearing(view.heading, target, limits, dt)
-      && (spin === undefined || Math.abs(view.angVel - spin) <= limits.accel * dt);
-  }
-  return attitudeAlignsIn(view.heading, view.angVel, target, spin, wait - 1, limits, dt);
-}
-
-export function vernierCoastTicks(view: AttitudeView, target: number, spin: number | undefined, dt: number): number {
-  if (vernierAlignsAtEntry(view, target, spin, 0, dt)) {
-    return 0;
-  }
-  return attitudeCoastTicks(view.heading, view.angVel, target, spin, vernierAttitudeLimits(view), dt) + 1;
-}
+export {
+    entryAttitudeLimits as vernierAttitudeLimits,
+    alignsAtEntry as vernierAlignsAtEntry,
+    coastTicksToEntry as vernierCoastTicks,
+} from '../attitude';
 
 /** Radial intersection with the sum of the main-engine segment and the RCS disk. */
 export function directionalAcceleration(direction: Vec2, heading: number, mainAccel: number, rcsAccel: number): number {

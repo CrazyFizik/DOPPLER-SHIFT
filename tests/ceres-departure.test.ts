@@ -20,7 +20,7 @@ it('starts with one departure on the local plot and needs actual outward motion'
   expect(first.Duty).toBe(eDuty.Depart);
   expect(range).toBeLessThan(8_000);
   expect(range).toBeGreaterThan(first.Offer.Radius + CERES.stationRadius);
-  expect(c.Imperial.Order(run.playerGroup.id)).toBe(first);
+  expect(c.Republic.Order(run.playerGroup.id)).toBe(first);
   expect(start.reward).toBe(0);
   for (let t = 1; t < 20; t++) c.Update(t);
   s.pos = { ...gate };
@@ -33,7 +33,7 @@ it('starts with one departure on the local plot and needs actual outward motion'
   expect(start.status).toBe(eMissionStatus.Done);
   expect(c.Current.Duty).toBe(eDuty.Survey);
   expect(c.Completed).toBe(1);
-  expect(c.Imperial.Control(eCeresPort.Khiva, 21)).toBe(0);
+  expect(c.Republic.Control(eCeresPort.Khiva, 21)).toBe(0);
   expect(run.score).toBe(0);
   expect(openMissions(run)).toHaveLength(1);
   expect(c.Radio.History.filter(d => d.Kind === eDispatch.Result && d.Ship === run.duel.player.id)).toHaveLength(1);
@@ -59,7 +59,7 @@ it('retains a departure witnessed in a blackout and never changes the pilot cour
   expect(c.Current.Duty).toBe(eDuty.Survey);
 });
 
-it('drafts the current order alone while keeping the manually plotted ASTRO route', () => {
+it('drafts the current order alone while keeping the manually plotted MAP route', () => {
   const run = createCeresRun(undefined, 2);
   const nav = new Astrogation(run);
   nav.SelectPoint({ x: 271_000, y: 7_000 });
@@ -106,7 +106,7 @@ it('accepts a fresh observation on the assigned road but never an unrelated harb
   ship.helm.s.vel = { x: gate.x / 2000, y: gate.y / 2000 };
   c.Update(1);
   const road = c.Current;
-  const point = c.Royal.Order(run.command.groups[0].id)!.Offer.Point;
+  const point = c.Empire.Order(run.command.groups[0].id)!.Offer.Point;
   const submit = (t: number) => {
     expect(c.Report({ from: ship.id, time: t, pos: point, kind: 'contact', track: 17, uncertainty: 100 })).toBe(true);
     c.Update(t);

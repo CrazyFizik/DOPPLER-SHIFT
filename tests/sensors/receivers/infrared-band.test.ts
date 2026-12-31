@@ -1,16 +1,16 @@
 import { expect, test } from 'vitest';
 import { eSensorUnitKey, eSpectralClass } from '../../../src/sim/sensors/enums';
 import { InfraredBand } from '../../../src/sim/sensors/InfraredBand';
-import { infraredBandOf, SENSOR_UNITS } from '../../../src/sim/sensors/sensorSuite';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { SensorSuite } from '../../../src/sim/sensors/catalog/SensorSuite';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 import { at } from '../../fixtures/sensors';
 import { createRng } from '../../../src/sim/rng';
-import { createIrstMemory, stepInfrared } from '../../../src/sim/sensors/passive';
+import { Irst } from '../../../src/sim/sensors/units/Irst';
 import { LinkMargin } from '../../../src/sim/sensors/LinkMargin';
-import { irstReach_km } from '../../../src/sim/sensors/signature';
+import { Detection } from '../../../src/sim/sensors/signals/Detection';
 import { bodyIntensity } from '../../../src/sim/ship/thermalSignature';
 
-const ir = SENSOR_TUNING.ir;
+const ir = SensorTuning.ir;
 const reference = ir.referenceBand_um;
 const longWave = { Low_um: 8, High_um: 12 };
 
@@ -35,43 +35,51 @@ test('the reference band reads every source as calibrated; a long-wave band favo
     expect(InfraredBand.Response(ir.colorTemperature_K[eSpectralClass.Ntr], { Low_um: 3, High_um: 12 }, reference)).toBeLessThan(1);
 });
 
-test('a 10 km rock in the reference band glows like a 2 MW radiator; brightness grows as its area', () =>
+test('a 10 km rock in the reference band glows like 2 MW at a radiator\'s colour; brightness grows as its area', () =>
 {
-    expect(bodyIntensity(5) / ir.radiator_perMW).toBeCloseTo(2.1, 1);
+    expect(bodyIntensity(5) / ir.body_perMW).toBeCloseTo(2.1, 1);
     expect(bodyIntensity(15) / bodyIntensity(5)).toBeCloseTo(9, 9);
     // A kilometre rock is a hundredth of that: below any receiver's reach in practice.
-    expect(bodyIntensity(0.5) / ir.radiator_perMW).toBeLessThan(0.03);
+    expect(bodyIntensity(0.5) / ir.body_perMW).toBeLessThan(0.03);
 });
 
 test('every IRST model carries its own pass band; the fitted one works in the reference band', () =>
 {
-    const sets = Object.values(SENSOR_UNITS).filter(set => set.role === eSensorUnitKey.Irst);
+    const sets = Object.values(SensorSuite.Models).filter(set => set.role === eSensorUnitKey.Irst);
     expect(sets.length).toBeGreaterThan(1);
-    const widths = new Set(sets.map(set => { const band = infraredBandOf(set); return band.High_um - band.Low_um; }));
+    const widths = new Set(sets.map(set => { const band = SensorSuite.InfraredBand(set); return band.High_um - band.Low_um; }));
     expect(widths.size).toBe(sets.length);
-    expect(infraredBandOf(SENSOR_UNITS.irst)).toEqual(reference);
+    expect(SensorSuite.InfraredBand(SensorSuite.Models.irst)).toEqual(reference);
 });
 
-test('the 90,000 km field includes its rim and discards distant sources before merging in every band', () =>
+test('only the signal limits infrared: no range cuts a source off, in any band', () =>
 {
-    const origin = at(1, -20_000, 0);
-    const rim = at(2, 70_000, 0, { ir: 10_000 });
-    const distant = at(3, 70_001, 0, { ir: 1e7 });
-    expect(ir.maxRange_km).toBe(90_000);
-    expect(irstReach_km(1e7)).toBe(ir.maxRange_km);
-    expect(LinkMargin.Infrared(1e7, ir.maxRange_km + 1, 1)).toBe(0);
-    for (const set of Object.values(SENSOR_UNITS).filter(s => s.role === eSensorUnitKey.Irst))
+    const origin = at(1, 0, 0);
+    // Ten times the reach at unit intensity takes a hundred times the light.
+    expect(Detection.IrstReach_km(100)).toBeCloseTo(10 * Detection.IrstReach_km(1), 6);
+    expect(LinkMargin.Infrared(1e4, 1e6, 1)).toBeCloseTo(1e4 * (ir.rangeRef_km / 1e6) ** 2, 9);
+    for (const set of Object.values(SensorSuite.Models).filter(s => s.role === eSensorUnitKey.Irst))
     {
-        const memory = createIrstMemory();
-        const band = infraredBandOf(set);
-        const alone = stepInfrared(origin, [rim], 1, createRng(3), undefined, undefined, [], band);
-        expect(alone).toHaveLength(1);
-        const together = stepInfrared(origin, [distant, rim], 1, createRng(3), memory, undefined, [], band);
-        expect(together).toEqual(alone);
-        expect([...memory.spots.keys()]).toEqual([rim.id]);
-        const beyond = { ...distant, id: rim.id };
-        const noDraw = (): number => { throw new Error('An out-of-field source used the sample stream'); };
-        expect(stepInfrared(origin, [beyond], 1, noDraw, memory, undefined, [], band)).toEqual([]);
-        expect(memory.spots.size).toBe(0);
+        const band = SensorSuite.InfraredBand(set);
+        const response = InfraredBand.Response(ir.colorTemperature_K[eSpectralClass.Radiator], band, reference);
+        const reach = Detection.IrstReach_km(1e4 * response);
+        expect(reach).toBeGreaterThan(1_000_000);
+        const near = at(2, reach / 3, 0, { ir: 1e4 }), far = at(3, 3 * reach, 0, { ir: 1e4 });
+        expect(Irst.Receive(origin, [near], 1, createRng(3), undefined, [], band)).toHaveLength(1);
+        expect(Irst.Receive(origin, [far], 1, createRng(3), undefined, [], band)).toHaveLength(0);
+        // Two sources in one cell are one spot, whatever separates them in range.
+        const together = Irst.Receive(origin, [far, near], 1, createRng(3), undefined, [], band);
+        expect(together).toHaveLength(1);
+        expect(together[0].objectId).toBe(near.id);
     }
+});
+
+test('a damaged IRST lowers SNR without biasing the calibrated received intensity', () =>
+{
+    const origin = at(1, 0, 0);
+    const source = at(2, 10_000, 0, { ir: 1 });
+    const [full] = Irst.Receive(origin, [source], 1, createRng(5));
+    const [half] = Irst.Receive(origin, [source], 0.5, createRng(5));
+    expect(half.snr).toBeCloseTo(full.snr! / 2, 12);
+    expect(half.intensity).toBeCloseTo(full.intensity!, 12);
 });

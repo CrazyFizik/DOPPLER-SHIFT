@@ -1,12 +1,12 @@
-import type { Kinematics } from '../../../src/sim/sensors/picture/IContactPicture';
+import type { IKinematics } from '../../../src/sim/sensors/picture/IContactPicture';
 import { expect, test } from 'vitest';
-import { SightingPicture } from '../../../src/sim/sensors/picture/SightingPicture';
-import { sightingPicture } from '../picture/fixture';
+import type { ContactPicture } from '../../../src/sim/sensors/contact/ContactPicture';
+import { createPicture } from '../picture/fixture';
 import { eTrackStatus } from '../../../src/sim/sensors/enums';
-import { esmCell } from '../../../src/sim/sensors/passive';
+import { EsmReceiver } from '../../../src/sim/sensors/units/EsmReceiver';
 import { DEG, frame, line, OWN, point } from './sample-looks';
 
-const held = (picture: SightingPicture) => picture.Contacts.filter(c => c.Status === eTrackStatus.Confirmed);
+const held = (picture: ContactPicture) => picture.Records.filter(r => r.status === eTrackStatus.Confirmed);
 
 /** The old sample sequence (Park–Miller). Keep the picture's draws independent. */
 function samples(seed: number)
@@ -22,9 +22,9 @@ function samples(seed: number)
     return { uniform, noise };
 }
 
-function listen(sources: Kinematics[], seconds: number, errDeg: number, observer = (_time: number) => OWN)
+function listen(sources: IKinematics[], seconds: number, errDeg: number, observer = (_time: number) => OWN)
 {
-    const picture = sightingPicture(1);
+    const picture = createPicture(1);
     const { noise } = samples(1);
     const ids = new Set<number>();
     const numbers = new Set<number>();
@@ -39,11 +39,10 @@ function listen(sources: Kinematics[], seconds: number, errDeg: number, observer
             line(log, i + 2, angle + err * noise(), err, { origin: own.pos });
         });
         picture.Integrate(log.Looks, t, own, id => sources[id - 2]);
-        for (const c of picture.Contacts)
+        for (const { reference, number } of picture.Records)
         {
-            if (c.Number === 0) continue;
-            ids.add(c.Reference);
-            numbers.add(c.Number);
+            ids.add(reference);
+            numbers.add(number);
         }
     }
     expect(ids.size).toBe(sources.length);
@@ -69,7 +68,7 @@ test('one reference through a 300 s lateral acceleration and subsequent drift', 
 });
 
 // Lines without emitter parameters part only by bearing: resolved means some cells apart.
-const ESM_CELL = esmCell().Bearing_rad;
+const ESM_CELL = EsmReceiver.Cell().Bearing_rad;
 
 test('two resolved lines three ESM cells apart remain distinct', () =>
 {

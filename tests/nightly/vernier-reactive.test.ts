@@ -58,6 +58,29 @@ for (const model of [eFlightModelId.M7, eFlightModelId.M8] as const) {
     expect(ship.s.vel).toEqual(end.vel);
     expect(ship.s.angVel).toBe(0);
   });
+  test(model + ' keeps successive sharp VIA turns close to their anchors while the nozzle slews', () =>
+  {
+    const ship = createFlightState(model, ePilotKind.Reactive);
+    const anchors = [vec(-86, -88), vec(151, -74), vec(65, -162)];
+    const end = vec(302, -148);
+    goToPoint(ship, anchors[0]);
+    for (const point of [...anchors.slice(1), end]) addRoutePoint(ship, point);
+    const closest = anchors.map(() => Infinity);
+    for (let tick = 0; tick < 3000 / SIM_DT; tick++)
+    {
+      stepFlightState(ship, SIM_DT);
+      // Reactive starts the next leg before closest approach to this anchor.
+      const previous = ship.route!.index - 1;
+      if (previous >= 0)
+      {
+        closest[previous] = Math.min(closest[previous], length(sub(anchors[previous], ship.s.pos)));
+      }
+      if (ship.route!.index === anchors.length && ship.flight.pilot.arrived) break;
+    }
+    for (const distance of closest) expect(distance).toBeLessThan(5);
+    expect(atGoal(ship.flight.view(ship.s), { pos: end }, SIM_DT)).toBe(true);
+  });
+
   test(model + ' reports a provably unfunded velocity change before burning the shared tank', () => {
     const ship = createFlightState(model, ePilotKind.Reactive);
     const state = { ...ship.s, propellant: 0.001 };

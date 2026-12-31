@@ -1,9 +1,10 @@
 import { massBudget, type ShipBlueprint } from '../../sim/blueprints';
-import { solarEscapeExcess } from '../../sim/flight/speedLimit';
+import { CRUISE_DISTANCE_km, viewSpeedLimit } from '../../sim/flight/speedLimit';
+import { Signature } from '../../sim/sensors/signals/Signature';
+import { RadarEquation } from '../../sim/sensors/radar/RadarEquation';
+import { Detection } from '../../sim/sensors/signals/Detection';
+import { Waveform } from '../../sim/sensors/Waveform';
 import { CERES } from './tuning';
-
-/** Every route order in the sector is capped at the level's escape ceiling (speedLimit.ts). */
-const CEILING = solarEscapeExcess(CERES.sunMu, CERES.semiMajorAxis, CERES.eccentricity);
 
 /** Fleet planning estimates. The M8 helm still flies the actual journey. */
 export class Passage
@@ -15,13 +16,36 @@ export class Passage
         return bp.thruster.engine.thrust_kN / massBudget(bp).wet / 1000;
     }
 
-    /** The level's speed ceiling in km/s. No planned passage may exceed it. */
-    public static get Ceiling(): number { return CEILING; }
+    /** The cruise speed no planned passage exceeds, km/s: √(a·D) at full-load acceleration over the cruise distance. */
+    public static Ceiling(bp: ShipBlueprint): number
+    {
+        return viewSpeedLimit(Passage.Acceleration(bp), CRUISE_DISTANCE_km);
+    }
 
-    /** Rated full-load acceleration in km/s², applied for e times the reference interval, within the ceiling. */
+    /**
+     * How far the ship's own search radar sees a hull like its own, km: the RADAR SEES ring at the
+     * longest instrumented frame. A captain plots no farther than that.
+     */
+    public static Sight(bp: ShipBlueprint): number
+    {
+        const radar = bp.radar;
+        const frame = Waveform.SearchFrame_s(radar.beamWidth_deg, radar.pulsesPerBeam, radar.maxRange_km);
+        return Math.min(radar.maxRange_km, RadarEquation.SearchRange(radar, frame, Signature.HullRcs(bp), Detection.ReferenceSnr));
+    }
+
+    /**
+     * The limit of an AI order: the highest speed from which the ship accelerates from rest and stops
+     * again within its own sight, and never beyond the cruise distance, √(a·R) at full-load acceleration.
+     */
     public static Speed(bp: ShipBlueprint): number
     {
-        return Math.min(CEILING, Passage.Acceleration(bp) * Math.E * CERES.burnScale_s);
+        return viewSpeedLimit(Passage.Acceleration(bp), Math.min(CRUISE_DISTANCE_km, Passage.Sight(bp)));
+    }
+
+    /** Seconds of full-load burn that reach `speed` from rest. */
+    public static Ramp(bp: ShipBlueprint, speed: number): number
+    {
+        return speed / Passage.Acceleration(bp);
     }
 
     public static Group(ships: readonly ShipBlueprint[]): number
@@ -57,9 +81,10 @@ export class Passage
     /** Rest-to-rest planning cost at the departure mass. The installed helm owns the actual burns. */
     public static Cost(bp: ShipBlueprint, fuel: number, distance: number, speed: number): number
     {
+        // A lighter ship could push harder, but the helm commands at most the full-load acceleration.
         const mass = massBudget(bp);
-        const accel = bp.thruster.engine.thrust_kN / (mass.dry + mass.propellant * fuel) / 1000;
-        return 2 * Math.min(speed, CEILING, Math.sqrt(accel * distance));
+        const accel = Math.min(bp.thruster.engine.thrust_kN / (mass.dry + mass.propellant * fuel) / 1000, Passage.Acceleration(bp));
+        return 2 * Math.min(speed, Passage.Ceiling(bp), Math.sqrt(accel * distance));
     }
 
     /** Infinity keeps the M8 time-optimal GO TO uninterrupted. Allow an economical return. */
@@ -75,7 +100,7 @@ export class Passage
     {
         if (distance <= 0) return 0;
         const a = Passage.Acceleration(bp);
-        const peak = Math.min(Math.sqrt(a * distance), speed, CEILING);
+        const peak = Math.min(Math.sqrt(a * distance), speed, Passage.Ceiling(bp));
         return Math.ceil(distance / peak + peak / a);
     }
 }

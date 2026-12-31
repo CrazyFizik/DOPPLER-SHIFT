@@ -1,4 +1,7 @@
-import type { EmitterEstimate } from '../sim/sensors/emission';
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
+import { ChannelPlan } from '../sim/sensors/ChannelPlan';
+import type { IEmitterEstimate } from '../sim/sensors/signals/Emission';
 import { eEmitterKind } from '../sim/sensors/enums';
 
 /**
@@ -7,7 +10,7 @@ import { eEmitterKind } from '../sim/sensors/enums';
  * height is the latest intercept's level and its width the carrier's measurement error, so a tall,
  * narrow line is a firm reading. Equipment leakage shows as faint fixed tones, a radar as a strong
  * line, a noise jammer as a broad hump. Nothing here comes from the contact's truth: only
- * `TrackView.emitters`, which the tracker built from intercepts.
+ * measured emitter parameters and per-channel leakage peaks.
  */
 
 /** Displayed band, GHz: the lowest equipment tone to above the seeker band. */
@@ -32,14 +35,12 @@ export const EMITTER_TAGS = {
   [eEmitterKind.Equipment]: 'EQ', [eEmitterKind.Datalink]: 'LINK',
 } as const satisfies Record<eEmitterKind, string>;
 
-/** The ESM bearing colour (SOURCE_COLORS.E): the spectrum is the same receiver's picture. */
-const TRACE = '#ff4fd8';
-const GRID = '#2c4d39';
-const LABEL = '#83a48b';
 /** A noise jammer's barrage, decades (about ±12 % of its centre). */
 const BARRAGE_DECADES = 0.05;
 /** The narrowest drawn peak, px: a perfectly measured tone is still a visible line. */
 const MIN_PEAK_PX = 1.2;
+/** Width of a peak-hold mark in the existing spectrum, CSS px. */
+const HOLD_MARK_PX = 5;
 
 export interface SpectrumPeak {
   kind: eEmitterKind;
@@ -61,7 +62,7 @@ export function bandOf(carrier_GHz: number): string {
 }
 
 /** The contact's peaks, lowest frequency first. Emitters without a carrier (no measurement) are left out. */
-export function spectrumPeaks(emitters: readonly Readonly<EmitterEstimate>[] | undefined, time: number): SpectrumPeak[] {
+export function spectrumPeaks(emitters: readonly Readonly<IEmitterEstimate>[] | undefined, time: number): SpectrumPeak[] {
   const peaks: SpectrumPeak[] = [];
   for (const emitter of emitters ?? []) {
     if (!(emitter.carrier_GHz > 0)) continue;
@@ -92,7 +93,7 @@ const LOG_SPAN = Math.log10(SPECTRUM_MAX_GHZ) - LOG_MIN;
  * Draw the spectrum into `canvas` (sized by CSS). `message` is centred over the plot (no
  * contact, nothing heard, receiver offline); `listening` draws the receiver's trace under it.
  */
-export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly SpectrumPeak[], time: number, message?: string, listening = !message): void {
+export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly SpectrumPeak[], time: number, message?: string, listening = !message, peakSnr?: readonly number[]): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const width = canvas.clientWidth;
@@ -114,10 +115,10 @@ export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly Spectrum
   const yOf = (dB: number) => bottom - Math.min(1, Math.max(0, dB / SPECTRUM_TOP_DB)) * plotHeight;
 
   // Band edges and names along the foot; level graticule every 20 dB.
-  ctx.font = '10px Consolas, monospace';
+  ctx.font = Typeface.Of(10);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'center';
-  ctx.strokeStyle = GRID;
+  ctx.strokeStyle = Palette.Line;
   ctx.lineWidth = 1;
   ctx.setLineDash([2, 3]);
   for (let dB = 20; dB < SPECTRUM_TOP_DB; dB += 20) {
@@ -137,7 +138,7 @@ export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly Spectrum
     // A name is drawn only where its band is wide enough to hold it (K between Ku and Ka is not).
     const span = xOf(band.hi) - xOf(band.lo);
     if (ctx.measureText(band.name).width + 3 > span) continue;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = Palette.Dim;
     ctx.fillText(band.name, (xOf(band.lo) + xOf(band.hi)) / 2, height - 2);
   }
   ctx.beginPath();
@@ -146,15 +147,15 @@ export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly Spectrum
   ctx.stroke();
 
   if (message) {
-    ctx.fillStyle = LABEL;
-    ctx.font = '12px Consolas, monospace';
+    ctx.fillStyle = Palette.Dim;
+    ctx.font = Typeface.Of(12);
     ctx.textBaseline = 'middle';
     ctx.fillText(message, width / 2, top + plotHeight / 2);
   }
   if (!listening) return;
 
   // Remembered emitters, no longer heard: dim lines at their last level.
-  ctx.strokeStyle = TRACE;
+  ctx.strokeStyle = Palette.Magenta;
   ctx.globalAlpha = 0.35;
   ctx.setLineDash([3, 2]);
   for (const peak of peaks) {
@@ -188,15 +189,25 @@ export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly Spectrum
   ctx.lineTo(width, bottom);
   ctx.lineTo(0, bottom);
   ctx.closePath();
-  ctx.fillStyle = 'rgb(255 79 216 / 14%)';
+  ctx.fillStyle = Palette.Fade(Palette.Magenta, 0.14);
   ctx.fill();
-  ctx.strokeStyle = TRACE;
+  ctx.strokeStyle = Palette.Magenta;
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
+  // A short cap holds each channel's best equipment reading independently of the live trace.
+  if (peakSnr) {
+    ctx.fillStyle = Palette.Magenta;
+    peakSnr.forEach((snr, channel) => {
+      if (snr <= 0) return;
+      const x = xOf(ChannelPlan.Centre_GHz(channel));
+      ctx.fillRect(Math.round(x - HOLD_MARK_PX / 2), Math.round(yOf(10 * Math.log10(snr))), HOLD_MARK_PX, 1);
+    });
+  }
+
   // Tags over the peaks, strongest first; a tag that would overlap one already placed moves to the
   // nearest free row inside the plot.
-  ctx.font = 'bold 10px Consolas, monospace';
+  ctx.font = Typeface.Of(10, true);
   ctx.textBaseline = 'bottom';
   const ROW = 10;
   const placed: { x: number; y: number; w: number }[] = [];
@@ -214,7 +225,7 @@ export function drawSpectrum(canvas: HTMLCanvasElement, peaks: readonly Spectrum
     }
     placed.push({ x, y, w });
     ctx.globalAlpha = peak.live ? 1 : 0.5;
-    ctx.fillStyle = TRACE;
+    ctx.fillStyle = Palette.Magenta;
     ctx.fillText(peak.tag, x, y);
   }
   ctx.globalAlpha = 1;

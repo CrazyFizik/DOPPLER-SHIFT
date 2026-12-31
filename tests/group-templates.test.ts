@@ -4,7 +4,7 @@ import { GROUP_TEMPLATES, readGroupTemplates, rollGroup } from '../src/sim/ai/gr
 import { eGroupTemplate } from '../src/sim/ai/enums';
 import { FLEET_PROJECTS } from '../src/sim/fleetBlueprints';
 import { createRng } from '../src/sim/rng';
-import { eNavy, eShipType } from '../src/sim/ship/enums';
+import { eFaction, eShipType } from '../src/sim/ship/enums';
 
 const {
     Battleship: BB, Battlecruiser: BC, Carrier: CV, HeavyCruiser: CA, LightCruiser: CL,
@@ -105,7 +105,7 @@ test('EG draws a complete escort group and never mixes its two alternatives', ()
     expect(rollGroup(template, () => 0, type => type !== FS)).toEqual([PG, PB, PB]);
     for (const types of [[FF, PB], [PG, FS], [PG, PC], [FF, PG], [FS, PB]])
         expect(rollGroup(template, () => 0, type => types.includes(type))).toBeNull();
-    expect(rollGroup(template, () => 0, type => FLEET_PROJECTS[eNavy.Royal][type].length > 0))
+    expect(rollGroup(template, () => 0, type => FLEET_PROJECTS[eFaction.SolarEmpire][type].length > 0))
         .toEqual([PG, PB, PB]);
 });
 

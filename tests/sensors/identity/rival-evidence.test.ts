@@ -57,7 +57,7 @@ test('profile and radio precision add independently with unequal priors', () =>
     expect(model.Probability(1) + model.Probability(2)).toBeCloseTo(1 - model.Probability(0), 12);
 });
 
-test('three successive leaders give the captain one disputed value and one correction', () =>
+test('even a mistaken rival can replace a previous mistake on strong fresh evidence', () =>
 {
     const model = trial([0, -4, -3], [channel([0, 1, 0]), channel([0, 0, 1])]);
     const label = new IdentityCaption(IdentityCaption.Group([0, 1, 2]));
@@ -76,7 +76,7 @@ test('three successive leaders give the captain one disputed value and one corre
         if (label.Value !== null) expect(label.Support).toBeCloseTo(scores[label.Value], 12);
     }
     expect(leaders).toEqual([1, 2, 0]);
-    expect(shown).toEqual([1, 0]);
+    expect(shown).toEqual(leaders);
     expect(label.Firm).toBe(true);
 });
 
@@ -91,4 +91,46 @@ test('sum alternative projects before publishing type confidence', () =>
     expect(type.Firm).toBe(true);
     expect(type.Support).toBeCloseTo(model.Probability(0) + model.Probability(1), 12);
     expect(model.Probability(0)).toBeLessThan(0.5);
+});
+
+test('new evidence can demote, withdraw and correct an answer without using the simulated truth', () =>
+{
+    const model = trial([0, 0], []);
+    const label = new IdentityCaption(IdentityCaption.Group(['first', 'second']));
+    let odds = 0;
+    for (const [support, name, firm] of [[0.91, 'first', true], [0.72, 'first', true], [0.645, 'first', false],
+        [0.43, null, false], [0.223, 'second', false], [0.096, 'second', true]] as const)
+    {
+        const next = Math.log(support / (1 - support));
+        model.Report([0], next - odds);
+        odds = next;
+        expect(model.Review()).toBe(true);
+        label.Review(model);
+        expect(label.Value).toBe(name);
+        expect(label.Firm).toBe(firm);
+        expect(model.Review()).toBe(false);
+    }
+});
+
+test('Gaussian KL variance mismatch penalizes both overly wide and overly narrow rivals with matching mean', () =>
+{
+    const wideRival: IDifference = {
+        Delta2: new Float64Array([0, 0]),
+        Variance: new Float64Array([0.1, 5.05]),
+        Spread: { Source: 0.1, Rival: new Float64Array([0.1, 10]) },
+    };
+    const wide = trial([0, 0], [wideRival]);
+    wide.Add(0, 10);
+    wide.Review();
+    expect(wide.Probability(0)).toBeGreaterThan(wide.Probability(1));
+
+    const narrowRival: IDifference = {
+        Delta2: new Float64Array([0, 0]),
+        Variance: new Float64Array([10, 5.05]),
+        Spread: { Source: 10, Rival: new Float64Array([10, 0.1]) },
+    };
+    const narrow = trial([0, 0], [narrowRival]);
+    narrow.Add(0, 10);
+    narrow.Review();
+    expect(narrow.Probability(0)).toBeGreaterThan(narrow.Probability(1));
 });

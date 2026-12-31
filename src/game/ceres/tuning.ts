@@ -1,13 +1,11 @@
-import { SENSOR_TUNING } from '../../sim/sensors/tuning';
-
 /** Orbital radii of the three depots from the centre of Ceres, km. */
 const ORBITS = [4_870, 14_000, 58_000] as const;
-/** No shipboard picture reaches beyond this range (the shared contact field). */
-const HORIZON = SENSOR_TUNING.contactRange_km;
+/** The sector's own unit of separation. Radar, ESM and identification reach no farther; only heat does. */
+const HORIZON = 90_000;
 /**
- * Every station stands outside another installation's picture by at least the depot orbit it
- * must hide: the inner depots always, Haulani at the far bound. Neither navy sees the other's
- * berth, a depot or a free port from home.
+ * Every station stands outside another installation's radar and radio picture by at least the depot
+ * orbit it must hide: the inner depots always, Haulani at the far bound. Neither navy ranges the
+ * other's berth, a depot or a free port from home. A burn there can still show as a bearing.
  */
 const STATION_RANGE = [HORIZON + ORBITS[1], HORIZON + ORBITS[2]] as const;
 /** A fresh detail enters this far from its own base, just outside the contact field. */
@@ -31,13 +29,14 @@ export const CERES = {
     stationRadius: 1_000,
     stationSpeed: 0.32,
     refitReserve: 0.995,
+    /** A captain takes the ship home once any section is below this share of its integrity. */
+    refitIntegrity: 0.5,
     serviceSeconds: 1_800,
     area: 26_000,
     watch: 7_200,
     maxWait: 7_200,
     crossingGrace: 7_200,
     threatLife: 28_800,
-    burnScale_s: 1_000,
     minimumTenure: 10_800,
     response: 43_200,
     rise: 5 * 86_400,
@@ -84,7 +83,7 @@ export const CERES = {
     lowReserve: 0.32,
     minReserve: 0.12,
     /** Commissioning ceilings include the flagship under human command. Actual departures fix both budgets. */
-    openingHulls: { Imperial: 4, Royal: 12 },
+    openingHulls: { Republic: 4, Empire: 12 },
     shipsMax: 20,
     reliefRange: RELIEF_RANGE,
     replacementDelay: 64_800,
@@ -115,7 +114,7 @@ export const CERES = {
     historyLimit: 36,
 } as const;
 
-/** ASTRO field of view. Widths describe the chart between its left and right edges. */
+/** MAP field of view. Widths describe the chart between its left and right edges. */
 export const ASTRO_VIEW = {
     minWidth_km: 150_000,
     sectorStep_km: 50_000,

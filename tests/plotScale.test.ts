@@ -20,17 +20,17 @@ test('the grid uses 1–2–5 steps with four to ten squares across the shorter 
 });
 
 test('range labels use metres below a kilometre and retain precision and grouping in kilometres', () => {
-  expect(formatPlotDistance(0.025)).toBe('25 m');
-  expect(formatPlotDistance(0.9995)).toBe('999.5 m');
-  expect(formatPlotDistance(1)).toBe('1 km');
-  expect(formatPlotDistance(2.5)).toBe('2.5 km');
-  expect(formatPlotDistance(100000)).toBe('100,000 km');
+  expect(formatPlotDistance(0.025)).toBe('25 M');
+  expect(formatPlotDistance(0.9995)).toBe('999.5 M');
+  expect(formatPlotDistance(1)).toBe('1 KM');
+  expect(formatPlotDistance(2.5)).toBe('2.5 KM');
+  expect(formatPlotDistance(100000)).toBe('100,000 KM');
 });
 
 test('the grid is fixed to the sector: a distant panned view labels sector coordinates', () => {
   const labels: string[] = [];
   const ctx = {
-    beginPath() {}, stroke() {}, fillRect() {}, moveTo() {}, lineTo() {}, arc() {},
+    save() {}, restore() {}, beginPath() {}, stroke() {}, fill() {}, fillRect() {}, moveTo() {}, lineTo() {}, arc() {}, closePath() {},
     fillText(label: string) { labels.push(label); },
   };
   drawPlot(ctx as unknown as CanvasRenderingContext2D, { ...camera, center: { x: 100000, y: 0 } }, shipView(createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createDefaultFlight(), new PlayerHelm())), [], null);

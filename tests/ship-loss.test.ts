@@ -3,13 +3,13 @@ import { applyShipDamage, DAMAGE_TUNING, leakRate, repairShip, stepShipEffects, 
 import { createEncounter, shipLost, stepEncounter, type Encounter } from '../src/sim/ship/encounter';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type SpaceShip } from '../src/sim/ship/spaceShip';
-import { frameShares } from '../src/sim/ship/equipment';
 import { combatFeedback } from '../src/game/combatFeedback';
 import { advanceSectorFrame, blastCountdown, createSectorRun } from '../src/game/sector';
 import { eReport } from '../src/game/enums';
 import { WEAPON_TUNING } from '../src/sim/weapons/tuning';
 import { eObjectKind } from '../src/sim/sensors/enums';
-import { eShipLoss, eSide, eUnitStatus } from '../src/sim/ship/enums';
+import { eShipLoss, eSide } from '../src/sim/ship/enums';
+import { wear } from './fixtures/faults';
 
 function ship(id = 1): SpaceShip {
   const created = createSpaceShip(id, { side: eSide.Blue, hullNumber: 10 + id }, createDefaultFlight(), new PlayerHelm());
@@ -27,8 +27,7 @@ const ABEAM = { x: 0, y: 10 };
 const ASTERN = { x: -10, y: 0 };
 
 function frame(target: SpaceShip, section: 'bow' | 'mid' | 'stern'): number {
-  const spec = target.units.hull.structure.spec;
-  return spec.maxIntegrity * spec.sectionShare[section]!;
+  return target.units.hull.structure.spec.sectionIntegrity[section];
 }
 
 function now(encounter: Encounter): number {
@@ -43,11 +42,11 @@ function debris(encounter: Encounter) {
   return encounter.environment.objects.filter((object) => object.kind === eObjectKind.Debris);
 }
 
-test('the frame is a design parameter: 30/40/30 of full-load mass, whatever the fittings weigh', () => {
+test('the corvette holds 370, 460 and 370 points on 28, 34 and 28 t of frame', () => {
   const target = ship();
   const spec = target.units.hull.structure.spec;
-  expect(frameShares(target.blueprint.layout)).toEqual({ bow: 0.3, mid: 0.4, stern: 0.3 });
-  expect(spec.sectionShare).toEqual({ bow: 0.3, mid: 0.4, stern: 0.3 });
+  expect(target.blueprint.structure).toEqual({ bow_t: 28, mid_t: 34, stern_t: 28 });
+  expect(spec.sectionIntegrity).toEqual({ bow: 370, mid: 460, stern: 370 });
   expect(frame(target, 'bow') + frame(target, 'mid') + frame(target, 'stern')).toBeCloseTo(spec.maxIntegrity, 9);
 });
 
@@ -55,7 +54,7 @@ test('a frame that holds keeps the ship; the hull is what the frames hold', () =
   const target = ship();
   const result = burst(target, frame(target, 'bow') - 1, AHEAD);
   expect(result?.loss).toBeNull();
-  expect(target.weapons.destroyed).toBe(false);
+  expect(target.Destroyed).toBe(false);
   expect(target.units.hull.structure.integrity).toBeCloseTo(target.units.hull.structure.spec.maxIntegrity - frame(target, 'bow') + 1, 6);
 });
 
@@ -74,7 +73,7 @@ test('the bow frame at zero takes the crew: a dark hulk that drifts on, nothing 
   const result = burst(target, frame(target, 'bow'), AHEAD);
   expect(result?.loss).toBe(eShipLoss.Bow);
   shipLost(encounter, target, result!.loss!, 0);
-  expect(target.weapons.destroyed).toBe(true);
+  expect(target.Destroyed).toBe(true);
   expect(target.transponder.On).toBe(false);
   expect(target.reactorLost).toBe(false);
   expect(encounter.countdowns).toEqual([]);
@@ -166,24 +165,25 @@ test('a destroyed drive goes up at once: a flash, small fast fragments, and no h
   expect(encounter.snapshot.find((signature) => signature.id === target.id)!.rcs).toBe(0);
 });
 
-test('a damaged tank leaks while coasting and a failed feed stops both propulsion channels', () => {
+test('a struck tank leaks until restored, and under repair it feeds neither propulsion channel', () => {
   const target = ship();
   const { tank } = target.units.flight;
   const flow = tank.spec.capacity_t / 3_600;
-  tank.ApplyFault(eUnitStatus.Damaged, () => 3600);
+  wear(tank);
   syncFlightUnits(target);
   expect(target.helm.mainEffectiveness).toBe(1);
   expect(leakRate(target)).toBeCloseTo(DAMAGE_TUNING.leakPerHour * flow, 12);
   const before = target.helm.s.propellant;
   stepShipEffects(target, 0, 600);
   expect(before - target.helm.s.propellant).toBeCloseTo(600 * DAMAGE_TUNING.leakPerHour * flow, 9);
-  tank.ApplyFault(eUnitStatus.Failure, () => 3600);
-  expect(leakRate(target)).toBe(0);
+  tank.ApplyFault(3600);
+  expect(leakRate(target)).toBeCloseTo(DAMAGE_TUNING.leakPerHour * flow, 12);
   syncFlightUnits(target);
   expect(target.helm.mainEffectiveness).toBe(0);
   expect(target.helm.rcsEffectiveness).toBe(0);
   tank.Restore();
   syncFlightUnits(target);
+  expect(leakRate(target)).toBe(0);
   expect(target.helm.mainEffectiveness).toBe(1);
 });
 
@@ -191,17 +191,17 @@ test('a sealed ship keeps its air and regeneration has a budget independent of w
   const target = ship();
   const habitat = target.units.crew.habitat;
   const reserve = DAMAGE_TUNING.airReserve_s;
-  habitat.ApplyFault(eUnitStatus.Damaged, () => 7200);
+  wear(habitat);
   stepShipEffects(target, 0, reserve);
   expect(target.air).toBe(1);
-  target.airLossRate = 1;
+  target.SetAirReserve(target.air, 1);
   stepShipEffects(target, 0, reserve / 4);
-  // Half capability: half the rate.
-  expect(target.air).toBeCloseTo(1 - 0.125, 9);
+  // A damaged habitat covers its share of the loss.
+  expect(target.air).toBeCloseTo(1 - (1 - DAMAGE_TUNING.damagedOutput) / 4, 9);
   habitat.Restore();
-  target.airLossRate = 0;
-  stepShipEffects(target, 0, reserve / 16);
-  expect(target.air).toBeCloseTo(1 - 0.0625, 9);
+  target.SetAirReserve(target.air, 0);
+  stepShipEffects(target, 0, reserve / 32);
+  expect(target.air).toBeCloseTo(1 - 0.0625 + 0.03125, 9);
   repairShip(target);
   expect(target.air).toBe(1);
 });
@@ -209,11 +209,11 @@ test('a sealed ship keeps its air and regeneration has a budget independent of w
 test('when the air runs out the crew abandons ship: a derelict, after one AIR LOW', () => {
   const target = ship();
   target.units.crew.habitat.Destroy();
-  target.airLossRate = 1;
+  target.SetAirReserve(target.air, 1);
   const encounter = createEncounter(5, [target]);
   const reserve = DAMAGE_TUNING.airReserve_s;
-  for (let t = 0; t < reserve + 120 && !target.weapons.destroyed; t += 60) stepEncounter(encounter, 60);
-  expect(target.weapons.destroyed).toBe(true);
+  for (let t = 0; t < reserve + 120 && !target.Destroyed; t += 60) stepEncounter(encounter, 60);
+  expect(target.Destroyed).toBe(true);
   expect(target.loss).toBe(eShipLoss.Derelict);
   expect(target.air).toBe(0);
   const log = lines(encounter, target.id);
@@ -235,7 +235,7 @@ test('our ship lost: stern evacuation ends the run before its reactor blast; bow
   expect(stern.over).toBe(false);
   expect(blastCountdown(stern)).toBeGreaterThan(0);
   const evacuationAt = player.crew.evacuationAt!;
-  stern.duel.encounter.timeTicks = (Math.ceil(evacuationAt) - 1) * 60;
+  stern.duel.encounter.RestoreClock((Math.ceil(evacuationAt) - 1) * 60);
   advanceSectorFrame(stern, 1);
   expect(stern.over).toBe(true);
   expect(blastCountdown(stern)).toBeGreaterThan(0);

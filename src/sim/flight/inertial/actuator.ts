@@ -1,5 +1,5 @@
 import { angleOf, dot, fromAngle, length, type Vec2 } from '../../vec';
-import { attitudeAlignsIn, attitudeCoastTicks, attitudeOnBearing, attitudeStep, type AttitudeLimits } from '../attitude';
+import { attitudeOnBearing, attitudeStep, type AttitudeLimits } from '../attitude';
 import { impulseShortfall } from '../flightModel';
 import { roundingBound } from '../flightPilot';
 import type { InertialActuation, InertialPhysicsParameters, InertialState } from './physics';
@@ -24,28 +24,11 @@ export interface InertialActuatorResult {
   saturation: number;
 }
 
-interface AttitudeView { heading: number; angVel: number; angularAccel: number; turnRate: number }
-
-export function inertialAttitudeLimits(view: AttitudeView): AttitudeLimits {
-  return { accel: view.angularAccel, rate: view.turnRate, positionWeight: 1 };
-}
-
-/** SIE thrust samples the entry bearing, so all scheduled dark steps finish before ignition. */
-export function inertialAlignsAtEntry(view: AttitudeView, target: number, spin: number | undefined, wait: number, dt: number): boolean {
-  const limits = inertialAttitudeLimits(view);
-  if (wait === 0) {
-    return attitudeOnBearing(view.heading, target, limits, dt)
-      && (spin === undefined || Math.abs(view.angVel - spin) <= limits.accel * dt);
-  }
-  return attitudeAlignsIn(view.heading, view.angVel, target, spin, wait - 1, limits, dt);
-}
-
-export function inertialCoastTicks(view: AttitudeView, target: number, spin: number | undefined, dt: number): number {
-  if (inertialAlignsAtEntry(view, target, spin, 0, dt)) {
-    return 0;
-  }
-  return attitudeCoastTicks(view.heading, view.angVel, target, spin, inertialAttitudeLimits(view), dt) + 1;
-}
+export {
+    entryAttitudeLimits as inertialAttitudeLimits,
+    alignsAtEntry as inertialAlignsAtEntry,
+    coastTicksToEntry as inertialCoastTicks,
+} from '../attitude';
 
 /** Resolve the high-level request into held nozzle flow and angular acceleration.
  * Scheduled SIE guidance prepares the next bearing while the current entry bearing supplies thrust.

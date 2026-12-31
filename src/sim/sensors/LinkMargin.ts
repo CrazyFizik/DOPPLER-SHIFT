@@ -3,12 +3,12 @@
 // radiometric range law), the source's signature, the set's damage, and divides by the interference
 // it collects (jamming, clutter, a shared dwell). Gates that make a look impossible (shadow, baffles,
 // blind zone, eclipse) stay with each sensor's geometry; a law answers only for a look that happens.
-import { normalCdf } from './signature';
-import { bistaticSnrPerM2, dbToRatio, rfReceiverMargin, searchSnrPerM2, trackSnrPerM2, type Illumination, type RfReceiver, type SearchSet, type TrackSet } from './radarEquation';
-import { SENSOR_TUNING } from './tuning';
+import { Detection } from './signals/Detection';
+import { RadarEquation, type IIllumination, type IRfReceiver, type ISearchSet, type ITrackSet } from './radar/RadarEquation';
+import { SensorTuning } from './SensorTuning';
 
 /** The terms of one margin, for inspection: margin = Equipment × Signature × Damage / Interference. */
-export interface LinkTerms
+export interface ILinkTerms
 {
     /** The set's margin over the geometry for a unit signature (per m², per unit ESM power or IR intensity). */
     Equipment: number;
@@ -25,7 +25,7 @@ export class LinkMargin
     private constructor() {}
 
     /** Compute the result and optionally expose the same factors without a second equipment evaluation. */
-    private static Evaluate(equipment: number, signature: number, damage: number, interference: number, terms?: LinkTerms): number
+    private static Evaluate(equipment: number, signature: number, damage: number, interference: number, terms?: ILinkTerms): number
     {
         if (terms)
         {
@@ -38,7 +38,7 @@ export class LinkMargin
     }
 
     /** Derived once from the shared tuning table. No per-observer state. */
-    private static readonly InterceptThreshold = 10 ** (SENSOR_TUNING.esm.detectionMargin_dB / 10);
+    private static readonly InterceptThreshold = 10 ** (SensorTuning.esm.detectionMargin_dB / 10);
     private static readonly InterceptRoot = Math.sqrt(LinkMargin.InterceptThreshold);
 
     /** Rayleigh envelope noise crossing the threshold in one direction and frequency cell. */
@@ -49,9 +49,9 @@ export class LinkMargin
      * the receiver's noise and what it collects (`interference` = (1 + J/N)(1 + clutter)). Per m²:
      * the caller multiplies the echo's cross-section and its Doppler response.
      */
-    public static Search(set: SearchSet, range_km: number, frame_s: number, effectiveness: number, interference: number, terms?: LinkTerms): number
+    public static Search(set: ISearchSet, range_km: number, frame_s: number, effectiveness: number, interference: number, terms?: ILinkTerms): number
     {
-        const equipment = range_km > 0 ? searchSnrPerM2(set, range_km, frame_s) : 0;
+        const equipment = range_km > 0 ? RadarEquation.SearchSnrPerM2(set, range_km, frame_s) : 0;
         return LinkMargin.Evaluate(equipment, 1, effectiveness, interference, terms);
     }
 
@@ -60,10 +60,10 @@ export class LinkMargin
      * in its beam (`jamToNoise`), the clutter that masks the cell (`masking`), and shared among the
      * `positions` beam positions its acquisition steps over.
      */
-    public static Track(set: TrackSet, range_km: number, effectiveness: number, jamToNoise: number, masking: number, positions: number,
-        terms?: LinkTerms): number
+    public static Track(set: ITrackSet, range_km: number, effectiveness: number, jamToNoise: number, masking: number, positions: number,
+        terms?: ILinkTerms): number
     {
-        const equipment = range_km > 0 ? trackSnrPerM2(set, range_km) : 0;
+        const equipment = range_km > 0 ? RadarEquation.TrackSnrPerM2(set, range_km) : 0;
         return LinkMargin.Evaluate(equipment, 1, effectiveness, (1 + jamToNoise) * (1 + masking) * positions, terms);
     }
 
@@ -71,11 +71,11 @@ export class LinkMargin
      * Passive coherent location: the bistatic equation per square metre of an illuminator's search
      * energy, over the receiver's noise and the jamming it collects in its beam (`jamToNoise`).
      */
-    public static Bistatic(illumination: Illumination, illuminatorToTarget_km: number, targetToReceiver_km: number, effectiveness: number,
-        jamToNoise = 0, terms?: LinkTerms): number
+    public static Bistatic(illumination: IIllumination, illuminatorToTarget_km: number, targetToReceiver_km: number, effectiveness: number,
+        jamToNoise = 0, terms?: ILinkTerms): number
     {
         const equipment = illuminatorToTarget_km > 0 && targetToReceiver_km > 0
-            ? bistaticSnrPerM2(illumination, illuminatorToTarget_km, targetToReceiver_km) : 0;
+            ? RadarEquation.BistaticSnrPerM2(illumination, illuminatorToTarget_km, targetToReceiver_km) : 0;
         return LinkMargin.Evaluate(equipment, 1, effectiveness, 1 + jamToNoise, terms);
     }
 
@@ -84,41 +84,40 @@ export class LinkMargin
      * limit nothing, over the noise the receiver's channel collects (`jamToNoise` from noise jammers in
      * that channel). A margin of 1 places the signal at the nominal threshold (LinkMargin.Heard).
      */
-    public static Esm(range_km: number, power: number, effectiveness: number, jamToNoise = 0, terms?: LinkTerms): number
+    public static Esm(range_km: number, power: number, effectiveness: number, jamToNoise = 0, terms?: ILinkTerms): number
     {
-        const esm = SENSOR_TUNING.esm;
+        const esm = SensorTuning.esm;
         const ratio = range_km > 0 && range_km <= esm.maxRange_km ? esm.rangeRef_km / range_km : 0;
         return LinkMargin.Evaluate(ratio * ratio, power, effectiveness, 1 + jamToNoise, terms);
     }
 
     /** An intercept receiver of its own (PCL's direct-pulse channel): the same law on its own threshold and antenna. */
-    public static Direct(range_km: number, power: number, receiver: RfReceiver, effectiveness: number, terms?: LinkTerms): number
+    public static Direct(range_km: number, power: number, receiver: IRfReceiver, effectiveness: number, terms?: ILinkTerms): number
     {
-        return LinkMargin.Evaluate(rfReceiverMargin(range_km, 1, receiver), power, effectiveness, 1, terms);
+        return LinkMargin.Evaluate(RadarEquation.RfReceiverMargin(range_km, 1, receiver), power, effectiveness, 1, terms);
     }
 
     /** IRST: a plume's intensity over the star field's confusion noise in one pixel, spread as 1/R². */
-    public static Infrared(intensity: number, range_km: number, effectiveness: number, terms?: LinkTerms): number
+    public static Infrared(intensity: number, range_km: number, effectiveness: number, terms?: ILinkTerms): number
     {
-        const ir = SENSOR_TUNING.ir;
-        const ratio = range_km > 0 && range_km <= ir.maxRange_km ? ir.rangeRef_km / range_km : 0;
+        const ir = SensorTuning.ir;
+        const ratio = range_km > 0 ? ir.rangeRef_km / range_km : 0;
         return LinkMargin.Evaluate(ratio * ratio, intensity, effectiveness, 1, terms);
     }
 
     /**
      * The noise a jammer puts into one ESM channel over the channel's own noise, J/N. `power` is the
-     * jammer's ESM power (radarEquation.jammerEsmPower: its whole noise, radiometrically integrated over
-     * `bandwidth_MHz` and esm.update_s); the channel takes its own bandwidth's share of that noise.
+     * jammer's ESM power (RadarEquation.JammerEsmPower: already scaled by the in-channel share
+     * `min(1, B_ch / B_j)` and the radiometer's integration factor `√(B_j·τ)`). Removing the
+     * integration factor leaves the raw noise power ratio in one channel.
      */
     public static EsmJamToNoise(range_km: number, power: number, bandwidth_MHz: number, effectiveness: number): number
     {
-        const esm = SENSOR_TUNING.esm;
+        const esm = SensorTuning.esm;
         if (!(bandwidth_MHz > 0) || !(range_km > 0)) return 0;
         const ratio = esm.rangeRef_km / range_km;
-        // Received noise over the threshold, before the radiometer's integration gain, in this channel's share.
         const integration = Math.sqrt(bandwidth_MHz * 1e6 * esm.update_s);
-        const share = Math.min(1, esm.channelBandwidth_MHz / bandwidth_MHz);
-        return power * ratio * ratio * effectiveness / integration * share * LinkMargin.InterceptThreshold;
+        return power * ratio * ratio * effectiveness / integration * LinkMargin.InterceptThreshold;
     }
 
     /**
@@ -128,10 +127,10 @@ export class LinkMargin
      */
     public static EsmSelfJamToNoise(power: number, bandwidth_MHz: number, band_GHz: number, effectiveness: number): number
     {
-        const esm = SENSOR_TUNING.esm;
+        const esm = SensorTuning.esm;
         const lambda_m = 299_792_458 / (band_GHz * 1e9);
-        const aperture_m2 = dbToRatio(esm.receiverGain_dBi) * lambda_m ** 2 / (4 * Math.PI);
-        const coupling_km = Math.sqrt(aperture_m2 * dbToRatio(esm.selfIsolation_dB) / (4 * Math.PI)) / 1_000;
+        const aperture_m2 = RadarEquation.DbToRatio(esm.receiverGain_dBi) * lambda_m ** 2 / (4 * Math.PI);
+        const coupling_km = Math.sqrt(aperture_m2 * RadarEquation.DbToRatio(esm.selfIsolation_dB) / (4 * Math.PI)) / 1_000;
         return LinkMargin.EsmJamToNoise(coupling_km, power, bandwidth_MHz, effectiveness);
     }
 
@@ -144,6 +143,6 @@ export class LinkMargin
     public static Heard(margin: number): number
     {
         if (!(margin > 0)) return 0;
-        return normalCdf(Math.SQRT2 * (Math.sqrt(margin * LinkMargin.InterceptThreshold + 0.5) - LinkMargin.InterceptRoot));
+        return Detection.NormalCdf(Math.SQRT2 * (Math.sqrt(margin * LinkMargin.InterceptThreshold + 0.5) - LinkMargin.InterceptRoot));
     }
 }

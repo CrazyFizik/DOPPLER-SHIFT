@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import { drawTracks } from '../../src/render/tracks';
 import { eShipType, eShipTypeCode, eSide } from '../../src/sim/ship/enums';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/enums';
-import { FACTIONS, type IffReply } from '../../src/sim/ship/registry';
+import { type IffReply } from '../../src/sim/ship/registry';
+import { sideNames } from '../../src/sim/factions';
 import { shipView, type ShipView, type TrackView } from '../../src/sim/ship/view';
 import { contactRows } from '../../src/ui/hud';
 import { navContactDetails } from '../../src/ui/navContactCard';
@@ -62,7 +63,7 @@ test.each([
   expect(contactRows(view, 'navigation')[0].cells[1]).toContain(compact);
   expect(contactRows(view, 'weapon')[0].cells[4]).toContain(compact);
   expect(navContactDetails(view, selected)!.fields.find(field => field.label === 'NAME'))
-    .toMatchObject({ value: full, stale });
+    .toMatchObject({ value: full.toUpperCase(), stale });
   expect(wpnContactDetails(view, selected)!.fields.find(field => field.label === 'NAME'))
     .toMatchObject({ value: full.toUpperCase(), stale });
   expect(contact).toEqual(snapshot);
@@ -95,6 +96,6 @@ test('equal pennants from different observed navies explain the conflict in thei
   const view = { ...base, tracks: [contact], plots: [] };
   const row = contactRows(view)[0];
   expect(row.cells[4]).toContain('P102* / P102?');
-  expect(row.identification).toContain(FACTIONS[eSide.Red].name);
-  expect(row.identification).toContain(FACTIONS[eSide.Blue].name);
+  expect(row.identification).toContain(sideNames(eSide.Red).name);
+  expect(row.identification).toContain(sideNames(eSide.Blue).name);
 });

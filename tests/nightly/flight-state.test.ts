@@ -274,5 +274,7 @@ test('variable-mass telemetry follows the Kestrel mass budget as propellant burn
   goToPoint(ship, vec(100, 0));
   for (let i = 0; i < 3000; i++) stepFlightState(ship, SIM_DT);
   expect(flightMassTonnes(ship)).toBe(KESTREL.dryMass + ship.s.propellant);
-  expect(flightMaxAccel(ship)).toBeGreaterThan(flightMaxAccel(reference));
+  // The lighter drive could push harder than the constant-mass reference; both helms command the same ceiling.
+  expect(KESTREL.maxThrust / (1000 * flightMassTonnes(ship))).toBeGreaterThan(flightMaxAccel(reference));
+  expect(flightMaxAccel(ship)).toBe(flightMaxAccel(reference));
 });

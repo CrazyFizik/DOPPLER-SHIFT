@@ -1,10 +1,10 @@
 // The shared sector chart. The Ceres director updates its orbital berths.
 // The fixed scenario below uses data/sector.json and independent random streams.
 //
-// Use cruising speed to set travel time between bases. For example, a Swift (35 km/s, cruising at
-// 0.4–0.8 km/s) works about 35,000 km from its base, so a Royal outpost 70,000–90,000 km out
-// reaches the contested band 30,000–50,000 km from New Khiva; a Pelican (24 km/s) runs lanes of
-// up to 160,000 km; Burevestnik (203 km/s) crosses to the farthest base in about 20 game hours at
+// Use cruising speed to set travel time between bases. For example, a Swift (47 km/s, cruising at
+// 0.4–0.8 km/s) works about 35,000 km from its base, so an Earth outpost 70,000–90,000 km out
+// reaches the contested band 30,000–50,000 km from New Khiva; a Hardy (48 km/s) runs lanes of
+// up to 160,000 km; Burevestnik (200 km/s) crosses to the farthest base in about 20 game hours at
 // 3 km/s for 3% of her Δv. Opposing bases lie beyond each other's search radar (60,000 km).
 import raw from '../../data/sector.json';
 import { checkOneOf, dataError, freezeData } from '../sim/data';
@@ -12,7 +12,7 @@ import { GROUP_TEMPLATES, rollGroup } from '../sim/ai/groupTemplates';
 import { eGroupTemplate } from '../sim/ai/enums';
 import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
 import { createRng, mix } from '../sim/rng';
-import { eCombatSlot, eNavy, eShipType, eSide } from '../sim/ship/enums';
+import { eCombatSlot, eFaction, eShipType, eSide } from '../sim/ship/enums';
 import { fromAngle, type Vec2 } from '../sim/vec';
 import { eBaseKind } from './enums';
 
@@ -42,7 +42,7 @@ export interface Lane {
 }
 
 export interface SectorMap {
-  /** The bearing from New Khiva into Royal space, rad. */
+  /** The bearing from New Khiva into Earth-held space, rad. */
   readonly axis: number;
   readonly radius_km: number;
   readonly bases: Base[];
@@ -165,7 +165,7 @@ export function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
 export function RollPatrolSquadron(random: () => number): eShipType.PatrolBoat[] | null
 {
     const boats = rollGroup(GROUP_TEMPLATES[eGroupTemplate.Squadron], random,
-        type => type === eShipType.PatrolBoat && FLEET_PROJECTS[eNavy.Royal][type].length > 0);
+        type => type === eShipType.PatrolBoat && FLEET_PROJECTS[eFaction.SolarEmpire][type].length > 0);
     return boats?.map(() => eShipType.PatrolBoat) ?? null;
 }
 
@@ -184,7 +184,7 @@ function laneAllowed(t: SectorTemplate, home: Vec2, a: Base, b: Base): boolean {
 
 /**
  * Trade lanes: the shortest network joining every trading base (Prim's tree over the allowed
- * pairs), then each port's nearest Royal terminus if the tree did not already join them.
+ * pairs), then each port's nearest Earth terminus if the tree did not already join them.
  */
 function buildLanes(t: SectorTemplate, bases: readonly Base[]): Lane[] {
   const home = bases[0].pos;
@@ -208,9 +208,9 @@ function buildLanes(t: SectorTemplate, bases: readonly Base[]): Lane[] {
     lanes.push({ from: best.a.id, to: best.b.id });
   }
   for (const port of nodes.filter(n => n.kind === eBaseKind.Port)) {
-    const royal = nodes.filter(n => n.side !== eSide.Neutral && laneAllowed(t, home, port, n))
+    const empire = nodes.filter(n => n.side !== eSide.Neutral && laneAllowed(t, home, port, n))
       .sort((x, y) => distance(x.pos, port.pos) - distance(y.pos, port.pos))[0];
-    if (royal && !has(port.id, royal.id)) lanes.push({ from: port.id, to: royal.id });
+    if (empire && !has(port.id, empire.id)) lanes.push({ from: port.id, to: empire.id });
   }
   return lanes;
 }
@@ -264,7 +264,7 @@ function fixedLayout(t: SectorTemplate, axis: number, random: () => number): Sec
   for (const kind of PLACEMENT) {
     const spec = t.kinds[kind];
     const count = Math.max(1, spec.count[0]);
-    // A quarter into the band: near enough the axis for a lane to the Royal bases.
+    // A quarter into the band: near enough the axis for a lane to the Earth bases.
     const inner = (spec.offAxis_deg[0] + (spec.offAxis_deg[1] - spec.offAxis_deg[0]) / 4) * Math.PI / 180;
     for (let i = 0; i < count; i++) {
       const off = count === 1 ? spec.offAxis_deg[0] * Math.PI / 180 : inner * (i % 2 === 0 ? 1 : -1);

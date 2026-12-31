@@ -6,6 +6,7 @@ import { CERES } from '../game/ceres/tuning';
 import { AstroPlot } from '../render/AstroPlot';
 import { createWheelSteps, type ZoomDirection } from '../render/camera';
 import { eSide } from '../sim/ship/enums';
+import { sideNames } from '../sim/factions';
 import { powerAvailable } from '../sim/ship/units';
 import type { Vec2 } from '../sim/vec';
 
@@ -36,7 +37,7 @@ export class AstroStation
         this._root.innerHTML = `
             <section class="astro-chart">
                 <header>
-                    <h2>1 CERES <small> / ASTROGATION</small></h2>
+                    <h2>1 CERES <small> / MAP</small></h2>
                     <span class="astro-width"><small>WIDTH</small> <span id="astro-scale"></span></span>
                     <button type="button" id="astro-fit">SECTOR</button>
                     <button type="button" id="astro-orbits">ORBITS</button>
@@ -224,9 +225,9 @@ export class AstroStation
 
     private Distance(mark: CoursePreview): string
     {
-        const range = Math.round(mark.Distance).toLocaleString('en-US') + ' km';
+        const range = Math.round(mark.Distance).toLocaleString('en-US') + ' KM';
         if (!Number.isFinite(mark.Seconds)) return range + ' / DRIVE OFFLINE';
-        const duration = Math.floor(mark.Seconds / 3600) + 'h ' + Math.floor(mark.Seconds % 3600 / 60) + 'm';
+        const duration = Math.floor(mark.Seconds / 3600) + 'H ' + Math.floor(mark.Seconds % 3600 / 60) + 'M';
         return range + ' / ~' + duration + (mark.Lead ? ' / LEAD' : '');
     }
 
@@ -246,7 +247,7 @@ export class AstroStation
             this._gate = null;
         }
         const mark = this._nav.Pending;
-        this._strip.hidden = !mark || this._run.over || own.weapons.destroyed || !powerAvailable(own.units);
+        this._strip.hidden = !mark || this._run.over || own.Destroyed || !powerAvailable(own.units);
         this._draft = mark && !mark.Stale ? mark.Points.map(p => p.Point) : [];
         if (!mark) return;
         this._confirm.disabled = !this._nav.CanConfirm;
@@ -258,7 +259,7 @@ export class AstroStation
             + (mark.Points[issue].Bill ? 'SAILING CLOSED' : 'ORDER SUPERSEDED');
         const status = this._confirm.disabled ? blocked : this.Distance(mark) + (mark.Short ? ' / LOW RESERVE' : '');
         const route = many ? mark.Points.length + ' PTS → ' : '';
-        const line = 'DRAFT  /  ' + route + mark.Label + '  ·  ' + status;
+        const line = 'DRAFT / ' + route + mark.Label + ' / ' + status;
         if (this._summary.textContent !== line) this._summary.textContent = line;
     }
 
@@ -302,8 +303,8 @@ export class AstroStation
         const count = 'ROUTE / ' + plan.Points.length;
         if (head.textContent !== count) head.textContent = count;
         const total = this.Find('astro-total');
-        const message = plan.Stale ? 'REMOVE CLOSED WAYPOINT' : this.Distance(plan) + ' · ' + plan.DeltaV.toFixed(1)
-            + ' km/s Δv' + (plan.Short ? ' / LOW RESERVE' : '');
+        const message = plan.Stale ? 'REMOVE CLOSED WAYPOINT' : this.Distance(plan) + ' / ' + plan.DeltaV.toFixed(1)
+            + ' KM/S ΔV' + (plan.Short ? ' / LOW RESERVE' : '');
         if (total.textContent !== message) total.textContent = message;
         total.classList.toggle('caution', plan.Short || plan.Stale);
     }
@@ -316,7 +317,7 @@ export class AstroStation
         this._canvas.style.visibility = powered ? 'visible' : 'hidden';
         const preview = this._nav.Selected;
         const plan = this._nav.Plotted;
-        const offline = !powered || this._run.over || ship.weapons.destroyed;
+        const offline = !powered || this._run.over || ship.Destroyed;
         this._transfer.disabled = offline || (plan ?? preview).Stale;
         this.Find<HTMLButtonElement>('astro-set').disabled = offline || preview.Stale;
         this.Find<HTMLButtonElement>('astro-add').disabled = offline || preview.Stale;
@@ -329,17 +330,17 @@ export class AstroStation
             if (cell.textContent !== value) cell.textContent = value;
         };
         const view = this._plot.View;
-        label('astro-scale', view.WidthKm.toLocaleString('en-US') + ' km');
+        label('astro-scale', view.WidthKm.toLocaleString('en-US') + ' KM');
         this.Find<HTMLButtonElement>('astro-in').disabled = !view.CanZoomIn;
         this.Find<HTMLButtonElement>('astro-out').disabled = !view.CanZoomOut;
         label('astro-name', preview.Label);
         label('astro-xy', 'X ' + Math.round(preview.Point.x).toLocaleString('en-US') + '   Y '
-            + Math.round(preview.Point.y).toLocaleString('en-US') + ' km');
+            + Math.round(preview.Point.y).toLocaleString('en-US') + ' KM');
         label('astro-eta', preview.Stale ? 'POST OR SAILING CLOSED' : powered ? this.Distance(preview) : 'POWER LOST');
-        label('astro-budget', powered ? '~' + preview.DeltaV.toFixed(1) + ' km/s Δv'
+        label('astro-budget', powered ? '~' + preview.DeltaV.toFixed(1) + ' KM/S ΔV'
             + (preview.Short ? ' / LOW RESERVE' : ' / DIRECT') : '');
         this.Find('astro-budget').classList.toggle('caution', preview.Short);
-        label('astro-duty', '№' + sector.Current.Id + '  ' + sector.Current.Title);
+        label('astro-duty', 'ORDER ' + sector.Current.Id + '  ' + sector.Current.Title);
         label('astro-reason', sector.Current.Offer.Reason);
         const linked = sector.Connected;
         label('astro-net', linked ? 'PORT NET  /  ' + CERES.serviceCost + ' CR PER REFIT' : 'PORT NET  /  OFFLINE');
@@ -348,9 +349,9 @@ export class AstroStation
             const key = this._ports[port.id];
             const orbit = sector.Chart.Orbits.find(o => o.Base === port.id);
             const option = linked ? sector.Market.Option(port.id, time) : eSide.Neutral;
-            const free = option === eSide.Blue ? 'FREE · IMP BID' : option === eSide.Red ? 'FREE · ROY BID' : 'FREE PORT';
-            const zone = orbit ? orbit.Radius_km.toLocaleString('en-US') + ' km'
-                : port.side === eSide.Blue ? 'IMPERIAL' : port.side === eSide.Red ? 'ROYAL' : free;
+            const free = option === eSide.Neutral ? 'FREE PORT' : 'FREE / ' + sideNames(option).label + ' BID';
+            const zone = orbit ? orbit.Radius_km.toLocaleString('en-US') + ' KM'
+                : port.side !== eSide.Neutral ? sideNames(port.side).label : free;
             key.title = zone === free && option !== eSide.Neutral ? 'The last watch has first refusal on new cargo.' : port.name;
             const count = linked && port.side !== eSide.Red ? String(sector.Market.Stock(port.id)) : '—';
             key.setAttribute('aria-pressed', String(preview.Port === port.id));
@@ -382,7 +383,7 @@ export class AstroStation
             const cell = board.children[i].querySelector('small')!;
             board.children[i].setAttribute('aria-pressed', String(trip.Id === preview.Bill));
             const mins = Math.ceil((trip.Crosses - time) / 60);
-            const due = mins < 0 ? 'PAST' : 'IN ' + Math.floor(mins / 60) + 'h ' + mins % 60 + 'm';
+            const due = mins < 0 ? 'PAST' : 'IN ' + Math.floor(mins / 60) + 'H ' + mins % 60 + 'M';
             if (cell.textContent !== due) cell.textContent = due;
         }
     }

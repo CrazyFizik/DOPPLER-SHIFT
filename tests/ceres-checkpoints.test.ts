@@ -25,7 +25,7 @@ it('splits a deep order for F11 into checkpoints no farther apart than the far t
   const stops = [from, ...via, order.Offer.Point];
   for (let i = 1; i < stops.length; i++) expect(range(stops[i - 1], stops[i])).toBeLessThanOrEqual(CERES.far[1] + 1e-6);
   // Other groups fly their own passages without a chain.
-  for (const o of [...run.ceres.Imperial.Orders, ...run.ceres.Royal.Orders]) {
+  for (const o of [...run.ceres.Republic.Orders, ...run.ceres.Empire.Orders]) {
     if (o !== order) expect(o.Offer.Via).toBeUndefined();
   }
 });

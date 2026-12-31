@@ -1,8 +1,16 @@
 import { add, dot, length, normalize, scale, sub, vec, type Vec2 } from '../vec';
+import { REST_THRESHOLDS } from '../physics/rest';
 import type { eIntegrationMethod } from '../physics/enums';
 import type { ePilotKind } from './enums';
 
 export type { VectorCommand } from './flightModel';
+
+/** Remaining whole steps of a generated STOP. Each copy advances independently. */
+export interface BrakeSchedule
+{
+    readonly wait: number;
+    readonly burns: number;
+}
 
 /**
  * Navigation target moving with constant velocity `vel`, with desired velocity `arrive`.
@@ -28,6 +36,8 @@ export interface Goal {
   via?: boolean;
   /** A dry plotted pass may cross the inbound plane even though it has no powered speed hint. */
   ballisticVia?: boolean;
+  /** Timing of an explicit STOP. A plotted point has no booked burn. */
+  brake?: BrakeSchedule;
 }
 
 export function copyGoal(goal: Goal): Goal {
@@ -42,6 +52,7 @@ export function copyGoal(goal: Goal): Goal {
     copy.via = true;
   }
   if (goal.ballisticVia) copy.ballisticVia = true;
+  if (goal.brake) copy.brake = goal.brake;
   return copy;
 }
 
@@ -169,6 +180,12 @@ export function tolerances(s: VectorView, goal: Goal, dt: number): { pos: number
   return { pos: ROUNDING * Math.max(largest(s.pos, goal.pos), speed * dt), vel: ROUNDING * speed };
 }
 
+/** Precision needed when the other coordinate has also settled. The live
+ * tolerance can shrink during a long brake or a transverse correction. */
+export function endpointTolerances(goal: Goal, accel: number, dt: number) {
+  return tolerances({ pos: goal.pos, vel: arrivalVelocity(goal), accel }, goal, dt);
+}
+
 /**
  * Conservative variant of Higham's γ_k = ku/(1 − ku) (Accuracy and Stability of Numerical
  * Algorithms, §3.1). Number.EPSILON is the spacing at one, twice the binary64 unit roundoff.
@@ -194,7 +211,15 @@ export function atGoal(s: VectorView, goal: Goal, dt: number): boolean {
   if (!near(s.pos, goal.pos, tol.pos)) {
     return false;
   }
-  return near(s.vel, arrivalVelocity(goal), tol.vel);
+  const target = arrivalVelocity(goal);
+  // A funded stop must hold between ticks. A residual within the speed
+  // tolerance would otherwise drift out of the position tolerance after
+  // DONE. Keep the ordinary endpoint test at cutoff and on moving passes.
+  if (!goal.via && length(target) === 0 && length(pointVelocity(goal)) === 0 &&
+      s.accel > 0 && (s.availableDeltaV ?? Infinity) > tol.vel) {
+    return length(s.vel) <= Math.min(tol.vel, REST_THRESHOLDS.linearSpeed);
+  }
+  return near(s.vel, target, tol.vel);
 }
 
 /**
@@ -276,7 +301,8 @@ export function estimatePlaneCoast(ship: VectorView, goal: Goal, direction: Vec2
   return { ticks, deltaV: 0 };
 }
 
-/** A leg retains its plan only for the same moving point, exit velocity and completion mode. */
+/** Compare endpoints. A running brake clock changes every tick and a query
+ * by marker can omit it. Issuing a fresh order resets the pilot separately. */
 export function sameGoal(a: Goal, b: Goal, elapsed: number): boolean {
   if (Boolean(a.via) !== Boolean(b.via) || Boolean(a.ballisticVia) !== Boolean(b.ballisticVia)) return false;
   const qa = pointVelocity(a);

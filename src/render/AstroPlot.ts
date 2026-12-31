@@ -1,3 +1,5 @@
+import { Typeface } from './Typeface';
+import { Palette } from '../game/Palette';
 import type { CeresSector } from '../game/ceres/CeresSector';
 import { eDuty } from '../game/ceres/enums';
 import { CERES } from '../game/ceres/tuning';
@@ -6,7 +8,6 @@ import { eSide } from '../sim/ship/enums';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import { AstroView } from './AstroView';
-import { MISSION_COLOR } from './missionMarks';
 
 /** Pick only the symbol or its caption. The rest of the circle is available for a manual fix. */
 interface ChartPick
@@ -20,7 +21,6 @@ interface ChartPick
 /** A non-tactical plot. No encounter roster or unobserved positions enter this renderer. */
 export class AstroPlot
 {
-    private static readonly Palette = { Home: '#b8ff6a', Crown: '#ff9476', Port: '#b3d9c4', Mark: '#ffc474' };
     private readonly _ctx: CanvasRenderingContext2D;
     private readonly _labels: { Left: number; Top: number; Width: number; Pick: ChartPick | null }[] = [];
     private readonly _symbols: { P: Vec2; Pick: ChartPick }[] = [];
@@ -111,7 +111,7 @@ export class AstroPlot
                 x < l.Left + l.Width + 3 && x + width + 3 > l.Left && Math.abs(y - l.Top) < 19)) continue;
             this._labels.push({ Left: x, Top: y, Width: width, Pick: pick });
             this.Line(p, { x: right ? x : x + width, y: y + 9 }, color + '80');
-            ctx.fillStyle = '#06110bf2';
+            ctx.fillStyle = Palette.Fade(Palette.Panel, 0.95);
             ctx.fillRect(x, y, width, 18);
             ctx.fillStyle = color;
             ctx.fillText(text, x + 5, y + 13);
@@ -127,24 +127,24 @@ export class AstroPlot
         const unit = 10 ** Math.floor(Math.log10(100 * this.Scale));
         const grid = unit * (unit / this.Scale < 22 ? 5 : unit / this.Scale < 50 ? 2 : 1);
         const step = grid / this.Scale;
-        ctx.fillStyle = '#040c09';
+        ctx.fillStyle = Palette.Ground;
         ctx.fillRect(0, 0, c.widthPx, c.heightPx);
         ctx.lineWidth = 1;
         for (let x = center.x % step; x < c.widthPx; x += step)
         {
             const a = Math.round(x) + 0.5;
-            this.Line({ x: a, y: 0 }, { x: a, y: c.heightPx }, '#12291e');
+            this.Line({ x: a, y: 0 }, { x: a, y: c.heightPx }, Palette.Fade(Palette.Line, 0.7));
         }
         for (let y = center.y % step; y < c.heightPx; y += step)
         {
             const a = Math.round(y) + 0.5;
-            this.Line({ x: 0, y: a }, { x: c.widthPx, y: a }, '#12291e');
+            this.Line({ x: 0, y: a }, { x: c.widthPx, y: a }, Palette.Fade(Palette.Line, 0.7));
         }
         const bar = c.heightPx - 18;
-        ctx.fillStyle = '#8ab793';
+        ctx.fillStyle = Palette.Text;
         ctx.fillRect(18, bar, step, 1);
         for (const x of [18, 18 + step / 2, 18 + step]) ctx.fillRect(x, bar - 4, 1, 9);
-        ctx.fillText(grid.toLocaleString('en-US') + ' km', 18, bar - 10);
+        ctx.fillText(grid.toLocaleString('en-US') + ' KM', 18, bar - 10);
     }
 
     private Orbits(center: Vec2, preview: CoursePreview): void
@@ -154,14 +154,14 @@ export class AstroPlot
         for (const orbit of chart.Orbits)
         {
             const r = orbit.Radius_km / this.Scale;
-            this.Circle(center, r, '#537668');
+            this.Circle(center, r, Palette.Edge);
             const port = this.Screen(chart.Map.bases[orbit.Base].pos);
             const angle = Math.atan2(port.y - center.y, port.x - center.x);
             if (preview.Port === orbit.Base && Number.isFinite(preview.Seconds))
             {
                 ctx.beginPath();
                 ctx.arc(center.x, center.y, r, angle, angle - orbit.Rate * preview.Seconds, true);
-                ctx.strokeStyle = AstroPlot.Palette.Mark;
+                ctx.strokeStyle = Palette.Amber;
                 ctx.stroke();
             }
             if (r < 17) continue;
@@ -170,7 +170,7 @@ export class AstroPlot
             for (const s of [-1, 1])
             {
                 this.Line(p, { x: p.x - 6 * Math.sin(a) + 3 * s * Math.cos(a),
-                    y: p.y + 6 * Math.cos(a) + 3 * s * Math.sin(a) }, '#88a293');
+                    y: p.y + 6 * Math.cos(a) + 3 * s * Math.sin(a) }, Palette.Dim);
             }
         }
     }
@@ -182,7 +182,7 @@ export class AstroPlot
         if (!points.length) return;
         const start = worldToScreen(camera, own);
         const screen = points.map(p => worldToScreen(camera, p));
-        const color = live ? '#a0e088' : AstroPlot.Palette.Mark;
+        const color = live ? Palette.Text : Palette.Amber;
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.5;
@@ -192,7 +192,7 @@ export class AstroPlot
         for (const p of screen) ctx.lineTo(p.x, p.y);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = 'bold 12px Consolas, monospace';
+        ctx.font = Typeface.Of(12, true);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const [i, p] of screen.entries())
@@ -202,7 +202,7 @@ export class AstroPlot
             const r = live ? 4 : Math.max(9, 3 + ctx.measureText(n).width / 2);
             ctx.beginPath();
             ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
-            ctx.fillStyle = '#08130d';
+            ctx.fillStyle = Palette.Ground;
             ctx.fill();
             ctx.stroke();
             if (!live)
@@ -228,34 +228,33 @@ export class AstroPlot
         const target = this.Screen(selected.Point);
         const duty = this._sector.Current;
         const mark = this.Screen(duty.Offer.Point);
-        const ink = AstroPlot.Palette;
         this._labels.length = 0;
         this._symbols.length = 0;
         ctx.save();
-        ctx.font = '12px Consolas, monospace';
+        ctx.font = Typeface.Of(12);
         this.Grid();
         ctx.setLineDash([3, 6]);
         for (const lane of chart.Map.lanes)
         {
-            this.Line(this.Screen(ports[lane.from].pos), this.Screen(ports[lane.to].pos), '#2a493b');
+            this.Line(this.Screen(ports[lane.from].pos), this.Screen(ports[lane.to].pos), Palette.Line);
         }
         ctx.setLineDash([]);
         const sailings = this._sector.Sailings;
         for (const sailing of sailings)
         {
             const cross = this.Screen(sailing.Crossing);
-            const line = sailing.Id === preview.Bill ? ink.Mark : '#548876';
+            const line = sailing.Id === preview.Bill ? Palette.Amber : Palette.Edge;
             this.Line(this.Screen(sailing.Origin), cross, line);
             this.Line(cross, this.Screen(ports[sailing.To].pos), line);
-            this.Circle(cross, 3, ink.Port);
+            this.Circle(cross, 3, Palette.White);
         }
         for (const field of this._sector.Fields)
         {
             const p = this.Screen(field.center);
             const r = Math.max(4, field.radius_km / this.Scale);
-            this.Circle(p, r, '#876d50');
-            this.Circle({ x: p.x - 0.3 * r, y: p.y + r / 5 }, 1.5, '#c99a68', true);
-            this.Circle({ x: p.x + 0.4 * r, y: p.y - r / 4 }, 1, '#c99a68', true);
+            this.Circle(p, r, Palette.Grey);
+            this.Circle({ x: p.x - 0.3 * r, y: p.y + r / 5 }, 1.5, Palette.Grey, true);
+            this.Circle({ x: p.x + 0.4 * r, y: p.y - r / 4 }, 1, Palette.Grey, true);
         }
         this.Orbits(center, selected);
         if (duty.Duty === eDuty.Survey && duty.Offer.From)
@@ -264,27 +263,27 @@ export class AstroPlot
             ctx.save();
             ctx.lineCap = 'round';
             ctx.lineWidth = Math.max(2, 2 * CERES.approachRadius / this.Scale);
-            this.Line(start, mark, '#20d0b81a');
+            this.Line(start, mark, Palette.Fade(Palette.Teal, 0.1));
             ctx.lineWidth = 1;
             ctx.setLineDash([5, 4]);
-            this.Line(start, mark, MISSION_COLOR);
+            this.Line(start, mark, Palette.Teal);
             ctx.restore();
         }
-        this.Circle(mark, Math.max(8, duty.Offer.Radius / this.Scale), '#20d0b814', true);
-        this.Circle(mark, Math.max(8, duty.Offer.Radius / this.Scale), MISSION_COLOR);
+        this.Circle(mark, Math.max(8, duty.Offer.Radius / this.Scale), Palette.Fade(Palette.Teal, 0.08), true);
+        this.Circle(mark, Math.max(8, duty.Offer.Radius / this.Scale), Palette.Teal);
         AstroPlot.DrawRoute(ctx, this.View.Camera, own, active, true);
         const radius = Math.max(5, CERES.radius / this.Scale);
-        this.Circle(center, radius, '#7e978a', true);
-        this.Circle(center, radius, '#c4dfcf');
-        this.Circle({ x: center.x + radius * 0.19, y: center.y + radius * 0.22 }, radius * 0.65, '#425f51', true);
-        this.Caption(mark, '№' + duty.Id + '  ' + duty.Duty.toUpperCase(), MISSION_COLOR, { Order: duty.Id });
-        this.Caption(center, '1 CERES', '#d7eee0');
+        this.Circle(center, radius, Palette.Dim, true);
+        this.Circle(center, radius, Palette.Text);
+        this.Circle({ x: center.x + radius * 0.19, y: center.y + radius * 0.22 }, radius * 0.65, Palette.Edge, true);
+        this.Caption(mark, 'ORDER ' + duty.Id + '  ' + duty.Duty.toUpperCase(), Palette.Teal, { Order: duty.Id });
+        this.Caption(center, '1 CERES', Palette.Text);
         for (const port of ports)
         {
             const point = this.Screen(port.pos);
-            const color = preview.Port === port.id ? ink.Mark : port.side === eSide.Blue ? ink.Home
-                : port.side === eSide.Red ? ink.Crown : ink.Port;
-            ctx.fillStyle = '#04120c';
+            const color = preview.Port === port.id ? Palette.Amber : port.side === eSide.Blue ? Palette.Blue
+                : port.side === eSide.Red ? Palette.Red : Palette.White;
+            ctx.fillStyle = Palette.Ground;
             ctx.fillRect(point.x - 4, point.y - 4, 8, 8);
             ctx.strokeStyle = color;
             ctx.strokeRect(point.x - 4, point.y - 4, 8, 8);
@@ -294,37 +293,37 @@ export class AstroPlot
         {
             const p = this.Screen(allied.Offer.Point);
             ctx.setLineDash([3, 5]);
-            this.Circle(p, Math.max(6, allied.Offer.Radius / this.Scale), '#70b4db96');
+            this.Circle(p, Math.max(6, allied.Offer.Radius / this.Scale), Palette.Fade(Palette.Blue, 0.6));
             ctx.setLineDash([]);
-            const name = allied.Unit?.Call ?? '№' + allied.Id;
-            this.Caption(p, name + ' ' + allied.Duty.toUpperCase(), '#92c3dd', { Order: allied.Id });
+            const name = allied.Unit?.Call ?? 'ORDER ' + allied.Id;
+            this.Caption(p, name + ' ' + allied.Duty.toUpperCase(), Palette.Blue, { Order: allied.Id });
         }
         for (const sailing of sailings)
         {
-            this.Caption(this.Screen(sailing.Crossing), '#' + sailing.Id, sailing.Id === preview.Bill ? ink.Mark : ink.Port,
+            this.Caption(this.Screen(sailing.Crossing), '#' + sailing.Id, sailing.Id === preview.Bill ? Palette.Amber : Palette.White,
                 { Bill: sailing.Id });
         }
-        const reports = this._sector.Connected ? this._sector.Imperial.Fixes(time).slice(-5) : [];
+        const reports = this._sector.Connected ? this._sector.Republic.Fixes(time).slice(-5) : [];
         for (const report of reports)
         {
             const p = this.Screen(report.Point);
             const label = report.Lost ? 'LOST' : 'FIX';
-            this.Circle(p, 5, ink.Crown);
-            this.Caption(p, label + '  −' + Math.floor((time - report.Time) / 60) + 'm', ink.Crown, { Fix: report.Point });
+            this.Circle(p, 5, Palette.Red);
+            this.Caption(p, label + '  −' + Math.floor((time - report.Time) / 60) + 'M', Palette.Red, { Fix: report.Point });
         }
-        this.Circle(ship, 7, ink.Home);
-        this.Circle(ship, 2.5, ink.Home, true);
-        this.Caption(ship, 'F11', ink.Home);
+        this.Circle(ship, 7, Palette.Bright);
+        this.Circle(ship, 2.5, Palette.Bright, true);
+        this.Caption(ship, 'F11', Palette.Bright);
         if (plan) AstroPlot.DrawRoute(ctx, this.View.Camera, own, plan.Points.map(p => p.Point));
         const plotted = plan?.Points.some(p => Math.hypot(p.Point.x - selected.Point.x, p.Point.y - selected.Point.y) < this.Scale);
         const half = plotted ? 10 : 5;
-        ctx.strokeStyle = ink.Mark;
+        ctx.strokeStyle = Palette.Amber;
         ctx.save();
         ctx.translate(target.x, target.y);
         ctx.rotate(Math.PI / 4);
         ctx.strokeRect(-half, -half, 2 * half, 2 * half);
         ctx.restore();
-        if (!preview.Order && !preview.Bill && !preview.Post && (preview.Port === null || preview.Lead)) this.Caption(target, preview.Lead ? 'ETA' : 'FIX', ink.Mark);
+        if (!preview.Order && !preview.Bill && !preview.Post && (preview.Port === null || preview.Lead)) this.Caption(target, preview.Lead ? 'ETA' : 'FIX', Palette.Amber);
         ctx.restore();
     }
 }

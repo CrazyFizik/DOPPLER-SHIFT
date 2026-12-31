@@ -1,6 +1,7 @@
-import { pdsAmmo, stockPds, type SpaceShip } from '../sim/ship/spaceShip';
+import type { SpaceShip } from '../sim/ship/spaceShip';
 import type { Vec2 } from '../sim/vec';
-import { TORPEDO_TYPES, type TorpedoType } from '../sim/weapons/torpedoBlueprints';
+import { TORPEDO_TYPES } from '../sim/weapons/catalog/TorpedoCatalogue';
+import type { TorpedoType } from '../sim/weapons/catalog/TorpedoBlueprint';
 import type { SectorRun, SECTOR_TUNING } from './sector';
 
 /** Common berth limits and stores accounting for ports and service craft. */
@@ -18,33 +19,20 @@ export class Dock
             : range < this._radius_km && speed < this._speed_kms;
     }
 
-    private static MissingRounds(ship: SpaceShip, type: TorpedoType): number
-    {
-        const { stores, tubes } = ship.weapons;
-        const loaded = tubes.filter(tube => tube.loaded === type).length;
-        return Math.max(0, (ship.blueprint.loadout[type] ?? 0) - stores[type] - loaded);
-    }
-
-    private static PdsCapacity(ship: SpaceShip): number
-    {
-        const { mounts, magazine_s, reserve_s } = ship.blueprint.pds;
-        return mounts * magazine_s + reserve_s;
-    }
-
     public static NeedsStores(ship: SpaceShip, fuelThreshold: number): boolean
     {
         return ship.helm.s.propellant < ship.units.flight.tank.spec.capacity_t * fuelThreshold
-            || ship.ew.chaff < ship.blueprint.ew.decoyKits
-            || pdsAmmo(ship) < Dock.PdsCapacity(ship)
-            || TORPEDO_TYPES.some(type => Dock.MissingRounds(ship, type) > 0);
+            || ship.Cmee.Missing > 0
+            || ship.Pds.Total < ship.Pds.Capacity
+            || TORPEDO_TYPES.some(type => ship.Bay.Missing(type) > 0);
     }
 
     /** Credit loaded tubes and mounted ammunition against the ship's loadout. */
     public static Restock(ship: SpaceShip): void
     {
-        for (const type of TORPEDO_TYPES) ship.weapons.stores[type] += Dock.MissingRounds(ship, type);
-        ship.ew.chaff = Math.max(ship.ew.chaff, ship.blueprint.ew.decoyKits);
-        stockPds(ship, Dock.PdsCapacity(ship));
+        for (const type of TORPEDO_TYPES) ship.ReceiveRounds(type, ship.Bay.Missing(type));
+        ship.Cmee.Supply(ship.Cmee.Missing);
+        ship.Pds.Supply(ship.Pds.Capacity);
         ship.helm.s.propellant = Math.max(ship.helm.s.propellant, ship.units.flight.tank.spec.capacity_t);
     }
 
@@ -56,7 +44,7 @@ export class Dock
         let largest = 0;
         for (const type of TORPEDO_TYPES)
         {
-            const missing = Dock.MissingRounds(ship, type);
+            const missing = ship.Bay.Missing(type);
             if (missing <= largest) continue;
             next = type;
             largest = missing;
@@ -64,14 +52,14 @@ export class Dock
         if (next && ++clocks.torpedoClock_s >= rates.torpedo_s)
         {
             clocks.torpedoClock_s = 0;
-            ship.weapons.stores[next]++;
+            ship.ReceiveRounds(next, 1);
         }
-        if (ship.ew.chaff < ship.blueprint.ew.decoyKits && ++clocks.chaffClock_s >= rates.chaff_s)
+        if (ship.Cmee.Missing > 0 && ++clocks.chaffClock_s >= rates.chaff_s)
         {
             clocks.chaffClock_s = 0;
-            ship.ew.chaff++;
+            ship.Cmee.Supply(1);
         }
-        stockPds(ship, Math.min(Dock.PdsCapacity(ship), pdsAmmo(ship) + rates.pdcPerSecond));
+        ship.Pds.Supply(rates.pdcPerSecond);
         const capacity = ship.units.flight.tank.spec.capacity_t;
         ship.helm.s.propellant = Math.min(capacity, ship.helm.s.propellant + capacity * rates.propellantPerSecond);
     }

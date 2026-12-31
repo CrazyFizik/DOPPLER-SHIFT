@@ -1,16 +1,17 @@
-import { createRng, mix } from '../../rng';
+import { ContactAffiliation } from '../picture/ContactAffiliation';
+import { cloneRng, createRng, mix } from '../../rng';
 import { SHIP_TYPES, type IffReply } from '../../ship/registry';
-import { eSide, eStandardIdentity } from '../../ship/enums';
+import { eSide } from '../../ship/enums';
 import { ChannelPlan } from '../ChannelPlan';
-import { radioHint, type ClassifierContext } from '../classifier';
-import { eCategory, eEmitterKind, eIdentityFeature, eObjectKind, eSpectralClass, eTrackSource } from '../enums';
-import type { Look } from '../Look';
-import type { BearingPlot } from '../observation';
-import type { RadarPlot } from '../radar';
+import { EmitterCatalogue } from './EmitterCatalogue';
+import type { IClassifierContext } from './ContactIdentity';
+import { eStandardIdentity, eCategory, eEmitterKind, eIdentityFeature, eObjectKind, eSpectralClass, type eSpectralGroup, eTrackSource } from '../enums';
+import type { IBearingPlot, IObservation } from '../Observation';
+import type { IRadarPlot } from '../radar/RadarEcho';
 import type { ContactRecord } from '../picture/ContactRecord';
-import { gaussian } from '../signature';
-import { readsSpectrum, spectrumGroup } from '../trackAttributes';
-import { SENSOR_TUNING } from '../tuning';
+import { Detection } from '../signals/Detection';
+import { IdentityFeatures } from './IdentityFeatures';
+import { SensorTuning } from '../SensorTuning';
 import { HullIdentification } from './HullIdentification';
 import { IdentityCaption } from './IdentityCaption';
 import { IdentityCatalogue } from './IdentityCatalogue';
@@ -24,6 +25,7 @@ export class IdentityInference
     private readonly _rate = new IdentityCaption(IdentityCatalogue.Shared.Rates);
     private readonly _type = new IdentityCaption(IdentityCatalogue.Shared.Types);
     private readonly _project = new IdentityCaption(IdentityCatalogue.Shared.Projects);
+    private readonly _random: () => number;
     private readonly _normal: () => number;
     private readonly _individual: HullIdentification | null;
     private _profileAt = Infinity;
@@ -41,19 +43,60 @@ export class IdentityInference
     private _infrared = false;
     private _lastOperator?: eSide;
     private _disputed = false;
-    private _accelerationAt = -Infinity;
+    private _demonstrated = 0;
     private _received = false;
+    private readonly _spectrumEvidence: Partial<Record<eSpectralGroup, number>> = {};
 
-    public constructor(private readonly _source: number, private readonly _index: number,
-        private readonly _blueprintId: string | undefined,
-        seed: number, reference: number)
+    private readonly _source: number;
+    private readonly _index: number;
+    private readonly _blueprintId: string | undefined;
+
+    public constructor(...args: [source: number, index: number, blueprintId: string | undefined, seed: number, reference: number]
+        | [previous: IdentityInference])
     {
+        this._normal = () => Detection.Gaussian(this._random);
+        if (args.length === 1)
+        {
+            const [previous] = args;
+            this._source = previous._source;
+            this._index = previous._index;
+            this._blueprintId = previous._blueprintId;
+            this._random = cloneRng(previous._random);
+            this._model = previous._model.Clone();
+            this._individual = previous._individual?.Clone() ?? null;
+            this._category = previous._category.Clone();
+            this._rate = previous._rate.Clone();
+            this._type = previous._type.Clone();
+            this._project = previous._project.Clone();
+            this._origin = previous._origin?.Clone() ?? null;
+            this._profileAt = previous._profileAt;
+            this._inspectedAt = previous._inspectedAt;
+            this._interval_s = previous._interval_s;
+            this._credited_s = previous._credited_s;
+            this._examined_s = previous._examined_s;
+            this._immediate = previous._immediate;
+            this._nextReview = previous._nextReview;
+            this._firstRadio = previous._firstRadio;
+            this._size = previous._size;
+            this._profile = previous._profile;
+            this._detail = previous._detail;
+            this._infrared = previous._infrared;
+            this._lastOperator = previous._lastOperator;
+            this._disputed = previous._disputed;
+            this._demonstrated = previous._demonstrated;
+            this._received = previous._received;
+            Object.assign(this._spectrumEvidence, previous._spectrumEvidence);
+            return;
+        }
+        const [source, index, blueprintId, seed, reference] = args;
+        this._source = source;
+        this._index = index;
+        this._blueprintId = blueprintId;
         const catalogue = IdentityCatalogue.Shared;
         const local = mix(seed, reference);
-        const random = createRng(local);
-        this._individual = catalogue.Entries[_index].ShipType && _blueprintId ? new HullIdentification(_blueprintId, _source, local) : null;
-        this._normal = () => gaussian(random);
-        this._model = new RivalEvidence(_index, catalogue.LogPrior, catalogue.Row(_index), this._normal);
+        this._random = createRng(local);
+        this._individual = catalogue.Entries[index].ShipType && blueprintId ? new HullIdentification(blueprintId, source, local) : null;
+        this._model = new RivalEvidence(index, catalogue.LogPrior, catalogue.Row(index), this._normal);
     }
 
     public IsSample(source: number, index: number, blueprintId?: string): boolean
@@ -61,15 +104,24 @@ export class IdentityInference
         return this._source === source && this._index === index && this._blueprintId === blueprintId;
     }
 
-    public Observe(look: Look, record: ContactRecord, context: ClassifierContext): void
+    public Observe(look: IObservation, record: ContactRecord, context: IClassifierContext): void
     {
         const plot = look.Plot;
-        const snr = look.MemberSnr ?? look.Snr;
-        const rate = context.creditRate ?? 1;
+        const snr = look.Snr;
+        // A look counts by its chance, as it does for the place.
+        const rate = (context.creditRate ?? 1) * look.Chance;
         if (!plot || !(snr > 0 && rate > 0)) return;
         const quality = 1 / (1 + 1 / snr);
         const weight = rate * quality ** 2;
         this._received = true;
+        if (record.accel && record.accel > this._demonstrated && record.accelerationSpan !== undefined)
+        {
+            const excluded = IdentityCatalogue.Shared.Exceeded(this._demonstrated, record.accel);
+            const risk = SensorTuning.classifier.epsilon.accel;
+            this._model.Report(excluded, Math.log(risk / (1 - risk)));
+            this._demonstrated = record.accel;
+            if (excluded.length) this._immediate = this._detail = true;
+        }
         if ('amplitude' in plot) this.ReadEcho(look, plot, record, context, weight);
         else if (look.Sensor === eTrackSource.Infrared) this.ReadInfrared(look, plot, record, rate, snr, weight);
         else if (look.Sensor === eTrackSource.Esm) this.ReadRadio(look, plot, record, rate, snr, weight);
@@ -77,7 +129,7 @@ export class IdentityInference
 
     /** A single frame can resolve shape or spectrum. It cannot establish how the return evolves.
      * Count at most one revisit across a gap and the best view of each overlapping interval. */
-    private Inspect(look: Look, quality: number): void
+    private Inspect(look: IObservation, quality: number): void
     {
         if (look.Time !== this._inspectedAt)
         {
@@ -85,14 +137,14 @@ export class IdentityInference
             this._inspectedAt = look.Time;
             this._credited_s = 0;
         }
-        const span = Math.min(this._interval_s, look.Cell.Revisit_s, SENSOR_TUNING.classifier.decoy_s);
+        const span = Math.min(this._interval_s, look.Cell.Revisit_s, SensorTuning.classifier.decoy_s);
         const credit = span * Math.min(1, quality);
         if (credit <= this._credited_s) return;
         this._examined_s += credit - this._credited_s;
         this._credited_s = credit;
     }
 
-    private ReadEcho(look: Look, plot: RadarPlot, record: ContactRecord, context: ClassifierContext, weight: number): void
+    private ReadEcho(look: IObservation, plot: IRadarPlot, record: ContactRecord, context: IClassifierContext, weight: number): void
     {
         // A strong detection can still carry little detail. Use the receiver's usable
         // share of the return for both the apparent size and the resolved profile.
@@ -129,32 +181,48 @@ export class IdentityInference
     }
 
     /** Relative variance in source power combines the measured level and the error in squared distance. */
-    private static LevelVariance(record: ContactRecord, plot: BearingPlot, snr: number): number
+    private static LevelVariance(record: ContactRecord, plot: IBearingPlot, snr: number): number
     {
         if (!record.pos) return Infinity;
         const range = Math.hypot(record.pos.x - plot.origin.x, record.pos.y - plot.origin.y);
         return range > 0 ? 1 / snr + (2 * record.errAlong / range) ** 2 : Infinity;
     }
 
-    private ReadInfrared(look: Look, plot: BearingPlot, record: ContactRecord, rate: number, snr: number, weight: number): void
+    private ReadInfrared(look: IObservation, plot: IBearingPlot, record: ContactRecord, rate: number, snr: number, weight: number): void
     {
         const interval = look.Cell.Revisit_s;
         const correlation = plot.correlation_s ?? 0;
         const independent = correlation > 0 ? Math.tanh(interval / (2 * correlation)) : 1;
-        const resolved = readsSpectrum(plot);
+        const resolved = IdentityFeatures.ReadsSpectrum(plot);
         if (resolved)
         {
             this.Inspect(look, weight);
             this._infrared = true;
-            const group = spectrumGroup(plot.spectral);
+            const group = IdentityFeatures.SpectrumGroup(plot.spectral);
             const compatible = IdentityCatalogue.Shared.Spectra.find(answer => answer.Value === group);
-            const error = Math.max(SENSOR_TUNING.classifier.epsilon.ir, Math.exp(-snr / SENSOR_TUNING.ir.spectralSnr));
-            if (compatible) this._model.Report(compatible.Indices, rate * independent * Math.log((1 - error) / error));
+            const outlier = SensorTuning.classifier.epsilon.ir;
+            const error = Math.max(outlier, Math.exp(-snr / SensorTuning.ir.spectralSnr));
+            const step = rate * independent * Math.log((1 - error) / error);
+            if (compatible && step > 0)
+            {
+                // Bound accumulated spectral log-odds at two independent outlier bounds so steady 1 Hz IR
+                // cannot diverge to infinity and drown out contrary multi-sensor evidence.
+                const cap = 2 * Math.log((1 - outlier) / outlier);
+                const prev = this._spectrumEvidence[group] ?? 0;
+                const next = prev + step;
+                this._spectrumEvidence[group] = next;
+                const delta = cap * (next / (cap + next) - prev / (cap + prev));
+                if (delta > 0) this._model.Report(compatible.Indices, delta);
+            }
         }
-        if (record.pos && plot.spectral === eSpectralClass.Radiator)
+        if (resolved && record.pos && plot.spectral === eSpectralClass.Radiator)
         {
-            this._model.Add(eIdentityFeature.Heat, weight * independent / SENSOR_TUNING.classifier.irSigma ** 2);
-            this._detail = true;
+            const variance = SensorTuning.classifier.irSigma ** 2 + IdentityInference.LevelVariance(record, plot, snr);
+            if (Number.isFinite(variance))
+            {
+                this._model.Add(eIdentityFeature.Heat, rate * independent / variance);
+                this._detail = true;
+            }
         }
         if (resolved && (plot.spectral === eSpectralClass.Ntr || plot.spectral === eSpectralClass.Fusion))
         {
@@ -167,17 +235,10 @@ export class IdentityInference
                     this._detail = true;
                 }
             }
-            // A remembered peak is one observation. A new infrared frame cannot repeat it.
-            if (record.accel && record.accelerationAt === look.Time && this._accelerationAt < look.Time)
-            {
-                this._model.Add(eIdentityFeature.Acceleration, snr * rate);
-                this._accelerationAt = look.Time;
-                this._detail = true;
-            }
         }
     }
 
-    private ReadRadio(look: Look, plot: BearingPlot, record: ContactRecord, rate: number, snr: number, weight: number): void
+    private ReadRadio(look: IObservation, plot: IBearingPlot, record: ContactRecord, rate: number, snr: number, weight: number): void
     {
         if (plot.emitter === 'plume') return;
         if (!plot.params)
@@ -228,7 +289,7 @@ export class IdentityInference
             || this._size && (this._infrared || this._firstRadio !== null);
     }
 
-    public Review(context: ClassifierContext, released: boolean, needName: boolean): boolean
+    public Review(context: IClassifierContext, released: boolean, needName: boolean): boolean
     {
         // A current reply already names the hull. Retain its readings for when the reply expires.
         const register = needName && this._project.Firm && this._individual?.NeedsReview(context.library);
@@ -239,7 +300,7 @@ export class IdentityInference
         // position fixes and close profiles are published on their own pass.
         if (!released && !register && !this._immediate && !this._model.NewChannel && context.time < this._nextReview) return false;
         this._immediate = false;
-        this._nextReview = context.time + SENSOR_TUNING.classifier.refresh_s;
+        this._nextReview = context.time + SensorTuning.classifier.refresh_s;
         if (this._model.Review())
         {
             changed = true;
@@ -274,17 +335,25 @@ export class IdentityInference
         record.designSure = record.rankSure && this._project.Firm;
     }
 
-    public Publish(record: ContactRecord, observer: eSide): void
+    /** The same category threshold applies before and after number allocation. */
+    public PublishCategory(record: ContactRecord): number
     {
-        const { show, firm, decoy_s } = SENSOR_TUNING.classifier;
+        const { show, firm, decoy_s } = SensorTuning.classifier;
         const candidateCategory = this._category.Value;
         // Apply the same test to every decoy hypothesis, including a mistaken one.
         const supportLimit = candidateCategory === eCategory.Decoy ? -Math.expm1(-this._examined_s / decoy_s) : 1;
         const category = supportLimit >= show ? candidateCategory : null;
         record.category = category ?? undefined;
         record.categorySure = supportLimit >= firm && this._category.Firm && (!this._size || this.HasDetail);
+        return supportLimit;
+    }
+
+    public Publish(record: ContactRecord, observer: eSide): void
+    {
+        const { show, firm } = SensorTuning.classifier;
+        const supportLimit = this.PublishCategory(record);
+        const category = record.category;
         const vessel = category === eCategory.Vessel;
-        record.inert = record.categorySure && (category === eCategory.Decoy || category === eCategory.Rock || category === eCategory.Debris);
         record.rankGuess = vessel ? this._rate.Value ?? undefined : undefined;
         record.rankSure = vessel && record.categorySure && this._rate.Firm;
         const type = this._type.Value;
@@ -313,14 +382,15 @@ export class IdentityInference
             record.designGuess = project;
             record.designSure = this._project.Firm && support >= firm;
         }
+        // An early guess at the project is no ground to call a ship an enemy. Its type has to be settled first.
         // A public project says nothing about its current operator. A matching individual file
         // can name one. A measured fleet mode is evidence of traffic, never authentication.
-        const restricted = design?.side;
+        const restricted = record.classSure ? design?.side : undefined;
         const licence = !!restricted && record.designSure && catalogue.Exclusive(restricted, this._model,
             this._disputed && restricted === this._lastOperator);
         if (licence) this._lastOperator = restricted;
         this._disputed = !licence && this._lastOperator !== undefined;
-        record.idSide = record.hull?.side ?? restricted ?? (vessel && this.HasDetail ? radioHint(record.emitters) : undefined);
+        record.idSide = record.hull?.side ?? restricted ?? (vessel && this.HasDetail ? EmitterCatalogue.RadioHint(record.emitters) : undefined);
         record.sideSure = record.hullSure || licence && restricted === record.idSide;
         record.posterior = { category: Math.min(supportLimit, this._category.Support), rank: this._rate.Support, shipType: this._type.Support,
             side: restricted ? support : record.hull ? hull : 0, design: support, hull };
@@ -329,12 +399,11 @@ export class IdentityInference
 
     public static Verdict(observer: eSide, record: ContactRecord): eStandardIdentity
     {
-        const side = record.idSide;
-        const opposing = side && side !== eSide.Neutral && side !== observer && observer !== eSide.Neutral;
-        if (opposing && record.sideSure) return eStandardIdentity.Hostile;
-        if (side === eSide.Neutral && record.sideSure) return eStandardIdentity.Neutral;
-        if (side === observer && observer !== eSide.Neutral) return eStandardIdentity.AssumedFriend;
-        if (opposing) return eStandardIdentity.Suspect;
-        return record.category === eCategory.Ordnance ? eStandardIdentity.Suspect : eStandardIdentity.Unknown;
+        return ContactAffiliation.Estimate(observer, record.idSide, record.sideSure);
+    }
+
+    public Clone(): IdentityInference
+    {
+        return new IdentityInference(this);
     }
 }

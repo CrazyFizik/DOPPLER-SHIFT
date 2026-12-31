@@ -1,3 +1,4 @@
+import { createCeresRun, createSectorRun } from '../src/game/sector';
 import { fullWatch } from './fixtures/ceres';
 import { it, expect } from 'vitest';
 import { eGroupRole, eGroupTemplate } from '../src/sim/ai/enums';
@@ -5,24 +6,26 @@ import { FleetCommand, type Group } from '../src/sim/ai/fleetCommand';
 import { Formation } from '../src/sim/ai/Formation';
 import { AiCaptain } from '../src/sim/ai/hunter';
 import { SHIPS, type ShipBlueprint } from '../src/sim/blueprints';
+import { PDS_SETS } from '../src/sim/weapons/catalog/pdsBlueprints';
 import { createRng } from '../src/sim/rng';
 import { shipLost } from '../src/sim/ship/encounter';
 import { BandPlan } from '../src/sim/comms/BandPlan';
 import { eShipLoss, eSide } from '../src/sim/ship/enums';
 import { applyOrder, createSpaceShip, type SpaceShip } from '../src/sim/ship/spaceShip';
+import { CRUISE_DISTANCE_km } from '../src/sim/flight/speedLimit';
 import { stepFlightState } from '../src/sim/ship/flightState';
 import { Passage } from '../src/game/ceres/Passage';
 import { eCeresPort, eDuty } from '../src/game/ceres/enums';
 import { CERES } from '../src/game/ceres/tuning';
 import { add, dot, length, normalize, sub, type Vec2 } from '../src/sim/vec';
 
-function tickGroup(ships: readonly SpaceShip[], dt = 1) {
+function tickGroup(ships: readonly SpaceShip[], dt = 1, cruise_km = Infinity) {
   // The encounter issues every order before stepping any hull.
   for (const ship of ships) {
-    if (ship.weapons.destroyed) continue;
-    for (const order of ship.controller.orders(ship, dt)) applyOrder(ship, order);
+    if (ship.Destroyed) continue;
+    for (const order of ship.controller.orders(ship, dt)) applyOrder(ship, order, undefined, cruise_km);
   }
-  for (const ship of ships) if (!ship.weapons.destroyed) stepFlightState(ship.helm, dt);
+  for (const ship of ships) if (!ship.Destroyed) stepFlightState(ship.helm, dt);
 }
 
 function manoeuvres(command: FleetCommand, group: Group, ships: SpaceShip[]) {
@@ -48,7 +51,7 @@ function formation(seed = 7) {
 // Exercise the helm with other ship combinations independently of Ceres commissioning.
 function exercise(...designs: ShipBlueprint[]) {
   const command = new FleetCommand(eSide.Red, { x: 0, y: 0 }, createRng(7));
-  const rows = new Formation({ x: 0, y: 1 }, CERES.wingOffset);
+  const rows = new Formation({ x: 0, y: 1 }, CERES.wingOffset, designs);
   const ships = designs.map((blueprint, i) => {
     const ship = createSpaceShip(i + 1, { side: eSide.Red, hullNumber: i + 1, blueprint }, new AiCaptain([], 0, i + 1));
     ship.helm.s.pos = rows.Offset(i);
@@ -73,7 +76,7 @@ it('flies a homogeneous pair on the assigned leg instead of chasing the leaderâ€
 
 it('posts a clear V facing the road and changes the axis only when the course changes', () => {
   const { run, group, leader, wings, course, errors } = formation();
-  const road = run.ceres.Royal.Order(group.id)!.Offer.Road!;
+  const road = run.ceres.Empire.Order(group.id)!.Offer.Road!;
   const check = (axis: Vec2) => {
     const normal = { x: -axis.y, y: axis.x };
     const slots = wings.map(s => group.offsets.get(s.id)!);
@@ -106,7 +109,8 @@ it.each([
   // Compare the station-keeping cost from full tanks at a common transit speed.
   for (const ship of [leader, ...wings]) ship.helm.s.propellant = ship.blueprint.propellant.capacity_t;
   const initial = wings.map(s => s.helm.s.propellant);
-  course({ x: -150_000, y: 20_000 }, Passage.Speed(SHIPS.ravenIIB));
+  const speed = Passage.Group([leader, ...wings].map(s => s.blueprint));
+  course({ x: -150_000, y: 20_000 }, speed);
   let farthest = 0;
   let worst = 0;
   let coasting = 0;
@@ -122,7 +126,9 @@ it.each([
   expect(length(sub(leader.helm.s.pos, start))).toBeGreaterThan(12_000);
   for (const [i, ship] of wings.entries()) {
     expect(ship.helm.s.propellant).toBeLessThan(initial[i]);
-    expect(ship.helm.s.propellant).toBeGreaterThan(initial[i] * 0.75);
+    // The boost to the group speed is the main cost. Taking and keeping the station costs tonnes, whatever the tank holds.
+    const boosted = initial[i] * Passage.AfterBoost(ship.blueprint, 1, speed);
+    expect(boosted - ship.helm.s.propellant).toBeLessThan(26);
     expect(length(sub(ship.helm.s.vel, leader.helm.s.vel))).toBeLessThan(0.001);
   }
 });
@@ -145,7 +151,10 @@ it('takes the nearer flank of a pair using the actual berth even during a turn',
   for (const side of [-1, 1, -1]) {
     wing.helm.s.pos = add(lead.helm.s.pos, { x: CERES.wingOffset, y: side * CERES.wingOffset });
     course({ x: 50_000, y: 0 });
-    expect(group.offsets.get(wing.id)).toEqual({ x: -CERES.wingOffset, y: side * CERES.wingOffset });
+    const slot = group.offsets.get(wing.id)!;
+    expect(Math.sign(slot.y)).toBe(side);
+    expect(slot.x).toBe(-Math.abs(slot.y));
+    expect(length(slot)).toBeGreaterThanOrEqual(lead.Pds.Range + wing.Pds.Range + 12);
   }
 });
 
@@ -251,7 +260,16 @@ it('regroups on the promoted ship in flight without stopping the passage', () =>
   const from = next.helm.s.pos;
   expect(group.leader).toBe(next.id);
   expect(group.task.kind === 'patrol' && group.task.route[0]).toEqual(destination);
-  for (let t = 0; t < 2100; t++) tick();
+  // Station keeping sizes its time constant by the acceleration the drive may use. Under the
+  // full-load ceiling a wing needs about three quarters of an hour to settle on a new slot.
+  let closest = Infinity;
+  for (let t = 0; t < 3000; t++) {
+    tick();
+    for (const [index, a] of wings.entries()) for (const b of wings.slice(index + 1)) {
+      closest = Math.min(closest, length(sub(a.helm.s.pos, b.helm.s.pos)) - a.Pds.Range - b.Pds.Range);
+    }
+  }
+  expect(closest).toBeGreaterThan(0);
   expect(length(sub(next.helm.s.pos, from))).toBeGreaterThan(5000);
   for (const wing of followers) {
     expect(length(sub(wing.helm.s.pos, add(next.helm.s.pos, group.offsets.get(wing.id)!)))).toBeLessThan(1);
@@ -284,35 +302,35 @@ it('keeps the squadron on duty through two leader losses and withdraws its last 
     expect(patrol.offsets.get(patrol.leader)).toEqual({ x: 0, y: 0 });
   };
   loseLeader(0);
-  expect(run.ceres.Royal.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
+  expect(run.ceres.Empire.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
   loseLeader(1);
   const [promoted, remaining] = roster.slice(2);
   const side = sub(remaining.helm.s.pos, promoted.helm.s.pos);
   expect(dot(side, patrol.offsets.get(remaining.id)!)).toBeGreaterThan(0);
-  expect(run.ceres.Royal.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
+  expect(run.ceres.Empire.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
   loseLeader(2);
-  expect(run.ceres.Royal.Order(patrol.id)?.Duty).toBe(eDuty.Return);
+  expect(run.ceres.Empire.Order(patrol.id)?.Duty).toBe(eDuty.Return);
 });
 
-it('stations both garrisons by their bases and keeps the detached Imperial patrol clear', () => {
+it('stations both garrisons by their bases and keeps the detached Martian patrol clear', () => {
   const run = fullWatch(7);
   const pos = (id: number) => run.duel.encounter.ships.find(s => s.id === id)!.helm.s.pos;
   const range = (a: number,b: number) => Math.hypot(pos(a).x - pos(b).x, pos(a).y - pos(b).y);
-  for (const [fleet, port] of [[run.imperial, eCeresPort.Khiva], [run.command, eCeresPort.Crown]] as const) {
+  for (const [fleet, port] of [[run.republic, eCeresPort.Khiva], [run.command, eCeresPort.Crown]] as const) {
     const guard = fleet.groups.find(g => g.template === eGroupTemplate.Garrison)!;
     expect(guard.members).toHaveLength(2);
     for (const id of guard.members) expect(length(sub(pos(id), run.map.bases[port].pos))).toBeLessThan(CERES.stationRadius);
     expect(range(guard.leader, guard.members[1])).toBeLessThan(500);
   }
-  const detached = run.imperial.groups.find(g => g !== run.playerGroup && g.members.length === 1)!;
+  const detached = run.republic.groups.find(g => g !== run.playerGroup && g.members.length === 1)!;
   expect(range(detached.leader, run.duel.player.id)).toBeGreaterThan(3000);
-  const guard = run.imperial.groups.find(g => g.template === eGroupTemplate.Garrison)!;
+  const guard = run.republic.groups.find(g => g.template === eGroupTemplate.Garrison)!;
   expect(range(detached.leader, guard.leader)).toBeGreaterThan(3000);
 });
 
 it('keeps the patrol on its current leg until the wing finishes braking before a routine change of post', () => {
   const { run, group, leader, wings } = formation(2);
-  const task = run.ceres.Royal.Order(group.id)!;
+  const task = run.ceres.Empire.Order(group.id)!;
   expect(task.Offer.Voyage).toBeNull();
   const wing = wings[2];
   for (const s of [leader, wing]) {
@@ -322,11 +340,154 @@ it('keeps the patrol on its current leg until the wing finishes braking before a
   for (let t = 1; t <= task.Watch; t++) task.Attend(t, true);
   run.ceres.Update(task.Watch + 1);
   expect(task.CanComplete).toBe(true);
-  expect(run.ceres.Royal.Order(group.id)?.Id).toBe(task.Id);
+  expect(run.ceres.Empire.Order(group.id)?.Id).toBe(task.Id);
   leader.helm.s.vel = { x: 0, y: 0 };
   run.ceres.Update(task.Watch + 2);
-  expect(run.ceres.Royal.Order(group.id)?.Id).toBe(task.Id);
+  expect(run.ceres.Empire.Order(group.id)?.Id).toBe(task.Id);
   wing.helm.s.vel = { x: 0, y: 0 };
   run.ceres.Update(task.Watch + 3);
-  expect(run.ceres.Royal.Order(group.id)?.Id).not.toBe(task.Id);
+  expect(run.ceres.Empire.Order(group.id)?.Id).not.toBe(task.Id);
+});
+
+function assertClear(hulls: readonly SpaceShip[], point: (ship: SpaceShip) => Vec2) {
+  for (const [i, a] of hulls.entries()) for (const b of hulls.slice(i + 1)) {
+    const gap = length(sub(point(a), point(b))) - a.Pds.Range - b.Pds.Range;
+    expect(gap, a.blueprint.name + ' and ' + b.blueprint.name).toBeGreaterThanOrEqual(12 - 1e-6);
+  }
+}
+
+it('separates the full firing zones at commissioning and on every assigned station', () => {
+  for (const build of [createSectorRun, createCeresRun]) for (const seed of [7, 14, 29]) {
+    const run = build(undefined, seed);
+    for (const net of [run.command, run.republic]) for (const group of net.groups) {
+      const ids = group.guarded === null ? group.members : [group.guarded, ...group.members];
+      const ships = ids.map(id => run.duel.encounter.ships.find(s => s.id === id)!);
+      assertClear(ships, ship => ship.helm.s.pos);
+      assertClear(ships, ship => group.offsets.get(ship.id) ?? { x: 0, y: 0 });
+    }
+  }
+});
+
+it('fits a full six-ship reserve inside the yard without compressing its defensive spacing', () => {
+  const run = createCeresRun(undefined, 19);
+  const home = run.map.bases[eCeresPort.Crown].pos;
+  const [reserve] = run.ceres.Moored(eSide.Red);
+  expect(reserve).toHaveLength(6);
+  for (const ship of reserve) expect(length(sub(ship.helm.s.pos, home))).toBeLessThan(CERES.stationRadius);
+  assertClear(reserve, ship => ship.helm.s.pos);
+});
+
+it('keeps the same safe V through turns and does not move the ships to their new orders', () => {
+  const { leader, wings, course, group } = exercise(SHIPS.herald, SHIPS.sentinel, SHIPS.swift, SHIPS.burevestnik);
+  const ships = [leader, ...wings];
+  const start = ships.map(s => ({ ...s.helm.s.pos }));
+  assertClear(ships, ship => ship.helm.s.pos);
+  for (const delta of [{ x: 1e5, y: 0 }, { x: -1e5, y: 0 }, { x: -1e5, y: 4e4 }]) {
+    course(delta);
+    assertClear(ships, ship => group.offsets.get(ship.id)!);
+    expect(ships.map(s => s.helm.s.pos)).toEqual(start);
+  }
+});
+
+it('allows for the first armed burst even when a launcher sails without its PDS', () => {
+  const noPds = { ...SHIPS.trader, pds: PDS_SETS.none };
+  const bare = { ...SHIPS.herald, pds: PDS_SETS.none };
+  const step = (bp: ShipBlueprint) => {
+    const rows = new Formation({ x: 0, y: 1 }, 1, [bp, noPds]);
+    return length(rows.Offset(1));
+  };
+  // Every S2 fit uses the same 75 km field. Only the size changes clearance.
+  expect(step(bare)).toBeGreaterThanOrEqual(75 + 75 + 12);
+  expect(step({ ...bare, loadout: { sarh: 1, arm: 0 } })).toBe(step(bare));
+  const smaller = step({ ...bare, tubeSize: SHIPS.burevestnik.tubeSize });
+  expect(smaller).toBeGreaterThanOrEqual(50 + 50 + 12);
+  expect(smaller).toBeLessThan(step(bare));
+});
+
+it.each([45, 90, 135, 180])('flies the %i degree pair turn clear of the leader', degrees => {
+  const { leader, wings: [wing], course, tick, errors } = exercise(SHIPS.burevestnik, SHIPS.burevestnik);
+  course({ x: 0, y: 150000 });
+  for (let t = 0; t < 2500; t++) tick();
+  const angle = degrees * Math.PI / 180;
+  course({ x: -150000 * Math.sin(angle), y: 150000 * Math.cos(angle) });
+  let closest = Infinity;
+  for (let t = 0; t < 3500; t++) {
+    tick();
+    closest = Math.min(closest, length(sub(leader.helm.s.pos, wing.helm.s.pos)));
+  }
+  expect(closest).toBeGreaterThan(leader.Pds.Range + wing.Pds.Range);
+  expect(errors()[0]).toBeLessThan(5);
+});
+
+it.each([60, -60, 89, 120])('keeps all stations clear in a %i degree mixed turn', degrees => {
+  const { leader, wings, course, tick, errors } = exercise(SHIPS.herald, SHIPS.sentinel, SHIPS.swift, SHIPS.pike);
+  const ships = [leader, ...wings];
+  for (const ship of ships) {
+    ship.helm.s.heading = Math.PI / 2;
+    ship.helm.s.vel = { x: 0, y: 0 };
+    ship.helm.s.propellant = ship.blueprint.propellant.capacity_t;
+  }
+  course({ x: 0, y: 150000 });
+  for (let t = 0; t < 2500; t++) tick();
+  const angle = degrees * Math.PI / 180;
+  course({ x: -150000 * Math.sin(angle), y: 150000 * Math.cos(angle) });
+  let gap = Infinity;
+  for (let t = 0; t < 5200; t++) {
+    tick();
+    for (const [i, a] of ships.entries()) for (const b of ships.slice(i + 1)) {
+      gap = Math.min(gap, length(sub(a.helm.s.pos, b.helm.s.pos)) - a.Pds.Range - b.Pds.Range);
+    }
+  }
+  expect(gap).toBeGreaterThan(0);
+  expect(Math.max(...errors())).toBeLessThan(5);
+});
+
+it.each([
+  [0, 2500], [60, 2500], [90, 2500], [135, 2500], [-125, 2500],
+  // Issue the next leg during departure while the wing is still reversing thrust.
+  [110, 1000], [15, 1050],
+])('keeps a cruiser group clear on a %i degree turn ordered at %i s and through braking', (degrees, orderedAt) => {
+  const { leader, wings, course, errors } = exercise(SHIPS.herald, SHIPS.sentinel, SHIPS.sentinel, SHIPS.sentinel);
+  const ships = [leader, ...wings];
+  const pairs = ships.flatMap((a, i) => ships.slice(i + 1).map(b => [a, b]));
+  for (const ship of ships) {
+    ship.helm.s.heading = Math.PI / 2;
+    ship.helm.s.vel = { x: 0, y: 0 };
+    ship.helm.s.propellant = ship.blueprint.propellant.capacity_t;
+  }
+  let gap = Infinity;
+  function fly(seconds: number) {
+    for (let t = 0; t < seconds; t++) {
+      tickGroup(ships, 1, CRUISE_DISTANCE_km);
+      for (const [a, b] of pairs) gap = Math.min(gap, length(sub(a.helm.s.pos, b.helm.s.pos)) - a.Pds.Range - b.Pds.Range);
+    }
+  }
+  const leg = 14500;
+  let goal = course({ x: 0, y: leg });
+  fly(orderedAt);
+  if (degrees) {
+    const angle = degrees * Math.PI / 180;
+    goal = course({ x: -leg * Math.sin(angle), y: leg * Math.cos(angle) });
+  }
+  fly(12500);
+  expect(gap).toBeGreaterThan(2);
+  expect(length(sub(goal, leader.helm.s.pos))).toBeLessThan(5);
+  expect(length(leader.helm.s.vel)).toBeLessThan(0.001);
+  expect(Math.max(...errors())).toBeLessThan(5);
+});
+
+it('holds back a guide for slow-turning escorts and restores its pace on the next straight leg', () => {
+  for (const quick of [true, false]) {
+    const wing = quick ? SHIPS.swift : SHIPS.sentinel;
+    const { leader, course } = exercise(SHIPS.herald, wing, wing);
+    const along = { x: 0, y: 50000 };
+    const across = { x: -50000, y: 0 };
+    course(along);
+    const normal = leader.helm.accelLimit;
+    course(across);
+    if (quick) expect(leader.helm.accelLimit).toBe(normal);
+    else expect(leader.helm.accelLimit).toBeLessThan(normal);
+    course(across);
+    expect(leader.helm.accelLimit).toBe(normal);
+  }
 });

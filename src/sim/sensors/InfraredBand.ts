@@ -1,5 +1,5 @@
 /** An infrared receiver's pass band, µm. */
-export interface InfraredPassBand
+export interface IInfraredPassBand
 {
     readonly Low_um: number;
     readonly High_um: number;
@@ -18,7 +18,7 @@ export class InfraredBand
     private static readonly Memo = new Map<string, number>();
 
     /** The share of a blackbody's power at temperature `T` radiated inside the band. */
-    public static Fraction(temperature_K: number, band: InfraredPassBand): number
+    public static Fraction(temperature_K: number, band: IInfraredPassBand): number
     {
         const key = `${temperature_K}|${band.Low_um}|${band.High_um}`;
         let fraction = InfraredBand.Memo.get(key);
@@ -36,7 +36,7 @@ export class InfraredBand
      * the reference band, divided by its band noise. A background-limited detector's noise grows as
      * the square root of the photon flux it collects, so as √(Δλ / Δλ_ref) for a flat background.
      */
-    public static Response(temperature_K: number, band: InfraredPassBand, reference: InfraredPassBand): number
+    public static Response(temperature_K: number, band: IInfraredPassBand, reference: IInfraredPassBand): number
     {
         const signal = InfraredBand.Fraction(temperature_K, band) / InfraredBand.Fraction(temperature_K, reference);
         const noise = Math.sqrt((band.High_um - band.Low_um) / (reference.High_um - reference.Low_um));

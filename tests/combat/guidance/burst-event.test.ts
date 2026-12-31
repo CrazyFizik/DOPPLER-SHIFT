@@ -1,22 +1,22 @@
+import { eRoundEnd } from '../../../src/sim/weapons/enums';
 import { expect, test } from 'vitest';
-import { duel, lockAndRefine, placedRound } from '../../fixtures/weapons';
+import { duel, lockAndRefine, placedRound, resumeRound } from '../../fixtures/weapons';
 import { encounterTime, stepEncounter } from '../../../src/sim/ship/encounter';
-import { createSpaceShip, PlayerHelm, stockPds } from '../../../src/sim/ship/spaceShip';
+import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { eCrewStatus, eHitSide, eSection, eShipLoss, eSide } from '../../../src/sim/ship/enums';
 import { eObjectKind } from '../../../src/sim/sensors/enums';
 import { eStreamPurpose } from '../../../src/sim/enums';
+import { TORPEDOES, TORPEDO_TYPES } from '../../../src/sim/weapons/catalog/TorpedoCatalogue';
 
-function crossing() {
+function crossing({ x = -20, y = 0, speed = 40, armed = true } = {}) {
   const trial = duel();
   trial.player.helm.s.pos = { x: -10_000, y: 0 };
   trial.raider.helm.s.pos = { x: 0, y: 0 };
   trial.raider.helm.s.vel = { x: 0, y: 0 };
   trial.raider.helm.s.heading = 0;
-  stockPds(trial.player, 0);
-  stockPds(trial.raider, 0);
-  const round = placedRound(trial.encounter, trial.player.id, { x: -20, y: 0 }, 0);
-  round.vel = { x: 40, y: 0 };
-  round.armed = true;
+  trial.player.Pds.Issue(0);
+  trial.raider.Pds.Issue(0);
+  const round = placedRound(trial.encounter, trial.player.id, { x, y }, 0, { vel: { x: speed, y: 0 }, armed });
   return { ...trial, round };
 }
 
@@ -29,24 +29,22 @@ test('a fast stern approach bursts at first proximity entry, before crossing the
   const hit = encounter.combatReports.get(player.id)!.find(event => event.kind === 'hit')!;
   expect(hit.time).toBeCloseTo(0.375, 10);
   expect(encounter.detonations).toEqual([{ id: round.id, ownerId: player.id, homing: null,
-    pos: { x: -5, y: 0 }, time: 0.375 }]);
+    pos: { x: -5, y: 0 }, time: 0.375, affected: [raider.id] }]);
 });
 
 test('one burst cannot damage a second ship crossed later outside its fragment field', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ speed: 120 });
   // The owner is eligible for fragments, but never trips its own proximity fuse.
   player.helm.s.pos = { x: 60, y: 0 };
-  round.vel = { x: 120, y: 0 };
   stepEncounter(encounter, 1);
-  expect(raider.weapons.hull).toBeLessThan(100);
-  expect(player.weapons.hull).toBe(100);
+  expect(raider.Hull).toBeLessThan(100);
+  expect(player.Hull).toBe(100);
   expect(round.pos.x).toBeCloseTo(-5, 10);
 });
 
 test('a moving target takes damage from its position at the shared burst time', () => {
-  const { encounter, raider, round } = crossing();
+  const { encounter, raider, round } = crossing({ speed: 80 });
   raider.helm.s.vel = { x: 40, y: 0 };
-  round.vel = { x: 80, y: 0 };
   stepEncounter(encounter, 1);
   expect(raider.helm.s.pos.x).toBeCloseTo(40, 10);
   expect(round.pos.x).toBeCloseTo(10, 10);
@@ -55,29 +53,45 @@ test('a moving target takes damage from its position at the shared burst time', 
 });
 
 test('an armed round already inside proximity bursts at the start of the step', () => {
-  const { encounter, raider, round } = crossing();
-  round.pos = { x: -2, y: 0 };
+  const { encounter, raider, round } = crossing({ x: -2 });
   stepEncounter(encounter, 1);
   expect(round.pos).toEqual({ x: -2, y: 0 });
   expect(raider.lastHit?.section).toBe(eSection.Stern);
 });
 
+test.each([1, 1 / 60])('a powered burst stops adding speed, impulse and damage at contact, dt=%s', dt =>
+{
+    for (const x of [-5, -5.01])
+    {
+        const { encounter, raider, round } = crossing({ x, speed: 1 });
+        const powered = resumeRound(encounter, round, { deltaVLeft: 1 });
+        const before = raider.units.hull.structure.integrity;
+        stepEncounter(encounter, dt);
+
+        const burst = powered.Outcome!;
+        expect(burst.pos.x).toBeCloseTo(-5, 10);
+        expect(burst.time).toBeLessThan(dt);
+        const impulse = TORPEDOES.sarh.motor.accel_kms2 * burst.time;
+        expect(burst.vel.x).toBeCloseTo(1 + impulse, 10);
+        expect(powered.vel).toEqual(burst.vel);
+        expect(1 - powered.deltaVLeft).toBeCloseTo(impulse, 10);
+        const expected = 100 * ((1 + impulse) ** 2 + 1.5 ** 2) / (7 ** 2 + 1.5 ** 2);
+        expect(before - raider.units.hull.structure.integrity).toBeCloseTo(expected, 9);
+    }
+});
+
 test('a crossing before launcher clearance cannot retrospectively trip the armed fuse', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ x: 0, speed: 100, armed: false });
   player.helm.s.pos = { x: 0, y: 0 };
   raider.helm.s.pos = { x: 20, y: 0 };
-  round.pos = { x: 0, y: 0 };
-  round.vel = { x: 100, y: 0 };
-  round.armed = false;
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).toContain(round);
   expect(round.armed).toBe(true);
-  expect(raider.weapons.hull).toBe(100);
+  expect(raider.Hull).toBe(100);
 });
 
 test('a genuine near miss bursts at closest approach outside the proximity sphere', () => {
-  const { encounter, player, raider, round } = crossing();
-  round.pos.y = 10;
+  const { encounter, player, raider, round } = crossing({ x: -3.5, y: 10, speed: 7 });
   const hull = raider.units.hull.structure.integrity;
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).not.toContain(round);
@@ -86,10 +100,45 @@ test('a genuine near miss bursts at closest approach outside the proximity spher
   expect(encounter.combatReports.get(player.id)!.find(event => event.kind === 'hit')!.time).toBe(0.5);
 });
 
+test.each([1, 1 / 60])('a hull trips the fuse at the CPA limit, fragments reach beyond it, dt=%s', dt =>
+{
+    for (const type of TORPEDO_TYPES)
+    {
+        const field = TORPEDOES[type].warhead.fragmentRadius_km;
+        for (const offset of [0, 0.001])
+        {
+            const { encounter, round } = crossing({ x: -1, y: 20 + offset, speed: 2 / dt });
+            const shot = resumeRound(encounter, round, { type });
+            expect(shot.FragmentationRadius).toBe(field);
+            expect(shot.ClosestApproachRadius).toBe(20);
+            expect(shot.Warhead.DamageAt(21, 7)).toBeGreaterThan(0);
+            expect(shot.ArmingDistance).toBe(field);
+            expect(shot.ProximityRadius).toBe(TORPEDOES[type].fuse.proximity_km);
+            stepEncounter(encounter, dt);
+            if (offset > 0) expect(shot.Outcome).toBeNull();
+            else
+            {
+                expect(shot.Outcome?.fraction).toBeCloseTo(0.5, 10);
+                expect(shot.Warhead.DamageAt(field, 7)).toBeGreaterThan(0);
+                expect(shot.Warhead.DamageAt(field + 0.001, 7)).toBe(0);
+            }
+        }
+    }
+});
+
+test('an immediate burst at first clearance includes the launcher on the field edge', () =>
+{
+    const { encounter, player, raider, round } = crossing({ x: 49, speed: 2, armed: false });
+    player.helm.s.pos = { x: 0, y: 0 };
+    player.helm.s.vel = { x: 0, y: 0 };
+    raider.helm.s.pos = { x: 50, y: 1 };
+    stepEncounter(encounter, 1);
+    expect(round.Outcome?.pos.x).toBe(round.ArmingDistance);
+    expect(encounter.detonations[0].affected).toContain(player.id);
+});
+
 test('a closest approach on a step boundary bursts when the next step opens', () => {
-  const { encounter, round } = crossing();
-  round.pos.y = 10;
-  round.vel.x = 20;
+  const { encounter, round } = crossing({ y: 10, speed: 20 });
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).toContain(round);
   stepEncounter(encounter, 1);
@@ -112,21 +161,36 @@ test('a second moving ship takes fragments at the same time even if it ends outs
   const hull = player.units.hull.structure.integrity;
   stepEncounter(encounter, 1);
   expect(player.helm.s.pos.y).toBeCloseTo(-100, 10);
-  // At t = 0.375 s it is 25 km from the burst: 100 * (5 / 25)^2 = 4 points.
-  expect(hull - player.units.hull.structure.integrity).toBeCloseTo(4, 10);
+  // At t = 0.375 s it is 25 km from the burst. This extreme crossing strips only the exposed section.
+  expect(player.Destroyed).toBe(true);
+  expect(player.lastHit).not.toBeNull();
+  const section = player.lastHit!.section;
+  expect(hull - player.units.hull.structure.integrity).toBeCloseTo(player.units.hull.structure.SectionMaximum(section), 10);
+});
+
+test.each([0, 12])('flight and each exposed ship contribute their relative speed under %s km/s common drift', drift => {
+  const { encounter, player, raider } = crossing({ x: -8, speed: 8 + drift });
+  player.helm.s.pos = { x: -5, y: -40.5 };
+  player.helm.s.vel = { x: drift, y: -12 };
+  raider.helm.s.vel = { x: drift, y: 0 };
+  const before = [raider, player].map(ship => ship.units.hull.structure.integrity);
+  stepEncounter(encounter, 1);
+  // At entry t = 0.375 the launcher is 45 km away. At step end it is outside the 50 km field.
+  expect(encounter.detonations[0].time).toBeCloseTo(.375, 12);
+  expect(player.helm.s.pos.y).toBeCloseTo(-52.5, 10);
+  const energy = (squareSpeed: number) => (squareSpeed + 1.5 ** 2) / (7 ** 2 + 1.5 ** 2);
+  expect(before[0] - raider.units.hull.structure.integrity).toBeCloseTo(100 * energy(8 ** 2), 9);
+  expect(before[1] - player.units.hull.structure.integrity).toBeCloseTo(100 * energy(8 ** 2 + 12 ** 2) * (5 / 45) ** 2, 9);
 });
 
 test('clearance arms the fuse in time for a later proximity entry in the same step', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ x: 0, speed: 100, armed: false });
   player.helm.s.pos = { x: 0, y: 0 };
   raider.helm.s.pos = { x: 70, y: 0 };
-  round.pos = { x: 0, y: 0 };
-  round.vel = { x: 100, y: 0 };
-  round.armed = false;
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).not.toContain(round);
   expect(round.pos.x).toBeCloseTo(65, 10);
-  expect(player.weapons.hull).toBe(100);
+  expect(player.Hull).toBe(100);
 });
 
 test('the owner never trips its own armed proximity fuse', () => {
@@ -136,7 +200,7 @@ test('the owner never trips its own armed proximity fuse', () => {
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).toContain(round);
   expect(encounter.detonations).toEqual([]);
-  expect(player.weapons.hull).toBe(100);
+  expect(player.Hull).toBe(100);
 });
 
 test.each([eObjectKind.Flare, eObjectKind.Chaff, eObjectKind.Asteroid] as const)('%s can trip the physical fuse before the intended ship', kind => {
@@ -146,14 +210,12 @@ test.each([eObjectKind.Flare, eObjectKind.Chaff, eObjectKind.Asteroid] as const)
   stepEncounter(encounter, 1);
   expect(round.pos.x).toBeCloseTo(-5, 10);
   expect(encounter.detonations).toHaveLength(1);
-  expect(raider.weapons.hull).toBe(100);
+  expect(raider.Hull).toBe(100);
 });
 
 test('a zero draw trips the fuse at cloud entry and consumes only one draw', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ x: -30, y: 12, speed: 60 });
   raider.helm.s.pos = { x: 100, y: 0 };
-  round.pos = { x: -30, y: 12 };
-  round.vel.x = 60;
   for (let id = 1_000; id <= 1_001; id++) encounter.environment.objects.push({
     id, kind: eObjectKind.Chaff, pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 }, rcs: 1, ir: 0, initial: 1, born: -1_000,
   });
@@ -164,15 +226,13 @@ test('a zero draw trips the fuse at cloud entry and consumes only one draw', () 
   expect(round.pos).toEqual({ x: -16, y: 12 });
   expect(draws).toBe(1);
   expect(encounter.detonations).toHaveLength(1);
-  expect(raider.weapons.hull).toBe(100);
+  expect(raider.Hull).toBe(100);
 });
 
-function diffusePass(draw: number, drift = 0) {
-  const trial = crossing();
-  const { encounter, player, raider, round } = trial;
+function diffusePass(draw: number, drift = 0, motion: Parameters<typeof crossing>[0] = {}) {
+  const trial = crossing({ x: -30, y: 12, speed: 60 + drift, ...motion });
+  const { encounter, player, raider } = trial;
   raider.helm.s.pos.x = 1_000;
-  round.pos = { x: -30, y: 12 };
-  round.vel.x = 60 + drift;
   encounter.environment.objects.push({
     id: 1_000, kind: eObjectKind.Chaff, pos: { x: 0, y: 0 }, vel: { x: drift, y: 0 },
     rcs: 1, ir: 0, initial: 1, born: -1_000,
@@ -192,8 +252,7 @@ test.each([0, -60])('diffuse chaff counts only the 32 km relative chord at drift
 
 test('arming halfway through a chaff cloud leaves 16 km of exposure', () => {
   for (const draw of [0.24, 0.25]) {
-    const { encounter, round, player } = diffusePass(draw);
-    round.armed = false;
+    const { encounter, round, player } = diffusePass(draw, 0, { armed: false });
     player.helm.s.pos = { x: -50, y: 12 };
     stepEncounter(encounter, 1);
     expect(encounter.detonations).toHaveLength(draw === 0.24 ? 1 : 0);
@@ -203,14 +262,9 @@ test('arming halfway through a chaff cloud leaves 16 km of exposure', () => {
 });
 
 test('a 6 km/s chaff crossing bursts after an earlier hull hit even though the cloud was entered first', () => {
-  const { encounter, player, round } = diffusePass(0.05);
+  const { encounter, player, round } = diffusePass(0.05, 0, { x: -16, speed: 6 });
   encounter.environment.objects[0].expires = 7_289;
-  round.pos.x = -16;
-  round.vel.x = 6;
-  const other = placedRound(encounter, player.id, { x: 992, y: 0 }, 0);
-  other.armed = true;
-  other.launchNumber = 2;
-  other.vel.x = 10;
+  const other = placedRound(encounter, player.id, { x: 992, y: 0 }, 0, { armed: true, launchNumber: 2, vel: { x: 10, y: 0 } });
   stepEncounter(encounter, 1);
   expect(encounter.detonations.map(event => event.id)).toEqual([other.id, round.id]);
   expect(encounter.detonations[0].time).toBeCloseTo(0.3, 10);
@@ -219,10 +273,8 @@ test('a 6 km/s chaff crossing bursts after an earlier hull hit even though the c
 });
 
 test('the growing edge first reaches the round at the actual crossing time', () => {
-  const { encounter, round } = diffusePass(0);
+  const { encounter } = diffusePass(0, 0, { x: -12.015, y: 0, speed: 6 });
   encounter.environment.objects[0].born = -300;
-  round.pos = { x: -12.015, y: 0 };
-  round.vel.x = 6;
   stepEncounter(encounter, 1);
   // At half a second both separation and radius are 9.015 km.
   expect(encounter.detonations[0].time).toBeCloseTo(0.5, 8);
@@ -231,10 +283,8 @@ test('the growing edge first reaches the round at the actual crossing time', () 
 test('the fuse carries exposure through the radius cap without a second roll', () => {
   // The cloud expands from 19.985 to 20 km in 0.5 s, then holds its radius for the next 0.25 s.
   const exposure = 22 * 6 / Math.PI * (0.5 / (19.985 * 20) + 0.25 / 400);
-  const { encounter, player, round } = diffusePass(0);
+  const { encounter, player } = diffusePass(0, 0, { x: -19, y: 0, speed: 6 });
   encounter.environment.objects[0].born = -19.985 / 0.03;
-  round.pos = { x: -19, y: 0 };
-  round.vel.x = 6;
   let draws = 0;
   encounter.streams.set(`${player.id}:${eStreamPurpose.Fuse}`, () => { draws++; return -Math.expm1(-exposure); });
   stepEncounter(encounter, 1);
@@ -246,7 +296,9 @@ test('a kit released at the end of a step cannot trip a round that already passe
   const { encounter, player, raider, round } = crossing();
   player.helm.s.pos.x = 0;
   raider.helm.s.pos.x = 1_000;
-  player.ew.pendingDrops = 1;
+  player.ApplyOrder({ kind: 'chaff' });
+  // Leave one second of the first guard for the crossing.
+  for (let s = 1; s < player.blueprint.cmee.interval_s; s++) player.Cmee.Advance(encounter.environment, player.helm.s, 0, 1, () => 0.5);
   stepEncounter(encounter, 1);
   expect(encounter.environment.objects.map(object => object.kind)).toEqual([eObjectKind.Chaff, eObjectKind.Flare]);
   expect(encounter.torpedoes).toContain(round);
@@ -281,8 +333,7 @@ test('a second overlapping cloud can trip the fuse before the first cloud reache
 
 test('a diffuse crossing can trip the fuse before it reaches the dense core', () => {
   for (const draw of [0.1, 0.9]) {
-    const { encounter, round } = diffusePass(draw);
-    round.pos.y = 0;
+    const { encounter, round } = diffusePass(draw, 0, { y: 0 });
     stepEncounter(encounter, 1);
     const trigger = -20 - Math.log1p(-draw) * Math.PI * 400 / 22;
     expect(round.pos.x).toBeCloseTo(Math.min(trigger, -5), 7);
@@ -290,11 +341,8 @@ test('a diffuse crossing can trip the fuse before it reaches the dense core', ()
 });
 
 test('a co-moving round and a tangent pass have no diffuse chaff exposure', () => {
-  const coMoving = diffusePass(0, 6);
-  coMoving.round.pos.x = 0;
-  coMoving.round.vel.x = 6;
-  const tangent = diffusePass(0);
-  tangent.round.pos.y = 20;
+  const coMoving = diffusePass(0, 6, { x: 0, speed: 6 });
+  const tangent = diffusePass(0, 0, { y: 20 });
   for (const { encounter } of [coMoving, tangent]) {
     stepEncounter(encounter, 1);
     expect(encounter.detonations).toHaveLength(0);
@@ -312,24 +360,19 @@ test('a solid object ends diffuse chaff exposure at its proximity entry', () => 
 });
 
 test('a pass before arming cannot become a delayed near-miss burst on the next step', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ x: 0, speed: 35, armed: false });
   player.helm.s.pos = { x: 0, y: 0 };
   raider.helm.s.pos = { x: 20, y: 0 };
-  round.pos = { x: 0, y: 0 };
-  round.vel = { x: 35, y: 0 };
-  round.armed = false;
   stepEncounter(encounter, 1);
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).toContain(round);
   expect(encounter.detonations).toEqual([]);
-  expect(raider.weapons.hull).toBe(100);
+  expect(raider.Hull).toBe(100);
 });
 
 test('diffuse chaff candidates are tested in crossing order rather than object array order', () => {
-  const { encounter, player, raider, round } = crossing();
+  const { encounter, player, raider, round } = crossing({ x: -30, y: 12, speed: 120 });
   raider.helm.s.pos = { x: 1_000, y: 0 };
-  round.pos = { x: -30, y: 12 };
-  round.vel.x = 120;
   for (const [index, x] of [60, 0].entries()) encounter.environment.objects.push({
     id: 1_000 + index, kind: eObjectKind.Chaff, pos: { x, y: 0 }, vel: { x: 0, y: 0 }, rcs: 1, ir: 0, initial: 1, born: -1_000,
   });
@@ -340,21 +383,20 @@ test('diffuse chaff candidates are tested in crossing order rather than object a
 });
 
 test('near-miss memory belongs to the approached ship, never to another opening ship', () => {
-  const { encounter, raider, round } = crossing();
+  const { encounter, raider, round } = crossing({ speed: 20 });
   raider.helm.s.pos = { x: 20, y: 10 };
-  round.vel.x = 20;
   const other = createSpaceShip(3, { side: eSide.Red, hullNumber: 73 }, new PlayerHelm());
   other.helm.s.pos = { x: -20, y: 35 };
-  stockPds(other, 0);
-  encounter.ships.push(other);
+  other.Pds.Issue(0);
+  encounter.Join(other);
   stepEncounter(encounter, 1);
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).toContain(round);
-  expect(other.weapons.hull).toBe(100);
+  expect(other.Hull).toBe(100);
   stepEncounter(encounter, 1);
   expect(encounter.torpedoes).not.toContain(round);
   expect(round.pos).toEqual({ x: 20, y: 0 });
-  expect(other.weapons.hull).toBe(100);
+  expect(other.Hull).toBe(100);
 });
 
 test.each([1, 1 / 60])('a straight crossing has the same proximity event with dt=%s', dt => {
@@ -367,24 +409,24 @@ test.each([1, 1 / 60])('a straight crossing has the same proximity event with dt
 
 const burstOrders = [1, 1 / 60].flatMap(dt => [{ dt, reversed: false }, { dt, reversed: true }]);
 
-function opposingBursts(dt: number, reversed: boolean, sternX: number) {
-  const { encounter, player, raider, round: stern } = crossing();
+function opposingBursts(dt: number, reversed: boolean, sternX: number, speed = 5) {
+  const { encounter, player, raider, round: stern } = crossing({ x: sternX, speed });
   // Either burst can destroy its section. Only the first one decides the crew's fate.
   raider.units.hull.structure.SetIntegrityFraction(0.01);
-  stern.pos.x = sternX;
-  stern.vel.x = 5;
-  const bow = placedRound(encounter, player.id, { x: 6, y: 0 }, 0);
-  bow.launchNumber = 2;
-  bow.armed = true;
-  bow.vel.x = -5;
-  if (reversed) encounter.torpedoes.reverse();
+  const bow = placedRound(encounter, player.id, { x: 6, y: 0 }, 0, { launchNumber: 2, armed: true, vel: { x: -5, y: 0 } });
+  if (reversed) {
+    const reversedRounds = [...encounter.torpedoes].reverse();
+    for (const round of reversedRounds) encounter.RemoveRound(round);
+    encounter.AddRounds(...reversedRounds);
+  }
   for (let tick = 0; tick < 1 / dt; tick++) stepEncounter(encounter, dt);
   const hits = encounter.combatReports.get(player.id)!.filter(event => event.kind === 'hit');
   return { encounter, raider, stern, bow, hits };
 }
 
 test.each(burstOrders)('an earlier bow hit decides crew loss before a stern hit, dt=$dt reversed=$reversed', ({ dt, reversed }) => {
-  const { encounter, raider, stern, bow, hits } = opposingBursts(dt, reversed, -9);
+  // Keep the stern arrival outside the first field at 0.2 s. It still enters at 0.8 s.
+  const { encounter, raider, stern, bow, hits } = opposingBursts(dt, reversed, -85, 100);
   expect(raider.loss).toBe(eShipLoss.Bow);
   expect(raider.lossAt).toBeCloseTo(0.2, 10);
   expect(raider.crew.status).toBe(eCrewStatus.Dead);
@@ -394,6 +436,15 @@ test.each(burstOrders)('an earlier bow hit decides crew loss before a stern hit,
   expect(encounter.detonations[0].time).toBeCloseTo(0.2, 10);
   expect(encounter.detonations[1].time).toBeCloseTo(0.8, 10);
   expect(hits).toMatchObject([{ weapon: 2 }, { weapon: 1 }]);
+});
+
+test.each(burstOrders)('a bow field can cancel the later stern arrival, dt=$dt reversed=$reversed', ({ dt, reversed }) => {
+  const { encounter, raider, stern, bow, hits } = opposingBursts(dt, reversed, -9);
+  expect(raider.loss).toBe(eShipLoss.Bow);
+  expect(encounter.detonations.map(event => event.id)).toEqual([bow.id]);
+  expect(stern.Outcome?.kind).toBe(eRoundEnd.Intercepted);
+  expect(stern.Outcome?.time).toBeCloseTo(0.2, 10);
+  expect(hits).toMatchObject([{ weapon: 2 }]);
 });
 
 test.each(burstOrders)('simultaneous hits resolve by ascending round id, dt=$dt reversed=$reversed', ({ dt, reversed }) => {
@@ -422,9 +473,8 @@ test('a newly launched round cannot fly or arm in the interval before its launch
   trial.player.helm.s.vel = { x: 0, y: 0 };
   trial.raider.helm.s.pos = { x: start.x + 70, y: start.y };
   trial.raider.helm.s.vel = { x: 0, y: 0 };
-  stockPds(trial.raider, 0);
-  round.vel = { x: 100, y: 0 };
-  round.deltaVLeft = 0;
+  trial.raider.Pds.Issue(0);
+  resumeRound(trial.encounter, round, { vel: { x: 100, y: 0 }, deltaVLeft: 0 });
   stepEncounter(trial.encounter, 1);
   const hit = trial.encounter.combatReports.get(trial.player.id)!.find(event => event.kind === 'hit')!;
   expect(hit.time).toBeGreaterThanOrEqual(launch.time);
@@ -434,7 +484,8 @@ test('a newly launched round cannot fly or arm in the interval before its launch
 
 test('a reactor flash uses the moving observer position at the same burst time', () => {
   const { encounter, player, raider } = crossing();
-  player.helm.s.pos = { x: -5, y: 100 };
+  // Cross the line of sight outside the fragment field so the observer keeps its receiver.
+  player.helm.s.pos = { x: -65, y: 100 };
   player.helm.s.vel = { x: 0, y: -200 };
   // An already failed drive turns the next real impact into the existing reactor loss path.
   raider.units.flight.mainEngine.Destroy();
@@ -443,4 +494,30 @@ test('a reactor flash uses the moving observer position at the same burst time',
   expect(encounter.blasts[0]).toMatchObject({ pos: { x: 0, y: 0 }, time: 0.375 });
   const flash = encounter.combatReports.get(player.id)!.find(event => event.kind === 'blast');
   expect(flash?.kind === 'blast' && flash.bearing).toBeLessThan(0);
+});
+
+test.each([1, 1 / 60])('a swept fuse counts the rock radius up to the tangent, dt %f', dt =>
+{
+    const radius = 50;
+    const boundary = radius + 5;
+    for (const y of [0, boundary - 0.001, boundary, boundary + 0.001])
+    {
+        const speed = y === 0 ? 40 : 120;
+        const { encounter, raider, round } = crossing({ x: -70, y, speed });
+        raider.helm.s.pos = { x: 200, y: 0 };
+        encounter.environment.objects.push({
+            id: 2_000, kind: eObjectKind.Asteroid, pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 },
+            rcs: 1e7, ir: 0, radius_km: radius,
+        });
+        for (let i = 0; i < 1 / dt && !round.Outcome; i++) stepEncounter(encounter, dt);
+        if (y > boundary)
+        {
+            expect(round.Outcome).toBeNull();
+            continue;
+        }
+        const x = -Math.sqrt(boundary ** 2 - y ** 2);
+        expect(encounter.detonations).toHaveLength(1);
+        expect(round.pos.x).toBeCloseTo(x, 9);
+        expect(encounter.detonations[0].time).toBeCloseTo((70 + x) / speed, 10);
+    }
 });

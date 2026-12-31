@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { advanceSectorFrame, createSectorRun, sendSos, stepSectorRun, tugMark } from '../src/game/sector';
-import { pickContact, selectionAfterStep, weaponControls } from '../src/game/contactSelection';
+import { pickContact, visibleSelection, weaponControls } from '../src/game/contactSelection';
 import { navContactDetails } from '../src/ui/navContactCard';
 import { wpnContactDetails } from '../src/ui/wpnContactCard';
 import { shipView } from '../src/sim/ship/view';
@@ -79,12 +79,12 @@ test('the NAV rescue symbol can be inspected before a sensor fix without creatin
     const view = shipView(player, null);
     const picked = pickContact(view, mark.pos, 14, null, mark);
     expect(picked?.kind).toBe('tug');
-    expect(selectionAfterStep(view, picked, mark)).toEqual(picked);
+    expect(visibleSelection(view, picked, mark)).toEqual(picked);
     const fields = navContactDetails(view, picked, [], mark)!.fields;
-    expect(fields.find(f => f.label === 'NAME')?.value).toContain('Bogatyr');
+    expect(fields.find(f => f.label === 'NAME')?.value).toContain('BOGATYR');
     expect(fields.find(f => f.label === 'RV')?.value).toMatch(/^−1\.94/);
     expect(fields.find(f => f.label === 'ETA')?.value).toMatch(/MIN/);
     expect(wpnContactDetails(view, picked)).toBeNull();
     expect(weaponControls(view, picked).state).toBe('NO TARGET');
-    expect(selectionAfterStep(view, picked, null)).toBeNull();
+    expect(visibleSelection(view, picked, null)).toBeNull();
 });

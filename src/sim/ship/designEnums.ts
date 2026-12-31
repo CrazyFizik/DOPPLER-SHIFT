@@ -84,8 +84,11 @@ export enum eDesignPrefix {
   TU = 90, // Fishing vessel.
 }
 
-/** Operating licence associated with a design. */
-export enum eOperatingLicense { Private = 0, Military = 1, Royal = 2 }
+/**
+ * Operating licence associated with a design. Private: every captain and company. Military: warship
+ * equipment, letters of marque and military charters. Authority: the Senate's licence, the highest.
+ */
+export enum eOperatingLicense { Private = 0, Military = 1, Authority = 2 }
 
 /** Design roles for defence, attack and support. */
 export enum eDesignRole { Patrol = 0, Escort = 1, Interceptor = 2, Destroyer = 3, Scout = 4, Support = 5 }

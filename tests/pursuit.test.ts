@@ -1,19 +1,19 @@
+import { prepareBay } from './fixtures/bay';
 import { expect, test } from 'vitest';
 import { Pursuit } from '../src/sim/ai/Pursuit';
 import { VernierFlight } from '../src/sim/flight/installed';
 import { eTrackMode, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 import { eSide } from '../src/sim/ship/enums';
-import { applyOrder, createSpaceShip, PlayerHelm, stockTorpedoes, type Order } from '../src/sim/ship/spaceShip';
+import { applyOrder, createSpaceShip, PlayerHelm, type Order } from '../src/sim/ship/spaceShip';
 import { setFlightStep, stepFlightState } from '../src/sim/ship/flightState';
 import type { TrackView } from '../src/sim/ship/view';
-import { TORPEDO_TYPES } from '../src/sim/weapons/torpedoBlueprints';
-import { TorpedoCatalogue } from '../src/sim/weapons/TorpedoCatalogue';
+import { TorpedoCatalogue } from '../src/sim/weapons/catalog/TorpedoCatalogue';
 
 function ship()
 {
   const helm = new PlayerHelm();
   const own = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, helm);
-  for (const type of TORPEDO_TYPES) own.weapons.stores[type] = 4;
+  prepareBay(own, own.Bay.Tubes, { sarh: 4, arm: 4, cmd: 4 });
   return { own, helm };
 }
 
@@ -73,12 +73,12 @@ test('PURSUE uses the ordered range on either side of the ring and ignores seeke
 
 test('only the warheads still aboard set the minimum range, including loaded tubes', () => {
   const { own } = ship();
-  stockTorpedoes(own, { sarh: 6, arm: 1 });
+  own.Bay.Issue({ sarh: 6, arm: 1 });
   expect(Pursuit.MinimumRange(own)).toBe(TorpedoCatalogue.Get('arm', own.blueprint.tubeSize).warhead.fragmentRadius_km);
-  stockTorpedoes(own, { sarh: 6 });
+  own.Bay.Issue({ sarh: 6 });
   expect(Pursuit.MinimumRange(own)).toBe(50);
   expect(goal(new Pursuit(7, 50).Steer(own, track(60, 0))).x).toBe(10);
-  stockTorpedoes(own, {});
+  own.Bay.Issue({});
   expect(Pursuit.MinimumRange(own)).toBe(1);
   expect(goal(new Pursuit(7, 200).Steer(own, track(500, 0))).x).toBe(300);
 });

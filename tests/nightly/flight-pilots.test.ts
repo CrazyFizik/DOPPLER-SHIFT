@@ -119,21 +119,28 @@ test.each([eFlightModelId.M3, eFlightModelId.M4] as const)('selecting bang-bang 
 
 test.each([eFlightModelId.M5, eFlightModelId.M6] as const)('the inertial pilot on %s flies the separate early pass window', function (model) {
   const state = start(vec(0, 0), vec(1, 0), 0);
-  const goal = { pos: vec(42.2561, 0), arrive: vec(1.0001, 0) };
-  const estimate = createFlight(model, ePilotKind.Zem).estimate(state, goal, dt);
-  // The old bracket picked tick 160707 (44 min 38 s) for this 42 km pass.
-  expect(estimate.ticks).toBe(2517);
-  const flown = fly(model, ePilotKind.Zem, state, goal);
-  expect(flown.ticks).toBe(estimate.ticks);
-  expect(flown.retimes).toBe(0);
-  expect(flown.s.pos.x).toBeCloseTo(goal.pos.x, 5);
-  expect(flown.s.vel.x).toBeCloseTo(goal.arrive.x, 9);
-
-  // The original regression used a larger speed change at the same point.
-  const other = { ...goal, arrive: vec(1.001, 0) };
-  const flight = fly(model, ePilotKind.Zem, state, other);
-  expect(flight.ticks).toBeLessThanOrEqual(2522);
-  expect(atGoal({ ...flight.s, accel: createFlight(model, ePilotKind.Zem).propulsion.accelNow(flight.s.propellant) }, other, dt)).toBe(true);
+  const flight = createFlight(model, ePilotKind.Zem);
+  const accel = flight.view(state).accel;
+  for (const exit of [1.0001, 1.001])
+  {
+    const goal = { pos: vec(42.2561, 0), arrive: vec(exit, 0) };
+    const estimate = flight.estimate(state, goal, dt);
+    // This pass is attainable before the mean-speed crossing. A late
+    // reversal can meet the endpoint too, but misses the early window.
+    // In SIE the centred displacement is bounded by A*T²/4.
+    const mean = (state.vel.x + exit) / 2;
+    const distance = goal.pos.x - (exit - state.vel.x) * dt / 2;
+    const time = estimate.ticks * dt;
+    expect(mean * mean).toBeGreaterThan(accel * distance);
+    expect(time).toBeLessThanOrEqual(distance / mean);
+    expect(distance - mean * time).toBeLessThanOrEqual(accel * time * time / 4);
+    const flown = fly(model, ePilotKind.Zem, state, goal);
+    expect(flown.ticks).toBe(estimate.ticks);
+    expect(flown.retimes).toBe(0);
+    expect(flown.s.pos.x).toBeCloseTo(goal.pos.x, 5);
+    expect(flown.s.vel.x).toBeCloseTo(exit, 9);
+    expect(atGoal(flight.view(flown.s), goal, dt)).toBe(true);
+  }
 });
 
 for (const kind of PILOT_KINDS) {

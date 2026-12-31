@@ -1,7 +1,7 @@
 import { toBearingDeg } from '../vec';
 
 /** A display value and the resolution at which it was rounded, in the same units. */
-export interface DisplayReading
+export interface IDisplayReading
 {
     readonly Value: number;
     readonly Step: number;
@@ -29,7 +29,7 @@ export class InformationLadder
     }
 
     /** A sign or magnitude below its own uncertainty is unknown. Exact zero remains a reading. */
-    public static Scalar(value: number, sigma: number, series: readonly number[], k: number = InformationLadder.Confidence): DisplayReading | null
+    public static Scalar(value: number, sigma: number, series: readonly number[], k: number = InformationLadder.Confidence): IDisplayReading | null
     {
         if (!Number.isFinite(value) || Math.abs(value) < k * sigma) return null;
         const step = InformationLadder.DisplayStep(sigma, series, k);
@@ -39,8 +39,14 @@ export class InformationLadder
         return { Value: value < 0 ? -count * step : count * step, Step: step };
     }
 
+    /** Ship speed and relative approach share the same resolution rule. Our own velocity is known. */
+    public static Speed(speed: number, sigma: number | undefined, k: number = InformationLadder.Confidence): IDisplayReading | null
+    {
+        return sigma === undefined ? null : InformationLadder.Scalar(speed, sigma, InformationLadder.KilometresPerSecond, k);
+    }
+
     /** Directions are circular. The numerical distance from north does not measure observability. */
-    public static Bearing(angle: number, sigma: number, k: number = InformationLadder.Confidence): DisplayReading | null
+    public static Bearing(angle: number, sigma: number, k: number = InformationLadder.Confidence): IDisplayReading | null
     {
         if (!Number.isFinite(angle)) return null;
         const step = InformationLadder.DisplayStep(sigma * 180 / Math.PI, InformationLadder.Degrees, k);

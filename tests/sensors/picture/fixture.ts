@@ -1,9 +1,8 @@
-import { createRng, mix } from '../../../src/sim/rng';
-import { eExistenceModel } from '../../../src/sim/sensors/enums';
-import { SightingPicture } from '../../../src/sim/sensors/picture/SightingPicture';
+import { createRng } from '../../../src/sim/rng';
+import { ContactPicture } from '../../../src/sim/sensors/contact/ContactPicture';
 
-/** The estimate keeps its original seed while the confirmation threshold uses a separate stream. */
-export function sightingPicture(seed: number, model = eExistenceModel.Sequential, capacity?: number): SightingPicture
+/** A contact picture fed by hand. Its widest cell is that of an eight-antenna direction finder. */
+export function createPicture(seed: number, capacity = 32): ContactPicture
 {
-    return new SightingPicture(createRng(seed), model, capacity, createRng(mix(seed, 1)));
+    return new ContactPicture(createRng(seed), capacity);
 }

@@ -1,22 +1,26 @@
+import { CmsTuning } from '../../src/sim/sensors/units/CmsTuning';
 import { Transponder } from '../../src/sim/comms/Transponder';
 import type { ContactRecord } from '../../src/sim/sensors/picture/ContactRecord';
-import { spectrumGroup } from '../../src/sim/sensors/trackAttributes';
+import { IdentityFeatures } from '../../src/sim/sensors/identity/IdentityFeatures';
 import { equipmentEmissions } from '../../src/sim/ship/electromagneticSignature';
-import { ChannelPlan, type DesignSpectrum } from '../../src/sim/sensors/ChannelPlan';
-import { SpectrumMatch, type HeardSpectrum } from '../../src/sim/sensors/SpectrumMatch';
-import { TORPEDOES, TORPEDO_TYPES } from '../../src/sim/weapons/torpedoBlueprints';
-import { carrierVariance, modelDistance, pulseModelDistance, unitDistance, type Emission, type EmitterEstimate } from '../../src/sim/sensors/emission';
-import { FIRE_CONTROL, RADARS } from '../../src/sim/sensors/radarBlueprints';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
-import { irCorrelation, lnNormalCdf, normalCdf } from '../../src/sim/sensors/signature';
+import { ChannelPlan, type IDesignSpectrum } from '../../src/sim/sensors/ChannelPlan';
+import { SpectrumMatch, type IHeardSpectrum } from '../../src/sim/sensors/SpectrumMatch';
+import { TORPEDOES, TORPEDO_TYPES } from '../../src/sim/weapons/catalog/TorpedoCatalogue';
+import { Emission, type IEmission, type IEmitterEstimate } from '../../src/sim/sensors/signals/Emission';
+import { RadarBlueprints } from '../../src/sim/sensors/catalog/RadarBlueprints';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
+import { Detection } from '../../src/sim/sensors/signals/Detection';
 import type { Vec2 } from '../../src/sim/vec';
-import { eStandardIdentity, type eShipRank, eSide } from '../../src/sim/ship/enums';
-import { eEmitterKind, eSpectralClass, eSpectralGroup, eTrackMode, eTrackStatus, eTrackSource, eCategory } from '../../src/sim/sensors/enums';
-import { knownDesigns, allHypotheses, describeEmitter, radioHint, type Hypothesis, type ClassifierContext, type HullFile } from '../../src/sim/sensors/classifier';
+import { type eShipRank, eSide } from '../../src/sim/ship/enums';
+import { eStandardIdentity, eEmitterKind, eSpectralClass, eSpectralGroup, eTrackMode, eTrackStatus, eTrackSource, eCategory } from '../../src/sim/sensors/enums';
+import { IdentityCatalogue } from '../../src/sim/sensors/identity/IdentityCatalogue';
+import { IdentityProfiles, type IHypothesis } from '../../src/sim/sensors/identity/IdentityProfiles';
+import { EmitterCatalogue } from '../../src/sim/sensors/identity/EmitterCatalogue';
+import type { IClassifierContext, IHullFile } from '../../src/sim/sensors/identity/ContactIdentity';
 import { InfraredAbsence } from './InfraredAbsence';
 
 /** The independent measurement model for comparison runs. Live contacts accumulate feature precision. */
-export interface MeasurementContext extends ClassifierContext {
+export interface MeasurementContext extends IClassifierContext {
   /** Where the observer is, and how well its IRST and ESM work (0: not at all): for what they should have caught. */
   origin: Vec2;
   irst: number;
@@ -32,13 +36,13 @@ const OUTLIERS = {
 } as const;
 
 /** No leakage at all: every heard line is unexplained. */
-const SILENT_DESIGN: DesignSpectrum = ChannelPlan.Spectrum([]);
+const SILENT_DESIGN: IDesignSpectrum = ChannelPlan.Spectrum([]);
 
 /** ESM hears a line at SNR 1 (passive.ts, stepEsm). */
 const ESM_THRESHOLD = 1;
 
 /** The track's heard spectrum, updated from its equipment lines' latest SNR; null while none is heard. */
-function heardSpectrum(track: ContactRecord): HeardSpectrum | null {
+function heardSpectrum(track: ContactRecord): IHeardSpectrum | null {
   for (const estimate of track.emitters ?? []) {
     if (estimate.kind !== eEmitterKind.Equipment || estimate.snr === undefined) continue;
     SpectrumMatch.Hear(track.heardSpectrum ??= SpectrumMatch.Create(), estimate.carrier_GHz, estimate.snr);
@@ -50,13 +54,13 @@ function heardSpectrum(track: ContactRecord): HeardSpectrum | null {
 let catalogueSpan: { carrier: number; prf: number; pulse: number } | undefined;
 function paramSpan(): { carrier: number; prf: number; pulse: number } {
   if (catalogueSpan) return catalogueSpan;
-  const pulsed: Emission[] = [
-    ...Object.values(RADARS).map((radar) => radar.emission), ...Object.values(FIRE_CONTROL).map((fc) => fc.emission),
-    ...Object.values(SENSOR_TUNING.iff.interrogator), SENSOR_TUNING.iff.transponder,
+  const pulsed: IEmission[] = [
+    ...Object.values(RadarBlueprints.Search).map((radar) => radar.emission), ...Object.values(RadarBlueprints.FireControl).map((fc) => fc.emission),
+    ...Object.values(SensorTuning.iff.interrogator), SensorTuning.iff.transponder,
     ...TORPEDO_TYPES.flatMap((type) => TORPEDOES[type].seeker.active ? [TORPEDOES[type].seeker.active.emission] : []),
   ].filter((emission) => emission.prf_kHz > 0);
   const span = (values: number[]) => Math.max(1, ln(Math.max(...values) / Math.min(...values)));
-  const carriers = [...pulsed.map(e => e.band_GHz), ...knownDesigns().flatMap(({ bp }) => equipmentEmissions(bp).map(e => e.band_GHz))];
+  const carriers = [...pulsed.map(e => e.band_GHz), ...IdentityProfiles.KnownDesigns().flatMap(({ bp }) => equipmentEmissions(bp).map(e => e.band_GHz))];
   return (catalogueSpan = { carrier: span(carriers), prf: span(pulsed.map((e) => e.prf_kHz)), pulse: span(pulsed.map((e) => e.pulse_us)) });
 }
 
@@ -68,7 +72,7 @@ function mixture(lnModel: number, lnFlat: number, epsilon: number): number {
   return top === -Infinity ? -Infinity : top + ln(Math.exp(a - top) + Math.exp(b - top));
 }
 
-const phi = normalCdf;
+const phi = Detection.NormalCdf;
 
 /** ln of a log-scale density: a normal (mean, spread) or an even spread [lo, hi], blurred by the measurement's σ. */
 function lnDensity(x: number, sigma: number, model: { mean: number; spread: number } | { lo: number; hi: number }): number {
@@ -83,12 +87,12 @@ function lnDensity(x: number, sigma: number, model: { mean: number; spread: numb
 
 /** The feature log-likelihoods of one track, one entry per hypothesis, with a line of evidence for each feature that spoke. */
 function likelihoods(track: ContactRecord, context: MeasurementContext, emitters: readonly EmitterEvidence[]): { ll: number[]; lines: string[]; singleModel: boolean } {
-  const c = SENSOR_TUNING.classifier;
-  const list = allHypotheses();
+  const c = SensorTuning.classifier;
+  const list = IdentityCatalogue.Shared.Entries;
   const ll = list.map((h) => h.lnPrior);
   const lines: string[] = [];
   let observedProfile = false;
-  const add = (each: (h: Hypothesis) => number) => {
+  const add = (each: (h: IHypothesis) => number) => {
     for (let i = 0; i < list.length; i++) ll[i] += each(list[i]);
   };
   const ranged = track.pos !== null && track.mode !== eTrackMode.Acquiring;
@@ -98,7 +102,7 @@ function likelihoods(track: ContactRecord, context: MeasurementContext, emitters
   if (ranged && (track.rcsLooks ?? 0) > 0 && track.rcs !== undefined && track.rcs > 0) {
     observedProfile = true;
     const s = Math.max(track.snr ?? 1, 0.1);
-    const looks = Math.min(track.rcsLooks!, 3 / SENSOR_TUNING.tracker.snrSmoothing);
+    const looks = Math.min(track.rcsLooks!, 3 / CmsTuning.EchoSmoothing);
     const sigma = (1 + s) / s / Math.sqrt(looks);
     const x = ln(Math.max(track.rcs, c.flatRcs.lo));
     const flat = -ln(ln(c.flatRcs.hi / c.flatRcs.lo));
@@ -110,12 +114,12 @@ function likelihoods(track: ContactRecord, context: MeasurementContext, emitters
   if (ranged && (track.accel ?? 0) > 0) {
     observedProfile = true;
     const shown = track.accel!;
-    add((h) => mixture(shown <= c.accelMargin * h.maxAccel ? 0 : -Infinity, 0, OUTLIERS.accel));
+    add((h) => mixture(shown <= h.maxAccel + (h.translationAccel ?? 0) ? 0 : -Infinity, 0, OUTLIERS.accel));
     lines.push(`ACCEL ≥ ${(shown * 1_000).toFixed(1)} m/s²`);
   }
 
   // Infrared. The spectrum its bright IR looks agree on, if they do.
-  const ir = SENSOR_TUNING.ir;
+  const ir = SensorTuning.ir;
   const burning = track.plumeAt !== undefined && context.time - track.plumeAt <= ir.smoothing_s;
   const spectrum = firmSpectrum(track);
   if (spectrum) {
@@ -144,13 +148,13 @@ function likelihoods(track: ContactRecord, context: MeasurementContext, emitters
     // actual, clear receiver opportunities count, at the range estimated then. Repairing IRST or
     // moving closer cannot manufacture earlier looks.
     const looks = InfraredAbsence.Misses(track).filter((look) => context.time - look.time < ir.smoothing_s);
-    const rho = irCorrelation();
+    const rho = Math.exp(-ir.update_s / ir.integration_s);
     const independent = (1 - rho) / (1 + rho);
     let telling = false;
     add((h) => {
       if (!h.radiators) return 0;
       const intensity = Math.exp(h.radiators.lo);
-      const lnMiss = independent * looks.reduce((sum, look) => sum + lnNormalCdf(ir.detectionSnr - intensity * look.exposure), 0);
+      const lnMiss = independent * looks.reduce((sum, look) => sum + Detection.LogNormalCdf(ir.detectionSnr - intensity * look.exposure), 0);
       telling ||= lnMiss <= -1;
       return mixture(lnMiss, 0, c.epsilon.ir);
     });
@@ -179,7 +183,7 @@ function likelihoods(track: ContactRecord, context: MeasurementContext, emitters
     && emitters.every(e => e.estimate.kind === emitters[0].estimate.kind);
   for (const evidence of emitters) {
     if (evidence.estimate.kind !== eEmitterKind.Equipment) add((h) => emitterLikelihood(h, evidence));
-    lines.push(describeEmitter(evidence.estimate));
+    lines.push(EmitterCatalogue.Describe(evidence.estimate));
   }
 
   // A current open claim supplies evidence but never has the weight of an authenticated reply.
@@ -202,26 +206,26 @@ function likelihoods(track: ContactRecord, context: MeasurementContext, emitters
  * by many design hypotheses; the estimate itself remains mutable, so nothing survives the pass.
  */
 interface EmitterEvidence {
-  estimate: EmitterEstimate;
+  estimate: IEmitterEstimate;
   flat: number;
   norm: number;
   absent: number;
   fingerprintPrf: number;
   fingerprintPulse: number;
-  distances: Map<Emission, number>;
-  pulseDistances: Map<Emission, number>;
-  singleLikelihoods: Map<Emission, number>;
-  score: (model: Emission) => number;
+  distances: Map<IEmission, number>;
+  pulseDistances: Map<IEmission, number>;
+  singleLikelihoods: Map<IEmission, number>;
+  score: (model: IEmission) => number;
 }
 
-function emitterEvidence(estimate: EmitterEstimate): EmitterEvidence {
-  const c = SENSOR_TUNING.classifier;
+function emitterEvidence(estimate: IEmitterEstimate): EmitterEvidence {
+  const c = SensorTuning.classifier;
   const pulsed = estimate.prf_kHz > 0 && estimate.pulse_us > 0;
   const span = paramSpan();
   const flat = -ln(span.carrier * (pulsed ? span.prf * span.pulse : 1));
-  const tol = SENSOR_TUNING.esm.fingerprint;
+  const tol = SensorTuning.esm.fingerprint;
   const own = 1 / estimate.weight;
-  const norm = -0.5 * ln(2 * Math.PI * (carrierVariance(estimate) + tol.carrier ** 2))
+  const norm = -0.5 * ln(2 * Math.PI * (Emission.CarrierVariance(estimate) + tol.carrier ** 2))
     + (pulsed ? -ln(2 * Math.PI) - 0.5 * ln((own + tol.prf ** 2) * (own + tol.pulse ** 2)) : 0);
   const evidence: EmitterEvidence = { estimate, flat, norm, absent: mixture(-Infinity, flat, c.epsilon.esm),
     fingerprintPrf: 0.5 * ln((own + tol.prf ** 2) / own), fingerprintPulse: 0.5 * ln((own + tol.pulse ** 2) / own),
@@ -230,10 +234,10 @@ function emitterEvidence(estimate: EmitterEstimate): EmitterEvidence {
   return evidence;
 }
 
-function emitterDistance(evidence: EmitterEvidence, model: Emission): number {
+function emitterDistance(evidence: EmitterEvidence, model: IEmission): number {
   const known = evidence.distances.get(model);
   if (known !== undefined) return known;
-  const distance = modelDistance(evidence.estimate, model);
+  const distance = Emission.ModelDistance(evidence.estimate, model);
   evidence.distances.set(model, distance);
   return distance;
 }
@@ -245,7 +249,7 @@ function emitterDistance(evidence: EmitterEvidence, model: Emission): number {
  * no emitter of that kind takes only the outlier share. Continuous tones and noise carry only
  * a frequency; a radar's carrier uses its latest sample error, independently of the pulse dwell.
  */
-function emitterLikelihood(h: Hypothesis, evidence: EmitterEvidence): number {
+function emitterLikelihood(h: IHypothesis, evidence: EmitterEvidence): number {
   const models = h.emitters[evidence.estimate.kind];
   if (!models) return evidence.absent;
   if (models.length === 1) {
@@ -254,7 +258,7 @@ function emitterLikelihood(h: Hypothesis, evidence: EmitterEvidence): number {
   }
   let best = -Infinity;
   for (const model of models) best = Math.max(best, evidence.norm - 0.5 * emitterDistance(evidence, model));
-  const result = mixture(best, evidence.flat, SENSOR_TUNING.classifier.epsilon.esm);
+  const result = mixture(best, evidence.flat, SensorTuning.classifier.epsilon.esm);
   if (models.length === 1) evidence.singleLikelihoods.set(models[0], result);
   return result;
 }
@@ -270,7 +274,7 @@ function posterior(ll: readonly number[]): number[] {
 interface PosteriorGroup<T> { value: T; indices: number[] }
 
 /** Catalogue groups retain first-key order and hypothesis order within each sum. */
-function groupHypotheses<T>(list: readonly Hypothesis[], keyOf: (h: Hypothesis) => T | undefined): PosteriorGroup<T>[] {
+function groupHypotheses<T>(list: readonly IHypothesis[], keyOf: (h: IHypothesis) => T | undefined): PosteriorGroup<T>[] {
   const groups = new Map<T, number[]>();
   for (let i = 0; i < list.length; i++) {
     const key = keyOf(list[i]);
@@ -286,7 +290,7 @@ let ladderGroups: { category: PosteriorGroup<eCategory>[]; rank: PosteriorGroup<
   side: PosteriorGroup<eSide>[]; projects: PosteriorGroup<string>[]; classes: Map<eCategory, PosteriorGroup<string>[]> } | undefined;
 function groupedHypotheses(): NonNullable<typeof ladderGroups> {
   if (ladderGroups) return ladderGroups;
-  const list = allHypotheses();
+  const list = IdentityCatalogue.Shared.Entries;
   const category = groupHypotheses(list, h => h.category ?? undefined);
   return (ladderGroups = { category, rank: groupHypotheses(list, h => h.rank), side: groupHypotheses(list, h => h.side),
     projects: groupHypotheses(list, h => h.ShipClass),
@@ -305,8 +309,8 @@ function best<T>(p: readonly number[], groups: readonly PosteriorGroup<T>[]): { 
 }
 
 /** The library's files by design, built once per library. */
-const filesByDesign = new WeakMap<readonly HullFile[], Map<string, HullFile[]>>();
-function filesOf(library: readonly HullFile[], h: Hypothesis): readonly HullFile[] {
+const filesByDesign = new WeakMap<readonly IHullFile[], Map<string, IHullFile[]>>();
+function filesOf(library: readonly IHullFile[], h: IHypothesis): readonly IHullFile[] {
   let index = filesByDesign.get(library);
   if (!index) {
     index = new Map();
@@ -327,7 +331,7 @@ function filesOf(library: readonly HullFile[], h: Hypothesis): readonly HullFile
  * error) over the model's (the units' tolerance as well), per axis, for every emitter the file
  * records and ESM has heard. Undefined when no such emitter has been heard.
  */
-function fingerprintRatio(h: Hypothesis, file: HullFile, emitters: readonly EmitterEvidence[]): { lr: number; heard: number } | undefined {
+function fingerprintRatio(h: IHypothesis, file: IHullFile, emitters: readonly EmitterEvidence[]): { lr: number; heard: number } | undefined {
   let lr = 0;
   let heard = -Infinity;
   for (const evidence of emitters) {
@@ -338,19 +342,19 @@ function fingerprintRatio(h: Hypothesis, file: HullFile, emitters: readonly Emit
     if (!unit || !model) continue;
     let distance = evidence.pulseDistances.get(model);
     if (distance === undefined) {
-      distance = pulseModelDistance(estimate, model);
+      distance = Emission.PulseDistance(estimate, model);
       evidence.pulseDistances.set(model, distance);
     }
     heard = Math.max(heard, estimate.heard);
     lr += evidence.fingerprintPrf + evidence.fingerprintPulse
-      - 0.5 * (unitDistance(estimate, unit.params) - distance);
+      - 0.5 * (Emission.UnitDistance(estimate, unit.params) - distance);
   }
   return Number.isFinite(heard) ? { lr, heard } : undefined;
 }
 
 interface HullShare {
   index: number;
-  file: HullFile;
+  file: IHullFile;
   share: number;
   heard: number;
 }
@@ -361,9 +365,9 @@ interface HullShare {
  * lacks), so a fingerprint that matches a known hull favours its design too. Returns ln F per
  * hypothesis, and each hull's share of its design's posterior, LR·(1 − q)/n / F.
  */
-function hullFactors(emitters: readonly EmitterEvidence[], library: readonly HullFile[]): { lnF: number[]; shares: HullShare[] } {
-  const q = SENSOR_TUNING.classifier.hullUnlisted;
-  const list = allHypotheses();
+function hullFactors(emitters: readonly EmitterEvidence[], library: readonly IHullFile[]): { lnF: number[]; shares: HullShare[] } {
+  const q = SensorTuning.classifier.hullUnlisted;
+  const list = IdentityCatalogue.Shared.Entries;
   const lnF = list.map(() => 0);
   const shares: HullShare[] = [];
   if (emitters.length === 0) return { lnF, shares };
@@ -387,7 +391,7 @@ function hullFactors(emitters: readonly EmitterEvidence[], library: readonly Hul
 }
 
 function rung<T>(leader: { value: T; p: number } | undefined): { value: T; sure: boolean } | undefined {
-  const { show, firm } = SENSOR_TUNING.classifier;
+  const { show, firm } = SensorTuning.classifier;
   if (!leader || leader.p < show) return;
   return { value: leader.value, sure: leader.p >= firm };
 }
@@ -400,7 +404,7 @@ const SILENT: readonly (eCategory | null)[] = [eCategory.Rock, eCategory.Debris,
  * Return the newest observation used by the proposed individual match, if any.
  */
 export function classifyTrack(track: ContactRecord, context: MeasurementContext): number | undefined {
-  const c = SENSOR_TUNING.classifier;
+  const c = SensorTuning.classifier;
   if (track.status === eTrackStatus.Lost) return;
   // A track still to be proven is PENDING. ACQ and BRG take range-free evidence only.
   if (track.status === eTrackStatus.Tentative) {
@@ -413,7 +417,7 @@ export function classifyTrack(track: ContactRecord, context: MeasurementContext)
   const hulls = hullFactors(emitters, context.library);
   for (let i = 0; i < ll.length; i++) ll[i] += hulls.lnF[i];
   const current = posterior(ll);
-  const list = allHypotheses();
+  const list = IdentityCatalogue.Shared.Entries;
   // The evidence alone, without the priors: what the observed features say of each hypothesis.
   const evidence = ll.map((value, i) => value - list[i].lnPrior);
   const firm = c.firm;
@@ -449,7 +453,7 @@ export function classifyTrack(track: ContactRecord, context: MeasurementContext)
   track.designSure = !!project?.sure && track.classSure;
   // An individual match needs a supported class and a measured fingerprint.
   // Position and echo history are separate information rungs.
-  let hull: { heard: number; file: HullFile; p: number } | undefined;
+  let hull: { heard: number; file: IHullFile; p: number } | undefined;
   if (vessel && project) {
     for (const { index, file, share, heard } of hulls.shares) {
       if (list[index].ShipClass !== project.value) continue;
@@ -460,7 +464,7 @@ export function classifyTrack(track: ContactRecord, context: MeasurementContext)
   track.hull = hull && hull.p >= c.show ? hull.file.reply : undefined;
   track.hullSure = !!hull && track.designSure && hull.p >= firm;
   track.idSide = track.iff?.side ?? track.lastIff?.side ?? track.hull?.side ?? sideLabel?.value
-    ?? (vessel && !incomplete ? radioHint(track.emitters) : undefined);
+    ?? (vessel && !incomplete ? EmitterCatalogue.RadioHint(track.emitters) : undefined);
   track.sideSure = !!(track.iff ?? track.lastIff) || track.hullSure || !!sideLabel?.sure;
   track.posterior = {
     category: category?.p ?? 0, rank: rank?.p ?? 0, shipType: cls?.p ?? 0,
@@ -472,7 +476,7 @@ export function classifyTrack(track: ContactRecord, context: MeasurementContext)
   track.inert = silent >= firm;
   // A directed radar line is a warning, independent of the side estimate.
   const lockedUs = track.emitters?.some((estimate) => estimate.kind === eEmitterKind.FireControl
-    && context.time - estimate.heard <= 2 * SENSOR_TUNING.esm.update_s) ?? false;
+    && context.time - estimate.heard <= 2 * SensorTuning.esm.update_s) ?? false;
   if (lockedUs) lines.push('LOCK ON US');
   track.identity = incomplete ? eStandardIdentity.Unknown : standardIdentity(track, context, current, evidence);
   track.clues = lines;
@@ -482,14 +486,14 @@ export function classifyTrack(track: ContactRecord, context: MeasurementContext)
 /**
  * The standard identity. HOSTILE requires evidence only the enemy
  * explains: features that some enemy design shows and no friendly or neutral design does, by a
- * likelihood margin the priors cannot supply. A probable enemy is SUSPECT.
+ * likelihood margin the priors cannot supply. Unknown ordnance carries no operator evidence.
  */
 function standardIdentity(track: ContactRecord, context: MeasurementContext, p: readonly number[], evidence: readonly number[]): eStandardIdentity {
-  const c = SENSOR_TUNING.classifier;
+  const c = SensorTuning.classifier;
   const reply = track.iff ?? track.lastIff;
   if (reply?.side === eSide.Neutral) return eStandardIdentity.Neutral;
   if (reply && reply.side === context.side) return reply.publicOnly ? eStandardIdentity.AssumedFriend : eStandardIdentity.Friend;
-  const list = allHypotheses();
+  const list = IdentityCatalogue.Shared.Entries;
   const of = (side: eSide) => list.reduce((sum, h, i) => sum + (h.side === side ? p[i] : 0), 0);
   const enemies = [eSide.Blue, eSide.Red].filter((side) => side !== context.side && context.side !== eSide.Neutral);
   const hostile = enemies.reduce((sum, side) => sum + of(side), 0);
@@ -501,8 +505,6 @@ function standardIdentity(track: ContactRecord, context: MeasurementContext, p: 
     if (of(context.side) >= c.show) return eStandardIdentity.AssumedFriend;
   }
   if (of(eSide.Neutral) >= c.firm) return eStandardIdentity.Neutral;
-  // A round of unknown origin coming our way is a suspect.
-  if (track.category === eCategory.Ordnance) return eStandardIdentity.Suspect;
   return eStandardIdentity.Unknown;
 }
 
@@ -510,7 +512,7 @@ function standardIdentity(track: ContactRecord, context: MeasurementContext, p: 
  * How much better the best enemy design explains the evidence than the best design of any other
  * navy, ln: large only when some feature fits enemy designs and no one else's.
  */
-function enemyOnly(list: readonly Hypothesis[], evidence: readonly number[], enemies: readonly eSide[]): number {
+function enemyOnly(list: readonly IHypothesis[], evidence: readonly number[], enemies: readonly eSide[]): number {
   let enemy = -Infinity;
   let other = -Infinity;
   for (let i = 0; i < list.length; i++) {
@@ -528,7 +530,7 @@ function firmSpectrum(record: ContactRecord): eSpectralGroup | undefined
     let total = 0;
     for (const [spectral, count] of Object.entries(record.spectra))
     {
-        groups[spectrumGroup(spectral as eSpectralClass)] += count;
+        groups[IdentityFeatures.SpectrumGroup(spectral as eSpectralClass)] += count;
         total += count;
     }
     if (total < 3) return undefined;

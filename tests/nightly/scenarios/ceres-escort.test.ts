@@ -10,11 +10,11 @@ import { length, sub } from '../../../src/sim/vec';
 
 it('flies the private and naval escorts to discharge, pays once and berths the same three naval hulls', () => {
   const run = fullWatch(10, true);
-  const { Market, Traffic, Royal } = run.ceres;
+  const { Market, Traffic, Empire } = run.ceres;
   const hull = (id: number) => run.duel.encounter.ships.find(s => s.id === id)!;
   const group = run.command.groups.find(g => g.template === eGroupTemplate.EscortGroup)!;
   const naval = group.members.map(hull);
-  const task = Royal.Order(group.id)!;
+  const task = Empire.Order(group.id)!;
   const bill = Market.Voyages.find(v => v.Id === task.Offer.Voyage)!;
   const transport = Traffic.Transports.find(t => t.Voyage === bill.Id)!;
   const privateGuard = hull(transport.Escorts[0]);
@@ -28,7 +28,7 @@ it('flies the private and naval escorts to discharge, pays once and berths the s
   let time = 0;
   let delivered = false;
   // Isolate flight, payments and the desk. No combat or synthetic movement in this fixture.
-  while (time < bill.Due && Royal.Order(group.id)) {
+  while (time < bill.Due && Empire.Order(group.id)) {
     time++;
     for (const s of ships) for (const order of s.controller.orders(s, 1)) applyOrder(s, order, time);
     for (const s of ships) stepFlightState(s.helm, 1);
@@ -36,19 +36,19 @@ it('flies the private and naval escorts to discharge, pays once and berths the s
     if (delivered) continue;
     for (const s of ships.slice(1)) maximum = Math.max(maximum, length(sub(s.helm.s.pos, ship.helm.s.pos)));
     if (Market.Voyages.includes(bill)) {
-      if (Market.ContractorPay || Royal.Order(group.id) !== task) throw new Error('Escort released before arrival at ' + time);
+      if (Market.ContractorPay || Empire.Order(group.id) !== task) throw new Error('Escort released before arrival at ' + time);
     } else {
       delivered = true;
       expect(task.Met).toBe(true);
       expect(task.Covered).toBe(true);
-      expect(Royal.Order(group.id)?.Duty).toBe(eDuty.Return);
+      expect(Empire.Order(group.id)?.Duty).toBe(eDuty.Return);
       expect(Market.Delivered).toBe(1);
       expect(Market.ContractorPay).toBe(CERES.escortFee);
     }
   }
   expect(delivered).toBe(true);
   expect(maximum).toBeLessThan(CERES.stationRadius);
-  expect(Royal.Order(group.id)).toBeFalsy();
+  expect(Empire.Order(group.id)).toBeFalsy();
   expect(run.ceres.Moored(eSide.Red).some(berth => berth.every((s, i) => s === naval[i]) && berth.length === 3)).toBe(true);
   for (const s of naval) expect(run.duel.encounter.ships).not.toContain(s);
   expect(Market.TotalCredits).toBe(original);

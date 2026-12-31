@@ -1,18 +1,21 @@
 // The key balance parameters, read straight from the data objects they live in (blueprints and
 // tuning), so the table is always what the game runs with. Read-only: change the numbers in the
 // files named in each heading. Opened from SETTINGS.
+import { CmsTuning } from '../sim/sensors/units/CmsTuning';
 import { HUNTER_TUNING } from '../sim/ai/hunter';
 import { blueprintSummary, massBudget, REFERENCE_PROJECTS, SHIPS, TRADER_BLUEPRINT, type ShipBlueprint } from '../sim/blueprints';
 import { FLEET_PROJECTS } from '../sim/fleetBlueprints';
 import { SHIP_TYPES, rankOf } from '../sim/ship/registry';
-import { EW_SUITES } from '../sim/sensors/ewBlueprints';
-import { SENSOR_UNITS } from '../sim/sensors/sensorSuite';
-import { RADARS } from '../sim/sensors/radarBlueprints';
-import { SENSOR_TUNING } from '../sim/sensors/tuning';
-import { PDS_SETS } from '../sim/weapons/pdsBlueprints';
-import { TORPEDOES, TORPEDO_SIZES } from '../sim/weapons/torpedoBlueprints';
+import { EwBlueprints } from '../sim/sensors/catalog/EwBlueprints';
+import { SensorSuite } from '../sim/sensors/catalog/SensorSuite';
+import { RadarBlueprints } from '../sim/sensors/catalog/RadarBlueprints';
+import { SensorTuning } from '../sim/sensors/SensorTuning';
+import { CmeeBlueprints } from '../sim/weapons/catalog/CmeeBlueprints';
+import { PDS_SETS } from '../sim/weapons/catalog/pdsBlueprints';
+import { TORPEDOES, TORPEDO_SIZES } from '../sim/weapons/catalog/TorpedoCatalogue';
 import { WEAPON_TUNING } from '../sim/weapons/tuning';
-import { eShipType } from '../sim/ship/enums';
+import { eShipType, eSide } from '../sim/ship/enums';
+import { sideNames } from '../sim/factions';
 
 type Row = Record<string, unknown>;
 
@@ -54,7 +57,7 @@ function shipRows(designs: readonly ShipBlueprint[]): Record<string, Row> {
   return Object.fromEntries(designs.map(bp => [bp.id, {
     project: bp.name, type: SHIP_TYPES[bp.shipType].prefix, 'full-load t': massBudget(bp).wet, 'cargo t': bp.payload.cargo_t,
     tubes: bp.tubes, size: bp.tubeSize ? TORPEDO_SIZES[bp.tubeSize].code : '—', loadout: bp.loadout,
-    radar: bp.radar.id, ew: bp.ew.id, pds: bp.pds.id,
+    radar: bp.radar.id, ew: bp.ew.id, cmee: bp.cmee.name, pds: bp.pds.id,
   }]));
 }
 
@@ -91,30 +94,31 @@ class ProjectComparison
 }
 
 export function parameterTables(): string {
-  const t = SENSOR_TUNING;
+  const t = SensorTuning;
   const shipTypes = Object.fromEntries(Object.values(eShipType).map(type => {
     const { prefix, name, group } = SHIP_TYPES[type];
     return [prefix, { type: name, 'pennant group': group,
-      'Imperial projects': FLEET_PROJECTS.imperial[type].length, 'Royal projects': FLEET_PROJECTS.royal[type].length }];
+      [`${sideNames(eSide.Blue).adjective} projects`]: FLEET_PROJECTS.martianRepublic[type].length,
+      [`${sideNames(eSide.Red).adjective} projects`]: FLEET_PROJECTS.solarEmpire[type].length }];
   }));
   return [
-    table('Imperial Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.imperial).flat())),
-    table('Royal Fleet', 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.royal).flat())),
+    table(`${sideNames(eSide.Blue).adjective} fleet`, 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.martianRepublic).flat())),
+    table(`${sideNames(eSide.Red).adjective} fleet`, 'data/ships.json', shipRows(Object.values(FLEET_PROJECTS.solarEmpire).flat())),
     table('Civilian traffic', 'data/ships.json', shipRows([TRADER_BLUEPRINT])),
     ProjectComparison.Table(),
     table('Ship types and pennant groups', 'fleet register', shipTypes),
-    table('Radar sets', 'data/radars.json', RADARS),
-    table('Passive radar', 'src/sim/sensors/tuning.ts', { passive: t.passive }),
-    table('Contact equipment', 'data/sensors.json', SENSOR_UNITS),
-    table('Contact memory', 'src/sim/sensors/tuning.ts', {
-      tracker: {
-        tentative_s: t.tracker.tentative_s, lost_s: t.tracker.lost_s, bearingLost_s: t.tracker.bearingLost_s,
-        biasLook_s: t.tracker.biasLook_s, biasGapCap_s: t.tracker.biasGapCap_s, biasSnrHalf: t.tracker.biasSnrHalf,
+    table('Radar sets', 'data/radars.json', RadarBlueprints.Search),
+    table('Passive radar', 'src/sim/sensors/SensorTuning.ts', { passive: t.passive }),
+    table('Contact equipment', 'data/sensors.json', SensorSuite.Models),
+    table('Contact memory', 'src/sim/sensors/units/CmsTuning.ts', {
+      contact: {
+        lost_s: CmsTuning.Lost_s, bearingLost_s: CmsTuning.BearingLost_s, retention_s: CmsTuning.Retention_s,
         'ID show (%)': t.classifier.show * 100,
         'ID firm (%)': t.classifier.firm * 100,
       },
     }),
-    table('EW suites', 'data/ew.json', EW_SUITES),
+    table('EW suites', 'data/ew.json', EwBlueprints),
+    table('Countermeasure ejectors', 'data/cmee.json', CmeeBlueprints),
     table('Torpedo sizes', 'data/torpedoSizes.json + data/ships.json', Object.fromEntries(
       Object.entries(TORPEDO_SIZES).map(([key, size]) => {
         const cost = Number(key);
@@ -138,8 +142,8 @@ export function createParameterDialog(): HTMLDialogElement {
   dialog.id = 'parameter-dialog';
   dialog.className = 'flight-picker parameter-dialog';
   dialog.setAttribute('aria-labelledby', 'parameter-title');
-  dialog.innerHTML = `<header><h2 id="parameter-title">Key parameters</h2>
-    <button type="button" aria-keyshortcuts="Escape">Close <kbd>Esc</kbd></button></header>
+  dialog.innerHTML = `<header><h2 id="parameter-title">KEY PARAMETERS</h2>
+    <button type="button" aria-keyshortcuts="Escape">CLOSE <kbd>ESC</kbd></button></header>
     <p class="parameter-note">Reference designs stay outside the scenario. Times in game seconds (at ×60 a game minute is a real second), distances in km.</p>
     <div class="parameter-body"></div>`;
   dialog.querySelector('button')!.addEventListener('click', () => dialog.close());

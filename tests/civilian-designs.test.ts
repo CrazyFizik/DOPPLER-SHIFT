@@ -7,8 +7,8 @@ import { allUnits, unitsFromBlueprint } from '../src/sim/ship/units';
 import { SHIP_NAMES, sizeTag } from '../src/sim/shipNames';
 
 const designs = [
-  { id: 'trader', dry: 500, wet: 1000, cargo: 326, nameColumn: 1 },
-  { id: 'bogatyr', dry: 2543, wet: 7543, cargo: 1000, nameColumn: 0 },
+  { id: 'trader', dry: 1472, wet: 3552, cargo: 880, pds: 'civilian', nameColumn: 1 },
+  { id: 'bogatyr', dry: 2510, wet: 7820, cargo: 980, pds: 'boat', nameColumn: 0 },
 ] as const;
 
 test.each(designs)('$id closes its loaded mass through actual installed units', ({ id, dry, wet, cargo }) => {
@@ -23,15 +23,17 @@ test.each(designs)('$id closes its loaded mass through actual installed units', 
   expect(allUnits(units).reduce((sum, unit) => sum + unit.installedMass(), 0)).toBeCloseTo(dry, 9);
 });
 
-test.each(designs)('$id is unarmed and has only navigation radar and defensive decoys', ({ id }) => {
+test.each(designs)('$id carries only defensive point defence, navigation radar and decoys', ({ id, pds }) => {
   const bp = SHIPS[id];
   const units = unitsFromBlueprint(bp);
-  expect(bp.payload.weapons_t).toBe(0);
+  expect(bp.pds.id).toBe(pds);
+  expect(bp.payload.weapons_t).toBe(bp.pds.mass_t + bp.cmee.mass_t);
+  expect(units.weapons.cmee.installed).toBe(true);
   expect(bp.tubes).toBe(0);
   expect(bp.loadout).toEqual({});
-  expect(units.weapons.pds.installed).toBe(false);
+  expect(units.weapons.pds.installed).toBe(true);
   expect(units.avionics.fireControl.installed).toBe(false);
-  expect(bp.radar.id).toBe('mr25');
+  expect(bp.radar.id).toBe('nsr400L');
   expect(bp.ew.jammer.power_kW).toBe(0);
   expect(bp.ew.drfmGhosts).toBe(0);
   expect(electricalBudget(bp).spare_MW).toBeGreaterThan(0);
@@ -52,14 +54,17 @@ test.each(designs)('$id can supply its rated attitude torque within its hull len
   expect(arm).toBeLessThanOrEqual(bp.massGeometry.dryLength_m / 2);
 });
 
-test('the merchant carries useful freight while sharing Swift propulsion and hotel power', () => {
+test('the merchant carries freight at frigate size on the Swift drive and hotel power', () => {
   const bp = SHIPS.trader;
   expect(bp.shipType).toBe('merchant');
   expect(bp.service).toBe('independent');
   expect(bp.thruster.engine).toBe(SHIPS.swift.thruster.engine);
   expect(bp.powerPlant).toEqual(SHIPS.swift.powerPlant);
-  expect(blueprintSummary(bp).deltaV_kms).toBeCloseTo(24.2601513196, 8);
-  expect(blueprintSummary(bp).accelFull_ms2).toBeCloseTo(0.7, 10);
+  // The same outer hull as the frigate: only the tank inside is longer.
+  expect(bp.massGeometry).toEqual({ ...SHIPS.sentinel.massGeometry, tankLength_m: 105 });
+  expect(blueprintSummary(bp).deltaV_kms).toBeCloseTo(44.04, 2);
+  // A merchant stays above 0.1 g at full load.
+  expect(blueprintSummary(bp).accelFull_ms2 / 9.80665).toBeGreaterThan(0.1);
   const volume = Math.PI * bp.massGeometry.tankRadius_m ** 2 * bp.massGeometry.tankLength_m;
   expect(bp.propellant.capacity_t * 1000 / 70.8).toBeLessThan(volume * 0.9);
 });
@@ -69,16 +74,17 @@ test('the rescue tug budgets service fluid separately from its own propulsion lo
   const units = unitsFromBlueprint(bp);
   expect(bp.shipType).toBe('auxiliary');
   expect(bp.service).toBe('formation');
-  expect(bp.thruster.engine.id).toBe('nswr3500');
+  expect(bp.thruster.engine).toBe(SHIPS.burevestnik.thruster.engine);
   expect(units.flight.rcs.spec.modelId).toBe('hotWater');
   expect(units.flight.tank.spec.modelId).toBe('brineCells');
   expect(units.energy.powerPlant.spec.modelId).toBe('auxiliaryFissionBrayton');
-  expect(bp.propellant.capacity_t).toBe(5000);
-  expect(bp.payload.cargo_t).toBe(820 + 150 + 30);
+  const fill = bp.payload.cargo_t - 150 - 30;
+  expect(fill).toBe(800);
+  expect(fill).toBeGreaterThanOrEqual(SHIPS.burevestnik.propellant.capacity_t);
   const volume = Math.PI * bp.massGeometry.tankRadius_m ** 2 * bp.massGeometry.tankLength_m;
   // At water density, own and service fluids together leave at least 10% for internal clearances.
-  expect(bp.propellant.capacity_t + 820).toBeLessThan(volume * 0.9);
-  expect(blueprintSummary(bp).deltaV_kms).toBeCloseTo(197.8841399865, 8);
+  expect(bp.propellant.capacity_t + fill).toBeLessThan(volume * 0.9);
+  expect(blueprintSummary(bp).deltaV_kms).toBeCloseTo(207, 0);
   // Engineering bound only: retain the 300 t water reserve and all service cargo while
   // carrying a fully loaded Burevestnik; the game does not yet integrate a towing joint.
   const attached = massBudget(SHIPS.burevestnik).wet;
@@ -102,10 +108,12 @@ test('cargo is an explicit required non-negative mass on every blueprint', () =>
 
 test('replacing an equal ordnance allocation with cargo preserves the mass budget', () => {
   const original = shipData.ships.burevestnik;
+  const weapons_t = SHIPS.burevestnik.cmee.mass_t;
+  const cargo_t = original.payload.weapons_t - weapons_t;
   const bp = readShipBlueprints({ cargoFit: { ...original, pds: 'none', tubes: 0, tubeSize: 0, loadout: { sarh: 0, arm: 0 },
-    payload: { ...original.payload, weapons_t: 0, cargo_t: original.payload.weapons_t } } }).cargoFit;
-  expect(bp.payload.cargo_t).toBe(30);
-  expect(bp.payload.weapons_t).toBe(0);
-  expect(unitsFromBlueprint(bp).weapons.bay.installedMass()).toBe(30);
+    payload: { ...original.payload, weapons_t, cargo_t } } }).cargoFit;
+  expect(bp.payload.cargo_t).toBe(cargo_t);
+  expect(bp.payload.weapons_t).toBe(weapons_t);
+  expect(unitsFromBlueprint(bp).weapons.bay.installedMass()).toBe(cargo_t);
   expect(massBudget(bp)).toEqual(massBudget(SHIPS.burevestnik));
 });

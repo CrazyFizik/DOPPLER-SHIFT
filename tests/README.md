@@ -43,12 +43,24 @@ implementation. Delete a test only when another check covers the same behavior
 and failure mode. Distinct boundary and regression cases justify similar setups.
 
 The same [Vitest configuration](../vite.config.ts) selects all three suites.
-The fast suite uses up to four thread workers; extended runs retain two process
-workers, capped by available processors. Test-file isolation remains enabled in
-both pools. The fast timeout is 30 seconds per test; long
-replays retain 120 seconds. These limits detect hangs; they are not performance
-assertions. Aim for under two minutes for fast tests plus build on the development
-machine, then inspect the slowest cases if it grows. Timings vary with CPU load.
+The fast suite uses up to four worker threads. Nightly and full runs use up
+to two worker processes. Both pools respect the available processor count
+and isolate test files. Each fast test gets **60 seconds** by default.
+Nightly and full runs allow **120 seconds** per test by default. A few
+long replays declare their own limits. Prefer the shared defaults.
+
+### Reading test times
+
+The [timing reporter](setup/timingReporter.ts) lists every timed failure
+and the five slowest passing tests with elapsed time, file and full test
+name. Vitest's **Duration** gives the wall time for the whole test run.
+Individual durations overlap across workers, so their sum can exceed that
+total. The test run excludes linting and the production build.
+
+Aim for under two minutes for the fast suite plus build on the development
+machine. Inspect slow tests when the run grows. To distinguish CPU
+contention from a simulation regression, repeat a suspect file alone and
+compare the same assertions and test budgets.
 
 ## Sensor validation scope
 
@@ -64,7 +76,7 @@ can appear below `nightly/`. Unrelated flight tests retain their existing paths.
 | Directory | Responsibility | Representative tests |
 |---|---|---|
 | `sensors/receivers/` | Physical signatures, receiver equations, resolution, availability and measured observables | [radar](sensors/receivers/radar.test.ts), [passive receivers](sensors/receivers/passive.test.ts), [independent receiver channels](sensors/receivers/sensor-channels.test.ts), [bistatic Doppler](sensors/receivers/passive-doppler.test.ts), [thermal signature](sensors/receivers/thermal-signature.test.ts), [equipment spectrum](sensors/receivers/equipment-spectrum.test.ts) |
-| `sensors/contacts/` | Receiver streams, grouping, uncertainty and evidence | [receiver handoff](sensors/contacts/bearing-streams.test.ts), [bearing history](sensors/contacts/bearing-history.test.ts), group lifetime, [position evidence](sensors/contacts/position-evidence.test.ts), [confirmation and misses](sensors/contacts/contact-evidence.test.ts), [error process](sensors/contacts/error-process.test.ts) |
+| `sensors/contacts/` | Receiver streams, grouping, uncertainty and evidence | [receiver handoff](sensors/contacts/bearing-streams.test.ts), [bearing history](sensors/contacts/bearing-history.test.ts), [position evidence](sensors/contacts/position-evidence.test.ts), [chance of a hold](sensors/look-chain.test.ts), [error process](sensors/contact/error.test.ts) |
 | `sensors/contacts/` | The observer's picture and its consumers | [fusion](sensors/contacts/fusion.test.ts), [identity continuity](sensors/contacts/picture-identities.test.ts), [ageing and capacity](sensors/contacts/picture-memory.test.ts), [bridge and CLEAR](sensors/contacts/picture-bridge.test.ts), [ghosts](sensors/contacts/ghosts.test.ts) |
 | `sensors/tracking/` | Cross-cutting boundaries | [truth boundary](sensors/tracking/truth-firewall.test.ts), [update order](sensors/tracking/update-order.test.ts) |
 | `sensors/identity/` | Classification hypotheses, emitter models, IFF and observed attribution | [classifier](sensors/identity/classifier.test.ts), [infrared absence](sensors/identity/infrared-absence.test.ts), [emitter estimates](sensors/identity/emitter-spectrum.test.ts), [attribution](sensors/identity/attribution.test.ts) |
@@ -97,8 +109,8 @@ the same source file.
 | `radar.ts`, `radarEquation.ts`, `signature.ts` | Reference detection probability, MTI, interference, jammer/DRFM plots; nightly false-alarm statistics | SEARCH miss evidence, initiation and acquisition | Radar pace, displayed estimate, receiver recovery |
 | `passive.ts`, thermal/equipment signatures | IR spot resolution and integration reset, ESM range/baffles, bistatic Doppler projection | IR/ESM close pass and handoff; PCL association and velocity uncertainty | Known-illuminator lifecycle, wreck signature and tracking |
 | `contacts/Contact.ts`, `contacts/ContactPicture.ts` | Real receiver samples feed selected fusion cases | Controlled looks isolate grouping, covariance, confirmation, expiry, capacity, identity and numbering | Sensor lifecycle, bridge labels and deterministic encounter replay |
-| `classifier.ts`, `emission.ts`, IFF/registry | Component-spectrum generation and received pulse parameters | Controlled feature hypotheses, negative IR opportunities and stale/replaced IFF evidence | Observed launch attribution and progressive encounter identification |
-| `torpedo.ts`, `seeker.ts`, encounter warning updates | Seeker pickup scaling and guidance-law checks | Controlled observed LOCK fixture, command updates and priority selection | Launch/support warnings, autonomous fallback, decoys and complete weapon replay |
+| `IdentityFeatures`, `IdentityCatalogue`, `Emission`, IFF/registry | Component-spectrum generation and received pulse parameters | Controlled feature hypotheses, negative IR opportunities and stale/replaced IFF evidence | Observed launch attribution and progressive encounter identification |
+| `torpedo/Torpedo.ts`, `torpedo/FlightControl.ts`, `guidance/`, `physics/seekerSignals.ts`, encounter warning updates | Seeker pickup scaling and guidance-law checks | Controlled observed LOCK fixture, command updates and priority selection | Launch/support warnings, autonomous fallback, decoys and complete weapon replay |
 | `hunter.ts`, `weaponChoice.ts` | Seeker-chance formulas | Seeded decision samples and contact-view fixtures | Sensor-to-shot engagement and quiet sector opening |
 
 This is targeted coverage, not a complete matrix of IR, ESM, PCL, SEARCH and FC.

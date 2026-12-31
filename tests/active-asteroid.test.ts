@@ -10,7 +10,7 @@ import { eSide } from '../src/sim/ship/enums';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { dustIntensity } from '../src/sim/ship/thermalSignature';
 import { InfraredBand } from '../src/sim/sensors/InfraredBand';
-import { SENSOR_TUNING } from '../src/sim/sensors/tuning';
+import { SensorTuning } from '../src/sim/sensors/SensorTuning';
 
 const episode = { Start_s: 2, Lifetime_s: 120, Bearing_rad: Math.PI, Speed_kms: 0.2, Area_m2: 100, DustArea_m2: 1e7 };
 
@@ -104,7 +104,7 @@ test.each([true, false])('a cloud shares one contact history between search (%s)
     const references = new Set<number>();
     const picture = observer.sensors.contacts;
     let selected: ContactSelection = null;
-    let shared = false;
+    let distinctReturns = false;
     let separated = false;
     for (let time = 1; time <= start + episode.Lifetime_s; time++)
     {
@@ -124,13 +124,16 @@ test.each([true, false])('a cloud shares one contact history between search (%s)
         {
             expect(visibleSelection(shipView(observer, null, time, sector), selected)).toEqual(selected);
             expect(rock?.number).toBe(selected.number);
-            if (rock === cloud)
+            // The cloud and rock lie on the same bearing. Their range cells are separate
+            // even before the cloud's third search return confirms its own distance.
+            const returns = observer.units.avionics.cms.Looks.filter(l => l.Detected && l.Sensor === eTrackSource.Radar &&
+                (l.Source === 1000 || l.Source === 1001));
+            if (returns.length === 2 && returns[0].Plot !== returns[1].Plot) distinctReturns = true;
+            if (cloud?.number)
             {
-                expect(separated).toBe(false);
-                shared = true;
-                continue;
+                expect(cloud).not.toBe(rock);
+                separated = true;
             }
-            if (cloud?.number) separated = true;
             if (separated) expect(rock?.reference).toBe(selected.reference);
         }
         if (!cloud?.number) continue;
@@ -141,12 +144,12 @@ test.each([true, false])('a cloud shares one contact history between search (%s)
     }
     expect(seen).toEqual(new Set(search ? [eTrackSource.Radar, eTrackSource.Infrared] : [eTrackSource.Infrared]));
     expect(references.size).toBe(1);
-    expect(shared).toBe(search);
+    expect(distinctReturns).toBe(search);
     expect(separated).toBe(search);
     expect(sector.activity!.Cloud).toBeNull();
 });
 
-test('a standalone display still shows the cloud when the contact list is offline', () =>
+test('cloud returns require a working CMS even on the raw display', () =>
 {
     const sector = scene();
     // Keep the parent on the map and isolate the cloud on the raw display.
@@ -155,7 +158,7 @@ test('a standalone display still shows the cloud when the contact list is offlin
     const radar = ship.sensors.radar;
     radar.on = radar.display = true;
     radar.range_km = 3000;
-    ship.units.avionics.cms.SetSwitchedOff(true);
+    ship.Cms.SetSwitchedOff(true);
     const encounter = createEncounter(7, [ship], sector);
     const paints = new Set<number>();
     for (let t = 1; t <= 60; t++)
@@ -166,13 +169,14 @@ test('a standalone display still shows the cloud when the contact list is offlin
         for (const dot of radar.afterglow)
             if (Math.hypot(dot.pos.x - cloud.pos.x, dot.pos.y - cloud.pos.y) < 10) paints.add(dot.time);
     }
-    expect(paints.size).toBeGreaterThan(1);
+    expect(paints.size).toBe(0);
     expect(ship.sensors.contacts.Records).toHaveLength(0);
+    expect(ship.sensors.radar.on).toBe(true);
 });
 
 test('the dust glows at the rock\'s temperature: faint in the fitted band, bright to a long-wave set', () =>
 {
-    const ir = SENSOR_TUNING.ir;
+    const ir = SensorTuning.ir;
     const reach = (intensity: number) => ir.rangeRef_km * Math.sqrt(intensity / ir.detectionSnr);
     const dust = dustIntensity(1e7);
     const longWave = InfraredBand.Response(ir.colorTemperature_K.body, { Low_um: 8, High_um: 12 }, ir.referenceBand_um);

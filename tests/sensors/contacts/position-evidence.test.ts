@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest';
-import { sightingPicture } from '../picture/fixture';
+import { createPicture } from '../picture/fixture';
 import { eBroadcastRole, eObjectKind, eRangeSensor } from '../../../src/sim/sensors/enums';
-import { stepPassiveRadar } from '../../../src/sim/sensors/passive';
-import type { Signature } from '../../../src/sim/sensors/signature';
+import { PclReceiver } from '../../../src/sim/sensors/units/PclReceiver';
+import type { ISignature } from '../../../src/sim/sensors/signals/Signature';
 import { illumination, REFERENCE_RCS } from '../../fixtures/sensors';
 import { fix, frame, OWN, point } from './sample-looks';
 
-const signature = (id: number, x: number, y: number): Signature => ({
+const signature = (id: number, x: number, y: number): ISignature => ({
     id, kind: eObjectKind.Ship, pos: { x, y }, vel: { x: 0, y: 0 }, heading: 0,
     rcs: REFERENCE_RCS, aspectDependent: false, ir: 0, throttle: 0, radar: null, jammer: 0, drfm: null,
 });
@@ -17,7 +17,7 @@ const zeroNoise = () => 0.25;
 
 test('two inconsistent projected readings cannot turn into measured receiver RV', () =>
 {
-    const picture = sightingPicture(1);
+    const picture = createPicture(1);
     const subject = point(1_000);
     for (let t = 0; t < 2; t++)
     {
@@ -31,7 +31,7 @@ test('two inconsistent projected readings cannot turn into measured receiver RV'
 
 test('a large observed passive velocity component widens its geometry uncertainty', () =>
 {
-    const look = (velocity: number) => stepPassiveRadar(own,
+    const look = (velocity: number) => PclReceiver.Receive(own,
         [{ ...illuminator, broadcastRole: eBroadcastRole.Nav }, { ...target, vel: { x: 2, y: velocity } }],
         1, 60, zeroNoise, [], 0)[0];
     expect(look(100).velocityProjection!.error).toBeGreaterThan(10 * look(1).velocityProjection!.error);

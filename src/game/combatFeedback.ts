@@ -1,5 +1,6 @@
+import { IDENTITY_LABELS } from './ContactSymbol';
 import type { Encounter } from '../sim/ship/encounter';
-import type { CombatReport } from '../sim/weapons/combatReport';
+import type { CombatReport } from '../sim/weapons/reports/combatReport';
 import { eDisarmReason } from '../sim/weapons/enums';
 import { eContactCall } from '../sim/sensors/enums';
 import { ePowerState, eShipLoss, eUnitStatus } from '../sim/ship/enums';
@@ -25,8 +26,7 @@ const empty: readonly CombatFeedbackEntry[] = [];
 const formatted = new WeakMap<readonly CombatReport[], readonly CombatFeedbackEntry[]>();
 const SAFED = {
   [eDisarmReason.Fuel]: eReport.SafedFuel,
-  [eDisarmReason.Lost]: eReport.SafedLost,
-  [eDisarmReason.Unfound]: eReport.SafedNoTarget,
+  [eDisarmReason.Lifetime]: eReport.SafedLifetime,
 } as const satisfies Readonly<Record<eDisarmReason, eReport>>;
 /** A unit's new status after a hit, as its own line. */
 const CASUALTY = {
@@ -57,7 +57,7 @@ function contactLine(report: Extract<CombatReport, { kind: 'contact' }>): Report
   switch (report.call) {
     case eContactCall.New: return reportLine(eReport.NewContact, { t, brg: bearingCall(report.bearing ?? 0) });
     case eContactCall.Classified: return reportLine(eReport.ContactClassified, { t, cls: (report.label ?? '').toUpperCase() });
-    case eContactCall.Identified: return reportLine(eReport.ContactIdentified, { t, id: report.identity ?? '' });
+    case eContactCall.Identified: return reportLine(eReport.ContactIdentified, { t, id: report.identity ? IDENTITY_LABELS[report.identity] : '' });
     case eContactCall.Recovered: return reportLine(eReport.ContactRecovered, { t });
     case eContactCall.Lost: return reportLine(eReport.ContactLost, { t });
   }
@@ -69,7 +69,7 @@ function describe(report: CombatReport): ReportLine {
     case 'hit': return reportLine(eReport.Hit, { w: roundCall(report.weapon) });
     case 'intercepted': return reportLine(eReport.ShotDown, { w: roundCall(report.weapon) });
     case 'miss': return reportLine(eReport.Miss, { w: roundCall(report.weapon) });
-    case 'collateral': return reportLine(eReport.NeutralHit, { w: roundCall(report.weapon) });
+    case 'collateral': return reportLine(eReport.CollateralHit, { w: roundCall(report.weapon), id: IDENTITY_LABELS[report.relation] });
     case 'expired': return reportLine(SAFED[report.reason], { w: roundCall(report.weapon) });
     case 'damage': return reportLine(eReport.HullHit, { side: report.side.toUpperCase(), hull: Math.round(report.hull) });
     case 'casualty': return reportLine(CASUALTY[report.status], { unit: EquipmentLabels[report.unit].Code });

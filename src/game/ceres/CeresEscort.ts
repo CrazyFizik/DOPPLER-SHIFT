@@ -1,3 +1,4 @@
+import { Formation } from '../../sim/ai/Formation';
 import { AiCaptain } from '../../sim/ai/hunter';
 import type { ShipBlueprint } from '../../sim/blueprints';
 import type { eSide } from '../../sim/ship/enums';
@@ -57,23 +58,26 @@ export class CeresEscort
     }
 
     /** Keep clear of the civilian escort on the opposite beam. */
-    public Offset(bill: Waybill): Vec2
+    public Offset(bill: Waybill, designs: readonly ShipBlueprint[]): Vec2
     {
         const course = sub(this._chart.Map.bases[bill.To].pos, bill.Origin);
-        return fromAngle(Math.atan2(course.y, course.x) - Math.PI / 2, CERES.escortOffset);
+        const carrier = this._traffic.Carrier(bill);
+        const clearance = carrier ? Formation.ScreenDistance(designs, CERES.wingOffset, carrier.blueprint) : 0;
+        return fromAngle(Math.atan2(course.y, course.x) - Math.PI / 2, Math.max(CERES.escortOffset, clearance));
     }
 
     /** Only the naval leader follows the carrier. Its own wings keep their slots on the leader. */
-    public Follow(lead: SpaceShip, carrier: SpaceShip, bill: Waybill): void
+    public Follow(lead: SpaceShip, carrier: SpaceShip, bill: Waybill, designs: readonly ShipBlueprint[], company: () => number): void
     {
         if (!(lead.controller instanceof AiCaptain)) return;
         lead.controller.command({
-            kind: 'escort', offset: this.Offset(bill), transit: Passage.Speed(carrier.blueprint),
+            kind: 'escort', offset: this.Offset(bill, designs), transit: Passage.Speed(carrier.blueprint),
             berth: this._chart.Map.bases[bill.To].pos,
+            company,
             leader: () =>
             {
                 const state = carrier.helm.s;
-                if (carrier.weapons.destroyed || !carrier.transponder.On || !this._radio.Connected(lead)
+                if (carrier.Destroyed || !carrier.transponder.On || !this._radio.Connected(lead)
                     || !this._radio.Connected(carrier) || length(sub(lead.helm.s.pos, state.pos)) > CERES.rendezvous) return null;
                 return { ...state.pos, motion: { leader: carrier.id, velocity: { ...state.vel } } };
             },

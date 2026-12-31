@@ -1,5 +1,5 @@
 {
-  "note": "The fixed sector chart uses distances in km from New Khiva. Royal bases lie along the front axis and neutral ports flank it. Each station specifies its garrison as a list of groups, leader first. A 'squadron' slot supplies four Royal patrol boats together. A patrol ship listed before it leads the combined group.",
+  "note": "The fixed sector chart uses distances in km from New Khiva. Earth bases lie along the front axis and neutral ports flank it. Each station specifies its garrison as a list of groups, leader first. A 'squadron' slot supplies four Earth patrol boats together. A patrol ship listed before it leads the combined group.",
   "radius_km": 250000,
   "spacing_km": 45000,
   "laneClear_km": 40000,

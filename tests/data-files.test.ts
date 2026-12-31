@@ -7,14 +7,14 @@ import { createRng } from '../src/sim/rng';
 import { KESTREL, SHIPS, massBudget, readShipBlueprints } from '../src/sim/blueprints';
 import { fleetProject } from '../src/sim/fleetBlueprints';
 import { rankOf } from '../src/sim/ship/registry';
-import { eSizeTag, eNameStyle, eNavy, eHullType, eShipType, eService } from '../src/sim/ship/enums';
+import { eSizeTag, eNameStyle, eFaction, eHullType, eShipType, eService } from '../src/sim/ship/enums';
 
 test('ship blueprints resolve component keys and determine rank from registered mass', () => {
-  expect(rankOf(massBudget(fleetProject(eNavy.Royal, eShipType.PatrolShip, 1)).wet)).toBe('III');
+  expect(rankOf(massBudget(fleetProject(eFaction.SolarEmpire, eShipType.PatrolShip, 1)).wet)).toBe('III');
   expect(Object.keys(SHIPS)).toEqual(expect.arrayContaining(['burevestnik', 'swift', 'sentinel', 'trader', 'bogatyr']));
-  expect(SHIPS.burevestnik.radar.id).toBe('mr25');
-  expect(SHIPS.swift.radar.id).toBe('mr20');
-  expect(fleetProject(eNavy.Royal, SHIPS.sentinel.shipType, 1)).toBe(SHIPS.sentinel);
+  expect(SHIPS.burevestnik.radar.id).toBe('nsr400L');
+  expect(SHIPS.swift.radar.id).toBe('nsr300L');
+  expect(fleetProject(eFaction.SolarEmpire, SHIPS.sentinel.shipType, 1)).toBe(SHIPS.sentinel);
   expect(massBudget(SHIPS.burevestnik).wet).toBe((KESTREL.dryMass + KESTREL.propellantCapacity));
 });
 
@@ -30,7 +30,7 @@ test('changing a declared ship type preserves its physical mass and rank', () =>
   expect(rankOf(massBudget(ships.foo).wet)).toBe('II');
   expect(() => readShipBlueprints({ wrong: { ...hull, shipType: 'invented' } })).toThrow(/wrong.shipType.*invented/);
   expect(() => readShipBlueprints({ wrong: { ...hull, radar: 'constructor' } })).toThrow(/wrong.radar.*constructor/);
-  expect(() => readShipBlueprints({ wrong: { ...hull, structure: { mass_t: -4 } } })).toThrow(/wrong.structure.mass_t/);
+  expect(() => readShipBlueprints({ wrong: { ...hull, structure: { ...hull.structure, bow_t: -4 } } })).toThrow(/wrong.structure.bow_t/);
 });
 
 test('a data error names the file and the path', () => {
@@ -59,7 +59,7 @@ test('names are drawn at random from the size tag pool, never twice; a used-up p
   expect(new Set(drawn).size).toBe(drawn.length);
   expect(drawn.slice(size).every(name => / II$/.test(name))).toBe(true);
   expect(names.owner(drawn[5])).toBe(5);
-  // The Imperial rendering is the transliterated one.
-  const imperial = new NameRegistry(createRng(1)).draw(eNameStyle.Transliterated, eSizeTag.HeavyStarCruiser, 1);
-  expect(SHIP_NAMES.HeavyStarCruiser.some(([own]) => own === imperial)).toBe(true);
+  // The Martian rendering is the transliterated one.
+  const republic = new NameRegistry(createRng(1)).draw(eNameStyle.Transliterated, eSizeTag.HeavyStarCruiser, 1);
+  expect(SHIP_NAMES.HeavyStarCruiser.some(([own]) => own === republic)).toBe(true);
 });

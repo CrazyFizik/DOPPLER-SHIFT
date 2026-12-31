@@ -1,11 +1,13 @@
+import { radarHeard } from '../game/bridgeWarnings';
 import { EquipmentLabels } from '../game/EquipmentLabels';
 import { loadoutMass_t, type ShipBlueprint } from '../sim/blueprints';
-import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
+import { TorpedoCatalogue } from '../sim/weapons/catalog/TorpedoCatalogue';
 import { eSensorUnitKey } from '../sim/sensors/enums';
-import { SENSOR_TUNING } from '../sim/sensors/tuning';
-import { directionFinderOf } from '../sim/sensors/sensorSuite';
-import { esmCell, irBearingSigma_rad } from '../sim/sensors/passive';
-import { DEG } from '../sim/sensors/signature';
+import { SensorTuning } from '../sim/sensors/SensorTuning';
+import { SensorSuite } from '../sim/sensors/catalog/SensorSuite';
+import { EsmReceiver } from '../sim/sensors/units/EsmReceiver';
+import { Irst } from '../sim/sensors/units/Irst';
+import { RadiansPerDegree } from '../sim/sensors/signals/Signature';
 import { ePropulsionCycle } from '../sim/ship/enums';
 import { HULL_SECTIONS } from '../sim/ship/subsystem';
 import { unitsInSection } from '../sim/ship/units';
@@ -20,10 +22,12 @@ export const EQUIPMENT_ROWS = 8;
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 const percent = (fraction: number) => `${Math.round(100 * fraction)}%`;
 const onOff = (on: boolean) => on ? 'ON' : 'OFF';
-const km = (distance: number) => `${number.format(distance)} km`;
+const km = (distance: number) => `${number.format(distance)} KM`;
 
 const cycleNames: Record<ePropulsionCycle, string> = {
     [ePropulsionCycle.NuclearSolid]: 'SOLID CORE',
+    [ePropulsionCycle.NuclearLiquid]: 'LIQUID CORE',
+    [ePropulsionCycle.NuclearVapor]: 'VAPOR CORE',
     [ePropulsionCycle.NuclearOpen]: 'OPEN CYCLE',
     [ePropulsionCycle.NuclearClosed]: 'CLOSED CYCLE',
     [ePropulsionCycle.NuclearSaltWater]: 'SALT WATER',
@@ -54,8 +58,8 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
         {
             const drive = flight.mainEngine.spec;
             return [
-                ['THR', `${number.format(drive.thrust_kN)} kN`], ['THROTTLE', percent(view.throttle)],
-                ['VE', `${drive.exhaustVelocity_kms} km/s`], ['JET', `${number.format(drive.thrust_kN * drive.exhaustVelocity_kms / 2000)} GW`],
+                ['THR', `${number.format(drive.thrust_kN)} KN`], ['THROTTLE', percent(view.throttle)],
+                ['VE', `${drive.exhaustVelocity_kms} KM/S`], ['JET', `${number.format(drive.thrust_kN * drive.exhaustVelocity_kms / 2000)} GW`],
                 ['CYCLE', cycleNames[ship.thruster.engine.cycle]], ['PROP', propellant(ship)],
                 ['FEED', flight.tank.effectiveness() > 0 ? 'CONNECTED' : 'ISOLATED'],
             ];
@@ -64,8 +68,8 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
         {
             const jets = ship.thruster.rcs;
             return [
-                ['THR', `${number.format(flight.rcs.spec.translationThrust_kN)} kN`], ['VE', `${jets.exhaustVelocity_kms} km/s`],
-                ['ROT ACC', `${flight.rcs.spec.angularAccel_degs2} °/s²`], ['ROT MAX', `${jets.maxTurnRate_degs} °/s`],
+                ['THR', `${number.format(flight.rcs.spec.translationThrust_kN)} KN`], ['VE', `${jets.exhaustVelocity_kms} KM/S`],
+                ['ROT ACC', `${flight.rcs.spec.angularAccel_degs2} °/S²`], ['ROT MAX', `${jets.maxTurnRate_degs} °/S`],
             ];
         }
         case 'tank':
@@ -73,12 +77,12 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             const capacity = flight.tank.spec.capacity_t;
             const leak_tph = leakRate(owner) * 3600;
             return [
-                ['CAP', `${number.format(capacity)} t`], ['ABOARD', `${number.format(view.own.propellant)} t`],
+                ['CAP', `${number.format(capacity)} T`], ['ABOARD', `${number.format(view.own.propellant)} T`],
                 ['PROP', propellant(ship)], ['FILL', capacity > 0 ? percent(view.own.propellant / capacity) : 'EMPTY'],
-                ['LENGTH', `${ship.massGeometry.tankLength_m} m`], ['RADIUS', `${ship.massGeometry.tankRadius_m} m`],
+                ['LENGTH', `${ship.massGeometry.tankLength_m} M`], ['RADIUS', `${ship.massGeometry.tankRadius_m} M`],
                 ['FEED', unit.effectiveness() > 0 ? 'CONNECTED' : 'ISOLATED'],
                 ['SUPPLIES', `${EquipmentLabels.mainEngine.Code} + ${EquipmentLabels.rcs.Code}`],
-                ['LEAK', `${number.format(leak_tph)} t/h`],
+                ['LEAK', `${number.format(leak_tph)} T/H`],
                 ['SUPPLY', docked ? 'BASE' : 'ONBOARD'],
             ];
         }
@@ -112,12 +116,12 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             const model = terminal.Model;
             return [
                 ['PPLI', terminal.CanLink ? 'AVAILABLE' : 'OFFLINE'], ['REPORTS', terminal.Heard.size],
-                ['NET', terminal.Net?.toUpperCase() ?? 'UNTUNED'], ['CHANNEL', terminal.Net === null ? '—' : `${terminal.Band_GHz} GHz`],
-                ['RATED', `${model.burstPower_kW} kW`], ['BURST', `${model.burst_ms} ms`],
-                ['INTERVAL', `${model.minInterval_s} s`], ['MSG', `${model.message_bits} bit`],
-                ['GAIN', `${model.gain_dBi} dBi`], ['TEMP', `${model.noiseTemperature_K} K`],
-                ['Eb/N₀', `${model.ebN0_dB} dB`], ['MARGIN', `${model.margin_dB} dB`],
-                ['LEAK', `${model.leak_W} W`], ['TX', `${terminal.Transmitter.burstPower_kW} kW`],
+                ['NET', terminal.Net?.toUpperCase() ?? 'UNTUNED'], ['CHANNEL', terminal.Net === null ? '—' : `${terminal.Band_GHz} GHZ`],
+                ['RATED', `${model.burstPower_kW} KW`], ['BURST', `${model.burst_ms} MS`],
+                ['INTERVAL', `${model.minInterval_s} S`], ['MSG', `${model.message_bits} BIT`],
+                ['GAIN', `${model.gain_dBi} DBI`], ['TEMP', `${model.noiseTemperature_K} K`],
+                ['Eb/N₀', `${model.ebN0_dB} DB`], ['MARGIN', `${model.margin_dB} DB`],
+                ['LEAK', `${model.leak_W} W`], ['TX', `${terminal.Transmitter.burstPower_kW} KW`],
             ];
         }
         case eSensorUnitKey.Cms:
@@ -126,33 +130,33 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             return [
                 ['SLOTS', avionics.cms.spec.set.contactCapacity ?? '—'], ['USED', avionics.cms.Picture.OccupiedSlots],
                 ['FUSION', onOff(view.cmsAvailable)], ['LOCK', view.lock ?? 'NONE'],
-                ['ID RATE', percent(avionics.cms.IdentificationRate)], ['ID SHOW', percent(SENSOR_TUNING.classifier.show)],
-                ['ID FIRM', percent(SENSOR_TUNING.classifier.firm)],
+                ['ID RATE', percent(avionics.cms.IdentificationRate)], ['ID SHOW', percent(SensorTuning.classifier.show)],
+                ['ID FIRM', percent(SensorTuning.classifier.firm)],
                 [`${EquipmentLabels.radar.Code} PROF`, set.profileRange_km > 0 ? km(set.profileRange_km) : '—'],
                 [`${EquipmentLabels.fireControl.Code} PROF`, set.fireControl.profileRange_km > 0 ? km(set.fireControl.profileRange_km) : '—'],
             ];
         }
         case eSensorUnitKey.Esm:
         {
-            const set = SENSOR_TUNING.esm;
+            const set = SensorTuning.esm;
             const model = avionics.esm.spec.set;
             return [
-                ['SENS', model.sensitivity_dBm === undefined ? '—' : `${model.sensitivity_dBm} dBm`], ['SAMPLE', `${set.update_s} s`],
+                ['SENS', model.sensitivity_dBm === undefined ? '—' : `${model.sensitivity_dBm} DBM`], ['SAMPLE', `${set.update_s} S`],
                 ['DF', model.dfAntennas === undefined ? '—' : `${model.dfAntennas} ANT`], ['FLOOR', `${model.bearingFloor_deg ?? '—'}°`],
-                ['BRG σ₁', model.dfAntennas === undefined ? '—' : `${(esmCell(directionFinderOf(model)).Bearing_rad / DEG).toFixed(1)}°`],
-                ['RWR', !view.esmAvailable ? '—' : view.rwr.radarSignal ? 'PRESENT' : 'NONE'],
+                ['BRG σ₁', model.dfAntennas === undefined ? '—' : `${(EsmReceiver.Cell(SensorSuite.DirectionFinder(model)).Bearing_rad / RadiansPerDegree).toFixed(1)}°`],
+                ['RWR', !view.esmAvailable ? '—' : radarHeard(view) ? 'HEARD' : 'NONE'],
             ];
         }
         case eSensorUnitKey.Irst:
         {
-            const set = SENSOR_TUNING.ir;
+            const set = SensorTuning.ir;
             const band = avionics.irst.spec.set.band_um;
             return [
                 ['BAND', band ? `${band[0]}–${band[1]} µm` : '—'],
-                ['SAMPLE', `${set.update_s} s`], ['INT', `${set.integration_s} s`],
-                ['CELL', `${set.resolution_deg}°`], ['FLOOR', `${(irBearingSigma_rad(Infinity) / DEG).toFixed(2)}°`],
-                ['BRG σ₅', `${(irBearingSigma_rad(set.detectionSnr) / DEG).toFixed(2)}°`],
-                ['SMOOTH', `${set.smoothing_s} s`],
+                ['SAMPLE', `${set.update_s} S`], ['INT', `${set.integration_s} S`],
+                ['CELL', `${set.resolution_deg}°`], ['FLOOR', `${(Irst.BearingSigma_rad(Infinity) / RadiansPerDegree).toFixed(2)}°`],
+                ['BRG σ₅', `${(Irst.BearingSigma_rad(set.detectionSnr) / RadiansPerDegree).toFixed(2)}°`],
+                ['SMOOTH', `${set.smoothing_s} S`],
                 ['REF RNG', km(set.rangeRef_km)], ['REF JET', `${number.format(set.referenceJetPower_MW / 1000)} GW`],
             ];
         }
@@ -161,22 +165,22 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             const set = avionics.pcl.spec.set.directReceiver;
             if (!set) return [['DIRECT', 'UNAVAILABLE']];
             return [
-                ['SENS', `${set.sensitivity_dBm} dBm`], ['DIR RNG', km(set.maxRange_km)],
+                ['SENS', `${set.sensitivity_dBm} DBM`], ['DIR RNG', km(set.maxRange_km)],
                 ['DF', `${set.dfAntennas} ANT`], ['FLOOR', `${set.bearingFloor_deg}°`],
-                ['BRG σ₁', `${(esmCell(set).Bearing_rad / DEG).toFixed(1)}°`],
-                ['GAIN', `${set.gain_dBi} dBi`], ['ARRAY', `${SENSOR_TUNING.passive.arrayWidth_m} m`],
+                ['BRG σ₁', `${(EsmReceiver.Cell(set).Bearing_rad / RadiansPerDegree).toFixed(1)}°`],
+                ['GAIN', `${set.gain_dBi} DBI`], ['ARRAY', `${SensorTuning.passive.arrayWidth_m} M`],
             ];
         }
         case 'radar':
         {
             const set = avionics.radar.Set;
             return [
-                ['SEARCH', onOff(radar.on)], ['FRAME', `${number.format(radar.frame_s)} s`],
+                ['SEARCH', !view.cmsAvailable && radar.on ? 'TX ONLY' : onOff(radar.on)], ['FRAME', `${number.format(radar.frame_s)} S`],
                 ['RNG', km(radar.range_km)], ['MAX', km(set.maxRange_km)],
-                ['PEAK', `${set.peakPower_kW / 1000} MW`], ['AVG', `${number.format(set.averagePower_kW)} kW`],
+                ['PEAK', `${number.format(set.peakPower_kW)} KW`], ['AVG', `${number.format(set.averagePower_kW)} KW`],
                 ['DRAW', `${set.emission.draw_MW.toFixed(2)} MW`],
-                ['BAND', `${set.emission.band_GHz} GHz`], ['AREA', `${set.aperture_m2} m²`],
-                ['PULSE', `${set.emission.pulse_us} µs / ${set.emission.prf_kHz} kHz`],
+                ['BAND', `${set.emission.band_GHz} GHZ`], ['AREA', `${set.aperture_m2} M²`],
+                ['PULSE', `${set.emission.pulse_us} µs / ${set.emission.prf_kHz} KHZ`],
                 ['BEAM', `${set.beamWidth_deg.toFixed(2)}°`], ['RES', km(set.rangeResolution_km)],
                 ['RNG σ', km(set.accuracy_km)], ['BRG σ', `${set.bearingAccuracy_deg}°`],
                 ['PROC', set.processing.toUpperCase()], ['MTI', onOff(radar.mti)],
@@ -186,28 +190,40 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
         {
             const set = avionics.radar.Set.fireControl;
             return [
-                ['RADAR', onOff(radar.fireControlOn)], ['RNG', km(avionics.fireControl.spec.range_km)],
-                ['PEAK', `${set.peakPower_kW / 1000} MW`], ['AVG', `${number.format(set.averagePower_kW)} kW`],
+                ['RADAR', !view.cmsAvailable && radar.fireControlOn ? view.radar.fireControlMode ?? 'STBY' : onOff(radar.fireControlOn)], ['RNG', km(avionics.fireControl.spec.range_km)],
+                ['PEAK', `${number.format(set.peakPower_kW)} KW`], ['AVG', `${number.format(set.averagePower_kW)} KW`],
                 ['DRAW', `${set.emission.draw_MW.toFixed(2)} MW`],
-                ['BAND', `${set.emission.band_GHz} GHz`], ['AREA', `${set.aperture_m2} m²`],
-                ['DWELL', `${set.dwell_s} / ${set.lockInterval_s} s`],
+                ['BAND', `${set.emission.band_GHz} GHZ`], ['AREA', `${set.aperture_m2} M²`],
+                ['DWELL', `${set.dwell_s} / ${set.lockInterval_s} S`],
                 ['BEAM', `${set.beamWidth_deg.toFixed(2)}°`], ['RES', km(set.rangeResolution_km)],
                 ['RNG σ', km(set.accuracy_km)], ['BRG σ', `${set.bearingAccuracy_deg}°`],
-                ['TEMP', `${set.noiseTemperature_K} K`], ['LOSS', `${set.losses_dB} dB`],
+                ['TEMP', `${set.noiseTemperature_K} K`], ['LOSS', `${set.losses_dB} DB`],
                 ['CMS', onOff(view.cmsAvailable)], ['LOCK', view.lock ?? 'NONE'],
             ];
         }
         case 'ew':
         {
             const set = avionics.ew.spec.set;
+            const transmitter = (on: boolean) => view.ew.available ? onOff(on) : 'OFFLINE';
             return [
-                ['JAM', onOff(view.ew.jammer)], ['KITS', view.ew.chaff],
-                ['RATED', `${set.jammer.power_kW} kW`], ['GAIN', `${set.jammer.gain_dBi} dBi`],
-                ['BAND', `${set.emission.band_GHz} GHz`], ['BW', `${set.jammer.bandwidth_MHz} MHz`],
-                ['DRFM', onOff(view.ew.drfmActive)], ['GHOSTS', set.drfmGhosts],
-                ['DURATION', `${set.drfmActive_s} s`], ['RECHARGE', `${set.drfmReload_s} s`],
-                ['EFF', `${Math.round(set.transmitterEfficiency * 100)}%`], ['HOTEL', `${set.hotel_kW} kW`],
-                ['DRAW', `${set.emission.draw_MW.toFixed(3)} MW`], ['READY IN', `${Math.ceil(view.ew.drfmReadyIn)} s`],
+                ['JAM', transmitter(view.ew.jammer)], ['DRFM', transmitter(view.ew.drfmActive)],
+                ['RATED', `${set.jammer.power_kW} KW`], ['GAIN', `${set.jammer.gain_dBi} DBI`],
+                ['BAND', `${set.emission.band_GHz} GHZ`], ['BW', `${set.jammer.bandwidth_MHz} MHZ`],
+                ['GHOSTS', set.drfmGhosts],
+                ['DURATION', `${set.drfmActive_s} S`], ['RECHARGE', `${set.drfmReload_s} S`],
+                ['EFF', `${Math.round(set.transmitterEfficiency * 100)}%`], ['HOTEL', `${set.hotel_kW} KW`],
+                ['DRAW', `${set.emission.draw_MW.toFixed(3)} MW`], ['READY IN', `${Math.ceil(view.ew.drfmReadyIn)} S`],
+            ];
+        }
+        case 'cmee':
+        {
+            const { cmee } = view;
+            const set = owner.blueprint.cmee;
+            return [
+                ['PACKS', `${cmee.packs} / ${set.packs}`], ['STATE', !cmee.available ? 'OFFLINE' : cmee.busy ? 'BUSY' : cmee.packs ? 'READY' : 'EMPTY'],
+                ['PER PACK', set.charges], ['PER SIDE', set.charges / 2],
+                ['RCS', `${number.format(set.rcs_m2)} M²`], ['EJECT', `${number.format(set.eject_kms * unit.effectiveness() * 1000)} M/S`],
+                ['INTERVAL', `${set.interval_s} S`], ['READY IN', `${Math.ceil(cmee.readyIn_s)} S`],
             ];
         }
         case 'bay':
@@ -221,9 +237,9 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
                 ...weapons.families.map((type): EquipmentReading => [
                     ship.tubeSize ? TorpedoCatalogue.Get(type, ship.tubeSize).code : type.toUpperCase(), loadout[type],
                 ]),
-                ['TOTAL', weapons.magazine], ['FREIGHT', `${number.format(ship.payload.cargo_t)} t`],
+                ['TOTAL', weapons.magazine], ['FREIGHT', `${number.format(ship.payload.cargo_t)} T`],
                 ['SIZE', ship.tubeSize ? TorpedoCatalogue.Size(ship.tubeSize).code : '—'],
-                ['STOCK', `${number.format(loadoutMass_t({ loadout, tubeSize: ship.tubeSize }))} t`],
+                ['STOCK', `${number.format(loadoutMass_t({ loadout, tubeSize: ship.tubeSize }))} T`],
             ];
         }
         case 'pds':
@@ -232,9 +248,10 @@ export function equipmentReadings(unit: SubSystem, owner: SpaceShip, view: ShipV
             const pds = weapons.pds;
             return [
                 ['MOUNTS', pds.mounts], ['READY', pds.ready],
-                ['RNG', km(set.range_km)], ['RELOAD', `${set.reload_s} s`],
-                ['PER MT', `${set.magazine_s} s`], ['RELOADING', pds.reloading],
-                ['LOADED', `${number.format(pds.loaded_s)} s`], ['RESERVE', `${number.format(pds.reserve_s)} s`],
+                ['RNG', km(set.range_km)], ['SPREAD', `${set.patternSpread_deg}°`],
+                ['RELOAD', `${set.reload_s} S`], ['PER MT', `${set.magazine_s} S`],
+                ['RELOADING', pds.reloading], ['LOADED', `${number.format(pds.loaded_s)} S`],
+                ['RESERVE', `${number.format(pds.reserve_s)} S`],
             ];
         }
         case 'structure':

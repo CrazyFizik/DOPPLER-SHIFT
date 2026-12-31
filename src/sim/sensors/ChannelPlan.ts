@@ -1,12 +1,12 @@
 /** One line of a spectrum: its frequency and its power at the receiver, any common unit. */
-export interface SpectrumLine
+export interface ISpectrumLine
 {
     readonly band_GHz: number;
     readonly power: number;
 }
 
 /** A design's leakage spectrum on the channel plan: which channels it has and their levels. */
-export interface DesignSpectrum
+export interface IDesignSpectrum
 {
     /** Bit k set: the design has a line in channel k. Two 32-bit words. */
     readonly Mask: Uint32Array;
@@ -67,7 +67,7 @@ export class ChannelPlan
     }
 
     /** A spectrum from its lines: powers in one channel add; levels are relative to the strongest channel. */
-    public static Spectrum(lines: readonly SpectrumLine[]): DesignSpectrum
+    public static Spectrum(lines: readonly ISpectrumLine[]): IDesignSpectrum
     {
         const power = new Float64Array(ChannelPlan.Channels);
         const mask = new Uint32Array(2);

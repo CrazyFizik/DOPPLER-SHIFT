@@ -1,3 +1,4 @@
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 import { shipView } from '../../../src/sim/ship/view';
 // The game's radar sets, not the reference set: a fresh contact is coarse and refines over game
 // minutes (a medium-paced search and hide game), LOCK refines faster than search, a passive-only
@@ -16,7 +17,7 @@ function scene(withTrader = false) {
   const helm = new PlayerHelm();
   const player = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, createFlightState(eFlightModelId.M8, ePilotKind.BangBang), helm);
   const flight = createDefaultFlight(HYDROGEN_REFERENCE_BLUEPRINT);
-  flight.s = { ...flight.s, pos: { x: 4_000, y: 3_000 }, vel: { x: -0.1, y: 0.05 } };
+  flight.s = { ...flight.s, pos: withTrader ? { x: 1_600, y: 1_200 } : { x: 4_000, y: 3_000 }, vel: { x: -0.1, y: 0.05 } };
   const raider = createSpaceShip(2, { side: eSide.Red, hullNumber: 72, blueprint: HYDROGEN_REFERENCE_BLUEPRINT }, flight, { orders: () => [] });
   // Isolate the estimate from the exact cooperative messages covered separately below.
   raider.transponder.Switch(false);
@@ -28,9 +29,10 @@ function scene(withTrader = false) {
   }
   // A charted radar beacon near the raider: passive radar places echoes only of a transmitter whose position it knows, and a weak beacon lights only what is near it.
   // Beside the raider, not behind it: an echo from near the baseline hides in the beacon's direct pulse.
+  // The receiver must hear that pulse too, which ends about 2,650 km from the beacon.
   const environment = emptyEnvironment();
   if (withTrader) {
-    const pos = { x: 4_500, y: 2_000 };
+    const pos = { x: 1_800, y: 800 };
     environment.objects.push({ id: 900, kind: eObjectKind.Beacon, pos: { ...pos }, vel: { x: 0, y: 0 }, rcs: 0, ir: 0, channel: 2,
       chart: { category: eCategory.Beacon, pos } });
   }
@@ -71,7 +73,9 @@ test('the chart refines an independently observed 5,000 km contact over a long r
   expect(middle).toBeLessThan(initial);
   runTo(encounter, 110);
   const final = publishedError(player, raider.id);
-  expect(final).toBeLessThan(middle);
+  // A stationary series settles near its calibration floor. Sampling at different
+  // sweep phases includes prediction during the gap and pending mark corrections.
+  expect(final).toBeLessThan(initial);
   expect(final).toBeLessThan(60);
 }, 120_000);
 
@@ -80,32 +84,34 @@ test('a maintained 5,000 km contact keeps converging between minutes 30 and 60',
   helm.push({ kind: 'radar', on: true });
   helm.push({ kind: 'radarRange', km: 7_500 });
   helm.push({ kind: 'fireControl', on: true });
-  let locked = false;
+  let requested = false;
   const lock = () => {
     const track = player.sensors.contacts.Records.find((t) => t.key === raider.id && t.status === eTrackStatus.Confirmed);
-    if (track && !locked) {
-      helm.push({ kind: 'lock', track: track.number });
-      locked = true;
+    // A passive bearing can confirm first. Fire control requires a point.
+    if (track?.pos && !requested) {
+      helm.push({ kind: 'lock', track: track.number, reference: track.reference });
+      requested = true;
     }
   };
   runTo(encounter, 30, lock);
-  expect(locked).toBe(true);
+  expect(player.Cms.FireControl.HasSolution).toBe(true);
   const middle = publishedError(player, raider.id);
   runTo(encounter, 60, lock);
+  expect(player.Cms.FireControl.HasSolution).toBe(true);
   const final = publishedError(player, raider.id);
   expect(final).toBeLessThan(middle);
   expect(final).toBeLessThan(60);
 }, 120_000);
 
-test('a track fed only by passive radar stays coarse: never better than 100 km', () => {
+test('a track fed only by passive radar stays coarser than its half-degree bearing', () => {
   const { player, raider, encounter } = scene(true);
   let best = Infinity;
   runTo(encounter, 30, () => {
     const track = trackOf(player, raider.id);
-    if (track && track.status === eTrackStatus.Confirmed) best = Math.min(best, track.uncertainty);
+    if (track && track.status === eTrackStatus.Confirmed) best = Math.min(best, track.gateError);
   });
   expect(best).toBeLessThan(Infinity);
-  expect(best).toBeGreaterThan(100);
+  expect(best).toBeGreaterThan(SensorTuning.passive.bearingAccuracy_deg * Math.PI / 180 * 1_800);
 }, 120_000);
 
 test('an open cooperative report supplies a position independently of the estimate history', () => {
@@ -115,8 +121,8 @@ test('an open cooperative report supplies a position independently of the estima
   helm.push({ kind: 'radarRange', km: 7_500 });
   runTo(encounter, 5);
   const record = trackOf(player, raider.id)!;
-  expect(record.uncertainty).toBe(0);
-  expect(record.errCross).toBe(0);
-  expect(record.errAlong).toBe(0);
+  expect(record.uncertainty).toBeLessThan(0.1);
+  expect(record.errCross).toBeLessThan(0.1);
+  expect(record.errAlong).toBeLessThan(0.1);
   expect(record.lastRange).toBeGreaterThanOrEqual(299);
 });

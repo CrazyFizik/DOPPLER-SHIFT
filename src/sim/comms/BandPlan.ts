@@ -1,7 +1,7 @@
 import comms from '../../../data/comms.json';
 import unitModels from '../../../data/unitModels.json';
 import { checkShape, dataError, freezeData } from '../data';
-import type { Emission } from '../sensors/emission';
+import type { IEmission } from '../sensors/signals/Emission';
 import { eSide } from '../ship/enums';
 import { eCommsNet } from './enums';
 
@@ -101,11 +101,11 @@ export class BandPlan
         }
     }
 
-    private static readonly Leaks: ReadonlyMap<eCommsNet, Readonly<Emission>> = new Map(Object.values(eCommsNet).map((net) =>
+    private static readonly Leaks: ReadonlyMap<eCommsNet, Readonly<IEmission>> = new Map(Object.values(eCommsNet).map((net) =>
         [net, Object.freeze({ band_GHz: Nets[net][0], prf_kHz: 0, pulse_us: 0, draw_MW: 0 })]));
-    private static readonly DistressCarrier: Readonly<Emission> = Object.freeze({ band_GHz: Data.distress_GHz, prf_kHz: 0, pulse_us: 0, draw_MW: 0 });
+    private static readonly DistressCarrier: Readonly<IEmission> = Object.freeze({ band_GHz: Data.distress_GHz, prf_kHz: 0, pulse_us: 0, draw_MW: 0 });
     /** A burst is one continuous spread carrier for the message's length: no pulse train. */
-    private static readonly Bursts: ReadonlyMap<eCommsNet, Readonly<Emission>> = new Map(Object.values(eCommsNet).map((net) =>
+    private static readonly Bursts: ReadonlyMap<eCommsNet, Readonly<IEmission>> = new Map(Object.values(eCommsNet).map((net) =>
         [net, Object.freeze({ band_GHz: Nets[net][0], prf_kHz: 0, pulse_us: 0, draw_MW: 0 })]));
 
     /** The net a side's ships report on: civilians use the open civil net. */
@@ -113,8 +113,8 @@ export class BandPlan
     {
         switch (side)
         {
-            case eSide.Blue: return eCommsNet.Imperial;
-            case eSide.Red: return eCommsNet.Royal;
+            case eSide.Blue: return eCommsNet.MartianRepublic;
+            case eSide.Red: return eCommsNet.SolarEmpire;
             case eSide.Neutral: return eCommsNet.Civil;
         }
     }
@@ -137,29 +137,29 @@ export class BandPlan
     }
 
     /** The tone a net's terminals leak, as the classifier models it. */
-    public static LeakEmission(net: eCommsNet): Readonly<Emission>
+    public static LeakEmission(net: eCommsNet): Readonly<IEmission>
     {
         return BandPlan.Leaks.get(net)!;
     }
 
-    public static LeakEmissions(): readonly Readonly<Emission>[]
+    public static LeakEmissions(): readonly Readonly<IEmission>[]
     {
         return [...BandPlan.Leaks.values()];
     }
 
     /** The carrier a net's message bursts are heard on, as the classifier models it. */
-    public static BurstEmission(net: eCommsNet): Readonly<Emission>
+    public static BurstEmission(net: eCommsNet): Readonly<IEmission>
     {
         return BandPlan.Bursts.get(net)!;
     }
 
-    public static BurstEmissions(): readonly Readonly<Emission>[]
+    public static BurstEmissions(): readonly Readonly<IEmission>[]
     {
         return [...BandPlan.Bursts.values()];
     }
 
     /** The carrier SOS calls are heard on. */
-    public static DistressEmission(): Readonly<Emission>
+    public static DistressEmission(): Readonly<IEmission>
     {
         return BandPlan.DistressCarrier;
     }

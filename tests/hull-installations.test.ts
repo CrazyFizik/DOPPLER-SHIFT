@@ -1,17 +1,17 @@
 import { expect, test } from 'vitest';
 import { KESTREL_BLUEPRINT, SHIPS, massBudget } from '../src/sim/blueprints';
+import { PDS_SETS } from '../src/sim/weapons/catalog/pdsBlueprints';
 import { SubSystem } from '../src/sim/ship/subsystem';
 import { allUnits, copyUnits, unitById, unitsFromBlueprint, unitsInSection } from '../src/sim/ship/units';
-import { engineModel, frameShares, hullLayoutId, resolveHullLayout } from '../src/sim/ship/equipment';
+import { engineModel, hullLayoutId, resolveHullLayout } from '../src/sim/ship/equipment';
 import hullLayouts from '../data/hullLayouts.json';
-import { eUnitStatus } from '../src/sim/ship/enums';
 
 test('a fresh hull has full independent frames for each fitted section before its first tick', () => {
   const first = unitsFromBlueprint(KESTREL_BLUEPRINT).hull.structure;
   const second = unitsFromBlueprint(KESTREL_BLUEPRINT).hull.structure;
   expect(Object.keys(first.sections)).toEqual(['bow', 'mid', 'stern']);
   for (const key of ['bow', 'mid', 'stern'] as const) {
-    expect(first.sections[key]).toBe(first.spec.maxIntegrity * first.spec.sectionShare[key]!);
+    expect(first.sections[key]).toBe(first.spec.sectionIntegrity[key]);
   }
   first.SetIntegrityFraction(0);
   expect(first.sections.bow).toBe(0);
@@ -30,11 +30,12 @@ test('equipment and layout validation names invalid references, wrong roles and 
 });
 
 test('unfitted equipment stays absent from the hull, including after a copy', () => {
-  const units = unitsFromBlueprint(SHIPS.bogatyr);
+  const stripped = { ...SHIPS.bogatyr, pds: PDS_SETS.none, payload: { ...SHIPS.bogatyr.payload, weapons_t: SHIPS.bogatyr.cmee.mass_t } };
+  const units = unitsFromBlueprint(stripped);
   for (const fit of [units, copyUnits(units)]) {
     expect(fit.weapons.bay.installed).toBe(true);
     expect(fit.weapons.bay.spec.model).toBe('cargo bay');
-    for (const absent of [fit.weapons.pds, fit.avionics.fireControl]) {
+    for (const absent of [fit.weapons.pds, fit.avionics.fireControl, fit.avionics.ew]) {
       expect(absent.installed).toBe(false);
       expect(absent.effectiveness()).toBe(0);
       expect(absent.status).toBe('offline');
@@ -53,7 +54,7 @@ test('every fitted item on the corvette identifies its installation and equipmen
   expect(units.flight.mainEngine.spec.description).toBe(KESTREL_BLUEPRINT.thruster.engine.description);
   expect(units.avionics.fireControl.spec.description).toBe(KESTREL_BLUEPRINT.radar.fireControl.description);
   expect(new Set(installed.map(unit => unit.spec.installationId)).size).toBe(installed.length);
-  expect(units.flight.mainEngine.spec.modelId).toBe('nswr3500');
+  expect(units.flight.mainEngine.spec.modelId).toBe('nswr12000');
   expect(installed.find(unit => unit.spec.installationId === 'rcs')?.spec.modelId).toBe('hotWater');
   expect(installed.find(unit => unit.spec.installationId === 'tank')?.spec.modelId).toBe('brineCells');
   expect(installed.find(unit => unit.spec.installationId === 'powerPlant')?.spec.modelId).toBe('auxiliaryFissionBrayton');
@@ -65,9 +66,8 @@ test('changing only the hull layout changes installation sections and carries al
   const corvette = unitsFromBlueprint(KESTREL_BLUEPRINT);
   const escort = unitsFromBlueprint({ ...KESTREL_BLUEPRINT, layout: 'cruiser' });
   expect(escort.crew.habitat.spec.section).not.toBe(corvette.crew.habitat.spec.section);
-  // The frame's split is the layout's design parameter, not its fitted mass.
-  expect(escort.hull.structure.spec.sectionShare).toEqual(frameShares('cruiser'));
-  expect(corvette.hull.structure.spec.sectionShare).toEqual(frameShares(KESTREL_BLUEPRINT.layout));
+  // The frame belongs to the blueprint, whatever the layout puts on it.
+  expect(escort.hull.structure.spec.sectionIntegrity).toEqual(corvette.hull.structure.spec.sectionIntegrity);
   for (const blueprint of Object.values(SHIPS)) {
     const fitted = allUnits(unitsFromBlueprint(blueprint));
     expect(fitted.every(unit => unit.installedMass() >= 0), blueprint.id).toBe(true);
@@ -78,7 +78,7 @@ test('changing only the hull layout changes installation sections and carries al
 test('the same radar model fitted to two hulls has independent condition and power', () => {
   const first = unitsFromBlueprint(KESTREL_BLUEPRINT);
   const second = unitsFromBlueprint(KESTREL_BLUEPRINT);
-  first.avionics.radar.ApplyFault(eUnitStatus.Damaged, () => 3600);
+  first.avionics.radar.ApplyFault(3600);
   first.avionics.radar.powered = false;
   expect(second.avionics.radar.status).toBe('normal');
   expect(second.avionics.radar.powered).toBe(true);
@@ -87,6 +87,6 @@ test('the same radar model fitted to two hulls has independent condition and pow
   expect(copy.avionics.radar.spec).toBe(first.avionics.radar.spec);
   expect(copy.avionics.radar.powered).toBe(false);
   copy.avionics.radar.AdvanceRepair(250);
-  expect(copy.avionics.radar.restore_s).toBe(3350);
-  expect(first.avionics.radar.restore_s).toBe(3600);
+  expect(copy.avionics.radar.repair_s).toBe(3350);
+  expect(first.avionics.radar.repair_s).toBe(3600);
 });

@@ -10,9 +10,9 @@ import { fleetProject } from '../src/sim/fleetBlueprints';
 import { SIM_DT } from '../src/sim/clock';
 import { createRng } from '../src/sim/rng';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
-import { createSpaceShip, stockTorpedoes } from '../src/sim/ship/spaceShip';
+import { createSpaceShip } from '../src/sim/ship/spaceShip';
 import type { ContactRecord } from '../src/sim/sensors/picture/ContactRecord';
-import { eNavy, eSide, eShipType } from '../src/sim/ship/enums';
+import { eFaction, eSide, eShipType } from '../src/sim/ship/enums';
 import { eGroupRole } from '../src/sim/ai/enums';
 
 function captainShip(id: number, pos = { x: 0, y: 0 }) {
@@ -70,7 +70,7 @@ test('WINCHESTER recalls the whole group; a lost leader is replaced by the next 
   command.step([leader, wing], 0);
   expect(group.leader).toBe(wing.id);
   expect(order(wing)).toBe('attack');
-  stockTorpedoes(wing, {});
+  wing.Bay.Issue({});
   decide([wing]);
   command.step([leader, wing], 5);
   expect(group.recalled).toBe(true);
@@ -98,7 +98,7 @@ const radarOn = (ship: Ship, dt = HUNTER_TUNING.decide_s) => ship.controller.ord
 
 test('a formation-service type never forms a group alone; an independent type may', () => {
   const command = new FleetCommand(eSide.Red, { x: 90_000, y: 0 }, createRng(1));
-  const swift = (id: number) => createSpaceShip(id, { side: eSide.Red, hullNumber: id, blueprint: fleetProject(eNavy.Royal, eShipType.PatrolBoat, 1) }, new AiCaptain([{ x: 0, y: 0 }], 0, id));
+  const swift = (id: number) => createSpaceShip(id, { side: eSide.Red, hullNumber: id, blueprint: fleetProject(eFaction.SolarEmpire, eShipType.PatrolBoat, 1) }, new AiCaptain([{ x: 0, y: 0 }], 0, id));
   expect(() => command.form([swift(2)], eGroupRole.Patrol, patrol({ x: 0, y: 0 }))).toThrow(RangeError);
   expect(command.form([swift(3), swift(4)], eGroupRole.Patrol, patrol({ x: 0, y: 0 })).members).toEqual([3, 4]);
   expect(command.form([captainShip(5)], eGroupRole.Hunter, patrol({ x: 0, y: 0 })).members).toEqual([5]);

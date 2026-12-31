@@ -52,20 +52,20 @@ function overview(rail: HTMLElement)
     {
         const { flight: { tank, mainEngine }, energy: { powerPlant } } = ship.units;
         const tv = model.targetVelocity;
-        const target = (axis: 'x' | 'y') => tv ? `${tv.velocity[axis].toFixed(3)} km/s${tv.open ? ' …' : ''}` : '—';
+        const target = (axis: 'x' | 'y') => tv ? `${tv.velocity[axis].toFixed(3)} KM/S${tv.open ? ' …' : ''}` : '—';
         flight([
-            `${length(view.own.vel).toFixed(3)} km/s`, `${(model.accel * 1000).toFixed(3)} m/s²`,
+            `${length(view.own.vel).toFixed(3)} KM/S`, `${(model.accel * 1000).toFixed(3)} M/S²`,
             `${String(Math.round(toBearingDeg(view.own.heading)) % 360).padStart(3, '0')}°`, turnRateText(view.own.angVel),
-            target('x'), target('y'), `${number.format(model.mass)} t`, `${number.format(massBudget(ship.blueprint).dry)} t`,
+            target('x'), target('y'), `${number.format(model.mass)} T`, `${number.format(massBudget(ship.blueprint).dry)} T`,
         ]);
         const rated = mainEngine.spec.thrust_kN;
         const channel = (share?: number) => share === undefined ? '—'
             : `${Math.round(share * 100)} / ${Math.round(100 * RCS_CHANNEL_SHARE)} %`;
         engine([
-            `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} km/s`,
-            `${number.format(view.own.propellant)} / ${number.format(tank.spec.capacity_t)} t`,
-            `${Math.round(view.throttle * rated)} / ${rated} kN`, (model.mainAccelMax / standardGravity).toFixed(3),
-            `${number.format(mainEngine.spec.exhaustVelocity_kms * ship.helm.exhaustFactor)} km/s`,
+            `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} KM/S`,
+            `${number.format(view.own.propellant)} / ${number.format(tank.spec.capacity_t)} T`,
+            `${Math.round(view.throttle * rated)} / ${rated} KN`, (model.mainAccelMax / standardGravity).toFixed(3),
+            `${number.format(mainEngine.spec.exhaustVelocity_kms * ship.helm.exhaustFactor)} KM/S`,
             `${model.power.toFixed(1)} / ${model.powerMax.toFixed(1)} GW`,
             channel(model.verniers?.translation), channel(model.verniers?.torque),
         ]);
@@ -90,7 +90,7 @@ function damageControl(rail: HTMLElement)
     rail.append(box);
     return (ship: SpaceShip, view: ShipView, fittings: SubSystem[], blastIn: number | null, evacIn: number | null) =>
     {
-        const lost = ship.weapons.destroyed;
+        const lost = ship.Destroyed;
         const first = lost ? undefined : firstRepair(fittings);
         const count = ship.blueprint.payload.crew;
         const status = ship.crew.status;
@@ -99,15 +99,15 @@ function damageControl(rail: HTMLElement)
         write(crew, status === eCrewStatus.Dead ? 'ALL LOST' : `${count} ${status.toUpperCase()}`);
         crew.classList.toggle('warn', status !== eCrewStatus.Aboard);
         let jobs = 0;
-        if (first) for (const unit of fittings) if (unit.fullRepair_s > 0) jobs++;
+        if (first) for (const unit of fittings) if (unit.repair_s > 0) jobs++;
         write(active, lost ? 'HALTED' : String(jobs));
-        write(next, first ? `${EquipmentLabels[first.spec.installationId].Code} ${workClock(first.nextRepair_s)}` : '—');
+        write(next, first ? `${EquipmentLabels[first.spec.installationId].Code} ${workClock(first.repair_s)}` : '—');
         active.classList.toggle('warn', lost || !!first);
         next.classList.toggle('warn', !!first);
         const leak_tph = leakRate(ship) * 3600;
         air.parentElement!.hidden = lost || (ship.air >= 1 && !leak_tph);
         write(air, `${Math.floor(ship.air * 100)}%`);
-        write(leak, `${number.format(leak_tph)} t/h`);
+        write(leak, `${number.format(leak_tph)} T/H`);
         evacuation.parentElement!.hidden = blastIn === null && evacIn === null;
         write(evacuation, evacIn === null ? '—' : workClock(evacIn));
         write(blast, blastIn === null ? '—' : workClock(blastIn));
@@ -126,8 +126,8 @@ function equipmentRow(unit: SubSystem, select: (item: Selection) => void, toggle
     const system = EquipmentLabels[unit.spec.installationId];
     name.textContent = system.Code;
     model.textContent = modelLabel(unit);
-    mass.textContent = `${number.format(unit.installedMass())} t`;
-    pick.title = `${system.Name} · ${unit.spec.model}\n${unit.spec.description}`;
+    mass.textContent = `${number.format(unit.installedMass())} T`;
+    pick.title = `${system.Name} / ${unit.spec.model}\n${unit.spec.description}`;
     pick.onclick = () => select(unit);
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-label', `${system.Code} switch`);
@@ -142,7 +142,7 @@ function equipmentRow(unit: SubSystem, select: (item: Selection) => void, toggle
         if (pick.ariaCurrent !== String(selection === unit)) pick.ariaCurrent = String(selection === unit);
         write(effect, consequence);
         write(state, stateLabel(unit, ship.units));
-        write(time, workLabel(unit.nextRepair_s, !ship.weapons.destroyed));
+        write(time, workLabel(unit.repair_s, !ship.Destroyed));
         row.classList.toggle('eng-suppressed', status === eUnitStatus.Normal && consequence !== '—');
         const on = !unit.switchedOff;
         if (sw.ariaChecked !== String(on)) sw.ariaChecked = String(on);
@@ -158,7 +158,7 @@ function schematic(parent: HTMLElement, ship: SpaceShip, select: (item: Selectio
 {
     const { units } = ship;
     const frame = units.hull.structure;
-    const sections = HULL_SECTIONS.filter(section => frame.spec.sectionShare[section]);
+    const sections = HULL_SECTIONS.filter(section => frame.spec.sectionIntegrity[section]);
     const fittings: SubSystem[] = [];
     const updates: ((ship: SpaceShip, selection: Selection) => void)[] = [];
     parent.replaceChildren();
@@ -172,7 +172,7 @@ function schematic(parent: HTMLElement, ship: SpaceShip, select: (item: Selectio
         const bar = head.querySelector<HTMLElement>('i > i')!;
         name.textContent = section.toUpperCase();
         const info = sectionDetails(ship, section);
-        mass.textContent = `${number.format(info.installed + info.frame)} t`;
+        mass.textContent = `${number.format(info.installed + info.frame)} T`;
         head.onclick = () => select(section);
         parent.append(head);
         updates.push((target, selected) =>
@@ -190,7 +190,7 @@ function schematic(parent: HTMLElement, ship: SpaceShip, select: (item: Selectio
             const labels = document.createElement('div');
             labels.className = 'eng-columns';
             labels.innerHTML = `<div><span>SYS</span><span>MODEL</span><span>MASS</span>
-                <span>EFFECT</span><span>STATE</span><span>NEXT</span></div><span>SW</span>`;
+                <span>EFFECT</span><span>STATE</span><span>REPAIR</span></div><span>SW</span>`;
             parent.append(labels);
         }
         const deck = unitsInSection(units, section).filter(unit => unit !== frame);
@@ -260,7 +260,7 @@ export function createSupportStations(engineering: HTMLElement, toggle: (unit: S
                 map = schematic(decks, ship, select, toggle);
                 picked = undefined;
             }
-            current = picked ?? map.fittings.find(item => item.fullRepair_s) ?? map.fittings[0] ?? eSection.Bow;
+            current = picked ?? map.fittings.find(item => item.repair_s) ?? map.fittings.find(item => item.worn) ?? map.fittings[0] ?? eSection.Bow;
             const list = options();
             for (const update of map.updates) update(ship, current);
             updateOverview(ship, view, model);

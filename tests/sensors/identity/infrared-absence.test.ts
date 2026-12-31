@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
 import { classifyTrack, type MeasurementContext } from '../../fixtures/measurementClassifier';
 import { eBearingSensor, eTrackMode, eTrackStatus } from '../../../src/sim/sensors/enums';
-import { sightingPicture } from '../picture/fixture';
+import { createPicture } from '../picture/fixture';
 import { InfraredAbsence } from '../../fixtures/InfraredAbsence';
 import { fix, frame, line, OWN, point } from '../contacts/sample-looks';
 import { eSide } from '../../../src/sim/ship/enums';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 
 const origin = { x: 0, y: 0 };
 const online = { effectiveness: 1, heading: 0, throttle: 0 };
@@ -13,7 +13,7 @@ const context: MeasurementContext = { side: eSide.Blue, library: [], time: 1_200
 
 /** A mature ranged contact built from radar while no IR opportunities have been reported. */
 function held() {
-  const picture = sightingPicture(7);
+  const picture = createPicture(7);
   // Inside the reach where the IRST would see the dimmest ship's radiators.
   const state = point(400);
   for (let time = 0; time <= 1_200; time += 10) {
@@ -44,7 +44,8 @@ test('one real clear IR look can supply negative evidence, while a baffle or fai
 test('a distant missed look does not become a close-range absence when the observer moves', () => {
   const { picture, track } = held();
   InfraredAbsence.Record(picture.Records, [], 1_210, { x: -1e8, y: 0 }, online);
-  expect(InfraredAbsence.Misses(track)).toHaveLength(0);
+  // Seen from that far the hull would have shown next to nothing, so the miss proves next to nothing.
+  expect(InfraredAbsence.Misses(track)[0].exposure).toBeLessThan(1e-6);
   classifyTrack(track, { ...context, time: 1_210 });
   expect(track.clues).not.toContain('IR none');
 });
@@ -54,9 +55,16 @@ test('negative infrared evidence expires without new opportunities', () => {
   InfraredAbsence.Record(picture.Records, [], 1_210, origin, online);
   classifyTrack(track, { ...context, time: 1_210 });
   expect(track.clues).toContain('IR none');
-  const time = 1_210 + SENSOR_TUNING.ir.smoothing_s + 1;
-  picture.Integrate([], time, OWN, () => undefined);
-  classifyTrack(track, { ...context, time });
+  const end = 1_210 + SensorTuning.ir.smoothing_s + 1;
+  // Keep the radar track alive while no new IR opportunities occur.
+  const state = point(400);
+  for (let time = 1_220; time <= end; time += 10) {
+    const log = frame(time, 10);
+    fix(log, 7, state);
+    picture.Integrate(log.Looks, time, OWN, () => state);
+  }
+  picture.Integrate([], end, OWN, () => undefined);
+  classifyTrack(track, { ...context, time: end });
   expect(track.clues).not.toContain('IR none');
 });
 
@@ -73,7 +81,7 @@ test('a fresh IR observation clears negative evidence even when integrated direc
 test('repeated calls between IR samples cannot manufacture extra opportunities', () => {
   const { picture, track } = held();
   // Four calls inside one IR look interval are one opportunity.
-  const look = SENSOR_TUNING.ir.update_s;
+  const look = SensorTuning.ir.update_s;
   for (let k = 0; k < 4; k++) InfraredAbsence.Record(picture.Records, [], 1_210 + k * look / 4, origin, online);
   expect(InfraredAbsence.Misses(track)).toHaveLength(1);
 });

@@ -34,6 +34,8 @@
 // Reports travel by radio: each one is a burst from the captain's comms
 // terminal, and the command station at the rally point hears it only within the link budget.
 // Delivery only fills the inbox. The command update chooses how to react.
+import { designAcceleration } from '../blueprints';
+import { setAccelLimit } from '../ship/flightState';
 import { RANK_VALUE } from '../ship/registry';
 import type { SpaceShip } from '../ship/spaceShip';
 import { add, fromAngle, length, sub, type Vec2 } from '../vec';
@@ -57,6 +59,9 @@ export const COMMAND_TUNING = {
   searchPoints: 4,
   /** A datum search's smallest radius, km: a box several legs across, not one leg. */
   searchMin_km: 2_500,
+  /** A formation's guide burns at this share of its weakest member's acceleration ceiling, so the
+   * escorts keep room to hold station, as a fleet steams below its slowest ship's top speed. */
+  formationPace: 0.9,
 } as const;
 
 export interface Group {
@@ -115,12 +120,14 @@ export class FleetCommand {
     if (members.length + (guarded ? 1 : 0) < 2 && members.some((ship) => ship.blueprint.service === eService.Formation)) {
       throw new RangeError(`${members[0].blueprint.name} serves in formation: it cannot form a group alone`);
     }
+    const stations = offsets instanceof Formation
+      ? members.map((_, i) => offsets.Offset(i + (guarded ? 1 : 0)))
+      : Formation.Fixed(members.map(ship => ship.blueprint), offsets, guarded?.blueprint);
     const group: Group = {
       id: this.nextGroup++, role, template, leader: guarded?.id ?? members[0].id, members: members.map((ship) => ship.id),
       guarded: guarded?.id ?? null, task, home: task, recalled: false,
       formation: offsets instanceof Formation ? offsets : undefined,
-      offsets: new Map(members.map((ship, i) => [ship.id,
-        offsets instanceof Formation ? offsets.Offset(i) : offsets[i] ?? { x: 0, y: 0 }])),
+      offsets: new Map(members.map((ship, i) => [ship.id, stations[i]])),
     };
     this.groups.push(group);
     this.ships = [...this.ships, ...members, ...(guarded ? [guarded] : [])];
@@ -191,7 +198,7 @@ export class FleetCommand {
   /** One step of the net: collect reports, answer them, keep the groups formed. Returns the reports. */
   step(ships: readonly SpaceShip[], time: number): Report[] {
     this.ships = ships;
-    const own = ships.filter((ship) => ship.identity.side === this.side && !ship.weapons.destroyed && ship.controller instanceof AiCaptain);
+    const own = ships.filter((ship) => ship.identity.side === this.side && !ship.Destroyed && ship.controller instanceof AiCaptain);
     const captain = (ship: SpaceShip) => ship.controller as AiCaptain;
     for (const group of this.groups) this.reform(group);
     const isSos = (report: Report): report is Extract<Report, { kind: 'sos' }> => report.kind === 'sos';
@@ -266,7 +273,7 @@ export class FleetCommand {
         case 'winchester':
           if (group && !group.recalled && group.members.every((id) => {
             const ship = this.ship(id);
-            return !ship || ship.blueprint.tubes === 0 || ship.weapons.magazine === 0;
+            return !ship || ship.blueprint.tubes === 0 || ship.Bay.Total === 0;
           })) this.recall(group);
           break;
       }
@@ -278,7 +285,7 @@ export class FleetCommand {
   recall(group: Group): void {
     group.recalled = true;
     group.task = { kind: 'patrol', route: [this.rally], speed_kms: CRUISE_TUNING.evade_kms };
-    for (const id of group.members) this.captain(id)?.command(group.task);
+    for (const id of group.members) this.captain(id)?.command({ ...group.task, company: () => FleetCommand.Company(group) });
   }
 
   private order(group: Group, task: GeneralOrder): void {
@@ -292,9 +299,10 @@ export class FleetCommand {
    */
   private held(group: Group, task: GeneralOrder): CaptainOrder {
     const leads = () => group.members.length > 1;
-    if (task.kind !== 'patrol') return { ...task, leads };
+    const company = () => FleetCommand.Company(group);
+    if (task.kind !== 'patrol') return { ...task, leads, company };
     const post = task === group.home ? this.post(group) : null;
-    return post ? { ...task, post, leads } : { ...task, leads };
+    return post ? { ...task, post, leads, company } : { ...task, leads, company };
   }
 
   /** The post a patrol group holds: the circle round its formed patrol route. Null for others. */
@@ -310,7 +318,7 @@ export class FleetCommand {
   private Stations(group: Group): void
   {
     if (!group.formation) return;
-    if (group.members.length === 2)
+    if (group.members.length === 2 && group.guarded === null)
     {
       const lead = this.ship(group.leader);
       const wing = this.ship(group.members[1]);
@@ -322,12 +330,18 @@ export class FleetCommand {
       }
     }
     group.offsets.clear();
-    for (const [index, id] of group.members.entries()) group.offsets.set(id, group.formation.Offset(index));
+    for (const [index, id] of group.members.entries()) group.offsets.set(id, group.formation.Offset(index + (group.guarded === null ? 0 : 1)));
+  }
+
+  /** Ships sailing together now: the members left and the ship they guard. */
+  private static Company(group: Group): number {
+    return group.members.length + (group.guarded === null ? 0 : 1);
   }
 
   /** Give the leader the group's order and every other member its escort station. */
   private assign(group: Group, recipients?: ReadonlySet<number>): void {
     const post = this.post(group);
+    this.pace(group);
     for (const id of group.members) {
       if (recipients && !recipients.has(id)) continue;
       if (id === group.leader) {
@@ -337,7 +351,7 @@ export class FleetCommand {
       const leader = group.leader;
       const task = group.task;
       this.captain(id)?.command({
-        kind: 'escort', offset: group.offsets.get(id) ?? { x: 0, y: 0 },
+        kind: 'escort', offset: group.offsets.get(id) ?? { x: 0, y: 0 }, company: () => FleetCommand.Company(group),
         transit: group.transit,
         berth: group.transit && group.task.kind === 'patrol' ? group.task.route[0] : undefined,
         leader: () => {
@@ -354,6 +368,18 @@ export class FleetCommand {
         alert: () => post?.alert?.(id) ?? this.captain(leader)?.engaged ?? false,
         post: () => (group.task === group.home ? post : null),
       });
+    }
+  }
+
+  /** A formation's guide keeps below its weakest member's ceiling; every other member keeps its own. */
+  private pace(group: Group): void {
+    const ships = group.members.map((id) => this.ship(id)).filter((ship): ship is SpaceShip => ship !== undefined);
+    if (ships.length === 0) return;
+    const weakest = Math.min(...ships.map((ship) => designAcceleration(ship.blueprint)));
+    const share = group.formation?.GuideShare(COMMAND_TUNING.formationPace);
+    for (const ship of ships) {
+      const guide = share !== undefined && ship.id === group.leader && ships.length > 1;
+      setAccelLimit(ship.helm, guide ? weakest * share : designAcceleration(ship.blueprint));
     }
   }
 
@@ -381,8 +407,20 @@ export class FleetCommand {
     const next = briefed ? group.members.findIndex(id => briefed.has(id)) : 0;
     if (next > 0) group.members.unshift(...group.members.splice(next, 1));
     group.leader = group.members[0];
-    if (group.formation) this.Stations(group);
-    else group.offsets.set(group.leader, { x: 0, y: 0 });
+    if (group.formation) {
+      // The first survivor may already occupy the opposite wing. Keep the flank that
+      // fits the last assigned berths without consulting unreported ship positions.
+      if (group.members.length > 2) {
+        const previous = group.offsets.get(group.members[1])!;
+        group.formation.NearestFlank(sub(previous, group.offsets.get(group.leader)!));
+      }
+      this.Stations(group);
+    }
+    else {
+      // Keep the other fixed stations relative to the promoted hull, including on a carrier loss.
+      const anchor = group.offsets.get(group.leader)!;
+      for (const [id, offset] of group.offsets) group.offsets.set(id, sub(offset, anchor));
+    }
     this.assign(group, briefed);
   }
 
@@ -405,7 +443,7 @@ export class FleetCommand {
   }
 
   private ship(id: number): SpaceShip | undefined {
-    return this.ships.find((ship) => ship.id === id && !ship.weapons.destroyed);
+    return this.ships.find((ship) => ship.id === id && !ship.Destroyed);
   }
 
   private captain(id: number): AiCaptain | undefined {

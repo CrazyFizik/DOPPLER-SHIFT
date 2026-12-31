@@ -1,5 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 import { availableParallelism } from 'node:os';
+import { env } from 'node:process';
+import { timingReporter } from './tests/setup/timingReporter';
 
 export default defineConfig(function ({ mode }) {
   if (mode === 'lab') {
@@ -18,14 +20,15 @@ export default defineConfig(function ({ mode }) {
       include: mode === 'nightly' ? [nightly] : ['tests/**/*.test.ts'],
       exclude: [...configDefaults.exclude, 'tests/_dbg/**', ...(extended ? [] : [nightly])],
       runner: 'tests/setup/yieldWorker.ts',
+      // Preserve Vitest's default console output and GitHub Actions annotations.
+      reporters: ['default', ...(env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []), timingReporter],
       environment: 'node',
       pool: extended ? 'forks' : 'threads',
       // Short files benefit from parallel startup. Bound long CPU-heavy replays
       // more tightly; the runner drains task-update replies before each replay.
       maxWorkers: Math.min(availableParallelism(), extended ? 2 : 4),
-      // Deterministic replay time varies with CPU load. Timeouts guard against
-      // hangs; the extended suite retains its original allowance for long flights.
-      testTimeout: extended ? 120_000 : 30_000,
+      // A busy host can run several deterministic encounters at once.
+      testTimeout: extended ? 120_000 : 60_000,
     },
   };
 });

@@ -2,6 +2,7 @@
 // transitions are guards: traders keep to their schedule. Legs are flown burn, coast, burn
 // (cruise.ts), so a trader is a plume only at each end of a leg.
 import { DecisionClock, SIM_DT } from '../clock';
+import { DefenceSearch } from './DefenceSearch';
 import { createRng } from '../rng';
 import type { Controller, Order, SpaceShip } from '../ship/spaceShip';
 import type { Vec2 } from '../vec';
@@ -37,6 +38,7 @@ export class FerryService implements Controller {
   private readonly decisions = new DecisionClock(DECIDE_S);
   private dwellUntil = -1;
   private readonly cruise = new Cruise();
+  private readonly defenceSearch = new DefenceSearch();
   private readonly machine: StateMachine<Step>;
 
   constructor(private readonly ports: readonly Vec2[]) {
@@ -62,9 +64,10 @@ export class FerryService implements Controller {
   }
 
   orders(ship: SpaceShip, dt = SIM_DT): Order[] {
+    const orders = this.defenceSearch.Review(ship, []);
     const time = this.decisions.advance(dt);
-    if (time === undefined) return [];
-    const step: Step = { ship, time, orders: [] };
+    if (time === undefined) return orders;
+    const step: Step = { ship, time, orders };
     this.machine.step(step);
     return step.orders;
   }
@@ -73,6 +76,7 @@ export class FerryService implements Controller {
 /** A trader shuttling along a lane: outbound ⇄ inbound, turning at each end. */
 export class LaneTraffic implements Controller {
   private readonly cruise = new Cruise();
+  private readonly defenceSearch = new DefenceSearch();
   private readonly decisions = new DecisionClock(DECIDE_S);
   private readonly machine: StateMachine<Step>;
 
@@ -87,8 +91,9 @@ export class LaneTraffic implements Controller {
   }
 
   orders(ship: SpaceShip, dt = SIM_DT): Order[] {
-    if (this.decisions.advance(dt) === undefined) return [];
-    const step: Step = { ship, time: 0, orders: [] };
+    const orders = this.defenceSearch.Review(ship, []);
+    if (this.decisions.advance(dt) === undefined) return orders;
+    const step: Step = { ship, time: 0, orders };
     this.machine.step(step);
     return step.orders;
   }

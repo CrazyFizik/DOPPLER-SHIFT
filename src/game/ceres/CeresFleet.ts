@@ -7,7 +7,7 @@ import type { FleetCommand, Group } from '../../sim/ai/fleetCommand';
 import { SHIPS } from '../../sim/blueprints';
 import { FLEET_PROJECTS } from '../../sim/fleetBlueprints';
 import { createRng, mix } from '../../sim/rng';
-import { eNavy, eService, eSide } from '../../sim/ship/enums';
+import { eFaction, eService, eSide } from '../../sim/ship/enums';
 import { SHIP_TYPES } from '../../sim/ship/registry';
 import type { SpaceShip } from '../../sim/ship/spaceShip';
 import { add, fromAngle, length, sub, type Vec2 } from '../../sim/vec';
@@ -43,19 +43,19 @@ export class CeresFleet
         private readonly _deployment: CeresDeployment, private readonly _escort: CeresEscort, private _forward: DutyOffer | null)
     {
         const { sentinel, burevestnik } = SHIPS;
-        const imperial = Staff.Side === eSide.Blue;
+        const republic = Staff.Side === eSide.Blue;
         // F11 already has its own commission. It can never be bought back by the desk.
-        this._hullLimit = imperial ? CERES.openingHulls.Imperial - 1 : CERES.openingHulls.Royal;
+        this._hullLimit = republic ? CERES.openingHulls.Republic - 1 : CERES.openingHulls.Empire;
         const station = _run.map.bases[Staff.Home];
         const local: DutyOffer = {
             Duty: eDuty.Patrol, Port: Staff.Home, Point: add(station.pos, fromAngle(_deployment.Bearing(Staff.Home), CERES.stationRadius / 2)),
             Label: station.name.toUpperCase() + ' / APPROACH', Reason: 'Watch arrivals and report disturbances.',
             Radius: CERES.area, Weight: 1, Voyage: null, Cause: null, Standing: true,
         };
-        const post = Math.floor(createRng(mix(_run.seed, 7248))() * _deployment.RoyalPosts.length);
+        const post = Math.floor(createRng(mix(_run.seed, 7248))() * _deployment.EmpirePosts.length);
         const roster: FleetSlot[] = [];
-        if (_deployment.Roster) roster.push(..._deployment.Roster(imperial, _deployment));
-        else if (imperial)
+        if (_deployment.Roster) roster.push(..._deployment.Roster(republic, _deployment));
+        else if (republic)
         {
             roster.push({ Designs: [burevestnik] }, { Designs: [burevestnik], Opening: local },
                 { Designs: [burevestnik], Opening: _deployment.Screen ?? _deployment.Patrol(Staff.Home) });
@@ -66,22 +66,23 @@ export class CeresFleet
             const watch = this.Draw(eGroupTemplate.EscortGroup, 7252, local);
             // Each post keeps its own draw stream. The reserve TG takes the next post round.
             const streams = [7245, 7246, 7249];
-            const line = this.Draw(eGroupTemplate.TacticalGroup, streams[post], _deployment.RoyalPosts[post]);
+            const line = this.Draw(eGroupTemplate.TacticalGroup, streams[post], _deployment.EmpirePosts[post]);
             const spare = (post + 1) % streams.length;
             // The first three slots are mandatory. Only optional trailing hulls can stay behind.
             const places = this._hullLimit - ambush.Designs.length - watch.Designs.length - 1;
             roster.push(ambush, watch, { Designs: [sentinel] },
                 { ...line, Designs: line.Designs.slice(0, Math.max(3, places)) },
-                { ...this.Draw(eGroupTemplate.TacticalGroup, streams[spare], _deployment.RoyalPosts[spare]), Reserve: true },
+                { ...this.Draw(eGroupTemplate.TacticalGroup, streams[spare], _deployment.EmpirePosts[spare]), Reserve: true },
                 { ...this.Draw(eGroupTemplate.EscortGroup, 7247), Reserve: true, Charter: true },
                 { Reserve: true, Designs: [sentinel] });
         }
         this._roster = roster;
         for (const [slot, entry] of this._roster.entries())
         {
-            const rows = new Formation(fromAngle(this._run.map.axis + slot), CERES.wingOffset);
+            const rows = new Formation(fromAngle(this._run.map.axis + slot), CERES.wingOffset, entry.Designs);
+            const slots = rows.Berths(entry.Designs.length);
             const berths = entry.Designs.map((bp, i) => this._yard.Commission(Staff.Side, bp, Staff.Home,
-                rows.Offset(i), { orders: () => [] }));
+                slots[i], { orders: () => [] }));
             this._moored.set(slot, berths);
         }
         this.Mobilize(0);
@@ -102,7 +103,7 @@ export class CeresFleet
     /** Draw the command ship, line and optional light escort from one navy, in catalogue order. */
     private Draw(template: eGroupTemplate, stream: number, opening?: DutyOffer): FleetSlot
     {
-        const projects = FLEET_PROJECTS[this.Staff.Side === eSide.Blue ? eNavy.Imperial : eNavy.Royal];
+        const projects = FLEET_PROJECTS[this.Staff.Side === eSide.Blue ? eFaction.MartianRepublic : eFaction.SolarEmpire];
         const random = createRng(mix(this._run.seed, stream));
         const types = rollGroup(GROUP_TEMPLATES[template], random, t => projects[t].length > 0);
         if (!types) throw new RangeError('Incomplete fleet roster for ' + template);
@@ -124,12 +125,12 @@ export class CeresFleet
 
     public Leader(group: Group): SpaceShip | null
     {
-        return this._run.duel.encounter.ships.find(s => s.id === group.leader && !s.weapons.destroyed) ?? null;
+        return this._run.duel.encounter.ships.find(s => s.id === group.leader && !s.Destroyed) ?? null;
     }
 
     public Members(group: Group): SpaceShip[]
     {
-        return this._run.duel.encounter.ships.filter(s => group.members.includes(s.id) && !s.weapons.destroyed);
+        return this._run.duel.encounter.ships.filter(s => group.members.includes(s.id) && !s.Destroyed);
     }
 
     /** Detached status is a property of the current formation. A lone formation survivor recovers. */
@@ -148,6 +149,7 @@ export class CeresFleet
             Speed: Passage.Group(ships.map(s => s.blueprint)),
             Detached: group.template !== eGroupTemplate.Garrison && ships.length === 1 && leader.blueprint.service === eService.Independent,
             Recovering: group.template !== eGroupTemplate.Garrison && ships.length === 1 && leader.blueprint.service === eService.Formation,
+            Worn: ships.some(CeresYard.Worn),
         };
     }
 
@@ -206,13 +208,13 @@ export class CeresFleet
             const opening = time === 0 ? sortie ?? entry.Opening : undefined;
             const sailing = opening && sortie ? this._market.Voyages.find(v => v.Id === sortie.Voyage) : null;
             const scout = time === 0 && slot === 0 && staff.Side === eSide.Blue;
-            const post = entryPoint ?? (sailing && opening ? add(opening.Point, this._escort.Offset(sailing))
+            const post = entryPoint ?? (sailing && opening ? add(opening.Point, this._escort.Offset(sailing, designs))
                 : away ? away.Point : opening?.Point ?? (scout ? this._deployment.Scout
                     : add(home, fromAngle(angle, CERES.stationRadius / 2))));
             const road = away ? away.Road : opening?.Road;
             const axis = road ? sub(road, post)
                 : opening ? sub(this._run.map.bases[opening.Port].pos, post) : fromAngle(angle);
-            const formation = new Formation(axis, CERES.wingOffset);
+            const formation = new Formation(axis, CERES.wingOffset, designs);
             const offsets = Array.from(designs.keys(), i => formation.Offset(i));
             const berth = this._dock.get(slot) ?? staff.Home;
             const pool = held?.slice() ?? [];
@@ -229,7 +231,7 @@ export class CeresFleet
             this._dock.delete(slot);
             for (const [i, ship] of hulls.entries())
             {
-                ship.controller = new AiCaptain([], this._run.duel.encounter.timeTicks, mix(this._run.seed, ship.id));
+                ship.AssignController(new AiCaptain([], this._run.duel.encounter.timeTicks, mix(this._run.seed, ship.id)));
                 if (time === 0 || entryPoint) ship.helm.s.pos = add(post, offsets[i]);
                 this._yard.Activate(ship);
             }
@@ -299,7 +301,7 @@ export class CeresFleet
         if (this._joined.get(group.id) === leader.id || this._delivered.get(leader.id) !== order.Id) return;
         if (!carrier.transponder.On || !this._radio.Connected(leader) || !this._radio.Connected(carrier)
             || length(sub(leader.helm.s.pos, carrier.helm.s.pos)) > CERES.rendezvous) return;
-        this._escort.Follow(leader, carrier, bill);
+        this._escort.Follow(leader, carrier, bill, this.Members(group).map(ship => ship.blueprint), () => this.Members(group).length + 1);
         this._joined.set(group.id, leader.id);
     }
 
@@ -333,7 +335,7 @@ export class CeresFleet
             this._joined.delete(group.id);
             this.Net.groups.splice(this.Net.groups.indexOf(group), 1);
             const world = this._run.duel.encounter;
-            world.ships = world.ships.filter(s => !group.members.includes(s.id));
+            for (const id of group.members) world.Depart(id);
             for (const ship of ships)
             {
                 if (intact) this._yard.Moor(ship, this._run.map.bases[port]);

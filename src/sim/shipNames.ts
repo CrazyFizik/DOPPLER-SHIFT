@@ -1,6 +1,6 @@
 // A ship draws a name from data/names.json using its registered mass and hull scale.
-// The Imperial Fleet uses transliterated names (Gangut, Peresvet, Almaz).
-// The Royal Fleet uses English names (HMS Victory, HMS Glory, HMS Emerald).
+// The Martian fleet uses transliterated names (Gangut, Peresvet, Almaz).
+// The Earth fleet uses English names (Victory, Glory, Emerald).
 //   HeavyStarCruiser  battles, allegories      LightStarCruiser  legends, gods, gemstones, peoples
 //   LargeStarShip     adjectives               MediumStarShip    adjectives
 //   SmallStarShip     birds, animals, marine life, nature, insects, Slavic gods

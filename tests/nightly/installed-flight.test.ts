@@ -97,7 +97,9 @@ for (const model of [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eF
 
     if (model === eFlightModelId.M2 || model === eFlightModelId.M4 || model === eFlightModelId.M6 || model === eFlightModelId.M8) {
       expect(flightMassTonnes(ship)).toBeLessThan(initialMass);
-      expect(flightMaxAccel(ship)).toBeGreaterThan(initialAcceleration);
+      // The lighter drive could push harder; the helm still commands its full-load ceiling.
+      expect(ship.flight.propulsion.ratings.thrust / (1000 * flightMassTonnes(ship))).toBeGreaterThan(ship.accelLimit);
+      expect(ship.flight.propulsion.accelNow(ship.s.propellant)).toBe(ship.accelLimit);
     } else {
       expect(flightMassTonnes(ship)).toBe(initialMass);
       expect(flightMaxAccel(ship)).toBe(initialAcceleration);
@@ -186,13 +188,13 @@ for (const model of [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eF
         speed = -count * exhaust * Math.expm1(Math.log(drive.massOf(0) / drive.massOf(1)) / count);
       }
       if (model === eFlightModelId.M8) {
-        // M8 direct STOP uses full main force; independently sum its Euler kicks.
+        // M8 direct STOP uses the main force the ceiling allows; independently sum its Euler kicks.
         const drive = ship.flight.propulsion;
         const exhaust = drive.ratings.exhaustVelocity;
-        const flow = drive.ratings.thrust / (1000 * exhaust);
         let fuel = 1;
         speed = 0;
         while (fuel > 0) {
+          const flow = Math.min(drive.ratings.thrust / 1000, ship.accelLimit * drive.massOf(fuel)) / exhaust;
           const used = Math.min(fuel, flow * SIM_DT);
           speed += exhaust * used / drive.massOf(fuel);
           fuel -= used;
@@ -201,7 +203,9 @@ for (const model of [eFlightModelId.M1, eFlightModelId.M2, eFlightModelId.M3, eF
       ship.s.vel = vec(speed, 0);
       ship.s.propellant -= shortage;
       orderStop(ship);
-      for (let tick = 0; tick < 60 / SIM_DT; tick++) stepFlightState(ship, SIM_DT);
+      // At the ceiling the burn takes speed / ceiling; allow twice that for the final ticks.
+      const seconds = 2 * speed / ship.accelLimit + 10;
+      for (let tick = 0; tick < seconds / SIM_DT; tick++) stepFlightState(ship, SIM_DT);
       if (shortage === 0) {
         expect(length(ship.s.vel)).toBeLessThan(1e-10);
         expect(flightWorldView(ship).status).toBe('done');

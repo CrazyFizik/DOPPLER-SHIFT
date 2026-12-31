@@ -1,9 +1,9 @@
-import { createFlight, type InstalledFlight } from '../sim/flight/installed';
+import type { InstalledFlight } from '../sim/flight/installed';
 import { SIM_DT } from '../sim/clock';
 
 import type { HullState } from '../sim/flight/hull';
 import { add, length, scale, sub, vec, type Vec2 } from '../sim/vec';
-import { comparisonLegComplete, comparisonLegGoal, goalAt, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
+import { comparisonLegComplete, comparisonLegGoal, goalAt, trialFlight, type ComparisonGoal, type ComparisonRoute } from './flightComparison';
 import { ePilotKind } from '../sim/flight/enums';
 import type { eIntegrationMethod } from '../sim/physics/enums';
 
@@ -16,7 +16,7 @@ class PlotFlight {
   readonly legGoals: ComparisonGoal[] = [];
 
   constructor(readonly route: ComparisonRoute, pilot: ePilotKind) {
-    this.flight = createFlight(route.model, pilot, route.integrationMethod);
+    this.flight = trialFlight(route, pilot);
     this.state = route.state;
   }
 

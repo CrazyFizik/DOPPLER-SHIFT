@@ -2,12 +2,13 @@ import { expect, it } from 'vitest';
 import { createCeresRun } from '../src/game/sector';
 import { CeresYard } from '../src/game/ceres/CeresYard';
 import { eCeresPort, eDuty } from '../src/game/ceres/enums';
+import { Formation } from '../src/sim/ai/Formation';
 import { CERES } from '../src/game/ceres/tuning';
 import { eGroupTemplate } from '../src/sim/ai/enums';
 import { FLEET_PROJECTS } from '../src/sim/fleetBlueprints';
 import { GROUP_TEMPLATES } from '../src/sim/ai/groupTemplates';
 import { shipLost } from '../src/sim/ship/encounter';
-import { eShipLoss, eNavy, eSide } from '../src/sim/ship/enums';
+import { eShipLoss, eFaction, eSide } from '../src/sim/ship/enums';
 import { length, sub } from '../src/sim/vec';
 
 function opening(seed: number) {
@@ -15,21 +16,21 @@ function opening(seed: number) {
   const { ceres, duel } = run;
   const ships = duel.encounter.ships;
   const hull = (id: number) => ships.find(s => s.id === id)!;
-  for (const [net, staff] of [[run.imperial, ceres.Imperial], [run.command, ceres.Royal]] as const) {
+  for (const [net, staff] of [[run.republic, ceres.Republic], [run.command, ceres.Empire]] as const) {
     const guard = net.groups.find(g => staff.Order(g.id)?.Duty === eDuty.Patrol && staff.Order(g.id)?.Offer.Standing)!;
     const berth = run.map.bases[staff.Home];
     for (const id of guard.members) expect(CeresYard.Alongside(hull(id), berth)).toBe(true);
   }
   const patrol = run.command.groups.find(g => g.template === eGroupTemplate.EscortGroup)!;
-  expect(ceres.Royal.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
-  for (const net of [run.imperial, run.command]) {
+  expect(ceres.Empire.Order(patrol.id)?.Duty).toBe(eDuty.Ambush);
+  for (const net of [run.republic, run.command]) {
     expect(net.groups.some(g => g.template === eGroupTemplate.StrikeGroup)).toBe(false);
   }
-  expect(run.imperial.groups.some(g => g.template === eGroupTemplate.TacticalGroup)).toBe(false);
+  expect(run.republic.groups.some(g => g.template === eGroupTemplate.TacticalGroup)).toBe(false);
   const tactical = run.command.groups.filter(g => g.template === eGroupTemplate.TacticalGroup);
   expect(tactical).toHaveLength(1);
   const postsTG = tactical.map(group => {
-    const post = ceres.Royal.Order(group.id)!;
+    const post = ceres.Empire.Order(group.id)!;
     expect(hull(group.leader).blueprint.id).toBe('herald');
     expect(post.Duty).toBe(eDuty.Ambush);
     expect(post.Offer.Standing).toBe(true);
@@ -40,7 +41,7 @@ function opening(seed: number) {
       const start = index;
       while (index < designs.length && slot.classes.includes(designs[index].shipType)) {
         const design = designs[index++];
-        expect(FLEET_PROJECTS[eNavy.Royal][design.shipType]).toContain(design);
+        expect(FLEET_PROJECTS[eFaction.SolarEmpire][design.shipType]).toContain(design);
       }
       expect(index - start).toBeGreaterThanOrEqual(slot.count[0]);
       expect(index - start).toBeLessThanOrEqual(slot.count[1]);
@@ -57,18 +58,18 @@ function opening(seed: number) {
   const escorts = run.command.groups.filter(g => g.template === eGroupTemplate.EscortGroup);
   expect(escorts).toHaveLength(2);
   const leaders = escorts.map(g => {
-    expect(ceres.Royal.Order(g.id)?.Unit?.Call).toMatch(/^EG P/);
+    expect(ceres.Empire.Order(g.id)?.Unit?.Call).toMatch(/^EG P/);
     expect(g.members.slice(1).map(id => hull(id).blueprint.id)).toEqual(['swift', 'swift']);
     return hull(g.leader).blueprint.id;
   });
   expect(ships).toHaveLength(15 + postsTG[0].designs.length);
-  const scouts = run.imperial.groups.filter(g => g !== run.playerGroup && !g.template);
+  const scouts = run.republic.groups.filter(g => g !== run.playerGroup && !g.template);
   for (const g of scouts) {
     const ship = hull(g.leader);
-    expect(ceres.Imperial.Order(g.id)).toBeTruthy();
+    expect(ceres.Republic.Order(g.id)).toBeTruthy();
     expect(ceres.Radio.Connected(ship)).toBe(true);
     expect(CeresYard.Reserve(ship)).toBeGreaterThan(CERES.lowReserve);
-    if (!ceres.Imperial.Order(g.id)?.Offer.Standing) {
+    if (!ceres.Republic.Order(g.id)?.Offer.Standing) {
       expect(length(sub(ship.helm.s.pos, duel.player.helm.s.pos))).toBeGreaterThan(3000);
     }
   }
@@ -111,7 +112,9 @@ it('starts an insured passage beyond the crossing with an actual paid escort, le
         Duty: eDuty.Escort, Offer: { Voyage: bill.Id },
       });
       const carrier = Traffic.Carrier(bill)!;
-      expect(length(sub(escort.helm.s.pos, carrier.helm.s.pos))).toBeCloseTo(CERES.wingOffset);
+      expect(length(sub(escort.helm.s.pos, carrier.helm.s.pos))).toBeCloseTo(
+        Math.max(CERES.wingOffset, Formation.Clearance([carrier.blueprint, escort.blueprint])),
+      );
       expect(escort.helm.s.vel).toEqual(carrier.helm.s.vel);
       expect(CeresYard.Reserve(escort)).toBeLessThan(1);
       expect(CeresYard.Reserve(escort)).toBeGreaterThan(CERES.lowReserve);
@@ -122,11 +125,11 @@ it('starts an insured passage beyond the crossing with an actual paid escort, le
   expect(met).toBeGreaterThan(0);
 });
 
-it('releases the same reserve EG only when the next Royal booking is reachable', () => {
+it('releases the same reserve EG only when the next Earth booking is reachable', () => {
   for (const seed of [2, 3]) {
     const run = createCeresRun(undefined, seed);
-    const { Market, Royal } = run.ceres;
-    const group = () => run.command.groups.find(g => g.template === eGroupTemplate.EscortGroup && Royal.Order(g.id)?.Duty === eDuty.Escort);
+    const { Market, Empire } = run.ceres;
+    const group = () => run.command.groups.find(g => g.template === eGroupTemplate.EscortGroup && Empire.Order(g.id)?.Duty === eDuty.Escort);
     expect(group()).toBeUndefined();
     const moored = run.ceres.Moored(eSide.Red).find(ships => ships.length === 3 && ships[1].blueprint.id === 'swift')!;
     const tactical = run.command.groups.find(g => g.template === eGroupTemplate.TacticalGroup)!;
@@ -150,13 +153,13 @@ it('releases the same reserve EG only when the next Royal booking is reachable',
     }
     const unit = group()!;
     expect(unit.members).toEqual(moored.map(s => s.id));
-    const task = Royal.Order(unit.id)!;
+    const task = Empire.Order(unit.id)!;
     expect(task.Offer.Voyage).toBe(next.Id);
     expect(task.Offer.MeetAt).toBeGreaterThan(now + CERES.review);
     expect(task.Met).toBe(false);
     for (const ship of moored) {
       expect(run.duel.encounter.ships).toContain(ship);
-      expect(length(sub(ship.helm.s.pos, run.map.bases[Royal.Home].pos))).toBeGreaterThan(90_000);
+      expect(length(sub(ship.helm.s.pos, run.map.bases[Empire.Home].pos))).toBeGreaterThan(90_000);
     }
   }
 });

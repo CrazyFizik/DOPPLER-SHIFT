@@ -3,7 +3,7 @@ import { AiCaptain, HUNTER_TUNING } from '../../../src/sim/ai/hunter';
 import { SHIPS } from '../../../src/sim/blueprints';
 import { SIM_DT } from '../../../src/sim/clock';
 import { eCategory, eTrackSource, eTrackStatus } from '../../../src/sim/sensors/enums';
-import { lockInterval, radarFrame } from '../../../src/sim/sensors/radar';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
 import { eSide } from '../../../src/sim/ship/enums';
 import { applyOrder, createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { contact, fixture, onWatchDuel } from '../../fixtures/hunter';
@@ -32,7 +32,7 @@ function watch(seed: number, tracks: ReturnType<typeof contact>[], formed = true
     applyOrder(ship, { kind: 'radar', on: true });
     applyOrder(ship, { kind: 'radarRange', km: range });
     const picture = bridgeFixture(ship);
-    const frame = radarFrame(ship.sensors.radar);
+    const frame = RadarControls.Frame_s(ship.sensors.radar);
     const changed: { at: number; on: boolean }[] = [];
     const step = HUNTER_TUNING.decide_s;
     const end = exposure === undefined ? 10 * frame : Math.ceil(frame / step) * step + exposure;
@@ -141,7 +141,7 @@ test('a failed identification probe loses its persistence even when passive rang
         captain.command({ kind: 'patrol', route: patrol, leads: () => true });
         const picture = bridgeFixture(ship);
         const step = HUNTER_TUNING.decide_s;
-        const window = 3 * lockInterval(ship.sensors.radar);
+        const window = 3 * RadarControls.LockInterval_s(ship.sensors.radar);
         let aimed = 0;
         vi.spyOn(ship.units.avionics.fireControl, 'AcquisitionFailed', 'get')
             .mockImplementation(() => failed && aimed >= window);
@@ -165,4 +165,32 @@ test('a failed identification probe loses its persistence even when passive rang
     }
     expect(retained).toBeGreaterThan(12);
     expect(abandoned).toBeGreaterThan(20);
+});
+
+test('a captain leaves a carrier that another radar drowns, and keeps a quiet one', () =>
+{
+    // A leader keeps the search on for his group.
+    const { captain, ship, patrol } = fixture({ seed: 4 });
+    captain.command({ kind: 'patrol', route: patrol, leads: () => true });
+    applyOrder(ship, { kind: 'radar', on: true });
+    bridgeFixture(ship);
+    let background = 0;
+    vi.spyOn(ship.units.avionics.radar, 'Background', 'get').mockImplementation(() => background);
+    const changes = (seconds: number): number[] =>
+    {
+        const out: number[] = [];
+        for (let t = 0; t < seconds; t++) for (const order of captain.orders(ship, 1))
+        {
+            if (order.kind === 'channel') out.push(order.channel);
+            applyOrder(ship, order);
+        }
+        return out;
+    };
+    expect(changes(1_200)).toEqual([]);
+    background = 5;
+    const before = ship.sensors.radar.channel;
+    const moved = changes(1_200);
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved[0]).not.toBe(before);
+    for (const channel of moved) expect([0, 1, 2, 3]).toContain(channel);
 });

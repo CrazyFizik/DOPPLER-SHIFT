@@ -1,13 +1,12 @@
+import { eGuidanceMode } from '../../../src/sim/weapons/enums';
+import { CmsTuning } from '../../../src/sim/sensors/units/CmsTuning';
+import { visibleSelection } from '../../../src/game/contactSelection';
+import '../../fixtures/coldShips';
 import { duel, FOUR_TUBES, sarhTubes, raiderTrack } from '../../fixtures/weapons';
 import { createEncounter, stepEncounter } from '../../../src/sim/ship/encounter';
 import { createDefaultFlight } from '../../../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm, type Order } from '../../../src/sim/ship/spaceShip';
-import { selectionAfterStep } from '../../../src/game/contactSelection';
 import { SHIPS } from '../../../src/sim/blueprints';
-import { contactIdentity } from '../../../src/game/contactIdentity';
-import { navContactDetails } from '../../../src/ui/navContactCard';
-import { wpnContactDetails } from '../../../src/ui/wpnContactCard';
-import { ContactReadout } from '../../../src/ui/ContactReadout';
 import { eCategory, eObservationChannel } from '../../../src/sim/sensors/enums';
 import { eSide } from '../../../src/sim/ship/enums';
 import { bridgeFixture } from '../../fixtures/sensors';
@@ -15,15 +14,15 @@ import { expect, test } from 'vitest';
 import { SIM_DT } from '../../../src/sim/clock';
 import { applyOrder, fireControlEffectiveness } from '../../../src/sim/ship/spaceShip';
 import { shipView } from '../../../src/sim/ship/view';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
-import { lockInterval } from '../../../src/sim/sensors/radar';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
+import { RadarControls } from '../../../src/sim/sensors/units/RadarControls';
 
 
 
 test('SARH leaves only under the LOCK, and the target hears LAUNCH on the illuminator from the tube', () => {
   const { player, raider, encounter, step, order } = duel();
   order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  step(4 * SensorTuning.radar.scan_s);
   const track = raiderTrack(player, raider);
   // No LOCK: no channel for a semi-active round, the tube stays loaded.
   order({ kind: 'launch', track, tube: 0 });
@@ -34,11 +33,12 @@ test('SARH leaves only under the LOCK, and the target hears LAUNCH on the illumi
   step(SIM_DT);
   expect(raider.rwr.lock).toBe(true);
   expect(raider.rwr.launch).toBe(false);
-  step(SENSOR_TUNING.tracker.radarVisits * lockInterval(player.sensors.radar) - SIM_DT);
+  step(CmsTuning.Run * RadarControls.LockInterval_s(player.sensors.radar) - SIM_DT);
   order({ kind: 'launch', track, tube: 0 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
-  expect(encounter.torpedoes[0].seekerOn).toBe(false);
+  expect(encounter.torpedoes[0]).toMatchObject({ seekerOn: true, mode: eGuidanceMode.SemiActive });
+  expect(raider.rwr.seeker).toBe(false);
   expect(raider.rwr.launch).toBe(true);
   const toPlayer = Math.atan2(player.helm.s.pos.y - raider.helm.s.pos.y, player.helm.s.pos.x - raider.helm.s.pos.x);
   expect(Math.abs(Math.atan2(Math.sin(raider.rwr.launchBearings[0] - toPlayer), Math.cos(raider.rwr.launchBearings[0] - toPlayer)))).toBeLessThan(1e-6);
@@ -53,7 +53,7 @@ test('fire control holds a track with search off, releases it when disarmed, and
   const { player, raider, encounter, step, order } = duel();
   expect(shipView(player).radar).toMatchObject({ on: false, fireControlOn: false });
   order({ kind: 'radar', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  step(4 * SensorTuning.radar.scan_s);
   const number = raiderTrack(player, raider);
   const stage = () => shipView(player).tracks.find(t => t.number === number)!.searchStage;
   expect(stage()).toBeDefined();
@@ -63,13 +63,13 @@ test('fire control holds a track with search off, releases it when disarmed, and
   expect(raider.rwr.lock).toBe(false);
   order({ kind: 'radar', on: false });
   order({ kind: 'fireControl', on: true });
-  step(SENSOR_TUNING.esm.update_s);
+  step(SensorTuning.esm.update_s);
   expect(shipView(player).radar).toMatchObject({ on: false, fireControlOn: true });
   expect(raider.rwr).toMatchObject({ radarSignal: false, lock: false });
   order({ kind: 'lock', track: number });
   const track = player.sensors.contacts.Records.find((item) => item.number === number)!;
   const previousUpdate = track.lastUpdate;
-  step(lockInterval(player.sensors.radar) + 1);
+  step(RadarControls.LockInterval_s(player.sensors.radar) + 1);
   expect(shipView(player).lock).toBe(number);
   expect(track.lastUpdate).toBeGreaterThan(previousUpdate);
   expect(stage()).toBeUndefined();
@@ -105,7 +105,7 @@ test('the fire-control radar is a unit of its own: it locks nothing beyond its r
   const { player, raider, step, order } = duel();
   order({ kind: 'radar', on: true });
   order({ kind: 'fireControl', on: true });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  step(4 * SensorTuning.radar.scan_s);
   const number = raiderTrack(player, raider);
   const track = player.sensors.contacts.Records.find((t) => t.number === number)!;
   const range = player.units.avionics.fireControl.spec.range_km;
@@ -125,7 +125,7 @@ test('the fire-control radar is a unit of its own: it locks nothing beyond its r
   expect(fireControlEffectiveness(player)).toBeGreaterThan(0);
 });
 
-test('the LOCK follows the strongest echo in its gate: the beam, the held track and a semi-active round move to it', () => {
+test('the beam follows the strongest echo in its gate and takes a semi-active round with it, and the LOCK stays where it was ordered', () => {
   // Nose-on to us a hull shows a third of its beam-on cross-section.
   const facing = (pos: { x: number; y: number }) => Math.atan2(-pos.y, -pos.x);
   const vel = { x: -0.2, y: 0.05 };
@@ -146,15 +146,15 @@ test('the LOCK follows the strongest echo in its gate: the beam, the held track 
   const order = (o: Order): void => (player.controller as PlayerHelm).push(o);
   order({ kind: 'radar', on: true });
   order({ kind: 'radarRange', km: 13_000 });
-  step(4 * SENSOR_TUNING.radar.scan_s);
+  step(4 * SensorTuning.radar.scan_s);
   const number = raiderTrack(player, raider);
   order({ kind: 'fireControl', on: true });
   order({ kind: 'lock', track: number });
-  step(SENSOR_TUNING.tracker.radarVisits * lockInterval(player.sensors.radar));
+  step(CmsTuning.Run * RadarControls.LockInterval_s(player.sensors.radar));
   order({ kind: 'launch', track: number, tube: 0 });
   step(SIM_DT);
   expect(encounter.torpedoes).toHaveLength(1);
-  step(lockInterval(player.sensors.radar));
+  step(RadarControls.LockInterval_s(player.sensors.radar));
   expect(player.sensors.radar.illuminated).toBe(raider.id);
   // The beam-on passer slips into the gate just beyond the raider.
   const r = raider.helm.s.pos;
@@ -167,15 +167,18 @@ test('the LOCK follows the strongest echo in its gate: the beam, the held track 
   expect(passer.rwr.launch).toBe(true);
   expect(passer.rwr.lock).toBe(false);
   expect(raider.rwr.lock).toBe(false);
-  // The next dwell measures it: the LOCK and the semi-active round move to the track it is measured into.
-  step(lockInterval(player.sensors.radar));
-  const lock = shipView(player).lock;
-  expect(lock).not.toBeNull();
-  expect(player.sensors.contacts.RecordByKey(passer.id)?.number).toBe(lock);
-  expect(encounter.torpedoes[0].trackNumber).toBe(lock);
+  // The two are one contact now. The passer draws away with the beam on it, and the bridge still names the raider.
+  step(RadarControls.LockInterval_s(player.sensors.radar));
+  const away = { x: raider.helm.s.vel.x + 0.02 * r.x / range, y: raider.helm.s.vel.y + 0.02 * r.y / range };
+  passer.helm.s = { ...passer.helm.s, vel: away };
+  step(2 * SensorTuning.radar.scan_s);
+  expect(shipView(player).lock).toBe(number);
+  expect(encounter.torpedoes[0].trackNumber).toBe(number);
+  expect(player.units.avionics.fireControl.EchoTrack).toBe(player.sensors.contacts.RecordByKey(passer.id)?.number);
+  expect(player.sensors.radar.illuminated).toBe(passer.id);
 });
 
-test.each(['fixed', 'deployed'])('a %s repeater echo takes the held selection and SARH while its source gets the warning', episode =>
+test('a repeater draws the beam, the captain keeps his target, and the source gets the warning', () =>
 {
     const shooter = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
     const target = createSpaceShip(2, { side: eSide.Red, hullNumber: 21, blueprint: SHIPS.sentinel }, new PlayerHelm());
@@ -192,146 +195,73 @@ test.each(['fixed', 'deployed'])('a %s repeater echo takes the held selection an
     const picture = shooter.sensors.contacts;
     for (let t = 1; t < 100; t++) stepEncounter(encounter, 1);
     const original = picture.RecordByKey(target.id)!;
-    let selected = { kind: 'track' as const, number: original.number, reference: original.reference };
+    const selected = { kind: 'track' as const, number: original.number, reference: original.reference };
     applyOrder(shooter, { kind: 'lock', track: original.number });
     for (let t = 100; t <= 180; t++) stepEncounter(encounter, 1);
     applyOrder(shooter, { kind: 'launch', track: original.number, tube: 0 });
-    if (episode === 'deployed') applyOrder(target, { kind: 'drfm' });
-    else
-    {
-        target.ew.drfm.ghosts = [{ key: 1_020_000, range_km: 5, radial_kms: 0, bearing: 0 }];
-        target.ew.drfm.until = 480;
-    }
+    applyOrder(target, { kind: 'drfm' });
     expect(original.category).toBe(eCategory.Vessel);
     let samples = 0;
     for (let t = 181; t <= 260; t++)
     {
         stepEncounter(encounter, 1);
         const hit = shooter.units.avionics.cms.Looks.find(look => look.Detected && look.Channel === eObservationChannel.FireControl);
-        const current = selectionAfterStep(shipView(shooter, null, t), selected);
-        expect(current?.kind).toBe('track');
-        if (current?.kind !== 'track' || current.reference === undefined) throw new Error('Lost the selected track');
-        selected = { kind: 'track', number: current.number, reference: current.reference };
+        expect(visibleSelection(shipView(shooter, null, t), selected)).toEqual(selected);
         if (!hit || hit.Source === null || !target.ew.drfm.ghosts.some(ghost => ghost.key === hit.Source)) continue;
-        const echo = picture.RecordByKey(hit.Source)!;
-        if (echo.number !== picture.RecordByKey(target.id)?.number)
-        {
-            samples++;
-            expect(echo.hull ?? echo.claim ?? echo.lastIff).toBeUndefined();
-            expect(echo.sideSure).toBeFalsy();
-            if (samples === 1)
-            {
-                expect(echo.category).toBe(eCategory.Vessel);
-                expect(echo.categorySure).toBe(false);
-            }
-        }
-        expect(shooter.sensors.radar.lock).toBe(echo.number);
-        expect(current).toMatchObject({ number: echo.number, reference: echo.reference });
-        expect(encounter.torpedoes[0].trackNumber).toBe(echo.number);
+        samples++;
+        // The bridge and the round still name the ship. The false image has no name of its own.
+        expect(shooter.Cms.FireControl.LockedTrack).toBe(original.number);
+        expect(encounter.torpedoes[0].trackNumber).toBe(original.number);
+        const echo = picture.RecordByKey(hit.Source);
+        expect(echo?.hull ?? echo?.claim ?? echo?.lastIff ?? echo?.iff ?? null).toBeNull();
+        expect(echo?.sideSure).toBeFalsy();
         expect(shooter.sensors.radar.illuminated).toBe(target.id);
         expect(target.rwr.launch).toBe(true);
-        expect(echo.iff ?? null).toBeNull();
     }
     expect(samples).toBeGreaterThan(1);
 });
 
-test.each([
-    { distance: 374, open: false, offset: 2.1, captures: false, identifies: false },
-    { distance: 374, open: false, offset: 1.5, captures: true, identifies: false },
-    { distance: 600, open: false, offset: 2.1, captures: true, identifies: true },
-    { distance: 4205, open: false, offset: 2.1, captures: true, identifies: false },
-    { distance: 374, open: true, offset: 2.1, captures: false, identifies: false },
-])('continuous lock at $distance km, echo offset $offset km, XPDR $open', ({ distance, open, offset, captures, identifies }) =>
+test.each([1, 1 / 60])('retargeting the fire-control dish slews at slewRate_deg_s identically at dt=%s', (dt) =>
 {
-    const { player, raider, encounter } = duel(distance, SHIPS.sentinel, SHIPS.burevestnik);
-    for (const ship of [player, raider])
+    const shooter = createSpaceShip(1, { side: eSide.Blue, hullNumber: 11 }, new PlayerHelm());
+    const eastFlight = createDefaultFlight(SHIPS.burevestnik);
+    eastFlight.s = { ...eastFlight.s, pos: { x: 4_000, y: 0 }, vel: { x: 0, y: 0 } };
+    const westFlight = createDefaultFlight(SHIPS.burevestnik);
+    westFlight.s = { ...westFlight.s, pos: { x: -4_000, y: 0 }, vel: { x: 0, y: 0 } };
+    const east = createSpaceShip(2, { side: eSide.Red, hullNumber: 21 }, eastFlight, { orders: () => [] });
+    const west = createSpaceShip(3, { side: eSide.Red, hullNumber: 22 }, westFlight, { orders: () => [] });
+    const encounter = createEncounter(9, [shooter, east, west]);
+    const advance = (seconds: number): void =>
     {
-        ship.helm.s = { ...ship.helm.s, pos: { x: ship === player ? 0 : distance, y: 0 }, vel: { x: 0, y: 0 }, heading: 0 };
-        applyOrder(ship, { kind: 'radar', on: true });
-        applyOrder(ship, { kind: 'transponder', on: open && ship === raider });
-    }
-    applyOrder(player, { kind: 'radarRange', km: 13_000 });
-    applyOrder(player, { kind: 'fireControl', on: true });
-    const step = (n: number) => { for (let i = 0; i < n; i++) stepEncounter(encounter, 1); };
-    step(100);
-    const original = raiderTrack(player, raider);
-    applyOrder(player, { kind: 'lock', track: original });
-    step(80);
-    const picture = player.sensors.contacts;
-    const before = picture.RecordByNumber(original)!;
-    expect(before.idSide).toBe(eSide.Red);
-    if (distance <= 600) expect(before.designSure && before.sideSure).toBe(true);
-    const key = 1_020_000;
-    raider.ew.drfm.ghosts = [{ key, range_km: offset, radial_kms: 0, bearing: 0 }];
-    raider.ew.drfm.until = 500;
-    step(10);
-    const held = () => shipView(player).tracks.find(t => t.number === player.sensors.radar.lock)!;
-    const first = held();
-    // At close range the refined track excludes a 2.1 km jump even without XPDR.
-    if (!captures)
+        for (let k = 0; k < Math.round(seconds / dt); k++) stepEncounter(encounter, dt);
+    };
+    applyOrder(shooter, { kind: 'radar', on: true });
+    applyOrder(shooter, { kind: 'radarRange', km: 13_000 });
+    applyOrder(shooter, { kind: 'fireControl', on: true });
+    advance(4 * SensorTuning.radar.scan_s);
+    const eastTrack = shooter.sensors.contacts.RecordByKey(east.id)!.number;
+    const westTrack = shooter.sensors.contacts.RecordByKey(west.id)!.number;
+    // Initial lock acquires east immediately and establishes the physical dish angle.
+    applyOrder(shooter, { kind: 'lock', track: eastTrack });
+    advance(1);
+    expect(shooter.Cms.FireControl.OnTarget).toBe(true);
+    expect(shooter.sensors.radar.illuminated).toBe(east.id);
+    // Switch 180° to west: FCR-200Ku (30°/s) takes 6 s to slew with zero illumination or RWR warning before arrival.
+    const slew_s = 180 / shooter.sensors.radar.spec.fireControl.slewRate_deg_s;
+    expect(slew_s).toBe(6);
+    applyOrder(shooter, { kind: 'lock', track: westTrack });
+    for (let s = 1; s < slew_s; s++)
     {
-        expect(first.number).toBe(original);
-        step(80);
-        expect(held().number).toBe(original);
-        if (open) expect(held().iff?.pennant).toBe(raider.identity.pennant);
-        else expect(held().hull?.pennant).toBe(raider.identity.pennant);
-        const separate = picture.RecordByKey(key)!;
-        expect(separate.number).not.toBe(original);
-        expect(separate.idSide ?? separate.hull ?? separate.iff ?? separate.claim).toBeUndefined();
-        return;
+        advance(1);
+        expect(shooter.Cms.FireControl.OnTarget).toBe(false);
+        expect(shooter.sensors.radar.illuminated).toBeNull();
+        expect(west.rwr.lock).toBe(false);
     }
-    expect(first.number).toBe(picture.RecordByKey(key)?.number);
-    expect(first.number).not.toBe(original);
-    expect(first).toMatchObject({ category: eCategory.Vessel, classGuess: before.classGuess, designGuess: before.designGuess,
-        designSure: false, classSure: false, sideSure: false });
-    expect(first.hull ?? first.lastIff ?? first.iff ?? first.claim).toBeUndefined();
-    expect(ContactReadout.Affiliation(first, eSide.Blue)).toBe('ENEMY?');
-    if (distance <= 600)
-    {
-        const tentative = raider.identity.pennant + '?';
-        expect(contactIdentity(first)).toMatchObject({ compact: tentative, full: tentative, stale: false });
-        const selected = { kind: 'track' as const, number: first.number, reference: first.reference };
-        for (const card of [navContactDetails, wpnContactDetails])
-        {
-            const fields = card(shipView(player), selected)!.fields;
-            expect(fields.find(f => f.label === 'NAME')?.value).toBe(tentative);
-            expect(fields.find(f => f.label === 'IFF')?.value).toBe('ENEMY?');
-        }
-    }
-    // A powerful return is not a history. The first minute buys time for deception.
-    for (let i = 0; i < 6; i++)
-    {
-        step(10);
-        const target = held();
-        expect(target.number).toBe(first.number);
-        expect(target.category).toBe(eCategory.Vessel);
-        expect(target.pennantGuess).toBe(first.pennantGuess);
-        expect(ContactReadout.Affiliation(target, eSide.Blue)).toBe('ENEMY?');
-    }
-    step(50);
-    // The 1.5 km offset remains inside one search cell. At long range the
-    // shape is unresolved. Only the separate close return earns DECOY.
-    if (identifies)
-    {
-        const suspect = held();
-        expect(suspect.category).toBe(eCategory.Decoy);
-        expect(suspect.inert).toBeFalsy();
-        expect(contactIdentity(suspect)).toBeNull();
-        expect(ContactReadout.Affiliation(suspect, eSide.Blue)).toBe('UNKNOWN');
-        expect(ContactReadout.ClassLabel(suspect, false).value).toBe('DECOY?');
-    }
-    step(80);
-    const later = held();
-    expect(later.number).toBe(first.number);
-    expect(!!later.inert).toBe(identifies);
-    if (later.inert)
-    {
-        expect(later.category).toBe(eCategory.Decoy);
-        expect(later.pennantGuess).toBeUndefined();
-        expect(contactIdentity(later)).toBeNull();
-        expect(later.idSide ?? later.classGuess ?? later.designGuess).toBeUndefined();
-        expect(ContactReadout.Affiliation(later, eSide.Blue)).toBe('—');
-    }
-    else expect(ContactReadout.Affiliation(later, eSide.Blue)).toBe('ENEMY?');
-    if (identifies) expect(picture.RecordByKey(raider.id)?.hull?.pennant).toBe(raider.identity.pennant);
+    advance(1);
+    expect(shooter.Cms.FireControl.OnTarget).toBe(true);
+    expect(shooter.sensors.radar.illuminated).toBe(west.id);
+    expect(west.rwr.lock).toBe(true);
+    // First full dwell completes one lock interval after arrival on target.
+    advance(RadarControls.LockInterval_s(shooter.sensors.radar));
+    expect(shooter.Cms.Looks.some(look => look.Channel === eObservationChannel.FireControl && look.Detected)).toBe(true);
 });

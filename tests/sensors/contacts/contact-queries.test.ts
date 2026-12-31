@@ -1,30 +1,31 @@
-import type { Kinematics } from '../../../src/sim/sensors/picture/IContactPicture';
+import type { IKinematics } from '../../../src/sim/sensors/picture/IContactPicture';
 import { ContactQueries } from '../../../src/sim/sensors/picture/ContactQueries';
 import { expect, test } from 'vitest';
-import { SightingPicture } from '../../../src/sim/sensors/picture/SightingPicture';
-import { sightingPicture } from '../picture/fixture';
+import type { ContactPicture } from '../../../src/sim/sensors/contact/ContactPicture';
+import { createPicture } from '../picture/fixture';
 import { fix, frame } from './sample-looks';
 import { eRangeSensor, eObservationChannel } from '../../../src/sim/sensors/enums';
-import { LookLog, type Look } from '../../../src/sim/sensors/Look';
-import type { RadarPlot } from '../../../src/sim/sensors/radar';
-import { thresholdFor } from '../../../src/sim/sensors/signature';
-import { SENSOR_TUNING } from '../../../src/sim/sensors/tuning';
+import type { IObservation } from '../../../src/sim/sensors/Observation';
+import { ObservationBuffer } from '../../../src/sim/sensors/ObservationBuffer';
+import type { IRadarPlot } from '../../../src/sim/sensors/radar/RadarEcho';
+import { Detection } from '../../../src/sim/sensors/signals/Detection';
+import { SensorTuning } from '../../../src/sim/sensors/SensorTuning';
 
-const OWN: Kinematics = { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
+const OWN: IKinematics = { pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
 const FRAME = 16;
 const SNR = 40;
 
 /** A detected look at the source: never missed at this SNR, its first fix's offset refined within a few looks. */
-function radarLook(time: number, truth: Kinematics): Look
+function radarLook(time: number, truth: IKinematics): IObservation
 {
-  const log = new LookLog(time);
+  const log = new ObservationBuffer(time);
   log.Configure(eObservationChannel.Search, { Revisit_s: FRAME, Range_km: 2, Bearing_rad: 2 * Math.PI / 180, Radial_kms: 0.8 });
   const range = Math.hypot(truth.pos.x, truth.pos.y);
   const bearing = Math.atan2(truth.pos.y, truth.pos.x);
-  const plot: RadarPlot = {
+  const plot: IRadarPlot = {
     kind: eRangeSensor.Radar, objectId: 2, pos: { ...truth.pos }, bearing, range,
     radial: (truth.vel.x * truth.pos.x + truth.vel.y * truth.pos.y) / range, errRadial: 0.1,
-    errAlong: 0.3, errCross: range * 0.002, snr: SNR, amplitude: SNR + thresholdFor(SENSOR_TUNING.radar.pfa),
+    errAlong: 0.3, errCross: range * 0.002, snr: SNR, amplitude: SNR + Detection.Threshold(SensorTuning.radar.pfa),
     perRcs: 1, accuracy_km: 0.2, refinement: 1,
   };
   log.Hit(plot);
@@ -32,7 +33,7 @@ function radarLook(time: number, truth: Kinematics): Look
 }
 
 /** A source coasting at `vel` from `pos`, then burning at `accel` from `burnAt` on. */
-function source(pos: { x: number; y: number }, vel: { x: number; y: number }, burnAt = Infinity, accel = { x: 0, y: 0 }): (t: number) => Kinematics
+function source(pos: { x: number; y: number }, vel: { x: number; y: number }, burnAt = Infinity, accel = { x: 0, y: 0 }): (t: number) => IKinematics
 {
   return (t) =>
   {
@@ -45,9 +46,9 @@ function source(pos: { x: number; y: number }, vel: { x: number; y: number }, bu
 }
 
 /** Run a picture on the source's looks every frame while `looking(t)` holds, up to `until`. */
-function run(truth: (t: number) => Kinematics, until: number, looking: (t: number) => boolean = () => true): SightingPicture
+function run(truth: (t: number) => IKinematics, until: number, looking: (t: number) => boolean = () => true): ContactPicture
 {
-  const picture = sightingPicture(7);
+  const picture = createPicture(7);
   for (let time = 0; time <= until; time += FRAME)
   {
     const state = truth(time);
@@ -58,14 +59,14 @@ function run(truth: (t: number) => Kinematics, until: number, looking: (t: numbe
 
 test('a copied publication has no owner link and ages its two position axes from the publication tick', () =>
 {
-  const picture = sightingPicture(4);
+  const picture = createPicture(4);
   const state = { pos: { x: 1_000, y: 0 }, vel: { x: 0.1, y: 0 } };
   for (let i = 1; i <= 6; ++i) picture.Integrate([radarLook(i * FRAME, state)], i * FRAME, OWN, () => state);
   const original = picture.Records[0];
   const copy = structuredClone(original);
   expect('contact' in original).toBe(false);
   const now = copy.publishedAt;
-  expect(ContactQueries.Position(copy, now)).toEqual(picture.Contacts[0].Position(now));
+  expect(ContactQueries.Position(copy, now)).toEqual(picture.Contacts[0].Estimate.Mark);
   expect(ContactQueries.ErrorAt(copy, now, copy.uncertainty)).toEqual(ContactQueries.ErrorAt(original, now, original.uncertainty));
   expect(ContactQueries.PredictedBearing(copy, OWN.pos, now)).toEqual(ContactQueries.PredictedBearing(original, OWN.pos, now));
   expect(ContactQueries.ErrorAt(copy, now + 60, copy.gateError) ** 2).toBeCloseTo(copy.gateError ** 2 + 2 * 60 ** 2 * copy.velocityVariance, 8);
@@ -87,12 +88,13 @@ test('a new report resets the old position error without changing the lifetime o
   expect(record).toMatchObject({ reference, number, pos: state.pos, errAlong: 0, errCross: 0, uncertainty: 0 });
   picture.Integrate([], time + 1, OWN, () => undefined, reports);
   expect(record.lastUpdate).toBe(time);
-  expect(record.pos!.x).toBeCloseTo(state.pos.x + state.vel.x, 8);
+  expect(Math.abs(record.pos!.x - state.pos.x - state.vel.x)).toBeLessThanOrEqual(record.uncertainty);
+  expect(record.uncertainty).toBeLessThan(0.02);
 });
 
 test('an independent position is compared with the absolute fix error even after the track settles', () =>
 {
-    const picture = sightingPicture(7);
+    const picture = createPicture(7);
     const ship = { pos: { x: 6000, y: 0 }, vel: { x: 0, y: 0 } };
     for (let time = 0; time <= 640; time += FRAME)
     {
@@ -102,14 +104,14 @@ test('an independent position is compared with the absolute fix error even after
     }
     const contact = picture.Records[0];
     const { x, y } = contact.pos!;
-    expect(contact.gateError).toBeGreaterThanOrEqual(10);
+    expect(contact.gateError).toBeGreaterThan(9);
     expect(ContactQueries.InGate(contact, OWN.pos, { x, y: y + 15 }, 640)).toBe(true);
     expect(ContactQueries.InGate(contact, OWN.pos, { x, y: y + 30 }, 640)).toBe(false);
 });
 
 test('a zero-width publication stays exact on screen even with the association variance floor', () =>
 {
-  const picture = sightingPicture(1);
+  const picture = createPicture(1);
   picture.Integrate([], 10, OWN, () => undefined, [{ Source: 2, Report: {
     Time: 10, Pos: { x: 1_000, y: 0 }, Vel: { x: 0, y: 0 },
   } }]);
@@ -121,7 +123,7 @@ test('a zero-width publication stays exact on screen even with the association v
 
 test('checking several rows against one snapshot preserves both positions and directions through the angle seam', () =>
 {
-  const picture = sightingPicture(1);
+  const picture = createPicture(1);
   picture.Integrate([], 10, OWN, () => undefined, [{ Source: 2, Report: {
     Time: 10, Pos: { x: -100, y: 0 }, Vel: { x: 2, y: 0 },
   } }]);

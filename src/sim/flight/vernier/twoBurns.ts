@@ -1,5 +1,5 @@
 import { add, angleOf, length, scale, sub, type Vec2 } from '../../vec';
-import { attitudeCoastTicks, type AttitudeLimits } from '../attitude';
+import { attitudeCoastTicks, coastTicksToEntry, type AttitudeLimits } from '../attitude';
 import { ZERO, type GoalFrame, type LegEstimate } from '../flightPilot';
 import { solveImpulseMoments } from '../switchingBurns';
 import { zemProfile } from '../vector/zem';
@@ -96,14 +96,15 @@ export function vernierBurnPlan(view: VernierView, frame: GoalFrame, ticks: numb
     }
     const firstBearing = angleOf(first.accel);
     const secondBearing = angleOf(second.accel);
-    // The allocator uses the heading at the beginning of the step. The
-    // aligned thrust can start one tick after the last required slew tick.
-    const initialSlew = attitudeCoastTicks(view.heading, view.angVel, firstBearing, 0, limits, dt) + 1;
+    // A direction already present at entry needs no slew sample. The same
+    // rule applies at the split if the second burn continues the first.
+    const initialSlew = coastTicksToEntry(view, firstBearing, 0, dt);
     let firstNeed = initialSlew;
     let secondNeed = 0;
     if (length(second.accel) > slewCap) {
       if (length(first.accel) > 0 && initialSlew <= first.ticks) {
-        secondNeed = attitudeCoastTicks(firstBearing, 0, secondBearing, 0, limits, dt) + 1;
+        const splitView = { heading: firstBearing, angVel: 0, angularAccel: limits.accel, turnRate: limits.rate };
+        secondNeed = coastTicksToEntry(splitView, secondBearing, 0, dt);
       } else {
         const halfTurn = attitudeCoastTicks(0, 0, Math.PI, 0, limits, dt) + 1;
         secondNeed = halfTurn + Math.ceil(limits.rate / (limits.accel * dt));
@@ -179,7 +180,7 @@ export function estimateBangBurns(view: VernierView, frame: GoalFrame, ideal: nu
   let lower = ideal - 1;
   let ticks = Math.min(guaranteed, ideal + attitudeCoastTicks(0, 0, Math.PI, 0, limits, dt));
   let plan = vernierBurnPlan(view, frame, ticks, dt);
-  // Bracket a feasible deadline, bounded by the isotropic RCS solution.
+  // The upper bound is a feasible uniform burn or the isotropic RCS solution.
   // A flyby can have disjoint windows. Only a positively tested deadline is used.
   while (!plan && ticks < guaranteed) {
     const increase = Math.max(1, ticks - lower);

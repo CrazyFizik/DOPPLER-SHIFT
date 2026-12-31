@@ -1,155 +1,156 @@
 {
-  "openCore3500": {
-    "name": "Open-cycle gas-core NTR",
-    "description": "The corvette's open-cycle reactor heats hydrogen for axial thrust and supplies heat to the ship's power plant.",
-    "mass_t": 200,
-    "thrust_kN": 3500,
-    "exhaustVelocity_kms": 35,
-    "cycle": "nuclear-open",
-    "plumeResponse": 1
-  },
-  "boat700": {
-    "name": "Gas-core boat drive",
-    "description": "A compact gas-core main engine sized for a patrol boat's propellant and thrust budget.",
-    "mass_t": 30,
-    "thrust_kN": 700,
-    "exhaustVelocity_kms": 30,
-    "cycle": "nuclear-open",
-    "plumeResponse": 1
-  },
-  "closedCore8000": {
-    "name": "Closed gas-core NTR",
-    "description": "A closed-core main engine for sustained frigate service, with axial thrust supplied by the ship's hydrogen tank.",
-    "mass_t": 560,
-    "thrust_kN": 8000,
-    "exhaustVelocity_kms": 33,
-    "cycle": "nuclear-closed",
-    "plumeResponse": 1
-  },
-  "closedCore9000": {
-    "name": "Closed gas-core NTR",
-    "description": "The escort-rated closed-core engine trades some exhaust speed for higher thrust than the frigate model.",
-    "mass_t": 560,
-    "thrust_kN": 9000,
-    "exhaustVelocity_kms": 32,
-    "cycle": "nuclear-closed",
-    "plumeResponse": 1
-  },
-  "closedCore37400": {
-    "name": "Closed gas-core NTR",
-    "description": "A cruiser-scale closed-core engine sized to accelerate a heavier propulsion bus.",
-    "mass_t": 1100,
-    "thrust_kN": 37400,
-    "exhaustVelocity_kms": 30,
-    "cycle": "nuclear-closed",
-    "plumeResponse": 1
-  },
-  "cluster60000": {
-    "name": "Closed gas-core NTR cluster",
-    "description": "A capital-scale cluster acts as a single main propulsion unit under the helm.",
-    "mass_t": 2600,
-    "thrust_kN": 60000,
-    "exhaustVelocity_kms": 28,
-    "cycle": "nuclear-closed",
-    "plumeResponse": 1
-  },
-  "courier950": {
-    "name": "Courier drive",
-    "description": "A compact main drive sized for higher thrust on light hulls.",
-    "mass_t": 36,
-    "thrust_kN": 950,
-    "exhaustVelocity_kms": 27,
-    "cycle": "nuclear-open",
-    "plumeResponse": 1
-  },
-  "survey6200": {
-    "name": "Survey drive",
-    "description": "A high-exhaust-speed survey drive trades peak thrust for propellant economy.",
-    "mass_t": 470,
-    "thrust_kN": 6200,
-    "exhaustVelocity_kms": 39,
-    "cycle": "nuclear-open",
-    "plumeResponse": 1
-  },
-  "atlas46000": {
-    "name": "Atlas drive cluster",
-    "description": "A heavy cluster designed for a higher exhaust speed than the standard capital drive.",
-    "mass_t": 2200,
-    "thrust_kN": 46000,
-    "exhaustVelocity_kms": 34,
-    "cycle": "nuclear-open",
-    "plumeResponse": 1
-  },
-  "solidCore334": {
-    "name": "Solid-core courier NTR",
-    "description": "A hydrogen-cooled solid-core drive trades interplanetary endurance for a compact installation. The rated installation includes its shielding allowance.",
+  "solidCore300": {
+    "name": "Solid-Core NTR 300-9.5",
+    "description": "A solid-core nuclear thermal rocket: hydrogen flows through hot fuel elements. 0.4 MW/kg sits between the NERVA derivative and the pebble bed. A tug and boat drive.",
     "cycle": "nuclear-solid",
+    "driveCode": "NTR SOLID",
     "plumeResponse": 1,
-    "mass_t": 16,
-    "thrust_kN": 334,
-    "exhaustVelocity_kms": 8.1
+    "mass_t": 3.6,
+    "thrust_kN": 300,
+    "exhaustVelocity_kms": 9.5,
+    "radiatorHeat_GW": 0
   },
-  "lightbulb3560": {
-    "name": "Contained gas-core patrol cluster",
-    "description": "Eight contained gas-core modules heat hydrogen through their lightbulb walls. The installation includes shared supports and shielding allowance.",
+  "solidCore3000": {
+    "name": "Solid-Core NTR 3000-9.5",
+    "description": "The solid-core drive at freighter scale, with the same fuel elements and specific power. Cheap, clean and slow: Hohmann transfers on a calendar.",
+    "cycle": "nuclear-solid",
+    "driveCode": "NTR SOLID",
+    "plumeResponse": 1,
+    "mass_t": 36,
+    "thrust_kN": 3000,
+    "exhaustVelocity_kms": 9.5,
+    "radiatorHeat_GW": 0
+  },
+  "liquidCore4000": {
+    "name": "Liquid-Core NTR 4000-18",
+    "description": "Molten uranium held against a spinning drum heats hydrogen to 18 km/s. 0.4 MW/kg is the middle of the Atomic Rockets range from LARS to the liquid-core limit. A liner and freighter drive.",
+    "cycle": "nuclear-liquid",
+    "driveCode": "NTR LIQUID",
+    "plumeResponse": 1,
+    "mass_t": 90,
+    "thrust_kN": 4000,
+    "exhaustVelocity_kms": 18,
+    "radiatorHeat_GW": 0
+  },
+  "vaporCore4000": {
+    "name": "Vapor-Core NTR 4000-12",
+    "description": "Uranium tetrafluoride vapour fuel at about 4,000 K heats hydrogen to 12 km/s, above the 3,100 K NVTR design. 0.3 MW/kg is slightly above the Atomic Rockets vapour core.",
+    "cycle": "nuclear-vapor",
+    "driveCode": "NTR VAPOR",
+    "plumeResponse": 1,
+    "mass_t": 80,
+    "thrust_kN": 4000,
+    "exhaustVelocity_kms": 12,
+    "radiatorHeat_GW": 0
+  },
+  "closedGas2000": {
+    "name": "Closed Gas-Core NTR 2000-30",
+    "description": "A closed-cycle (lightbulb) gas core: the fissioning plasma heats hydrogen through a transparent wall, so the exhaust is clean near ports. Mass follows the closed-cycle scale from the NASA lightbulb to the Liberty Ship.",
     "cycle": "nuclear-closed",
+    "driveCode": "NTR GAS CL",
     "plumeResponse": 1,
-    "mass_t": 500,
-    "thrust_kN": 3560,
-    "exhaustVelocity_kms": 20.4
+    "mass_t": 121,
+    "thrust_kN": 2000,
+    "exhaustVelocity_kms": 30,
+    "radiatorHeat_GW": 0
   },
-  "fusionPulse240": {
-    "name": "Mass-loaded inertial-fusion drive",
-    "description": "Laser-ignited D-T targets heat added hydrogen and expand through a magnetic nozzle. Ratings average the pulse train; drive mass includes the driver, shielded nozzle and drive cooling.",
-    "cycle": "fusion",
+  "closedGas37000": {
+    "name": "Closed Gas-Core NTR 37000-30",
+    "description": "A Liberty-class lightbulb installation for heavy hulls, rated like the Atomic Rockets Liberty Ship.",
+    "cycle": "nuclear-closed",
+    "driveCode": "NTR GAS CL",
     "plumeResponse": 1,
-    "mass_t": 1300,
-    "thrust_kN": 240,
-    "exhaustVelocity_kms": 170
+    "mass_t": 377,
+    "thrust_kN": 37000,
+    "exhaustVelocity_kms": 30,
+    "radiatorHeat_GW": 0
   },
-  "gasCore70035": {
-    "name": "Compact open-core patrol drive",
-    "description": "A one-fifth-thrust open gas-core installation. Hydrogen is reaction mass; the nuclear reactor and drive-cooling allowance are included in the engine mass.",
+  "openGas3500": {
+    "name": "Open Gas-Core NTR 3500-50",
+    "description": "An open-cycle gas core run hot for 50 km/s at the jet power of the 5 MN, 35 km/s model; the hotter core leaks more heat and needs larger radiators. A boat and long-haul freighter drive: low thrust, high exhaust speed.",
     "cycle": "nuclear-open",
+    "driveCode": "NTR GAS OP",
     "plumeResponse": 1,
-    "mass_t": 40,
-    "thrust_kN": 700,
-    "exhaustVelocity_kms": 35
-  },
-  "gasCore100050": {
-    "name": "High-exhaust-speed patrol drive",
-    "description": "A derated open gas-core concept with a larger moderator and drive-cooling allowance for a 50 km/s exhaust. Its conservative installed mass is an assumption, not demonstrated hardware.",
-    "cycle": "nuclear-open",
-    "plumeResponse": 1,
-    "mass_t": 100,
-    "thrust_kN": 1000,
-    "exhaustVelocity_kms": 50
-  },
-  "nswr3500": {
-    "name": "Derated nuclear salt-water drive",
-    "description": "A speculative flowing-fission brine drive, derated from the worked-example thrust. The installation adds shielding, feed and cooling allowance above the conceptual bare engine.",
-    "cycle": "nuclear-salt-water",
-    "plumeResponse": 1,
-    "mass_t": 50,
+    "mass_t": 85,
     "thrust_kN": 3500,
-    "exhaustVelocity_kms": 182
+    "exhaustVelocity_kms": 50,
+    "radiatorHeat_GW": 5.44
   },
-  "zPinch3850": {
-    "name": "Mass-loaded flow-stabilized Z-pinch fusion drive",
-    "description": "A conceptual D-He3 flow-stabilized Z-pinch: 577 GW of jet power at the source's 330 kN, 3,500 km/s point, mass-loaded with cold hydrogen to 300 km/s. The installation includes pulse-power storage, drive radiators and shielding.",
-    "cycle": "fusion",
+  "openGas5000": {
+    "name": "Open Gas-Core NTR 5000-35",
+    "description": "An open-cycle gas core: a fissioning uranium plasma heats hydrogen and some fuel leaves with the exhaust. Mass follows the gas-core model at advanced moderator and radiator technology: the 36 t moderator, the pressure vessel and radiators for the heat the hydrogen does not carry away.",
+    "cycle": "nuclear-open",
+    "driveCode": "NTR GAS OP",
     "plumeResponse": 1,
-    "mass_t": 600,
-    "thrust_kN": 3850,
-    "exhaustVelocity_kms": 300
+    "mass_t": 66,
+    "thrust_kN": 5000,
+    "exhaustVelocity_kms": 35,
+    "radiatorHeat_GW": 2.23
   },
-  "zPinch7500": {
-    "name": "Cruiser fusion drive",
-    "description": "A speculative scale-up of the frigate installation with a common cooling loop. The drive mass includes shielding, radiators and pulse-power storage.",
-    "cycle": "fusion",
+  "openGas8000": {
+    "name": "Open Gas-Core NTR 8000-50",
+    "description": "The open gas core run hotter for 50 km/s; the larger leaked heat needs larger radiators.",
+    "cycle": "nuclear-open",
+    "driveCode": "NTR GAS OP",
     "plumeResponse": 1,
-    "mass_t": 1200,
-    "thrust_kN": 7500,
-    "exhaustVelocity_kms": 300
+    "mass_t": 131,
+    "thrust_kN": 8000,
+    "exhaustVelocity_kms": 50,
+    "radiatorHeat_GW": 12.4
+  },
+  "openGas20000": {
+    "name": "Open Gas-Core NTR 20000-40",
+    "description": "A destroyer-scale open gas core. At this size the moderator weighs little against the power.",
+    "cycle": "nuclear-open",
+    "driveCode": "NTR GAS OP",
+    "plumeResponse": 1,
+    "mass_t": 164,
+    "thrust_kN": 20000,
+    "exhaustVelocity_kms": 40,
+    "radiatorHeat_GW": 16.9
+  },
+  "nswr12000": {
+    "name": "NSWR 12000-182",
+    "description": "A nuclear salt-water rocket: a flowing uranium salt solution goes critical in the nozzle chamber. High enrichment gives 182 km/s; 12.9 MW/kg is the specific power of the Atomic Rockets baseline design. The installation includes feed, shielding and nozzle.",
+    "cycle": "nuclear-salt-water",
+    "driveCode": "NTR GAS OP",
+    "plumeResponse": 1,
+    "mass_t": 85,
+    "thrust_kN": 12000,
+    "exhaustVelocity_kms": 182,
+    "radiatorHeat_GW": 4.88
+  },
+  "nswr33000": {
+    "name": "NSWR 33000-182",
+    "description": "The salt-water drive at capital and fleet-auxiliary scale, with the same specific power.",
+    "cycle": "nuclear-salt-water",
+    "driveCode": "NTR GAS OP",
+    "plumeResponse": 1,
+    "mass_t": 233,
+    "thrust_kN": 33000,
+    "exhaustVelocity_kms": 182,
+    "radiatorHeat_GW": 13.4
+  },
+  "zPinch36000": {
+    "name": "Z-Pinch 36000-400",
+    "description": "A mass-loaded flow-stabilized Z-pinch: deuterium–helium-3 fusion products and injected hydrogen leave at 400 km/s. 12.6 MW/kg is the setting's mature fusion, half way on a logarithmic scale between published designs and the magnetic-confinement class limit. Its 7.2 TW lies between the flow-stabilized Z-pinch study and the Firefly starship.",
+    "cycle": "fusion",
+    "driveCode": "FUSION",
+    "plumeResponse": 1,
+    "mass_t": 571,
+    "thrust_kN": 36000,
+    "exhaustVelocity_kms": 400,
+    "radiatorHeat_GW": 32.8
+  },
+  "zPinch123000": {
+    "name": "Z-Pinch 123000-400",
+    "description": "The cruiser-scale Z-pinch with the same specific power: 24.6 TW of jet power, about twice the Firefly starship.",
+    "cycle": "fusion",
+    "driveCode": "FUSION",
+    "plumeResponse": 1,
+    "mass_t": 1952,
+    "thrust_kN": 123000,
+    "exhaustVelocity_kms": 400,
+    "radiatorHeat_GW": 112
   }
 }

@@ -1,20 +1,40 @@
 // A coasting bearing line is drawn with the ink it holds: full while sharp, none where its gate
 // covers the circle and the contact is lost.
+import { CmsTuning } from '../../src/sim/sensors/units/CmsTuning';
 import { expect, test } from 'vitest';
 import { plottableTrack } from '../../src/game/contactSelection';
 import { eTrackMode, eTrackStatus, eTrackSource } from '../../src/sim/sensors/enums';
 import { eSide } from '../../src/sim/ship/enums';
-import type { ShipView } from '../../src/sim/ship/view';
+import type { ShipView, TrackView } from '../../src/sim/ship/view';
 import { drawTracks, SYMBOLS } from '../../src/render/tracks';
 import { BearingInk } from '../../src/game/BearingInk';
-import { SENSOR_TUNING } from '../../src/sim/sensors/tuning';
+import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
 
 test('a bearing line fades as its sector widens, to nothing where the contact is lost', () => {
-  const lost = Math.PI / Math.sqrt(SENSOR_TUNING.esm.bearingGate);
+  const lost = Math.PI / Math.sqrt(SensorTuning.esm.bearingGate);
   expect(BearingInk.Information(0)).toBe(1);
   expect(BearingInk.Information(lost / 2)).toBeCloseTo(0.5, 10);
   expect(BearingInk.Information(lost)).toBe(0);
   expect(BearingInk.Information(Math.PI)).toBe(0);
+});
+
+test('a live coasting line has the same ink at equal precision regardless of age', () => {
+  const line = { pos: null, sources: [], errCross: 0.1, quality: 0.1, age: 1 } as unknown as TrackView;
+  const dim = BearingInk.Live(line);
+  expect(dim).toBeGreaterThan(0);
+  expect(BearingInk.Live({ ...line, age: 1200 })).toBe(dim);
+  expect(BearingInk.Live({ ...line, quality: 0.05 })).toBeCloseTo(dim / 2);
+  expect(BearingInk.Live({ ...line, quality: 0 })).toBe(0);
+});
+
+test('a weak signal draws a faint line, a strong one a full line, and an unknown one is not dimmed', () => {
+  const of = (bearingSignal?: number) => BearingInk.Signal({ bearingSignal });
+  expect(of(1)).toBeCloseTo(0.2, 12);
+  expect(of(0.5)).toBe(of(1));
+  expect(of(Math.sqrt(20))).toBeCloseTo(0.6, 12);
+  expect(of(20)).toBeCloseTo(1, 12);
+  expect(of(1_000)).toBe(1);
+  expect(of()).toBe(1);
 });
 
 function ink(status: eTrackStatus, sigma: number, lostAge?: number, selected = false) {
@@ -56,7 +76,7 @@ test('a wide uncertainty sector wraps around the forward axis and never winds tw
 
 test('selection highlights the same fading history without a sector or edge caption', () => {
   expect(plottableTrack({ status: eTrackStatus.Lost })).toBe(false);
-  const duration = SENSOR_TUNING.tracker.bearingLost_s;
+  const duration = CmsTuning.BearingLost_s;
   const fresh = ink(eTrackStatus.Lost, 1, 0);
   expect(fresh).toMatchObject({ arcs: [], labels: [], starts: [[350, 280]], strokes: [SYMBOLS.dim] });
   expect(fresh.ends).toHaveLength(1);

@@ -1,23 +1,19 @@
-import type { ContactSelection } from '../game/contactSelection';
+import { eStandardIdentity } from '../sim/sensors/enums';
+import { visibleSelection, type ContactSelection } from '../game/contactSelection';
 import { ContactReadout, type IContactField } from './ContactReadout';
 import { contactIdentity } from '../game/contactIdentity';
 import { CONTACT_COLORS } from '../render/tracks';
-import { TorpedoCatalogue } from '../sim/weapons/TorpedoCatalogue';
-import { commandOnly } from '../sim/weapons/torpedoBlueprints';
-import { FACTIONS } from '../sim/ship/registry';
+import { TorpedoCatalogue } from '../sim/weapons/catalog/TorpedoCatalogue';
+import { sideNames } from '../sim/factions';
 import { eBaseKind, eTugPhase } from '../game/enums';
 import type { ITugMark } from '../game/sector';
 import type { Base } from '../game/sectorMap';
 import { baseColor } from '../render/sectorChart';
 import type { ShipView } from '../sim/ship/view';
 import { angleOf, dot, length, sub, toBearingDeg } from '../sim/vec';
-import { eGuidanceMode } from '../sim/weapons/enums';
 import { ContactSymbol } from '../game/ContactSymbol';
 
 const kilometres = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const SEEKER_NAMES = { [eGuidanceMode.SemiActive]: 'semi-active', [eGuidanceMode.Active]: 'active',
-  [eGuidanceMode.AntiRadiation]: 'anti-radiation', [eGuidanceMode.Infrared]: 'infrared',
-  [eGuidanceMode.Command]: 'command' } as const satisfies Record<eGuidanceMode, string>;
 
 interface Readout extends IContactField
 {
@@ -26,36 +22,36 @@ interface Readout extends IContactField
 
 
 /** The card always shows this many rows, a contact's rows written over them, so the box never jumps. */
-export const NAV_CARD_ROWS = 10;
+export const NAV_CARD_ROWS = 11;
 /** The card with nothing selected: a contact's rows, every value blank. */
-const BLANK: Readout[] = ['NAME', 'CLS', 'IFF', 'BRG', 'RNG', 'RV', 'CRS', 'SPD', 'LCD'].map(label => ({ label, value: '—', wide: true }));
+const BLANK: Readout[] = ['NAME', 'TYP', 'CLS', 'IFF', 'BRG', 'RNG', 'RV', 'CRS', 'SPD', 'LCD'].map(label => ({ label, value: '—', wide: true }));
 BLANK.push({ ...ContactReadout.Channels(), wide: true });
 
 /** Signed radial velocity: minus closes, plus opens. */
-const radialSpeed = (radial: number) => (radial < 0 ? '−' : '+') + Math.abs(radial).toFixed(2) + ' km/s';
+const radialSpeed = (radial: number) => (radial < 0 ? '−' : '+') + Math.abs(radial).toFixed(2) + ' KM/S';
 
 function bearing(angle: number): string {
   return String(Math.round(toBearingDeg(angle)) % 360).padStart(3, '0') + '°';
 }
 
-const BASE_KINDS = { [eBaseKind.FleetBase]: 'Fleet base', [eBaseKind.NavalBase]: 'Naval base', [eBaseKind.Outpost]: 'Outpost', [eBaseKind.Port]: 'Trade port' } as const satisfies Record<eBaseKind, string>;
+const BASE_KINDS = { [eBaseKind.FleetBase]: 'FLEET BASE', [eBaseKind.NavalBase]: 'NAVAL BASE', [eBaseKind.Outpost]: 'OUTPOST', [eBaseKind.Port]: 'TRADE PORT' } as const satisfies Record<eBaseKind, string>;
 
 /** A charted base: what and whose it is, where from us, how big, and the groups based there. */
 function baseDetails(view: ShipView, base: Base) {
   const offset = sub(base.pos, view.own.pos);
   const ships = base.garrison.reduce((sum, group) => sum + group.length, 0);
   const fields: Readout[] = [
-    { label: 'NAME', wide: true, value: base.name },
+    { label: 'NAME', wide: true, value: base.name.toUpperCase() },
     { label: 'TYPE', wide: true, value: BASE_KINDS[base.kind] },
-    { label: 'SIDE', wide: true, value: FACTIONS[base.side].name },
+    { label: 'SIDE', wide: true, value: sideNames(base.side).name.toUpperCase() },
     { label: 'BRG', wide: true, value: bearing(angleOf(offset)) },
-    { label: 'RNG', wide: true, value: kilometres.format(length(offset)) + ' km' },
-    { label: 'SIZE', wide: true, value: kilometres.format(2 * base.radius_km) + ' km' },
+    { label: 'RNG', wide: true, value: kilometres.format(length(offset)) + ' KM' },
+    { label: 'SIZE', wide: true, value: kilometres.format(2 * base.radius_km) + ' KM' },
     // Fleet intelligence: the groups based there and not out on the plot.
-    { label: 'BASED', wide: true, value: base.garrison.length ? `${base.garrison.length} group${base.garrison.length > 1 ? 's' : ''}, ${ships} ships` : '—' },
+    { label: 'BASED', wide: true, value: base.garrison.length ? `${base.garrison.length} GROUP${base.garrison.length > 1 ? 'S' : ''}, ${ships} SHIPS` : '—' },
   ];
   const id = 'B' + String(base.id).padStart(2, '0');
-  return { id: '▣ ' + id, description: `${FACTIONS[base.side].name} ${BASE_KINDS[base.kind].toLowerCase()} ${base.name}`, color: baseColor(base), fields };
+  return { id: '▣ ' + id, description: `${sideNames(base.side).adjective} ${BASE_KINDS[base.kind].toLowerCase()} ${base.name}`, color: baseColor(base), fields };
 }
 
 /** The rescue ship's own fleet report stays distinct from a local T-number. */
@@ -66,23 +62,24 @@ function tugDetails(view: ShipView, mark: ITugMark)
     const speed = length(mark.vel);
     const radial = range > 0 ? dot(offset, sub(mark.vel, view.own.vel)) / range : 0;
     const inbound = mark.phase === eTugPhase.Inbound;
-    const phase = inbound ? 'Intercept' : mark.phase === eTugPhase.Alongside ? 'Repair' : 'RTB';
+    const phase = inbound ? 'INTERCEPT' : mark.phase === eTugPhase.Alongside ? 'REPAIR' : 'RTB';
     const fields: Readout[] = [
-        { label: 'NAME', value: mark.name, wide: true },
+        { label: 'NAME', value: mark.name.toUpperCase(), wide: true },
         { label: 'TASK', value: 'SOS / ' + phase, wide: true },
         { label: 'BRG', value: range > 0 ? bearing(angleOf(offset)) : '—', wide: true },
-        { label: 'RNG', value: kilometres.format(range) + ' km', wide: true },
+        { label: 'RNG', value: kilometres.format(range) + ' KM', wide: true },
         { label: 'RV', value: range > 0 ? radialSpeed(radial) : '—', wide: true },
         { label: 'CRS', value: speed > 0 ? bearing(angleOf(mark.vel)) : '—', wide: true },
-        { label: 'SPD', value: speed.toFixed(2) + ' km/s', wide: true },
+        { label: 'SPD', value: speed.toFixed(2) + ' KM/S', wide: true },
     ];
     if (mark.phase !== eTugPhase.Returning)
-        fields.push({ label: inbound ? 'ETA' : 'REPAIR', value: mark.remaining, wide: true });
-    return { id: '○ TUG', description: 'Fleet report, ' + mark.name, color: CONTACT_COLORS.friendly, fields };
+        fields.push({ label: inbound ? 'ETA' : 'REPAIR', value: mark.remaining.toUpperCase(), wide: true });
+    return { id: '○ TUG', description: 'Fleet report, ' + mark.name, color: CONTACT_COLORS[eStandardIdentity.Friend], fields };
 }
 
 /** Only observed tracks, transponder replies, our own datalinks and the sector chart reach this card. */
-export function navContactDetails(view: ShipView, selected: ContactSelection, bases: readonly Base[] = [], tug: ITugMark | null = null) {
+export function navContactDetails(view: ShipView, selection: ContactSelection, bases: readonly Base[] = [], tug: ITugMark | null = null) {
+  const selected = selection?.kind === 'track' ? visibleSelection(view, selection) : selection;
   if (!selected) return null;
   if (selected.kind === 'tug') return tug?.id === selected.number ? tugDetails(view, tug) : null;
   if (selected.kind === 'base') {
@@ -97,37 +94,36 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
     const range = length(offset);
     const relative = sub(own.vel, view.own.vel);
     const model = TorpedoCatalogue.ForRound(own);
-    const receiver = !own.tracking || own.mode === null ? 'Searching' : SEEKER_NAMES[own.mode];
-    const phase = commandOnly(model) ? (own.mode === null ? 'Command lost' : 'Command')
-      : !model.midcourse ? receiver : own.seekerOn ? 'Terminal, ' + receiver.toLowerCase() : 'Midcourse';
     const fields: Readout[] = [
-      { label: 'CLASS', value: 'Own ' + model.code, wide: true },
-      { label: 'BRG', value: bearing(angleOf(offset)) },
-      { label: 'RNG', value: kilometres.format(range) + ' km' },
+      { label: 'TYP', value: 'OWN TORPEDO', wide: true },
+      { label: 'CLS', value: model.code.toUpperCase(), wide: true },
+      { label: 'BRG', value: bearing(angleOf(offset)), wide: true },
+      { label: 'RNG', value: kilometres.format(range) + ' KM', wide: true },
       // Its range rate from us, as a contact's RV.
-      { label: 'RV', value: range > 0 ? radialSpeed((offset.x * relative.x + offset.y * relative.y) / range) : '—' },
-      { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' lost') },
-      { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' s' },
-      { label: 'ΔV', value: ContactReadout.Drive(own) },
-      { label: 'PHASE', value: `${phase}, ${ContactReadout.Law[own.law]}` },
-      { label: 'FUSE', value: own.armed ? 'Armed' : 'Safe' },
-      { label: 'SPD', value: length(own.vel).toFixed(2) + ' km/s' },
+      { label: 'RV', value: range > 0 ? radialSpeed((offset.x * relative.x + offset.y * relative.y) / range) : '—', wide: true },
+      { label: 'TARGET', value: 'T' + String(own.targetTrack).padStart(2, '0') + (own.trackAvailable ? '' : ' LOST'), wide: true },
+      { label: 'FLIGHT', value: Math.floor(own.flightTime) + ' S', wide: true },
+      { label: 'ΔV', value: ContactReadout.Drive(own), wide: true },
+      { label: 'PHASE', value: ContactReadout.Flight(own), wide: true },
+      { label: 'FUSE', value: own.armed ? 'ARMED' : 'SAFE', wide: true },
+      { label: 'SPD', value: length(own.vel).toFixed(2) + ' KM/S', wide: true },
     ];
-    return { id: 'W' + id, description: 'Own torpedo W' + id, color: CONTACT_COLORS.ownTorpedo, fields };
+    return { id: 'W' + id, description: 'Own torpedo W' + id, color: CONTACT_COLORS.OwnTorpedo, fields };
   }
 
   const track = view.tracks.find(t => t.number === selected.number);
   if (!track) return null;
   const symbol = new ContactSymbol(track, view.identity.side);
   const named = contactIdentity(track);
-  const name = named?.full ?? (track.inert ? '—' : track.iff === null ? 'No reply' : 'Unknown');
+  const name = (named?.full ?? (track.inert ? '—' : track.iff === null ? 'NO REPLY' : '—')).toUpperCase();
   const reading = new ContactReadout(track, view.own.pos);
   // One column, as an ARPA target box: who it is, where it is, how it moves, and how fresh. The
   // track number is the card's badge; its error and the full source names are on WPN.
   const fields: Readout[] = [
     // A previous IFF reply (the contact no longer answers) is shown dimmed.
     { label: 'NAME', wide: true, stale: named?.stale ?? false, value: name, title: named?.description },
-    { label: 'CLS', wide: true, ...ContactReadout.ClassLabel(track, false) },
+    { label: 'TYP', wide: true, ...ContactReadout.TypeLabel(track) },
+    { label: 'CLS', wide: true, ...ContactReadout.ProjectLabel(track) },
     { label: 'IFF', wide: true, value: symbol.Iff },
     { label: 'BRG', wide: true, value: reading.Bearing, title: reading.BearingTitle },
     { label: 'RNG', wide: true, value: reading.DistanceLabel, title: reading.RangeTitle },
@@ -141,7 +137,7 @@ export function navContactDetails(view: ShipView, selected: ContactSelection, ba
   // Sources as a fixed row of lamps: lit when that sensor feeds the track.
   fields.push({ ...ContactReadout.Channels(view, track), wide: true });
   // The classifier's evidence and the contact's spectrum are WPN material: NAV keeps the ARPA box.
-  return { id: symbol.Mark + ' T' + id, description: symbol.Iff + ' contact T' + id, color: CONTACT_COLORS[symbol.Relation], fields };
+  return { id: symbol.Mark + ' T' + id, description: symbol.Iff + ' contact T' + id, color: symbol.Color, fields };
 }
 
 /** Keep live values as text so names are displayed literally and the card stays stable between ticks. */
@@ -159,6 +155,7 @@ export function createNavContactCard(badge: HTMLElement) {
     list.append(row);
     return { row, label, value };
   });
+  let shownColor = '';
 
   return {
     body,
@@ -166,11 +163,12 @@ export function createNavContactCard(badge: HTMLElement) {
       const card = navContactDetails(view, selected, bases, tug);
       badge.hidden = !card;
       body.classList.toggle('contact-blank', !card);
-      if (card && (badge.textContent !== card.id || badge.getAttribute('aria-label') !== card.description)) {
+      if (card && (shownColor !== card.color || badge.textContent !== card.id || badge.getAttribute('aria-label') !== card.description)) {
         badge.textContent = card.id;
         badge.setAttribute('aria-label', card.description);
         badge.style.color = card.color;
         body.style.setProperty('--contact-ink', card.color);
+        shownColor = card.color;
       }
       const fields = card?.fields ?? BLANK;
       for (const [i, { row, label, value }] of lines.entries()) {
@@ -178,7 +176,14 @@ export function createNavContactCard(badge: HTMLElement) {
         row.classList.toggle('contact-wide', !!field.wide);
         row.classList.toggle('contact-iff', field.label === 'NAME');
         row.classList.toggle('contact-stale', !!field.stale);
+        const band = field.label === 'BRG' ? 'kinematics' : field.label === 'LCD' ? 'state' : '';
+        if ((row.dataset.band ?? '') !== band) {
+          if (band) row.dataset.band = band;
+          else delete row.dataset.band;
+        }
         if (label.textContent !== field.label) label.textContent = field.label;
+        const labelTip = ContactReadout.FieldDescriptions[field.label] ?? '';
+        if (label.title !== labelTip) label.title = labelTip;
         if (value.title !== (field.title ?? '')) value.title = field.title ?? '';
         if (field.lamps) {
           if (value.childElementCount !== field.lamps.length) {

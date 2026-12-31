@@ -1,6 +1,7 @@
 import { add, angleOf, dot, length, normalize, scale, sub, wrapAngle, type Vec2 } from '../../vec';
 import { FlightPilot, atGoal, clampLength, copyGoal, estimateCoast, estimatePlaneCoast, goalFrame, roundingBound, sameGoal, tolerances, ZERO, type Goal, type GoalFrame, type LegEstimate, type VectorView } from '../flightPilot';
 import { fitsOneTick } from '../vector/oneTick';
+import { turnTime } from '../attitude';
 import { directionalAcceleration, type VernierCommand } from './dynamics';
 import type { VernierView } from './pilot';
 import { ePilotKind } from '../enums';
@@ -13,21 +14,6 @@ type Turn = {
 type Observation = VectorView & Partial<VernierView>;
 const FULL = 1 - roundingBound(6);
 const PROFILE_FRACTION = 0.5;
-
-/** Continuous rest-to-rest nose slew with bounded angular acceleration and rate. */
-function turnTime(angle: number, rate: number, alpha: number): number {
-  if (!angle) {
-    return 0;
-  }
-  if (!(rate > 0 && alpha > 0)) {
-    return Infinity;
-  }
-  if (!Number.isFinite(alpha)) {
-    return angle / rate;
-  }
-  const peak = Math.min(Math.sqrt(angle * alpha), rate);
-  return angle / peak + peak / alpha;
-}
 
 /** Continuous timing estimate: cancel the present spin, then turn through the remaining
  * angle. This guidance approximation is not a discrete SIE or fuel certificate. The
@@ -72,12 +58,20 @@ function brakeRange(speed: number, view: Observation, direction: Vec2): number {
   return t * (speed - jets * t / 2) + after * after / (2 * peak);
 }
 
+/** Either clear the drift on jets during the slew or flip and use the main drive. */
+function clearanceTime(view: VernierView, transverse: number): number
+{
+    if (!(transverse > 0 && view.rcsAccel > 0 && view.accel > view.rcsAccel)) return 0;
+    const flip = turnTime(Math.PI, view.turnRate, view.angularAccel);
+    return Math.min(transverse / view.rcsAccel, flip + transverse / (PROFILE_FRACTION * view.accel));
+}
+
 /** Invert the two-stage stopping distance with a one-tick reserve and half the
  * measured accelerations. The remaining authority turns and matches the velocity vector. */
-function approachSpeed(distance: number, view: VernierView, dt: number, brakeDirection: Vec2): number {
+function approachSpeed(distance: number, view: VernierView, dt: number, brakeDirection: Vec2, transverse: number): number {
   const jets = view.rcsAccel * PROFILE_FRACTION;
   const peak = Math.max(view.accel, view.rcsAccel) * PROFILE_FRACTION;
-  const slew = brakeTurn(view, brakeDirection);
+  const slew = Math.max(brakeTurn(view, brakeDirection), clearanceTime(view, transverse));
   let jetRange = Infinity;
   if (Number.isFinite(slew)) {
     jetRange = jets * slew * (slew / 2 + dt);
@@ -95,6 +89,36 @@ function approachSpeed(distance: number, view: VernierView, dt: number, brakeDir
   const slope = (peak - jets) * slew + peak * dt;
   const constant = 2 * peak * distance + jets * (peak - jets) * slew * slew;
   return constant / (Math.sqrt(slope * slope + constant) + slope);
+}
+
+/** When clearing transverse motion sets the approach speed, a full kick
+ * can move the next requested bearing across the present thrust axis.
+ * For target speed V at range D, preserving the correction ray requires
+ * D'/V' = D/V - dt. Predict the two ends of the available impulse at
+ * frozen authority. One secant interpolation costs two scalar profiles.
+ * Outside a bracket keep the original bounded command. */
+function stableCorrection(view: VernierView, frame: GoalFrame, dt: number, accel: Vec2,
+    speed: number, distance: number, reverse: Vec2, transverse: number): Vec2 | null
+{
+    const remaining = distance - speed * dt;
+    if (!(speed > 0 && remaining > 0)) return null;
+    const clear = clearanceTime(view, transverse);
+    if (clear <= brakeTurn(view, reverse) || speed <= view.rcsAccel * PROFILE_FRACTION * clear) return null;
+
+    function residual(velocity: Vec2): number
+    {
+        const offset = sub(frame.r, scale(velocity, dt));
+        const range = length(offset);
+        const axis = normalize(offset);
+        const cross = Math.abs(axis.x * velocity.y - axis.y * velocity.x);
+        const next = approachSpeed(range, view, dt, scale(axis, -1), cross);
+        return remaining * next - speed * range;
+    }
+
+    const coast = residual(frame.w);
+    const burn = residual(add(frame.w, scale(accel, dt)));
+    if (coast * burn < 0) return scale(accel, coast / (coast - burn));
+    return null;
 }
 
 function oneTick(view: VernierView, goal: Goal, frame: GoalFrame, dt: number): Vec2 | null {
@@ -269,14 +293,16 @@ export class VernierReactivePilot extends FlightPilot<VernierView, VernierComman
     }
     const distance = length(offset);
     const direction = normalize(offset);
+    const stop = !goal.via && length(u) === 0;
+    const transverse = Math.abs(direction.y * w.x - direction.x * w.y);
     let speed = 0;
     const reverse = scale(direction, -1);
-    if (goal.via && length(u) > 0) {
-      const gate = brakeRange(length(u), view, reverse);
-      speed = Math.sqrt(dot(u, u) + 2 * PROFILE_FRACTION * peak * Math.max(0, distance - gate));
-    } else if (distance > tolerances(view, goal, dt).pos / 2) {
-      speed = approachSpeed(distance, view, dt, reverse);
+    if (distance > tolerances(view, goal, dt).pos / 2) {
+      speed = approachSpeed(distance, view, dt, reverse, stop ? transverse : 0);
     }
+    // Approach on the same slew-aware curve as a stop. Hold the passage speed
+    // once reached so the ship can close to the full-authority handover gate.
+    if (goal.via) speed = Math.max(speed, length(u));
     let wanted = scale(direction, speed);
     if (this.onCourse) {
       wanted = add(wanted, u);
@@ -285,7 +311,44 @@ export class VernierReactivePilot extends FlightPilot<VernierView, VernierComman
     const reach = directionalAcceleration(correction, view.heading, view.accel, view.rcsAccel);
     // Request at most the main rating when aligned; lateral correction still uses
     // the full feasible RCS/axial blend. This avoids buying routine forward thrust with jet fuel.
-    return { accel: clampLength(correction, Math.min(peak, reach) * FULL), dampRotation: true };
+    let accel = clampLength(correction, Math.min(peak, reach) * FULL);
+    const forward = dot(w, direction);
+    const trim = view.rcsAccel * dt;
+    const canPoint = view.angularAccel > 0 && view.accel > view.rcsAccel && trim > 0;
+    if (stop && canPoint && forward > 0 && transverse > trim && length(correction) > length(accel))
+    {
+        const steady = stableCorrection(view, frame, dt, accel, speed, distance, reverse, transverse);
+        if (steady)
+        {
+            // The present bearing already admits the reduced impulse.
+            // If a single kick can arrest spin, hold that bearing while
+            // trimming. Otherwise continue the turn under its rate limit.
+            accel = steady;
+            if (Math.abs(view.angVel) <= view.angularAccel * dt)
+            {
+                return { accel, targetHeading: view.heading, spin: 0, dampRotation: true };
+            }
+        }
+    }
+    // The closing-speed profile falls as the range shrinks. Within one
+    // main impulse of it, with the drift inside one jet impulse, prepare
+    // the braking burn even if this tick's trim points forward. Chasing
+    // that trim changes the slew allowance and can reverse it every tick.
+    // At the passage speed either sign of trim fits the jets. Keep the
+    // braking axis through those corrections. The release range still uses
+    // actual heading and spin. A large correction retains its own bearing.
+    const viaTrim = goal.via && canPoint && forward >= length(u) - trim && length(accel) <= view.rcsAccel;
+    // A forward kick may be large yet unreachable before we cross the
+    // marker. Even at the rate cap a turn through phi costs phi/rate.
+    // Keep the brake available and let the jets trim the closing speed.
+    const lateTurn = stop && canPoint && forward > 0 && transverse <= trim && dot(direction, correction) > 0
+        && forward * Math.abs(wrapAngle(angleOf(correction) - view.heading)) >= distance * view.turnRate;
+    const stopTrim = stop && view.accel > view.rcsAccel && (length(correction) <= view.accel || lateTurn);
+    if (forward > 0 && transverse <= trim && (stopTrim || viaTrim))
+    {
+        return { accel, targetHeading: angleOf(reverse), spin: 0, dampRotation: true };
+    }
+    return { accel, dampRotation: true };
   }
 
   clone(): VernierReactivePilot {

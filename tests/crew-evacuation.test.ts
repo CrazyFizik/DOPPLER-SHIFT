@@ -38,7 +38,7 @@ test('direct bow damage resolves crew death at the impact time without requiring
   expect(hit?.loss).toBe(eShipLoss.Bow);
   expect(ship.crew?.status).toBe('dead');
   expect(ship.crew?.resolvedAt).toBe(42.75);
-  encounter.timeTicks = 60 * 50;
+  encounter.RestoreClock(60 * 50);
   stepEncounter(encounter, 1);
   expect(encounter.combatReports.get(ship.id)!.filter(event => event.kind === 'crew-dead')).toMatchObject([
     { time: 42.75, count: ship.blueprint.payload.crew },
@@ -68,7 +68,7 @@ test.each([1, 1 / 60])('evacuation finishes at its scheduled time when a dt=%s s
   shipLost(encounter, ship, eShipLoss.Derelict, 0);
   const deadline = ship.crew?.evacuationAt!;
   expect(Number.isFinite(deadline)).toBe(true);
-  encounter.timeTicks = Math.floor(deadline / dt) * dt * 60;
+  encounter.RestoreClock(Math.floor(deadline / dt) * dt * 60);
   stepEncounter(encounter, dt);
   expect(ship.crew?.status).toBe('evacuated');
   expect(ship.crew?.resolvedAt).toBe(deadline);
@@ -84,7 +84,7 @@ test('the encounter schedules a direct damage loss from its original time, witho
   const { ship, encounter } = trial();
   const points = ship.units.hull.structure.sections[eSection.Stern]!;
   applyShipDamage(ship, points, () => 1, { x: -10, y: 0 }, 100.25);
-  encounter.timeTicks = 60 * 200;
+  encounter.RestoreClock(60 * 200);
   stepEncounter(encounter, 1);
   expect(ship.crew?.status).toBe('evacuating');
   expect(ship.lossAt).toBe(100.25);
@@ -103,11 +103,11 @@ test.each([eShipLoss.Stern, eShipLoss.Split])('%s reactor countdown remains inde
   const explosion = encounter.countdowns[0].at;
   expect(explosion).toBeGreaterThanOrEqual(1_800);
   expect(explosion).toBeLessThan(3_600);
-  encounter.timeTicks = Math.floor(deadline) * 60;
+  encounter.RestoreClock(Math.floor(deadline) * 60);
   stepEncounter(encounter, 1);
   expect(ship.crew?.status).toBe('evacuated');
   expect(encounter.countdowns).toHaveLength(1);
-  encounter.timeTicks = Math.floor(explosion) * 60;
+  encounter.RestoreClock(Math.floor(explosion) * 60);
   stepEncounter(encounter, 1);
   expect(encounter.blasts).toHaveLength(1);
   expect(ship.crew?.status).toBe('evacuated');
@@ -118,8 +118,8 @@ test.each([eShipLoss.Stern, eShipLoss.Split])('%s reactor countdown remains inde
 test('air loss starts evacuation at the instant the reserve runs out inside the step', () => {
   const { ship, encounter } = trial();
   ship.units.crew.habitat.Destroy();
-  ship.airLossRate = 1;
-  ship.air = 0.25 / DAMAGE_TUNING.airReserve_s;
+  ship.SetAirReserve(ship.air, 1);
+  ship.SetAirReserve(0.25 / DAMAGE_TUNING.airReserve_s);
   stepEncounter(encounter, 1);
   expect(ship.loss).toBe(eShipLoss.Derelict);
   expect(ship.lossAt).toBeCloseTo(0.25, 10);
@@ -143,7 +143,7 @@ test('the evacuation draw is reproducible and does not consume the damage countd
 
 test('repairing a living ship retains its crew aboard', () => {
   const { ship } = trial();
-  ship.air = 0.5;
+  ship.SetAirReserve(0.5);
   repairShip(ship);
   expect(ship.crew).toEqual({ status: eCrewStatus.Aboard, evacuationAt: null, resolvedAt: null });
 });
@@ -175,7 +175,7 @@ test.each([[0, 300], [0.5, 600], [0.9, 840]])('crew draw %s maps to a uniform ev
 test('crew reports stay on the affected bridge and do not disclose another ship complement', () => {
   const { ship, encounter } = trial();
   const witness = createSpaceShip(2, { side: eSide.Red, hullNumber: 72 }, new PlayerHelm());
-  encounter.ships.push(witness);
+  encounter.Join(witness);
   shipLost(encounter, ship, eShipLoss.Derelict, 0);
   stepEncounter(encounter, 1_200);
   const crewReports = (id: number) => (encounter.combatReports.get(id) ?? []).filter(event => event.kind.startsWith('crew-'));
