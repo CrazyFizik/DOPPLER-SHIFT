@@ -115,17 +115,17 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 |---|---|
 | [eLaunchLock](sim/weapons/enums.ts) | A prospective STT can justify a plan. Only held STT can authorize a semi-active release. |
 | [eLaunchReason](sim/weapons/enums.ts) | `ready` permits release. The first missing requirement maps to NO TRK (assignment), NO CMS (ship computer), NO RNG (position) or NO LCK (held lock, NO ACQ once fire control has given up). |
-| [eGuidanceMode](sim/weapons/enums.ts) | `semiActive`, `active`, `antiRadiation`, `infrared`, `command`: one enum for midcourse, terminal receivers, AI and display data. SARH and DUAL use `midcourse.mode = semiActive`. Only DUAL carries an active radar. The command channel is a link, never a seeker. CMD with LP requires a position at release, including DR or DATUM. Only a confirmed point on the assigned track can update it. Burevestnik carries DUAL, ARM and CMD. |
+| [eGuidanceMode](sim/weapons/enums.ts) | `semiActive`, `active`, `antiRadiation`, `infrared` and `command` identify the current channel for guidance, AI and bridge displays. ARM, SARH and DUAL receive one launch bearing. After release they measure signals locally. SARH and DUAL receive reflected illumination. Only DUAL carries an active radar. Only CMD accepts ship updates. Its LP computer requires a position at release, including DR or DATUM. Only a confirmed point on the assigned track can update it. |
 | [eGuidanceLaw](sim/weapons/enums.ts) | `pursuit` (PP), `leadPursuit` (LP, CMD), `pureProportional` (PPN, ARM), `trueProportional` (TPN, SARH and DUAL) and `augmented` (APN). [GuidanceFactory](sim/weapons/guidance/GuidanceFactory.ts) installs one instance per computer. A receiver change preserves it. |
 | [eRoundFormat](sim/weapons/enums.ts) | Saved round and magazine keys. Format 1 maps the combined `sarh` to `dual`. Format 2 keeps both families distinct. An unversioned `sarh` is ambiguous. |
 | [eNavigationPhase](sim/weapons/enums.ts) | `initial` awaits clearance, `midcourse` follows the cue or track and `terminal` latches at a local close indication or a supported final CMD approach. Loss of support and an empty tank preserve it. |
 | [eThrustPhase](sim/weapons/enums.ts) | `boost` recovers cruise, `coast` leaves only steering and `sprint` spends the remaining budget after commitment, with steering first. The motor records the last forward task alongside delivered throttle. A correction alone uses `coast` and can still burn. |
 | [ePastEstimate](sim/weapons/enums.ts) | After passing a supported CMD estimate, `seek` continues steering toward it and `coast` withholds thrust. |
 | [eWeaponSignal](sim/weapons/enums.ts) | The onset of paid defensive fire or a located flash. The observer learns only its own roles. |
-| [eTorpedoComponent](sim/weapons/enums.ts) | Installed motor, tank, computer, optional link and seeker, battery, fuse and warhead. A failed installation stays failed for the rest of the flight. |
+| [eTorpedoComponent](sim/weapons/enums.ts) | Each round has a motor, tank, computer, battery, fuse, warhead and either a seeker or a command receiver. A failed installation stays failed for the rest of the flight. |
 | [eRoundEnd](sim/weapons/enums.ts) | A burst, miss, expiry or interception consumes the flight once. |
-| [eFixSource](sim/weapons/enums.ts) | The last estimate came from a launch cue, ship update or local receiver. |
-| [eGuidanceState](sim/weapons/enums.ts) | `search` starts with a cue, `track` holds observations and `memory` follows loss. Only the computer uses `waiting` when a command point is unavailable or spent. The seeker uses its own history to widen the next look after a local loss. |
+| [eFixSource](sim/weapons/enums.ts) | The last estimate came from a launch cue, a CMD update or a local seeker. |
+| [eGuidanceState](sim/weapons/enums.ts) | `search` starts with a cue, `track` holds observations and `memory` follows loss. Only the computer uses `waiting` when a command point is unavailable or spent. ARM and DUAL search their fixed sector after an empty first look or a loss. SARH keeps its last narrow field. |
 | [eDisarmReason](sim/weapons/enums.ts) | `fuel` for the post-burn timeout and `lifetime` for the deadline from launch. |
 | [eStreamPurpose](sim/enums.ts) | The seeded streams are `radar`, `fireControl`, `passive`, `esm`, `ir`, `tracker`, `ai`, `ew`, `weapons`, `damage`, `faults`, `fuse`, `events`, `crew`, `ghost`, `display`, `identification`, and `cmee`. [Stream IDs](sim/encounter/streams.ts) preserve replay independently of declaration order. Assign a new slot for each new purpose. |
 | [eGroupRole](sim/ai/enums.ts) | Fleet AI assignment: `hunter`, `patrol` (holds a post: its route's circle), `convoy`. |
@@ -135,7 +135,7 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eDuelStatus](game/enums.ts) | Historical duel result lifecycle: `active`, `resolving`, `victory`, `defeat`, `mutual-loss`, `disarmed`. A duel result does not terminate the surviving sector. |
 | [eMissionKind](game/enums.ts) | Task objective: `navigate`, `hunt`, `convoy`, `strike`, `destroy`, `identify`; Fleet Command's net orders `patrol`, `attack`, `recon`, `rtb`. |
 | [eBaseKind](game/enums.ts) | A charted base, keyed in [data/sector.json](../data/sector.json): `fleetBase`, `navalBase`, `outpost` (a picket, no trade), `port` (neutral trade). |
-| [eCaption](game/enums.ts) | Order in which chart names claim room on NAV: `Selected`, `Task`, `Service`, `Report` (an enemy another ship reported), `Place`. |
+| [eCaption](game/enums.ts) | Order in which chart names claim room on NAV: `Selected`, `Task`, `Service`, `Report` (enemies that only other ships hold), `Place`. |
 | [eShotWorth](game/enums.ts) | `GOOD`, `FAIR`, `POOR`: the worth of a shot at the selected contact, from the number a captain weighs. |
 | [eSoundGroup](audio/enums.ts) | `hits`, `signals`: the two switches of SETTINGS · SOUND. |
 | [eBridgeStation](ui/enums.ts) | The five stations. Values are the ids of their panels in the page. |

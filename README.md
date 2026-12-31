@@ -69,7 +69,7 @@ Select a contact on the chart, scope or **CONTACTS** list. Use ↑ / ↓ in the 
 | CH · WPN | F | Change radar channel. |
 | HIST · WPN | 0 | Switch between live emissions and the strongest recorded spectrum for the selected contact. |
 
-On **WPN**, set **RANGE** and toggle **ECHOES** or **VECTORS**. Use the loader beside each tube to choose a torpedo. **DUAL** needs a lock to launch and can use its own radar if illumination stops. **CMD** needs a position. **ARM** can search for radio or heat along a bearing.
+On **WPN**, set **RANGE** and toggle **ECHOES** or **VECTORS**. Use the loader beside each tube to choose a torpedo. **DUAL** needs a lock to launch and can use its own radar if illumination stops. **ARM** searches for radio or heat along a bearing. Both start on the bearing you give them and track signals on their own. **CMD** needs a position and is the only torpedo that receives target updates from your ship.
 
 ### Fleet and ship
 

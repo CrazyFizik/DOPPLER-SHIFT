@@ -172,7 +172,7 @@ export interface OwnTorpedoView {
   deltaVLeft: number;
   type: TorpedoType;
   size: eTubeSize;
-  /** The midcourse guidance mode or the terminal receiver currently tried. */
+  /** The current command or local receiver mode. */
   mode: eGuidanceMode | null;
   /** Steering law of the loaded model, independent of the receiver in use. */
   law: eGuidanceLaw;

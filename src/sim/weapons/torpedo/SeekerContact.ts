@@ -26,16 +26,12 @@ export class SeekerContact
     public static RequiresIllumination(round: Readonly<RoundState>, spec: TorpedoBlueprint = TorpedoCatalogue.ForRound(round)): boolean
     {
         const failed = round.FailedComponents;
-        if (failed?.includes(eTorpedoComponent.Computer)) return false;
-        // A working link can still relay the ship's beam track after a receiver failure.
-        if (failed?.includes(eTorpedoComponent.Seeker))
-            return spec.link?.mode === eGuidanceMode.SemiActive && !failed.includes(eTorpedoComponent.Link);
-        if (!round.seekerOn) return spec.midcourse?.mode === eGuidanceMode.SemiActive;
-
+        if (!round.seekerOn || failed?.includes(eTorpedoComponent.Seeker) || failed?.includes(eTorpedoComponent.Computer))
+            return false;
         const modes = GuidanceFit.Modes(spec);
         const semi = modes.indexOf(eGuidanceMode.SemiActive);
         if (round.mode === null || (!SeekerContact.HasTarget(round) && round.mode !== eGuidanceMode.Command))
-            return semi >= 0 || spec.midcourse?.mode === eGuidanceMode.SemiActive;
+            return semi >= 0;
         return semi >= 0 && semi <= modes.indexOf(round.mode);
     }
 }

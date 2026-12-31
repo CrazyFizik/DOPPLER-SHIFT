@@ -364,8 +364,8 @@ test('losing a fix does not cut the four-hour lifetime short', () =>
 test('fresh observations do not extend a round past the launch limit', () =>
 {
     const { player, encounter, step } = duel();
-    let round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, TORPEDOES.dual.motor.deltaV_kms,
-        { held: true, launched: 121 - WEAPON_TUNING.lifetime.TTL_max_s });
+    let round = placedRound(encounter, player.id, { x: -50_000, y: -50_000 }, TORPEDOES.cmd.motor.deltaV_kms,
+        { type: 'cmd', held: true, launched: 121 - WEAPON_TUNING.lifetime.TTL_max_s });
     for (let minute = 0; minute < 2; minute++)
     {
         const time = encounterTime(encounter);

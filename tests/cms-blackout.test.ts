@@ -187,7 +187,7 @@ test('a powered magazine finishes service without a draw or a shot, and power lo
   expect(player.Cms.FireControl.HoldingBeam).toBe(false);
 });
 
-test.each(['sarh', 'dual'] as const)('an outage cuts %s and CMD packets while the ARM still hears the other ship', family => {
+test.each(['sarh', 'dual'] as const)('an outage cuts %s illumination and CMD packets while ARM still hears the other ship', family => {
   const { player, raider, encounter, acquire, step, off, second } = watch();
   const row = acquire();
   const origin = { x: 15, y: 0 };
@@ -197,12 +197,16 @@ test.each(['sarh', 'dual'] as const)('an outage cuts %s and CMD packets while th
   step();
   const last = second();
   expect(cmd.LastShipUpdate).toBe(last);
-  expect(sarh.LastShipUpdate).toBe(last);
+  expect(sarh.LastShipUpdate).toBeNull();
+  expect(sarh.mode).toBe(eGuidanceMode.SemiActive);
+  expect(player.Cms.FireControl.HasSolution).toBe(true);
+  expect(sarh.homing).toBe(raider.id);
+  expect(sarh.SourceTime).toBe(last);
   off();
   step(3);
   expect(cmd.mode).toBeNull();
   expect(cmd.LastShipUpdate).toBe(last);
-  expect(sarh.LastShipUpdate).toBe(last);
+  expect(sarh.LastShipUpdate).toBeNull();
   expect(sarh.mode).toBe(family === 'dual' ? eGuidanceMode.Active : eGuidanceMode.SemiActive);
   if (family === 'sarh') expect(sarh.homing).toBeNull();
   expect(arm.LastShipUpdate).toBeNull();
@@ -211,7 +215,7 @@ test.each(['sarh', 'dual'] as const)('an outage cuts %s and CMD packets while th
   off(false);
   step(10);
   expect(cmd.LastShipUpdate).toBeGreaterThan(last);
-  expect(sarh.LastShipUpdate).toBe(last);
+  expect(sarh.LastShipUpdate).toBeNull();
 });
 
 test('fleet positions received during an outage stay in COM but cannot seed a fix at restart', () => {

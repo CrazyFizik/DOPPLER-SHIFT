@@ -22,7 +22,7 @@ export interface RoundState
     /** Optional on launch. Surviving hardware retains damage across forecast and replay. */
     readonly frameIntegrity?: number;
     readonly FailedComponents?: readonly eTorpedoComponent[];
-    /** Midcourse mode or terminal receiver currently tried; physical and virtual acquisitions are separate below. */
+    /** Current command or local receiver mode. Physical and virtual acquisitions are separate below. */
     mode: eGuidanceMode | null;
     /** Live vessels still approached after arming at the last step's end, for a boundary near miss. */
     closest: readonly { readonly vesselId: number; readonly distance: number }[] | null;
@@ -39,8 +39,10 @@ export interface RoundState
     virtualSourceId?: number | null;
     /** Receiver is listening. A command-only round has no seeker. */
     seekerOn: boolean;
-    /** A previous local return permits a wider search after loss, independent of ship support. */
+    /** A previous local return distinguishes memory from an unconfirmed search. */
     seekerAcquired?: boolean;
+    /** Measured release direction. Later observations cannot rotate the mounting sector. */
+    readonly seekerAxis_rad?: number;
     burning: boolean;
     /** Last interval's forward task, preserved for the bridge only. */
     thrustPhase?: eThrustPhase;

@@ -34,14 +34,18 @@ export interface Observation
 {
     readonly Cause: number;
     readonly Source: number;
+    /** The number that the source itself gave the contact. */
+    readonly Track: number;
     readonly Point: Vec2;
     readonly Strength: number;
     readonly Time: number;
     readonly Lost: boolean;
-    /** The pennant of the ship that reported on the net. Empty for a position that no call gave. */
+    /** The pennant of the ship that reported on the net. Empty for a place that no call gave. */
     readonly Call: string;
-    /** The number that ship gave the contact, as in its call. */
-    readonly Track: number;
+    /** One deviation of the reported place, km. */
+    readonly Error: number;
+    /** The speed that no order of the reported ship exceeds, km/s (Passage.Ceiling). */
+    readonly Cruise_kms: number;
 }
 
 /** One command picture. Only reports, the common chart, port bulletins and own returns enter it. */
@@ -80,13 +84,15 @@ export class CeresCommand
         this._disruptedUntil = time + CERES.response;
     }
 
-    public Sighting(signal: number, source: number, track: number, point: Vec2, strength: number, time: number, lost = false, call = ''): void
+    public Sighting(signal: number, source: number, track: number, point: Vec2, strength: number, time: number, lost = false,
+        detail: Partial<Pick<Observation, 'Call' | 'Error' | 'Cruise_kms'>> = {}): void
     {
         const key = source + '/' + track;
         const last = this._observations.get(key);
         if (last && last.Time > time) return;
-        this._observations.set(key, { Cause: signal, Source: source, Point: { ...point }, Time: time,
-            Strength: lost && last ? last.Strength : strength, Lost: lost, Call: call, Track: track });
+        this._observations.set(key, { Cause: signal, Source: source, Track: track, Point: { ...point }, Time: time,
+            Strength: lost && last ? last.Strength : strength, Lost: lost,
+            Call: detail.Call ?? '', Error: detail.Error ?? 0, Cruise_kms: detail.Cruise_kms ?? 0 });
         if (!lost) this.Disruption(time);
     }
 

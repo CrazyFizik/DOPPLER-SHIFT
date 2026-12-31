@@ -11,6 +11,7 @@ import type { IDefenceContact } from '../src/sim/sensors/picture/DefencePicture'
 import { CmsTuning } from '../src/sim/sensors/units/CmsTuning';
 import { commandView, shipView, type ShipView, type TrackView } from '../src/sim/ship/view';
 import { eLaunchReason } from '../src/sim/weapons/enums';
+import { eKeyLamp } from '../src/ui/enums';
 import { EmitterReadout } from '../src/ui/models/EmitterReadout';
 import { TubeReadout } from '../src/ui/models/TubeReadout';
 import hunter from '../src/sim/ai/hunter.ts?raw';
@@ -61,11 +62,23 @@ test('NO ACQ comes with a full run of empty looks, NO LCK stays for a lock still
         const controls = weaponControls(view, { kind: 'track', number: 4, reference: 204 });
         const tube = controls.channelReasons.indexOf(eLaunchReason.NoSolution);
         expect(tube).toBeGreaterThanOrEqual(0);
-        return { tube: TubeReadout.Read(view, controls, tube).Status, radar: EmitterReadout.Radar(view) };
+        return TubeReadout.Read(view, controls, tube).Status;
     };
-    expect(words(false).tube).toBe('NO LCK');
-    expect(words(false).radar.State).not.toBe('NO ACQ');
-    expect(words(true)).toMatchObject({ tube: 'NO ACQ', radar: { State: 'NO ACQ' } });
+    expect(words(false)).toBe('NO LCK');
+    expect(words(true)).toBe('NO ACQ');
+});
+
+test('the RADAR key is lit, dark or red like its neighbours, also when fire control holds no target', () =>
+{
+    const { ship } = fixture();
+    const base = shipView(ship, null, 0);
+    const key = (more: Partial<ShipView['radar']>, cmsAvailable = true) =>
+        EmitterReadout.Radar({ ...base, cmsAvailable, tracks: [target], lock: 4, radar: { ...base.radar, on: false, fireControlOn: false, ...more } });
+    expect(key({})).toEqual({ Enabled: true, Lit: false, Lamp: null, State: 'OFF' });
+    for (const on of [{ on: true }, { fireControlOn: true }, { on: true, fireControlOn: true, acquisitionFailed: true }])
+        expect(key(on)).toEqual({ Enabled: true, Lit: true, Lamp: null, State: 'ON' });
+    expect(key({ available: false, fireControlAvailable: false })).toEqual({ Enabled: false, Lit: false, Lamp: eKeyLamp.Fail, State: 'OFFLINE' });
+    expect(key({ on: true }, false).Lamp).toBe(eKeyLamp.Fail);
 });
 
 test('the word for a shot comes from the number the captain weighs, the best of the tubes that can fire', () =>

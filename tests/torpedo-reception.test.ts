@@ -1,7 +1,7 @@
 import { direction } from './fixtures/guidance';
 import { expect, test } from 'vitest';
 import { eTubeSize } from '../src/sim/ship/enums';
-import { eFixSource, eGuidanceMode, eGuidanceState } from '../src/sim/weapons/enums';
+import { eFixSource, eGuidanceMode, eGuidanceState, eTorpedoComponent } from '../src/sim/weapons/enums';
 import { Torpedo } from '../src/sim/weapons/torpedo/Torpedo';
 import type { GuidanceUpdate } from '../src/sim/weapons/guidance/GuidanceMessages';
 
@@ -49,67 +49,57 @@ test.each([{ ownerId: 2 }, { trackNumber: 12 }, { roundId: 8 }, { time: 1 }, { o
     }
   });
 
-test('an ARM carries an autonomous receiver and has no ship update path', () => {
-  const round = Torpedo.Launch(4, { ...launch, type: 'arm', aim: direction(0, 1) });
-  expect(round.HasSeeker).toBe(true);
-  expect(round.Linked).toBe(false);
-  round.AdvanceFlight(2, 1);
-  round.Update(2, 1, { ...clear, update: packet }, empty, noDraw);
-  expect(round.aim).toEqual(direction(0, 1));
-  expect(round.LastShipUpdate).toBeNull();
-});
-
 const relay = { ownerId: 1, roundId: 4, trackNumber: 61, time: 2, observedAt: 1.5, angle: 0.25 };
 
-test.each([packet, { ...relay, pos: cue.pos }, { ...relay, vel }, { ...relay, angle: NaN },
-  { ...relay, rangedAt: 1 }, { ...relay, rangeHeld: true }])(
-  'a directional link rejects a point or mixed evidence %o', payload => {
-    const round = Torpedo.Launch(4, { ...launch, type: 'sarh', aim: direction(0, 1) });
+test.each([relay, { ...packet, angle: 0.25 }, { ...relay, pos: cue.pos }, { ...relay, vel }])(
+  'a bearing or mixed packet cannot refresh CMD or overwrite its point %o', invalid => {
+    const round = Torpedo.Launch(4, { ...launch, type: 'cmd' });
     round.AdvanceFlight(2, 1);
-    round.Update(2, 1, { ...clear, update: payload as GuidanceUpdate }, empty, noDraw);
+    round.Update(2, 1, { ...clear, update: invalid as unknown as GuidanceUpdate }, empty, noDraw);
     expect(round.LastShipUpdate).toBeNull();
-    expect(round.aim).toEqual(direction(0, 1));
+    expect(round.aim).toEqual(cue);
   });
 
-test('a direction cannot refresh CMD or overwrite its point', () => {
-  const round = Torpedo.Launch(4, { ...launch, type: 'cmd' });
-  round.AdvanceFlight(2, 1);
-  round.Update(2, 1, { ...clear, update: relay }, empty, noDraw);
-  expect(round.LastShipUpdate).toBeNull();
-  expect(round.aim).toEqual(cue);
+for (const dt of [1, 1 / 60]) {
+  test.each(['arm', 'sarh', 'dual'] as const)('%s ignores addressed points and bearings from birth through restore, dt ' + dt, type => {
+    let round = Torpedo.Launch(4, { ...launch, type, aim: direction(0, 1), trackReference: 34 });
+    const reference = Torpedo.Restore(round.Snapshot());
+    for (let i = 0; i < 4; i++) {
+      const time = 1 + i * dt;
+      const update = { ...(i % 2 === 0 ? relay : { ...packet, rangedAt: time }), time, observedAt: time, trackReference: 34 };
+      for (const current of [round, reference]) {
+        current.AdvanceFlight(time, dt);
+        current.Update(time, dt, { ...clear, update: current === reference ? null : update as GuidanceUpdate }, empty, noDraw);
+      }
+      expect(round.Snapshot()).toStrictEqual(reference.Snapshot());
+      expect(round.HasSeeker).toBe(true);
+      expect(round.Linked).toBe(false);
+      expect(round.LastShipUpdate).toBeNull();
+      expect(round.LastSource).toBe(eFixSource.Cue);
+      expect(round.GuidanceState).toBe(eGuidanceState.Search);
+      expect(round.aim).toStrictEqual(direction(0, 1));
+      for (const field of ['rangedAt', 'rangeHeld', 'passed']) expect(round.Snapshot()).not.toHaveProperty(field);
+      if (i === 1) round = Torpedo.Restore(structuredClone(round.Snapshot()));
+    }
+  });
+}
+
+test.each(['sarh', 'dual'] as const)('a saved %s cannot restore a ship relay or its failed hardware', type => {
+  const initial = Torpedo.Launch(4, { ...launch, type, aim: direction(0, 1) }).Snapshot();
+  const stale = { ...initial, completedAt: 2, aim: direction(0.25, 2), lastSource: eFixSource.Ship,
+    lastUpdate: 2, sourceTime: 2, held: true, guidanceState: eGuidanceState.Track };
+  expect(() => Torpedo.Restore(stale)).toThrow(/command/i);
+  const legacy = Torpedo.Restore({ ...stale, seekerAxis_rad: undefined,
+    FailedComponents: [eTorpedoComponent.Link, eTorpedoComponent.Motor] });
+  expect(legacy.FailedComponents).toEqual([eTorpedoComponent.Motor]);
+  expect(legacy.LastShipUpdate).toBeNull();
+  expect(legacy.LastSource).toBe(eFixSource.Cue);
+  expect(legacy.GuidanceState).toBe(eGuidanceState.Search);
+  expect(legacy.Snapshot().seekerAxis_rad).toBeCloseTo(0.25);
+  expect(Torpedo.Restore(legacy.Snapshot()).Snapshot()).toEqual(legacy.Snapshot());
 });
 
-test.each([1, 1 / 60])('ship bearing survives a gap and save but never follows number reuse, dt %f', dt => {
-  let round = Torpedo.Launch(4, { ...launch, type: 'sarh', aim: direction(0, 1), trackReference: 34 });
-  const sample = (i: number, reference: number | null, angle: number, observedAt = 1 + i * dt) => {
-    const time = 1 + i * dt;
-    const update = reference === null ? null : { ...relay, time, angle, observedAt, trackReference: reference };
-    round.AdvanceFlight(time, dt);
-    round.Update(time, dt, { ...clear, update }, empty, noDraw);
-  };
-  sample(0, 34, 0.25);
-  sample(1, null, 0);
-  const state = round.Snapshot();
-  expect(state.aim).toStrictEqual(direction(0.25, 1));
-  expect(state.guidanceState).toBe(eGuidanceState.Memory);
-  for (const field of ['openingRange_km', 'rangedAt', 'rangeHeld', 'passed']) expect(state).not.toHaveProperty(field);
-  round = Torpedo.Restore(structuredClone(state));
-  sample(2, 35, -0.75);
-  expect(round.aim).toStrictEqual(state.aim);
-  expect(round.LastShipUpdate).toBe(1);
-  expect(round.trackReference).toBe(34);
-  // A repeated projection refreshes the radio clock but cannot redirect a lost fix.
-  sample(3, 34, 0.75, 1);
-  expect(round.GuidanceState).toBe(eGuidanceState.Memory);
-  expect(round.LastShipUpdate).toBe(1 + 3 * dt);
-  expect(round.aim).toStrictEqual(state.aim);
-  sample(4, 34, -0.25);
-  expect(round.aim).toStrictEqual(direction(-0.25, 1 + 4 * dt));
-  expect(round.GuidanceState).toBe(eGuidanceState.Track);
-  expect(round.LastSource).toBe(eFixSource.Ship);
-});
-
-test.each(['arm', 'sarh'] as const)('%s refuses to reconstruct a line from an old point and the current round position', type => {
+test.each(['arm', 'sarh', 'dual'] as const)('%s refuses to reconstruct a line from an old point and the current round position', type => {
   const round = Torpedo.Launch(4, { ...launch, type, aim: direction(0, 1) });
   expect(() => Torpedo.Launch(4, { ...launch, type })).toThrow(/bearing/);
   expect(() => Torpedo.Restore({ ...round.Snapshot(), aim: cue })).toThrow(/bearing/);

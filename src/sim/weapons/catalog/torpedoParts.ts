@@ -75,6 +75,11 @@ for (const [id, set] of Object.entries(parts.receiverSets)) {
   if (receivers.active) Emission.Check(file, `${id}.active.emission`, receivers.active.emission);
 }
 
+for (const [family, plan] of Object.entries(families)) {
+  if (!!plan.link !== (family === 'cmd') || !!plan.seeker === !!plan.link)
+    dataError('torpedoes.json', family, 'only CMD carries a command receiver in place of a seeker');
+}
+
 export const ROUND_PLANS: Readonly<Record<TorpedoType, RoundPlan>> = freezeData(families);
 freezeData(motors);
 freezeData(parts);
@@ -106,7 +111,7 @@ export function resolveParts(source: string, id: string, plan: RoundPlan, limit:
     motor: part(source, id + '.motor', plan.motor, motors),
     tank: part(source, id + '.tank', plan.tank, parts.tanks),
     seeker: head && { mass_kg: head.mass_kg, geometry: head.geometry, receivers },
-    link: link && { ...link, mode: checkOneOf(file, plan.link + '.mode', link.mode, [eGuidanceMode.SemiActive, eGuidanceMode.Command] as const) },
+    link: link && { ...link, mode: checkOneOf(file, plan.link + '.mode', link.mode, [eGuidanceMode.Command] as const) },
     computer: { ...computer, law: checkOneOf(file, plan.computer + '.law', computer.law, Object.values(eGuidanceLaw)) },
     approachFraction,
     warhead: part(source, id + '.warhead', plan.warhead, parts.warheads),

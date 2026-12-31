@@ -1,14 +1,9 @@
-/** Words on the NAV chart: nothing under the keys, nothing over another word, and the fleet's reports among them. */
+/** Words on the NAV chart: nothing under the keys and nothing over another word. */
 import { expect, test } from 'vitest';
-import type { Observation } from '../src/game/ceres/CeresCommand';
-import { eReport } from '../src/game/enums';
-import { reportLine } from '../src/game/reports';
 import { ContactLabelLayout } from '../src/render/ContactLabelLayout';
-import { FleetReports } from '../src/render/FleetReports';
 import { drawGuideLines } from '../src/render/missionMarks';
 import { drawPlot } from '../src/render/plot';
 import { shipView } from '../src/sim/ship/view';
-import { BridgeLog } from '../src/ui/BridgeLog';
 import { duel } from './fixtures/sensors';
 
 const cam = { center: { x: 0, y: 0 }, widthPx: 830, heightPx: 700, kmPerPx: 24, followOffset: null };
@@ -49,20 +44,6 @@ test('objectives beyond the chart, a place at its edge and the numbers of the sc
     expect(words.filter(word => /^−?-?[\d,]+$/.test(word.text)).length).toBeGreaterThan(5);
     for (const word of words) expect(word.y - 9).toBeGreaterThan(Keys);
     expect(clash(words)).toEqual([]);
-});
-
-const report: Observation = { Cause: 5, Source: 13, Point: { x: 2_000, y: 1_000 }, Strength: 60, Time: 600, Lost: false, Call: 'F13', Track: 6 };
-
-test('a fleet report is a mark on the chart with the caller, its number and the age, and the same line in the LOG', () =>
-{
-    expect(FleetReports.Label(report, 1_335)).toBe('F13/6 −12M');
-    expect(FleetReports.Label({ ...report, Lost: true }, 1_335)).toBe('F13/6 LOST −12M');
-    expect(FleetReports.Label({ ...report, Call: '' }, 1_335)).toBe('FIX −12M');
-    const { ctx, words } = paper();
-    drawPlot(ctx, cam, { ...shipView(duel().player, null, 0), tracks: [] }, [], null, null, null, null, undefined, captions => FleetReports.Draw(ctx, cam, [report], 1_335, captions), Keys);
-    expect(words.map(word => word.text)).toContain('F13/6 −12M');
-    const line = reportLine(eReport.CeresDispatch, { desk: 'F13', call: 'CONTACT 6 / 2000, 1000' });
-    expect(BridgeLog.Rows([], [{ time: 600, ...line }]).map(row => row.text)).toEqual(['F13  CONTACT 6 / 2000, 1000']);
 });
 
 test('a name takes the first corner with room and leaves when there is none', () =>

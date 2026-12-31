@@ -43,7 +43,9 @@ test('all twelve fits account for every kilogram and derive thrust, impulse and 
     expect(cmd.seekerMass_kg).toBe(0);
     expect(Object.keys(cmd.seeker)).toEqual([]);
     expect(cmd.link).not.toBeNull();
-    expect(arm.link).toBeNull();
+    for (const seeker of [arm, sarh, dual]) expect(seeker.link).toBeNull();
+    expect(sarh.seekerMass_kg).toBe(14);
+    expect(dual.seekerMass_kg).toBe(14);
     expect(cmd.warhead.damage).toBeGreaterThan(arm.warhead.damage);
     expect(arm.warhead.damage).toBeGreaterThan(sarh.warhead.damage);
   }
@@ -107,7 +109,8 @@ test('a part list cannot create mass, an unfitted guidance channel or an impossi
   expect(build({ seeker: { ...reference.seeker!, receivers: {
     semiActive: reference.seeker!.receivers.semiActive,
   } } }).seeker.active).toBeUndefined();
-  expect(() => build({ seeker: fit('arm').seeker })).toThrow(/semi-active/i);
+  expect(() => build({ link: fit('cmd').link })).toThrow(/command/i);
+  expect(() => assembly.Assemble({ ...fit('cmd'), seeker: fit('arm').seeker })).toThrow(/command/i);
   expect(() => resolveParts('fixture', 'arm', { ...ROUND_PLANS.arm, channels: ['active'] }, small)).toThrow(/channel/i);
   expect(() => resolveParts('fixture', 'sarh', { ...ROUND_PLANS.sarh, channels: ['semiActive', 'semiActive'] }, small)).toThrow(/channel/i);
   expect(() => assembly.Assemble({ ...fit('arm'), seeker: { ...fit('arm').seeker!, receivers: {} } })).toThrow(/receiver/i);

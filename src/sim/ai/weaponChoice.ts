@@ -215,8 +215,8 @@ export function fireOptions(ship: SpaceShip, time: number, own: Vec2, targets: r
     const damage = spec.warhead.damage;
     for (const track of targets) {
       if (GuidanceFit.PassiveSearch(spec) && !LaunchChannel.Confirmed(track)) continue;
-      // Linked rounds (SARH/DUAL illumination or CMD datalink) require a ranged track within supportedRange_km.
-      if ((spec.midcourse || spec.link) && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
+      // Captains apply the same range limit to illumination and command support.
+      if ((GuidanceFit.RequiresIllumination(spec) || GuidanceFit.CommandOnly(spec)) && (!track.pos || Math.hypot(track.pos.x - own.x, track.pos.y - own.y) > supportedRange_km)) continue;
       const canLock = GuidanceFit.RequiresIllumination(spec) && (track.fireControlEligible ?? !!fireControlTrack(ship, track.number, time));
       if (!LaunchChannel.Evaluate(spec, track, canLock ? eLaunchLock.Prospective : eLaunchLock.None, sensorEffectiveness(ship, eSensorUnitKey.Cms) > 0).canPlan) continue;
       const chance = seekerChance(type, track, ship);

@@ -520,7 +520,8 @@ describe('one contact hides another', () =>
         const round = scene.Encounter.torpedoes[0];
         expect(round.seekerOn).toBe(true);
         expect(round.trackNumber).toBe(ship);
-        expect(round.LastShipUpdate).toBe(scene.Time);
+        expect(round.LastShipUpdate).toBeNull();
+        expect(round.SourceTime).toBe(scene.Time);
         const hull = scene.Others[0].helm;
         expect(round.aim).not.toHaveProperty('pos');
         expect(round.mode).toBe(eGuidanceMode.SemiActive);
@@ -534,12 +535,13 @@ describe('one contact hides another', () =>
             scene.Run(1);
             if (round.mode === eGuidanceMode.Active)
             {
-                expect(round.LastShipUpdate).not.toBe(scene.Time);
+                expect(round.LastShipUpdate).toBeNull();
                 autonomous = true;
             }
             if (autonomous && round.mode === eGuidanceMode.SemiActive && round.homing === scene.Others[0].id)
             {
-                if (!backOnShip) expect(round.LastShipUpdate).toBe(scene.Time);
+                expect(round.LastShipUpdate).toBeNull();
+                if (!backOnShip) expect(round.SourceTime).toBe(scene.Time);
                 backOnShip = true;
             }
         }

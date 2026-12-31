@@ -8,7 +8,7 @@ export interface IBearing
     readonly Radial_kms?: number;
 }
 
-/** A ship or receiver direction has no Cartesian origin on board the round. */
+/** A launch bearing or local seeker direction carries no target point. */
 export interface BearingAim
 {
     readonly bearing: IBearing;

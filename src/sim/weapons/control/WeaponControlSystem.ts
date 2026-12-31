@@ -8,7 +8,7 @@ import type { GuidanceUpdate, LaunchRecord, RoundRequest } from '../guidance/Gui
 import { SameTime } from '../../clock';
 import { TargetEstimate } from '../guidance/TargetEstimate';
 import type { MissionBay } from '../bay/MissionBay';
-import { eGuidanceMode, eLaunchLock } from '../enums';
+import { eLaunchLock } from '../enums';
 import { LaunchChannel } from './LaunchChannel';
 import { GuidanceFit } from '../catalog/GuidanceFit';
 import { TorpedoCatalogue } from '../catalog/TorpedoCatalogue';
@@ -145,24 +145,15 @@ export class WeaponControlSystem
         return time >= this.NextRelease || SameTime(time, this.NextRelease);
     }
 
-    /** Command support can never carry a physical target ID. */
-    public SupportFor(picture: TacticalPicture, request: RoundRequest, observer: Readonly<Vec2>): GuidanceUpdate | null
+    /** Only the command receiver can receive a point. A beam echo never redirects that command. */
+    public SupportFor(picture: TacticalPicture, request: RoundRequest): GuidanceUpdate | null
     {
         if (picture.Owner !== this._owner || request.ownerId !== this._owner || !picture.Available) return null;
-        const spec = TorpedoCatalogue.ForRound(request);
-        const mode = spec.link?.mode;
-        if (request.trackReference === undefined) return null;
-        const target = picture.Resolve(request.trackNumber, request.trackReference);
-        if (!target) return null;
-        const semiActive = mode === eGuidanceMode.SemiActive;
-        if (semiActive ? picture.SupportedTarget !== target : mode !== eGuidanceMode.Command) return null;
-        // The command stays with the designation even if the beam is following a stronger echo.
-        const row = semiActive && picture.Echo !== null ? picture.Resolve(picture.Echo) : target;
+        if (request.trackReference === undefined || !GuidanceFit.CommandOnly(TorpedoCatalogue.ForRound(request))) return null;
+        const row = picture.Resolve(request.trackNumber, request.trackReference);
         if (!row?.pos || !LaunchChannel.Confirmed(row)) return null;
         const address = { ownerId: this._owner, roundId: request.id, trackNumber: request.trackNumber,
             trackReference: request.trackReference, observedAt: row.observedAt, time: picture.Time };
-        if (!GuidanceFit.CommandOnly(spec))
-            return Object.freeze({ ...address, angle: angleOf(sub(row.pos, observer)) });
         const rangedAt = this.RangeTime(row);
         const rangeHeld = rangedAt !== null && (row.rangeHeld ?? (row.mode === eTrackMode.Tracking || row.mode === eTrackMode.Acquiring));
         return Object.freeze({ ...address, pos: row.pos, vel: row.vel, rangedAt, rangeHeld });

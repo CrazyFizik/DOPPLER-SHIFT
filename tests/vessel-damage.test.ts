@@ -75,13 +75,13 @@ function fault(which: eTorpedoComponent, type: TorpedoType = 'sarh') {
   return { hit, round };
 }
 
-test('no ghost fittings on a command round or a passive seeker', () => {
+test('the command receiver and the local seeker occupy one exclusive damage slot', () => {
   const { player, encounter } = duel(8000);
   for (const type of TORPEDO_TYPES) {
     const round = placedRound(encounter, player.id, origin, 1, { type });
     expect(round.InstalledComponents.includes(part.Seeker)).toBe(type !== 'cmd');
-    expect(round.InstalledComponents.includes(part.Link)).toBe(type !== 'arm');
-    expect(round.InstalledComponents).toHaveLength(type === 'sarh' || type === 'dual' ? 8 : 7);
+    expect(round.InstalledComponents.includes(part.Link)).toBe(type === 'cmd');
+    expect(round.InstalledComponents).toHaveLength(7);
     expect(new Set(round.InstalledComponents).size).toBe(round.InstalledComponents.length);
   }
 });
@@ -112,11 +112,9 @@ test.each([part.Motor, part.Tank, part.Computer])('%s loss leaves an armed balli
 test('a dead link drops commands and a dead head drops the local track independently', () => {
   const command = fault(part.Link, 'cmd').round;
   expect(command.Linked).toBe(false);
-  const unlinked = fault(part.Link).round;
-  expect(unlinked.HasSeeker).toBe(true);
-  expect(unlinked.Linked).toBe(false);
+  expect(command.HasSeeker).toBe(false);
   const blind = fault(part.Seeker).round;
-  expect(blind.Linked).toBe(true);
+  expect(blind.Linked).toBe(false);
   expect(blind.seekerOn).toBe(false);
   expect(blind.homing).toBeNull();
   const copy = Torpedo.Restore(blind.Snapshot());
@@ -171,7 +169,7 @@ test('an engine fault cannot re-credit the previous interval when a later pass e
 });
 
 test('a second breach never spends a draw on a failed part or grants repairs', () => {
-  const { round } = fault(part.Link);
+  const { round } = fault(part.Link, 'cmd');
   const copy = Torpedo.Restore(round.Snapshot());
   let draws = 0;
   copy.ApplyDamage(.1, () => { draws++; return .9; });

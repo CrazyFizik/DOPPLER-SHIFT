@@ -4,7 +4,7 @@ import type { IFireControlBlueprint } from '../../sensors/catalog/RadarBlueprint
 import { MarkerMotion } from '../../sensors/MarkerMotion';
 import { RadarEquation } from '../../sensors/radar/RadarEquation';
 import { eObjectKind } from '../../sensors/enums';
-import { RadiansPerDegree, Signature, type ISignature } from '../../sensors/signals/Signature';
+import { Signature, type ISignature } from '../../sensors/signals/Signature';
 import { angleOf, sub, wrapAngle, type Vec2 } from '../../vec';
 import { eFixSource, eGuidanceMode, eGuidanceState, eTorpedoComponent } from '../enums';
 import type { RoundState } from './RoundState';
@@ -40,6 +40,12 @@ export interface ReceiverScene
 
 type Receiver = Pick<RoundState, 'ownerId' | 'id' | 'pos' | 'vel'>;
 
+/** A source beyond a stop may still contribute noise inside the field. */
+interface LocalScene extends ReceiverScene
+{
+    readonly candidates: readonly ISignature[];
+}
+
 /** Only an accepted local observation can carry the proximity indication. */
 export interface ReceiverObservation
 {
@@ -53,6 +59,8 @@ export class Seeker extends TorpedoComponent
     private readonly _model: TorpedoBlueprint;
     private readonly _priority: readonly eGuidanceMode[];
     private readonly _geometry: SeekerGeometry;
+    private readonly _axis_rad: number;
+    private readonly _canSearch: boolean;
     private _acquired: boolean;
     private _mode: eGuidanceMode | null;
     private _target: number | null;
@@ -60,13 +68,18 @@ export class Seeker extends TorpedoComponent
     private _repeater: number | null;
 
     public constructor(model: TorpedoBlueprint, state: Readonly<Pick<RoundState,
-        'mode' | 'homing' | 'seekerAcquired' | 'lastSource' | 'virtualHoming' | 'virtualSourceId'>>)
+        'mode' | 'homing' | 'seekerAcquired' | 'lastSource' | 'virtualHoming' | 'virtualSourceId' | 'aim' | 'seekerAxis_rad'>>)
     {
         super(eTorpedoComponent.Seeker);
         this._model = model;
         this._priority = GuidanceFit.Modes(model);
         if (!this._priority.length || !model.seekerGeometry) throw new Error('Empty seeker package');
         this._geometry = model.seekerGeometry;
+        // Older snapshots have only the last available direction.
+        const axis = state.seekerAxis_rad ?? state.aim.bearing?.Angle_rad;
+        if (axis === undefined || !Number.isFinite(axis)) throw new RangeError('Invalid seeker axis');
+        this._axis_rad = wrapAngle(axis);
+        this._canSearch = GuidanceFit.PassiveSearch(model) || !!model.seeker.active;
         this._acquired = SeekerContact.HasTarget(state) || (state.seekerAcquired ?? state.lastSource === eFixSource.Receiver);
         this._mode = state.mode;
         this._target = state.homing;
@@ -75,6 +88,7 @@ export class Seeker extends TorpedoComponent
     }
 
     public get Enabled(): boolean { return !this.Failed; }
+    public get Axis_rad(): number { return this._axis_rad; }
     public get Acquired(): boolean { return this._acquired; }
     public get State(): eGuidanceState
     {
@@ -96,8 +110,8 @@ export class Seeker extends TorpedoComponent
     }
 
     /** Try the entire fitted order again after a fallback. A prediction cannot refresh the fix clock. */
-    public Sample(round: Receiver & Pick<RoundState, 'launchVelocity' | 'deltaVLeft' | 'aim'>, scene: ReceiverScene,
-        shipAngle: number | undefined, time: number, dt: number): ReceiverObservation | null
+    public Sample(round: Receiver & Pick<RoundState, 'completedAt' | 'launchVelocity' | 'deltaVLeft' | 'aim'>, scene: ReceiverScene,
+        time: number, dt: number): ReceiverObservation | null
     {
         if (this.Failed) return null;
         const prior = round.aim.bearing;
@@ -106,31 +120,28 @@ export class Seeker extends TorpedoComponent
         const previousMode = this._mode;
         const elapsed = time - round.aim.time;
         const consecutive = previousTarget !== null && elapsed > 0 && SameTime(elapsed, dt);
-        const maxSlew = this._geometry.trackingRate_deg_s * RadiansPerDegree * dt;
-        const slew = consecutive && prior.Rate_rad_s !== null
-            ? Math.max(-maxSlew, Math.min(maxSlew, prior.Rate_rad_s * dt)) : 0;
-        const center = previousTarget === null && shipAngle !== undefined ? shipAngle : wrapAngle(prior.Angle_rad + slew);
-        // Take one window for every channel before clearing the last local association.
-        const halfAngle = this.State === eGuidanceState.Memory ? this._geometry.gimbalLimit_deg : this._geometry.fov_deg;
         this._target = null;
         this._echo = null;
         this._repeater = null;
 
-        // A fitted command midcourse can cue the search without illuminating the target.
-        if (shipAngle !== undefined && this._model.midcourse?.mode === eGuidanceMode.Command)
-        {
-            this._mode = eGuidanceMode.Command;
-            return null;
-        }
-
         // Include every local path, including jammers and repeaters. A ship may have a different horizon.
         const bodies = scene.bodies;
-        const local = bodies?.length ? { ...scene, signatures: scene.signatures.filter(body =>
-            !shadowed(bodies, round.pos, body.pos, body.id)) } : scene;
+        const signatures = bodies?.length ? scene.signatures.filter(body =>
+            !shadowed(bodies, round.pos, body.pos, body.id)) : scene.signatures;
+        const { fov_deg: field, gimbalLimit_deg: limit } = this._geometry;
+        const candidates = signatures.filter(body => this.Candidate(round, body)
+            && inView(limit, round.pos, this._axis_rad, body.pos));
+        const local: LocalScene = { ...scene, signatures, candidates };
+        const release = round.completedAt === undefined && !this._acquired;
+        const search = !release && previousTarget === null && this._canSearch;
+        const center = release || search ? this._axis_rad
+            : this.FieldCenter(round, local, previousTarget, previousMode, prior.Angle_rad);
+        const halfAngle = search ? limit : field;
+
         for (const mode of this._priority)
         {
             // A weak return under assigned illumination cannot turn on the backup transmitter.
-            if (mode === eGuidanceMode.Active && local.beam && this._model.seeker.semiActive) continue;
+            if (!this.Listening(mode, local)) continue;
             this._mode = mode;
             const target = this.Acquire(round, local, mode, center, halfAngle);
             if (!target) continue;
@@ -160,8 +171,25 @@ export class Seeker extends TorpedoComponent
         return null;
     }
 
+    private Listening(mode: eGuidanceMode, scene: ReceiverScene): boolean
+    {
+        return !(mode === eGuidanceMode.Active && scene.beam && this._model.seeker.semiActive);
+    }
+
+    /** A held signal moves the field. A silent source cannot point the head at a neighbour. */
+    private FieldCenter(round: Receiver, scene: LocalScene, previous: number | null, mode: eGuidanceMode | null,
+        prior: number): number
+    {
+        if (previous === null || mode === null || !this.Listening(mode, scene)) return prior;
+        const source = scene.candidates.find(body => body.id === previous);
+        if (!source) return prior;
+        const angle = angleOf(sub(source.pos, round.pos));
+        const signal = this.Acquire(round, { ...scene, candidates: [source] }, mode, angle, this._geometry.fov_deg);
+        return signal ? angle : prior;
+    }
+
     /** Evaluate one fitted channel without changing acquisition history. */
-    private Acquire(round: Receiver, scene: ReceiverScene, mode: eGuidanceMode, center: number,
+    private Acquire(round: Receiver, scene: LocalScene, mode: eGuidanceMode, center: number,
         halfAngle: number): ISignature | null
     {
         if (mode === eGuidanceMode.Infrared) return this.Infrared(round, scene, center, halfAngle);
@@ -169,14 +197,14 @@ export class Seeker extends TorpedoComponent
         return this.Radar(round, scene, mode, center, halfAngle);
     }
 
-    private Infrared(round: Receiver, scene: ReceiverScene, center: number, halfAngle: number): ISignature | null
+    private Infrared(round: Receiver, scene: LocalScene, center: number, halfAngle: number): ISignature | null
     {
         const sensor = this._model.seeker.infrared;
         let best: ISignature | null = null;
         let bestHeat = 0;
-        for (const body of scene.signatures)
+        for (const body of scene.candidates)
         {
-            if (!this.Candidate(round, body) || body.ir <= 0 || !inView(halfAngle, round.pos, center, body.pos)) continue;
+            if (body.ir <= 0 || !inView(halfAngle, round.pos, center, body.pos)) continue;
             const distance = this.Range(round, body);
             if (distance === 0) continue;
             const range = Math.max(1, distance);
@@ -189,14 +217,14 @@ export class Seeker extends TorpedoComponent
         return best;
     }
 
-    private Radio(round: Receiver, scene: ReceiverScene, center: number, halfAngle: number): ISignature | null
+    private Radio(round: Receiver, scene: LocalScene, center: number, halfAngle: number): ISignature | null
     {
         const sensor = this._model.seeker.antiRadiation!;
         let best: ISignature | null = null;
         let bestPower = 0;
-        for (const body of scene.signatures)
+        for (const body of scene.candidates)
         {
-            if (!this.Candidate(round, body) || !inView(halfAngle, round.pos, center, body.pos)) continue;
+            if (!inView(halfAngle, round.pos, center, body.pos)) continue;
             const loud = antiRadiationMargin(sensor, body, round.id, round.pos);
             if (loud < 1 || loud <= bestPower) continue;
             const offset = sub(body.pos, round.pos);
@@ -207,7 +235,7 @@ export class Seeker extends TorpedoComponent
         return best;
     }
 
-    private Radar(round: Receiver, scene: ReceiverScene, mode: eGuidanceMode, center: number,
+    private Radar(round: Receiver, scene: LocalScene, mode: eGuidanceMode, center: number,
         halfAngle: number): ISignature | null
     {
         const beam = mode === eGuidanceMode.SemiActive ? scene.beam : null;
@@ -233,9 +261,8 @@ export class Seeker extends TorpedoComponent
         const radarEirp = this.RadarEirp(mode, beam);
         let best: ISignature | null = null;
         let score = 0;
-        for (const body of scene.signatures)
+        for (const body of scene.candidates)
         {
-            if (!this.Candidate(round, body)) continue;
             if (beam && body.id !== beam.illuminated && body.kind !== eObjectKind.Chaff) continue;
             if (beam && scene.bodies?.length && shadowed(scene.bodies, beam.from, body.pos, body.id)) continue;
             if (beam && Math.abs(wrapAngle(angleOf(sub(body.pos, beam.from)) - beam.bearing)) > beam.halfWidth) continue;

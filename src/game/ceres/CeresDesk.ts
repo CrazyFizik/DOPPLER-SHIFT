@@ -9,6 +9,7 @@ import { eService, eSide } from '../../sim/ship/enums';
 import { needsRepair } from '../../sim/ship/damage';
 import type { SectorRun } from '../sector';
 import { eMissionStatus } from '../enums';
+import { Passage } from './Passage';
 import type { Assignment, DutyOffer } from './Assignment';
 import type { CeresFleet } from './CeresFleet';
 import type { CeresMarket } from './CeresMarket';
@@ -196,7 +197,10 @@ export class CeresDesk
                 const strength = known ? ShipRating.Design(known)
                     : !lost && body.rank ? CERES.observedStrength * Math.sqrt(RANK_VALUE[body.rank] / 2)
                         : CERES.observedStrength;
-                staff.Sighting(signal.Id, ship.id, body.track, body.pos, strength, body.time, lost, ship.identity.pennant);
+                staff.Sighting(signal.Id, ship.id, body.track, body.pos, strength, body.time, lost, {
+                    Call: ship.identity.pennant, Error: lost ? 0 : body.uncertainty,
+                    Cruise_kms: known ? Passage.Ceiling(known) : Passage.Unidentified_kms,
+                });
                 if (!lost && body.time >= order.Issued)
                 {
                     order.Fix(ship.helm.s.pos, body.pos);

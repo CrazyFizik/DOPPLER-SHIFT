@@ -67,7 +67,7 @@ button:disabled {
   cursor: default;
 }
 
-button:is([aria-pressed="true"], [aria-pressed="mixed"]) {
+button[aria-pressed="true"] {
   border-color: var(--bright);
   color: var(--ground);
   background: var(--bright);
@@ -82,7 +82,7 @@ button kbd {
 
 button kbd::before { content: '['; }
 button kbd::after { content: ']'; }
-button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd { color: var(--ground); }
+button[aria-pressed="true"] kbd { color: var(--ground); }
 
 /* ---- dialogs ---- */
 .flight-options button {

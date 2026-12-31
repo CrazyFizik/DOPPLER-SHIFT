@@ -20,7 +20,7 @@ type SavedFix = Readonly<Pick<RoundState, 'aim' | 'guidanceState' | 'held' | 'la
     | 'terminalBearing_rad' | 'completedAt' | 'homing' | 'virtualHoming' | 'passed' | 'rangedAt' | 'rangeHeld' | 'mode'>>;
 type Flight = Readonly<Pick<RoundState, 'pos' | 'vel' | 'launchVelocity' | 'deltaVLeft' | 'armed' | 'mode'
     | 'homing' | 'virtualHoming' | 'passed' | 'aim'>>;
-type GuidanceModel = Pick<TorpedoBlueprint, 'law' | 'navigationConstant' | 'link' | 'midcourse' | 'motor' | 'fuse'>;
+type GuidanceModel = Pick<TorpedoBlueprint, 'law' | 'navigationConstant' | 'link' | 'motor' | 'fuse'>;
 
 /** The computer steers from the last accepted fix. Receiving an update and using it are separate events. */
 export class GuidanceComputer extends TorpedoComponent
@@ -147,22 +147,16 @@ export class GuidanceComputer extends TorpedoComponent
         if (this._lastSource === source) this.LoseSupport();
     }
 
-    /** A different ship track cannot inherit the old track's acceleration history. */
-    public Reassign(): void
-    {
-        this.Disconnect(eFixSource.Ship);
-    }
-
     /** Between sensor looks the ship may project a maintained track. A replay cannot restore a lost one. */
     public Accepts(packet: GuidanceUpdate): boolean
     {
-        if (this._state === eGuidanceState.Waiting || (this._state === eGuidanceState.Memory && packet.angle !== undefined))
+        if (this._state === eGuidanceState.Waiting)
             return packet.observedAt > this._sourceTime;
         return !this.Held || packet.observedAt > this._sourceTime
             || packet.observedAt === this._sourceTime && this._lastSource === eFixSource.Ship;
     }
 
-    /** Commit at most one fix per boundary. A local observation has priority over ship support. */
+    /** Accept one observation from the fitted seeker or the command receiver. */
     public Update(local: ReceiverObservation | null, packet: GuidanceUpdate | null, time: number, dt: number): void
     {
         if (this.Failed) return;
@@ -180,17 +174,11 @@ export class GuidanceComputer extends TorpedoComponent
             return;
         }
         const elapsed = packet.observedAt - this._sourceTime;
-        if (packet.angle !== undefined)
-            this._aim = TargetEstimate.Direction(packet.angle, time);
-        else
-        {
-            // Only the command link can supply a point between independent observations.
-            const previous = this._state === eGuidanceState.Track && this._lastSource === eFixSource.Ship
-                && !this._aim.bearing ? this._aim : null;
-            this._aim = GuidanceComputer.CopyPoint(this._guidance.Observe(previous, packet, time, dt, elapsed));
-            this._rangedAt = packet.rangedAt;
-            this._rangeHeld = packet.rangeHeld;
-        }
+        const previous = this._state === eGuidanceState.Track && this._lastSource === eFixSource.Ship
+            && !this._aim.bearing ? this._aim : null;
+        this._aim = GuidanceComputer.CopyPoint(this._guidance.Observe(previous, packet, time, dt, elapsed));
+        this._rangedAt = packet.rangedAt;
+        this._rangeHeld = packet.rangeHeld;
         if (!this.Held || elapsed > 0) this._state = eGuidanceState.Track;
         this._sourceTime = packet.observedAt;
         this._lastSource = eFixSource.Ship;

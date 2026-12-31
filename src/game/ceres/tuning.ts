@@ -37,8 +37,6 @@ export const CERES = {
     maxWait: 7_200,
     crossingGrace: 7_200,
     threatLife: 28_800,
-    /** Fleet reports drawn on a chart at a time, the newest ones. */
-    chartedReports: 5,
     minimumTenure: 10_800,
     response: 43_200,
     rise: 5 * 86_400,
@@ -81,6 +79,7 @@ export const CERES = {
     coverageLife: 86_400,
     offensiveThreshold: 0.18,
     observedStrength: 95,
+    /** A ship calls the same enemy again no sooner than after this time, s. */
     reportInterval: 300,
     lowReserve: 0.32,
     minReserve: 0.12,

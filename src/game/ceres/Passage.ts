@@ -4,12 +4,16 @@ import { Signature } from '../../sim/sensors/signals/Signature';
 import { RadarEquation } from '../../sim/sensors/radar/RadarEquation';
 import { Detection } from '../../sim/sensors/signals/Detection';
 import { Waveform } from '../../sim/sensors/Waveform';
+import { CmsTuning } from '../../sim/sensors/units/CmsTuning';
 import { CERES } from './tuning';
 
 /** Fleet planning estimates. The M8 helm still flies the actual journey. */
 export class Passage
 {
     private constructor() {}
+
+    /** The same for a ship nobody has identified: the thrust that the CMS allows it, one g, over the same distance. */
+    public static readonly Unidentified_kms = viewSpeedLimit(CmsTuning.Acceleration_kms2, CRUISE_DISTANCE_km);
 
     private static Acceleration(bp: ShipBlueprint): number
     {

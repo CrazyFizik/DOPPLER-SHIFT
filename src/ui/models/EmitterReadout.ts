@@ -1,4 +1,3 @@
-import { eFireControlMode } from '../../sim/sensors/enums';
 import { RadarControls } from '../../sim/sensors/units/RadarControls';
 import type { ShipView } from '../../sim/ship/view';
 import { ContactReadout } from '../ContactReadout';
@@ -10,21 +9,14 @@ export class EmitterReadout
 {
     private constructor() {}
 
-    /**
-     * One key drives both radars. It shows the lock when there is one, else what transmits. Amber: only one of the
-     * two answers, or fire control has given up on its target.
-     */
+    /** One key drives both radars: green on, dark off, red broken. What they hold stands on the card of the target. */
     public static Radar(view: ShipView): IKeyState
     {
         const radar = view.radar;
         const fails = !radar.available && !radar.fireControlAvailable;
-        const mixed = radar.on !== radar.fireControlOn;
-        return {
-            Enabled: !view.shipStatus.destroyed && (!fails || radar.on || radar.fireControlOn),
-            Lit: mixed ? 'mixed' : radar.on,
-            Lamp: !view.cmsAvailable || fails ? eKeyLamp.Fail : mixed || EmitterReadout.NoAcquisition(view) ? eKeyLamp.Busy : null,
-            State: EmitterReadout.RadarWord(view),
-        };
+        const on = radar.on || radar.fireControlOn;
+        return { Enabled: !view.shipStatus.destroyed && (!fails || on), Lit: on, Lamp: !view.cmsAvailable || fails ? eKeyLamp.Fail : null,
+            State: fails ? 'OFFLINE' : on ? 'ON' : 'OFF' };
     }
 
     public static MovingTargets(view: ShipView): IKeyState
@@ -79,35 +71,9 @@ export class EmitterReadout
         return view.radar.on ? `${frame < 10 ? frame.toFixed(1) : Math.round(frame)} S` : 'OFF';
     }
 
-    private static NoAcquisition(view: ShipView): boolean
-    {
-        return view.lock !== null && view.radar.fireControlOn && view.radar.acquisitionFailed === true;
-    }
-
     private static SearchKey(view: ShipView): Pick<IKeyState, 'Enabled' | 'Lit' | 'Lamp'>
     {
         const out = !view.radar.available;
         return { Enabled: !view.shipStatus.destroyed && !out, Lit: null, Lamp: out ? eKeyLamp.Fail : null };
-    }
-
-    private static RadarWord(view: ShipView): string
-    {
-        const radar = view.radar;
-        const search = !radar.available ? 'OFFLINE' : radar.on ? 'SEARCH' : 'OFF';
-        if (!view.cmsAvailable)
-        {
-            const beam = radar.fireControlMode === eFireControlMode.Fixed;
-            if (beam) return radar.on ? 'TX BOTH' : 'TX FCR';
-            return radar.on ? 'TX NSR' : radar.fireControlOn ? 'FC STBY' : search;
-        }
-        if (!radar.available && !radar.fireControlAvailable) return search;
-        // The number of the locked track is on the TARGET card.
-        if (radar.fireControlOn && view.lock !== null)
-        {
-            if (EmitterReadout.NoAcquisition(view)) return 'NO ACQ';
-            return !radar.fireControlAvailable ? 'OFFLINE' : radar.fireControlMode ?? (radar.illuminating ? 'ILLUM' : 'TRACK');
-        }
-        if (radar.fireControlOn && !radar.on) return 'FC STBY';
-        return radar.on && !radar.fireControlOn ? 'NSR ON' : search;
     }
 }

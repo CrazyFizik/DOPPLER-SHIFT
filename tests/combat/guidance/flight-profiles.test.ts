@@ -54,11 +54,11 @@ for (const dt of [1, 1 / 60])
         expect(clear.NavigationPhase).toBe(eNavigationPhase.Terminal);
         expect(clear.ThrustPhase).toBe(eThrustPhase.Boost);
         expect(clear.LastSource).toBe(eFixSource.Receiver);
-        step(clear, 3 * dt, dt, { ...quiet, update: { ownerId: 1, roundId: 11, trackNumber: 3,
-            angle: 0, time: 3 * dt, observedAt: 3 * dt } });
+        step(clear, 3 * dt, dt);
         expect(clear.SeekerState).toBe(eGuidanceState.Memory);
-        expect(clear.GuidanceState).toBe(eGuidanceState.Track);
-        expect(clear.LastSource).toBe(eFixSource.Ship);
+        expect(clear.GuidanceState).toBe(eGuidanceState.Memory);
+        expect(clear.LastSource).toBe(eFixSource.Receiver);
+        expect(clear.LastShipUpdate).toBeNull();
         expect(clear.NavigationPhase).toBe(eNavigationPhase.Terminal);
         expect(clear.ThrustPhase).toBe(eThrustPhase.Sprint);
         expect(clear.armed).toBe(true);
@@ -111,7 +111,7 @@ for (const dt of [1, 1 / 60])
         }
     });
 
-    test('loss holds the last terminal direction even through a new ship cue and a clipped last tick, dt ' + dt, () =>
+    test('loss holds the last terminal direction through restore and a clipped last tick, dt ' + dt, () =>
     {
         const spec = TORPEDOES.dual;
         const tick = spec.motor.accel_kms2 * dt;
@@ -123,9 +123,9 @@ for (const dt of [1, 1 / 60])
         step(round, 0, dt, { ...quiet, signatures: [at(2, spec.fuse.proximity_km + speed * dt, 0)] });
         expect(round.NavigationPhase).toBe(eNavigationPhase.Terminal);
         expect(round.deltaVLeft).toBe(left);
-        step(round, dt, dt, { ...quiet, update: { ownerId: 1, roundId: 11, trackNumber: 3,
-            angle: Math.PI / 2, time: dt, observedAt: dt } });
-        expect(round.LastSource).toBe(eFixSource.Ship);
+        step(round, dt, dt);
+        expect(round.LastSource).toBe(eFixSource.Receiver);
+        expect(round.GuidanceState).toBe(eGuidanceState.Memory);
         const copy = Torpedo.Restore(structuredClone(round.Snapshot()));
         for (const current of [round, copy])
         {

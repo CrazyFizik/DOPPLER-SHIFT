@@ -10,7 +10,7 @@
     "approachFraction": 0.5,
     "seeker": "radar",
     "channels": ["semiActive"],
-    "link": "illumination",
+    "link": "",
     "rcs": 2,
     "ir": 0.6
   },
@@ -25,7 +25,7 @@
     "approachFraction": 0.5,
     "seeker": "radar",
     "channels": ["semiActive", "active"],
-    "link": "illumination",
+    "link": "",
     "rcs": 2,
     "ir": 0.6
   },

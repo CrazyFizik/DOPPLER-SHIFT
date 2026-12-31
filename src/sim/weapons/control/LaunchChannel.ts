@@ -66,9 +66,7 @@ export class LaunchChannel
         const eligible = GuidanceFit.PassiveSearch(model)
             || (GuidanceFit.CommandOnly(model) ? !LaunchChannel.IsLost(track) : LaunchChannel.Confirmed(track));
         const illumination = GuidanceFit.RequiresIllumination(model);
-        // A later handover needs a placed point even if the fitted law accepts a direction.
-        const handover = model.link?.mode === eGuidanceMode.Command && !!model.midcourse;
-        const needsPosition = illumination || handover || GuidanceFit.ComputerNeedsPosition(model);
+        const needsPosition = illumination || GuidanceFit.ComputerNeedsPosition(model);
         let reason = eLaunchReason.Ready;
         if (!LaunchChannel.CanDesignate(track) || !eligible) reason = eLaunchReason.NoContact;
         else if (!cms) reason = eLaunchReason.NoCommand;

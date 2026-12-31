@@ -19,8 +19,8 @@ export interface IKeySpec
 export interface IKeyState
 {
     readonly Enabled: boolean;
-    /** `mixed`: one of the two units behind the key is on. `null`: the key has no on and off. */
-    readonly Lit: boolean | 'mixed' | null;
+    /** `null`: the key has no on and off. */
+    readonly Lit: boolean | null;
     readonly Lamp: eKeyLamp | null;
     readonly State?: string;
 }

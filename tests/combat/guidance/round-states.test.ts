@@ -30,7 +30,6 @@ function packet(round: Torpedo, time: number, observedAt = time, speed = 0): Rou
 {
     const address = { ownerId: round.ownerId, roundId: round.id, trackNumber: round.trackNumber,
         trackReference: round.trackReference, time, observedAt };
-    if (round.type === 'sarh' || round.type === 'dual') return { ...quiet, update: { ...address, angle: 0 } };
     return { ...quiet, update: { ...address, pos: { x: 5000, y: 0 }, vel: { x: 0, y: speed }, rangedAt: observedAt, rangeHeld: true } };
 }
 
@@ -171,32 +170,29 @@ for (const dt of [1, 1 / 60])
         expect(copy.Outcome).toBeNull();
     });
 
-    test('the ship can support a searching receiver or a command round across scheduled samples, dt ' + dt, () =>
+    test('the ship supports a command round across scheduled samples, dt ' + dt, () =>
     {
-        for (const type of ['cmd', 'sarh'] as const)
-        {
-            const round = launch(type);
-            step(round, 0, dt, packet(round, 0));
-            expect(round.GuidanceState).toBe(eGuidanceState.Track);
-            expect(round.seekerOn).toBe(type === 'sarh');
-            expect(round.HasSeeker).toBe(type === 'sarh');
-            step(round, dt, dt, packet(round, dt, 0));
-            expect(round.SourceTime).toBe(0);
-            expect(round.LastShipUpdate).toBe(dt);
-            expect(round.GuidanceState).toBe(eGuidanceState.Track);
-            expect(round.aim.acceleration).toBeUndefined();
-            step(round, 2 * dt, dt);
-            expect(round.GuidanceState).toBe(eGuidanceState.Memory);
-            step(round, 3 * dt, dt, packet(round, 3 * dt, 0));
-            expect(round.GuidanceState).toBe(eGuidanceState.Memory);
-            step(round, 4 * dt, dt, packet(round, 4 * dt));
-            expect(round.GuidanceState).toBe(eGuidanceState.Track);
-            expect(round.SourceTime).toBe(4 * dt);
-            expect(round.aim.acceleration).toBeUndefined();
-            step(round, 5 * dt, dt, packet(round, 5 * dt, dt));
-            expect(round.SourceTime).toBe(4 * dt);
-            expect(round.GuidanceState).toBe(eGuidanceState.Memory);
-        }
+        const round = launch('cmd');
+        step(round, 0, dt, packet(round, 0));
+        expect(round.GuidanceState).toBe(eGuidanceState.Track);
+        expect(round.seekerOn).toBe(false);
+        expect(round.HasSeeker).toBe(false);
+        step(round, dt, dt, packet(round, dt, 0));
+        expect(round.SourceTime).toBe(0);
+        expect(round.LastShipUpdate).toBe(dt);
+        expect(round.GuidanceState).toBe(eGuidanceState.Track);
+        expect(round.aim.acceleration).toBeUndefined();
+        step(round, 2 * dt, dt);
+        expect(round.GuidanceState).toBe(eGuidanceState.Memory);
+        step(round, 3 * dt, dt, packet(round, 3 * dt, 0));
+        expect(round.GuidanceState).toBe(eGuidanceState.Memory);
+        step(round, 4 * dt, dt, packet(round, 4 * dt));
+        expect(round.GuidanceState).toBe(eGuidanceState.Track);
+        expect(round.SourceTime).toBe(4 * dt);
+        expect(round.aim.acceleration).toBeUndefined();
+        step(round, 5 * dt, dt, packet(round, 5 * dt, dt));
+        expect(round.SourceTime).toBe(4 * dt);
+        expect(round.GuidanceState).toBe(eGuidanceState.Memory);
     });
 
     test('APN uses the ship observation interval while the link keeps projecting, dt ' + dt, ({ onTestFinished }) =>
@@ -233,7 +229,8 @@ for (const dt of [1, 1 / 60])
         step(round, 0, dt, packet(round, 0));
         step(round, dt, dt, packet(round, dt, dt, dt));
         expect(round.aim.bearing?.Rate_rad_s).toBeNull();
-        round.FollowEcho(round.ownerId, { From: { number: 11, reference: 21 }, To: { number: 12, reference: 22 } });
+        expect(round.LastShipUpdate).toBeNull();
+        expect(round.LastSource).toBe(eFixSource.Cue);
         step(round, 2 * dt, dt, packet(round, 2 * dt, 2 * dt, -1));
         expect(round.aim.acceleration).toBeUndefined();
         step(round, 3 * dt, dt, { ...radar(2, 2), update: packet(round, 3 * dt).update });
@@ -347,37 +344,40 @@ test('predictions leave the observation clock untouched and memory uses the laun
 
 for (const dt of [1, 1 / 60])
 {
-    test('a SARH with a failed head retains the beam-fed ship channel across a restore, dt ' + dt, () =>
+    test.each(['sarh', 'dual'] as const)('%s cannot use a ship packet after losing its head, dt ' + dt, type =>
     {
-        const blind = Torpedo.Restore({ ...launch('sarh').Snapshot(), FailedComponents: [eTorpedoComponent.Seeker] });
-        step(blind, dt, dt, packet(blind, dt));
-        expect(blind.GuidanceState).toBe(eGuidanceState.Track);
-        expect(blind.mode).toBe(eGuidanceMode.SemiActive);
-        expect(blind.NeedsBeam).toBe(false);
-        const copy = Torpedo.Restore(blind.Snapshot());
-        expect(RoundReadout.Capture(copy)).toEqual(RoundReadout.Capture(blind));
-        expect(RoundReadout.Capture(copy).needsIllumination).toBe(true);
-        for (const round of [copy, blind])
+        const radar = { ...quiet, signatures: [at(2, 400, 0, { rcs: 1024 })],
+            beam: { from: zero, bearing: 0, halfWidth: 0.1, illuminated: 2,
+                transmitter: RadarBlueprints.FireControl.fcr200Ku, effectiveness: 1 } };
+        const live = launch(type);
+        step(live, 0, dt, radar);
+        expect(live.homing).toBe(2);
+        expect(RoundReadout.Capture(live).needsIllumination).toBe(true);
+        const blind = Torpedo.Restore({ ...live.Snapshot(), FailedComponents: [eTorpedoComponent.Seeker] });
+        const copy = Torpedo.Restore(structuredClone(blind.Snapshot()));
+        for (const round of [blind, copy])
         {
-            step(round, 2 * dt, dt);
+            step(round, dt, dt, { ...radar, update: packet(round, dt).update });
             expect(round.GuidanceState).toBe(eGuidanceState.Memory);
             expect(round.mode).toBeNull();
-            step(round, 3 * dt, dt, packet(round, 3 * dt));
-            expect(round.GuidanceState).toBe(eGuidanceState.Track);
-            expect(round.seekerOn).toBe(false);
+            expect(round.homing).toBeNull();
+            expect(round.Linked || round.NeedsBeam || round.seekerOn).toBe(false);
+            expect(round.LastShipUpdate).toBeNull();
+            expect(round.SourceTime).toBe(0);
+            expect(round.LastSource).toBe(eFixSource.Receiver);
+            expect(RoundReadout.Capture(round).needsIllumination).toBe(false);
         }
         expect(copy.Snapshot()).toEqual(blind.Snapshot());
     });
 
-    test('a beam is useful while one guidance path and the computer still work, dt ' + dt, () =>
+    test('a beam is useful only while the seeker and computer still work, dt ' + dt, () =>
     {
-        const { Computer, Link, Seeker } = eTorpedoComponent;
-        for (const faults of [[Seeker], [Link], [Link, Seeker], [Computer]])
+        const { Computer, Seeker } = eTorpedoComponent;
+        for (const faults of [[], [Seeker], [Computer], [Computer, Seeker]])
         {
             const round = Torpedo.Restore({ ...launch('sarh').Snapshot(), FailedComponents: faults });
-            step(round, dt, dt, packet(round, dt));
-            const usable = !faults.includes(Computer) && faults.length === 1;
-            expect(RoundReadout.Capture(round).needsIllumination).toBe(usable);
+            step(round, dt, dt);
+            expect(RoundReadout.Capture(round).needsIllumination).toBe(faults.length === 0);
         }
     });
 }

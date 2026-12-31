@@ -22,7 +22,7 @@ export class EmitterPanel implements IPanel<ShipView>
         const { drfmActive_s: active, drfmReload_s: reload } = KESTREL_BLUEPRINT.ew;
         this.Box = PanelBox.Create('sensors', 'EW/ECM').Box;
         this._radar = Key.Create({ Id: 'hud-radar-button', Shortcut: 'r', Label: 'RADAR', State: true,
-            Tip: 'Toggle both radars. NSR ON means only the search radar is on. Fire control locks the selected ranged track. Transmitting reveals you to listening ships.' });
+            Tip: 'Toggle the search and the fire-control radar. Fire control locks the selected ranged track. Transmitting reveals you to listening ships.' });
         this._mti = Key.Create({ Id: 'hud-mti', Shortcut: 'n', Label: 'MTI', State: true, Tip: 'Toggle moving-target filtering of clutter' });
         this._transponder = Key.Create({ Id: 'hud-xpdr-button', Shortcut: 'x', Label: 'XPDR', State: true, Tip: 'Toggle your transponder reply to IFF interrogations' });
         this._jammer = Key.Create({ Id: 'hud-jam-button', Shortcut: 'j', Label: 'JAM', State: true, Tip: 'Toggle noise jamming' });

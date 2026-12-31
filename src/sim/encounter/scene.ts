@@ -392,9 +392,7 @@ export function sense(encounter: Encounter, nextTime: number, time: number, dt: 
       },
       CallContacts: () => callContacts(encounter.combatReports, ship, own.pos, time),
     };
-    const transfer = ship.Sense(context, time, dt);
-    // Only a transfer during sensing can carry a semi-active round to a new lifetime.
-    if (transfer) for (const torpedo of encounter.torpedoes) torpedo.FollowEcho(ship.id, transfer);
+    ship.Sense(context, time, dt);
   }
 }
 

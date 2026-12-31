@@ -16,16 +16,18 @@ export interface SeekerReceiver
     readonly losses_dB: number;
 }
 
-/** One head points all its channels. Both angles are half-angles about the cue. */
+/** The channels share a narrow tracking field inside a sector fixed at release. */
 export interface SeekerGeometry
 {
+    /** Half-angle around the current look direction. */
     readonly fov_deg: number;
+    /** Maximum pointing angle to either side of the release axis. */
     readonly gimbalLimit_deg: number;
-    /** Limit on boresight prediction from the last measured angular rate. */
+    /** Catalogue value reserved for a rate-limited mount. */
     readonly trackingRate_deg_s: number;
 }
 
-/** The reflection of the launcher's LOCK on its own receiver. */
+/** The head measures the reflected energy from the launcher’s fire-control radar. */
 export type SemiActiveSeeker = SeekerReceiver;
 
 /** Its own radar: transmitter, dwell and receiver. */
@@ -85,13 +87,12 @@ export interface TorpedoBlueprint
     readonly seeker: SeekerComponents;
     readonly seekerGeometry: SeekerGeometry | null;
     readonly seekerMass_kg: number;
-    readonly link: { readonly mass_kg: number; readonly mode: eGuidanceMode.SemiActive | eGuidanceMode.Command } | null;
+    /** The command receiver occupies the same slot as a local seeker. */
+    readonly link: { readonly mass_kg: number; readonly mode: eGuidanceMode.Command } | null;
     readonly structure_kg: number;
     readonly computer_kg: number;
     readonly battery_kg: number;
     readonly tank: { readonly propellant_kg: number; readonly shell_kg: number };
-    /** Ship support available while the local receiver searches. */
-    readonly midcourse?: { readonly mode: eGuidanceMode.SemiActive | eGuidanceMode.Command };
     readonly motor: {
         readonly mass_kg: number;
         readonly thrustToWeight: number;

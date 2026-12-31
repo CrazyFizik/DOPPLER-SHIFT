@@ -10,6 +10,7 @@ import { drawReceiverWarning, drawRwrBearings } from './render/receiverWarning';
 import { drawDistress } from './render/distress';
 import { canPursue, pickBase, pickContact, radarSelectionOrder, salvoOrder, tubeOrder, visibleSelection, weaponControls, type ContactSelection } from './game/contactSelection';
 import { roundInbound } from './game/bridgeWarnings';
+import { FleetPicture } from './game/FleetPicture';
 import { ShotWorth } from './game/ShotWorth';
 import { drawSectorChart } from './render/sectorChart';
 import { drawCursorPreview, drawPlot } from './render/plot';
@@ -17,7 +18,7 @@ import { drawPursuit } from './render/pursuit';
 import { TubeGlass } from './render/TubeGlass';
 import { drawGuideLines, drawMissionMarks } from './render/missionMarks';
 import { drawTruth } from './render/truth';
-import { FleetReports } from './render/FleetReports';
+import { FleetZones } from './render/FleetZones';
 import { drawServicePoints, drawTug } from './render/servicePoints';
 import { CONTACT_COLORS } from './render/tracks';
 import { flightTrackExtension } from './game/plotForecast';
@@ -74,6 +75,7 @@ const ctx = canvas.getContext('2d')!;
 const clock = createClock();
 const flightForecast = createFlightForecast();
 const targetForecast = new TargetForecast();
+const fleetPicture = new FleetPicture();
 // Each page load is a new run: the seed comes from the wall clock here, outside the simulation,
 // unless the address names one (?seed=N) to replay a run. SETTINGS and the loss screen show it.
 const seedParam = Number(new URLSearchParams(location.search).get('seed'));
@@ -428,6 +430,7 @@ function frame(now: number): void {
   radialDisplay.Update(view.tracks);
   if (!view.cmsAvailable) needsDesignation = true;
   bridgeView = view;
+  const fleetMarks = fleetPicture.Update(view, run.ceres.FleetReports, time);
   glass.Tears = HIT_EFFECTS.tear;
   glass.Folds = HIT_EFFECTS.tube;
   glass.Observe(view.power, now);
@@ -461,7 +464,7 @@ function frame(now: number): void {
         const services = servicePoints(run);
         drawServicePoints(ctx, cam, services, captions);
         drawTug(ctx, cam, bridgeTug, captions, selectedContact?.kind === 'tug');
-        FleetReports.Draw(ctx, cam, run.ceres.FleetReports, time, captions);
+        FleetZones.Draw(ctx, cam, fleetMarks, time, captions);
         const chase = pursuit();
         const editing = pursuitRange.Track !== null;
         const fix = view.tracks.find(t => editing ? t.number === pursuitRange.Track : chase?.Matches(t));

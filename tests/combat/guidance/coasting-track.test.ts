@@ -33,8 +33,7 @@ function marginalContact(transmitting: boolean, km = 10_000, target = SHIPS.pike
     if (!track) return null;
     const picture = player.PublishPicture(t);
     const row = picture.Resolve(track.number)!;
-    const packet = wcs.SupportFor(picture, { id: 1, ownerId: player.id, trackNumber: track.number, trackReference: track.reference, size, type: 'cmd' }, player.helm.s.pos);
-    if (packet?.angle !== undefined) throw Error('Expected a command packet');
+    const packet = wcs.SupportFor(picture, { id: 1, ownerId: player.id, trackNumber: track.number, trackReference: track.reference, size, type: 'cmd' });
     return { track, row, packet };
   }
   return Object.assign(next, { search: (on: boolean) => player.ApplyOrder({ kind: 'radar', on }) });
@@ -183,7 +182,7 @@ test.each([
       expect(onDeck.radialEstimated).toBe(true);
       expect(Math.sign(onDeck.radial)).toBe(t < crossing ? -1 : 1);
     }
-    expect(wcs.SupportFor(picture, { id: 1, ownerId: own.id, trackNumber: number, trackReference: reference, size, type: 'cmd' }, own.helm.s.pos)).toBeNull();
+    expect(wcs.SupportFor(picture, { id: 1, ownerId: own.id, trackNumber: number, trackReference: reference, size, type: 'cmd' })).toBeNull();
     x = row.pos!.x;
   }
   if (!observerMoves) expect(x).toBeLessThan(-40);

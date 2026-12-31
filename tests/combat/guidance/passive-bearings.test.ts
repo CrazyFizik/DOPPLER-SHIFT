@@ -141,11 +141,11 @@ test('flying through the old 20,000 km search limit cannot start a sprint, rever
 
 test('ARM declares MISS only when an actively tracked bearing sweeps behind without Δv to reverse, not on silence', () =>
 {
-    const initial = launch().Snapshot();
+    // The round moves east while its antenna points west, within the launch sector.
+    const initial = launch(Math.PI - 0.05).Snapshot();
     const rear = {
         ...initial, armed: true, vel: { x: 5, y: 0 }, launchVelocity: zero, deltaVLeft: 2,
         pos: { x: 500, y: 0 }, homing: 2,
-        aim: { time: 0, bearing: { Angle_rad: Math.PI - 0.05, Rate_rad_s: null } },
     };
     // Emitter silent -> Memory/Search (never MISS so autonomous reacquisition remains possible).
     const silent = Torpedo.Restore(rear);

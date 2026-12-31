@@ -154,13 +154,12 @@ export class CeresSector
             && !report.Lost && this._time - report.Time <= CERES.advisory).at(-1) ?? null;
     }
 
-    /** What other ships last reported over the net, one place for each contact of each ship. Our own reports are left out. */
+    /** What other ships last called about each enemy over the net, LOST included. Nothing comes while our own link is down. */
     public get FleetReports(): readonly Observation[]
     {
         if (!this.Connected) return [];
         const own = this._run.duel.player.id;
-        return this.Republic.Fixes(this._time).filter(report => report.Source !== own && report.Call !== '')
-            .slice(-CERES.chartedReports);
+        return this.Republic.Fixes(this._time).filter(report => report.Source !== own && report.Call !== '');
     }
 
     public get Sailings(): readonly Sailing[]

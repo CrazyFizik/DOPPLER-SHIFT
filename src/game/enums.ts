@@ -227,7 +227,7 @@ export enum eCaption
     Selected = 0,
     Task = 1,
     Service = 2,
-    /** An enemy another ship of ours reported. */
+    /** Enemies that only other ships hold. */
     Report = 3,
     Place = 4,
 }

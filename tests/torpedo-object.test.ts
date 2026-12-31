@@ -54,23 +54,14 @@ test('an invalid release or restored load cannot create a flying weapon', () => 
   expect(() => Torpedo.Restore({ ...valid, homing: 8, virtualHoming: 3, virtualSourceId: 4 })).toThrow();
 });
 
-test('an echo may move only the semi-active assignment of the same launcher', () => {
-  for (const type of ['sarh', 'dual', 'cmd', 'arm'] as const) {
-    const round = Torpedo.Launch(20, { ...launch(type), trackReference: 124 });
-    const transfer = { From: { number: 24, reference: 124 }, To: { number: 50, reference: 150 } };
-    round.FollowEcho(2, transfer);
-    round.FollowEcho(1, { ...transfer, From: { number: 12, reference: 124 } });
-    round.FollowEcho(1, { ...transfer, From: { number: 24, reference: 121 } });
-    expect(round.trackNumber).toBe(24);
-    round.FollowEcho(1, transfer);
-    expect(round.trackReference).toBe(type === 'sarh' || type === 'dual' ? 150 : 124);
-    round.FollowEcho(1, { From: transfer.To, To: { number: 50, reference: 1500 } });
-    expect(round.trackReference).toBe(type === 'sarh' || type === 'dual' ? 1500 : 124);
-    expect(round.trackNumber).toBe(type === 'sarh' || type === 'dual' ? 50 : 24);
-    const request = round.Request();
-    expect(request).not.toHaveProperty('homing');
-    expect(request).not.toHaveProperty('aim');
-  }
+test.each(['sarh', 'dual', 'cmd', 'arm'] as const)('%s keeps its launch address separate from local observations', type => {
+  const round = Torpedo.Launch(20, { ...launch(type), trackReference: 124 });
+  const request = round.Request();
+  expect(request).toMatchObject({ trackNumber: 24, trackReference: 124 });
+  expect(request).not.toHaveProperty('homing');
+  expect(request).not.toHaveProperty('aim');
+  expect(Object.isFrozen(request)).toBe(true);
+  expect(Torpedo.Restore(round.Snapshot()).Request()).toEqual(request);
 });
 
 test('a delayed packet for a previous contact on the same number is rejected in flight', () => {
@@ -81,8 +72,8 @@ test('a delayed packet for a previous contact on the same number is rejected in 
 });
 
 test('an interval boundary restores the computer, fitted motor and fuse without sharing mutable data', () => {
-  const a = Torpedo.Launch(3, launch());
-  a.Update(4, 1, { ...coast, update: { time: 4, angle: 0, observedAt: 3, roundId: a.id, ownerId: a.ownerId, trackNumber: a.trackNumber } }, empty, noDraw);
+  const a = Torpedo.Launch(3, { ...launch('cmd'), sourceTime: 3, rangedAt: 3 });
+  a.Update(4, 1, { ...coast, update: { ...point(a.aim), time: 4, rangedAt: 3, rangeHeld: true, observedAt: 3, roundId: a.id, ownerId: a.ownerId, trackNumber: a.trackNumber } }, empty, noDraw);
   a.AdvanceFlight(5, 1);
   expect(() => a.Snapshot()).toThrow();
   a.Update(5, 1, coast, empty, noDraw);

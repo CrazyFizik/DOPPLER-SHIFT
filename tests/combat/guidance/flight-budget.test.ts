@@ -22,7 +22,7 @@ function flight(type: TorpedoType, size: eTubeSize, range: number, speed: number
         pos: { x: 0, y: 0 }, vel: { x: speed, y: 0 },
         aim: type === 'cmd' ? { pos: { x: range, y: 0 }, vel: { x: 0, y: 0 }, time: 0 } : direction(),
         mode: type === 'arm' ? eGuidanceMode.AntiRadiation : type === 'cmd' ? eGuidanceMode.Command : eGuidanceMode.SemiActive,
-        seekerOn: !model.midcourse, homing: null, closest: null, armed: true, burning: false, launchVelocity: { x: speed, y: 0 }, deltaVLeft: model.motor.deltaV_kms,
+        seekerOn: !model.link, homing: null, closest: null, armed: true, burning: false, launchVelocity: { x: speed, y: 0 }, deltaVLeft: model.motor.deltaV_kms,
     };
 }
 

@@ -1,36 +1,27 @@
-import { fitTestRound } from '../../fixtures/roundFit';
 import { setFixtureEstimate } from '../../fixtures/sensors';
 import { expect, test } from 'vitest';
 import { SIM_DT } from '../../../src/sim/clock';
-import { stepEncounter } from '../../../src/sim/ship/encounter';
+import { encounterTime, stepEncounter } from '../../../src/sim/ship/encounter';
 import { applyOrder } from '../../../src/sim/ship/spaceShip';
 import { eGuidanceMode } from '../../../src/sim/weapons/enums';
 import { TORPEDOES } from '../../../src/sim/weapons/catalog/TorpedoCatalogue';
 import { SeekerContact } from '../../../src/sim/weapons/torpedo/SeekerContact';
 import { lockAt } from '../../fixtures/fireControl';
 
-
-
-test('a fitted datalink updates midcourse without FC and never produces an illumination warning', () => {
-  const restore = fitTestRound('dual', spec => ({ ...spec,
-    link: TORPEDOES.cmd.link, midcourse: { mode: eGuidanceMode.Command },
-  }));
-  try {
-    const { locker, target, encounter, number } = lockAt(15_000);
-    applyOrder(locker, { kind: 'fireControl', on: false });
-    applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+test.each(['sarh', 'dual', 'arm'] as const)('even a confirmed FC solution cannot send data to %s', type => {
+  const { locker, encounter, number } = lockAt(1800);
+  locker.Bay.Issue({ [type]: 1 });
+  for (let t = 0; t < 120 && !locker.PublishPicture(encounterTime(encounter)).SupportedTarget; t += SIM_DT)
     stepEncounter(encounter, SIM_DT);
-    const round = encounter.torpedoes[0];
-    expect(round).toBeDefined();
-    expect(round.mode).toBe(eGuidanceMode.Command);
-    expect(SeekerContact.RequiresIllumination(round)).toBe(false);
-    const previousFix = round.aim.time;
-    stepEncounter(encounter, SIM_DT);
-    expect(round.aim.time).toBeGreaterThan(previousFix);
-    expect(target.rwr.lock || target.rwr.launch || target.rwr.seeker).toBe(false);
-  } finally {
-    restore();
-  }
+  expect(locker.PublishPicture(encounterTime(encounter)).SupportedTarget?.number).toBe(number);
+  applyOrder(locker, { kind: 'launch', track: number, tube: 0 });
+  stepEncounter(encounter, SIM_DT);
+  const round = encounter.torpedoes[0];
+  expect(round?.type).toBe(type);
+  expect(locker.PublishPicture(encounterTime(encounter)).SupportedTarget?.number).toBe(number);
+  expect(locker.SupportFor(round.Request())).toBeNull();
+  expect(round.Linked).toBe(false);
+  expect(round.LastShipUpdate).toBeNull();
 });
 
 test('CMD follows the observed estimate, pauses with the CMS and resumes on the same contact', () => {

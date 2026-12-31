@@ -25,7 +25,7 @@ function shot(type: TorpedoType, size = eTubeSize.Standard): RoundState
     return {
         format: eRoundFormat.Split, id: 99, ownerId: 1, launchNumber: 1, trackNumber: 2, type, size, launched: 0, closest: null,
         launchVelocity: { x: 0, y: 0 }, pos: { x: 0, y: 0 }, vel: { x: 8, y: 0 },
-        mode: model.midcourse?.mode ?? null, seekerOn: !model.midcourse, homing: null, burning: false,
+        mode: model.seeker.semiActive ? eGuidanceMode.SemiActive : null, seekerOn: !model.link, homing: null, burning: false,
         aim: type === 'cmd' ? { pos: { x: 8000, y: 0 }, vel: { x: 0, y: 0 }, time: 0 } : direction(),
         deltaVLeft: model.motor.deltaV_kms,
     };

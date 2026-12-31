@@ -19,7 +19,7 @@ export interface RoundParts
         readonly receivers: SeekerComponents;
         readonly geometry: SeekerGeometry;
     } | null;
-    readonly link: { readonly mass_kg: number; readonly mode: eGuidanceMode.Command | eGuidanceMode.SemiActive } | null;
+    readonly link: TorpedoBlueprint['link'];
     readonly computer: {
         readonly mass_kg: number;
         readonly battery_kg: number;
@@ -51,7 +51,6 @@ export class TorpedoAssembly
         const thrust = motor.mass_kg * motor.thrustToWeight * WEAPON_TUNING.assembly.gravity_kms2;
         const deltaV = motor.exhaust_kms * Math.log(full / dry);
         const damage = WEAPON_TUNING.assembly.referenceDamage * (density / this._referenceDensity);
-        const midcourse = seeker && link ? { mode: link.mode } : undefined;
         return {
             fullMass_kg: full, dryMass_kg: dry, structure_kg: limit.structure_kg,
             motor: { ...motor, thrust_kN: thrust, accel_kms2: thrust / full, deltaV_kms: deltaV,
@@ -61,7 +60,7 @@ export class TorpedoAssembly
             computer_kg: computer.mass_kg, battery_kg: computer.battery_kg,
             law: computer.law, navigationConstant: computer.navigationConstant,
             seeker: seeker?.receivers ?? {}, seekerMass_kg: seeker?.mass_kg ?? 0, seekerGeometry: seeker?.geometry ?? null,
-            link, midcourse,
+            link,
             fuse, warhead: { ...warhead, mass_kg: payload, fragmentMass_kg: fragmentMass, damage },
         };
     }
@@ -95,9 +94,9 @@ export class TorpedoAssembly
             if (!(field > 0 && field < 90 && field <= limitAngle && limitAngle <= 90 && rate > 0 && Number.isFinite(rate)))
                 throw new RangeError('Invalid seeker geometry');
         }
-        if (!seeker && link?.mode !== eGuidanceMode.Command) throw new RangeError('Missing guidance hardware');
-        if (link?.mode === eGuidanceMode.SemiActive && !seeker?.receivers.semiActive)
-            throw new RangeError('Illumination requires a semi-active receiver');
+        if (link && (seeker || link.mode !== eGuidanceMode.Command))
+            throw new RangeError('A command receiver replaces the seeker');
+        if (!seeker && !link) throw new RangeError('Missing guidance hardware');
         if (!(fuse.proximity_km < fuse.closestApproach_km && fuse.closestApproach_km < warhead.fragmentRadius_km))
             throw new RangeError('Expected proximity < closest approach < fragmentation radius');
 

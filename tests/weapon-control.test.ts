@@ -282,7 +282,9 @@ test.each(['cmd', 'sarh'] as const)('%s cannot follow a recycled T number at ord
     expect(round.Request().trackReference).toBe(204);
     const current = Torpedo.Restore(round.Snapshot());
     const wcs = new WeaponControlSystem(ship.id, ship.blueprint.tubeSize);
-    expect(wcs.SupportFor(before, current.Request(), ship.helm.s.pos)?.trackReference).toBe(204);
+    const message = wcs.SupportFor(before, current.Request());
+    if (type === 'cmd') expect(message?.trackReference).toBe(204);
+    else expect(message).toBeNull();
 
     ship.ApplyOrder(launch, 2);
     picture.tracks = [{ ...track, reference: 205 }];
@@ -294,7 +296,7 @@ test.each(['cmd', 'sarh'] as const)('%s cannot follow a recycled T number at ord
     ship.ApplyOrder({ ...lock, reference: 205 }, 3);
     const after = ship.PublishPicture(3);
     expect(after.SupportedTarget?.reference).toBe(205);
-    expect(wcs.SupportFor(after, current.Request(), ship.helm.s.pos)).toBeNull();
+    expect(wcs.SupportFor(after, current.Request())).toBeNull();
     ship.ApplyOrder(launch, 3);
     expect(ship.OperateWeapons(3)).toHaveLength(0);
     expect(before.SupportedTarget?.reference).toBe(204);
@@ -339,40 +341,39 @@ test.each([undefined, NaN, -1, 0, 0.25, 16, 256, Signature.HullRcs(KESTREL_BLUEP
   const restored = Torpedo.Restore(round.Snapshot());
   expect(restored.seekerOn).toBe(true);
   expect(restored.aim).toEqual(launch.aim);
-  const packet = ship.SupportFor(restored.Request());
-  expect(packet).toEqual({ ownerId: ship.id, roundId: 31, trackNumber: 4,
-    trackReference: 204, angle, time: 3, observedAt: row.observedAt });
+  expect(ship.SupportFor(restored.Request())).toBeNull();
+  expect(restored.Linked).toBe(false);
 });
 
-test('a ship relay sends one world bearing regardless of depth, parallax or contact velocity', () => {
+test.each(['sarh', 'dual', 'arm'] as const)('%s has a release direction but never receives a second bearing', type => {
   function shot(distance: number, transverse: number) {
     const { ship, track } = rig();
     ship.helm.s.pos = { x: 20, y: 50 };
-    ship.Bay.Issue({ sarh: 1 });
-    const aim = () => ({ x: ship.helm.s.pos.x + distance, y: ship.helm.s.pos.y });
+    ship.Bay.Issue({ [type]: 1 });
+    const pos = { x: ship.helm.s.pos.x + distance, y: ship.helm.s.pos.y };
     const vel = { x: 0, y: transverse };
-    setFixtureEstimate(track, { pos: aim(), vel, lastUpdate: 2, publishedAt: 2 });
+    setFixtureEstimate(track, { pos, vel, lastUpdate: 2, publishedAt: 2 });
     ship.ApplyOrder({ kind: 'fireControl', on: true }, 2);
     ship.ApplyOrder({ kind: 'lock', track: 4, reference: 204 }, 2);
     preparedSolution(ship);
     ship.ApplyOrder({ kind: 'launch', track: 4 }, 2);
     const [launch] = ship.OperateWeapons(2);
     const round = Torpedo.Launch(31, launch);
+    expect(round.aim).toStrictEqual({ time: 2, bearing: { Angle_rad: 0, Rate_rad_s: null } });
     ship.helm.s.pos = { x: 10, y: 150 };
-    setFixtureEstimate(track, { pos: aim(), vel, lastUpdate: 3, publishedAt: 3 });
+    setFixtureEstimate(track, { pos: { x: pos.x, y: -500 }, vel, lastUpdate: 3, publishedAt: 3 });
     ship.PublishTelemetry([RoundReadout.Capture(round)]);
     ship.OperateWeapons(3);
-    // Moving the launcher after publication cannot move the origin of this dated direction.
-    ship.helm.s.pos.y += 50;
+    expect(ship.PublishPicture(3).SupportedTarget?.reference).toBe(204);
     const update = ship.SupportFor(round.Request());
-    expect(update).toMatchObject({ angle: 0, observedAt: 3, time: 3 });
+    expect(update).toBeNull();
     round.AdvanceFlight(3, 1);
     round.Update(3, 1, { signatures: [], beam: null, update }, { ships: [], objects: [] }, () => 0);
-    expect(round.aim).toStrictEqual({ time: 3, bearing: { Angle_rad: 0, Rate_rad_s: null } });
+    expect(round.aim).toStrictEqual(launch.aim);
     round.AdvanceFlight(4, 1);
     expect(round.vel.y).toBe(launch.vel.y);
     round.Update(4, 1, { signatures: [], beam: null, update: null }, { ships: [], objects: [] }, () => 0);
-    return { launch, update, flight: round.Snapshot() };
+    return { launch, flight: round.Snapshot() };
   }
   expect(shot(1000, -3)).toStrictEqual(shot(4000, 8));
 });
@@ -398,7 +399,7 @@ test('fresh bearings and the display mode cannot renew an older range, rate or r
   expect(frame.Tracks[0]).toMatchObject({ observedAt: 9, rangedAt: 2, bearingAt: 9, replyAt: 1, rateAt: 3, rangeHeld: false });
   const request = { ownerId: ship.id, id: 991, type: 'cmd' as const, size: ship.blueprint.tubeSize, trackNumber: 4, trackReference: 204 };
   const control = new WeaponControlSystem(ship.id, ship.blueprint.tubeSize);
-  expect(control.SupportFor(frame, request, ship.helm.s.pos)).toMatchObject({ observedAt: 9, rangedAt: 2, rangeHeld: false, time: 10 });
+  expect(control.SupportFor(frame, request)).toMatchObject({ observedAt: 9, rangedAt: 2, rangeHeld: false, time: 10 });
 });
 
 test('support is local, uses the public estimate and preserves the age of the actual observation', () => {
@@ -408,17 +409,17 @@ test('support is local, uses the public estimate and preserves the age of the ac
   const before = ship.PublishPicture(3);
   expect(before.Tracks[0]).not.toHaveProperty('key');
   expect(Object.isFrozen(before.Tracks[0].pos)).toBe(true);
-  const update = control.SupportFor(before, request, ship.helm.s.pos)!;
+  const update = control.SupportFor(before, request)!;
   expect(update).toMatchObject({ roundId: 991, observedAt: 2, rangedAt: 2, rangeHeld: true, time: 3, pos: shipView(ship, null, 3).tracks[0].pos });
   expect(update).not.toHaveProperty('homing');
-  expect(control.SupportFor(before, { ...request, ownerId: 20 }, ship.helm.s.pos)).toBeNull();
-  expect(control.SupportFor(before, { ...request, type: 'arm' }, ship.helm.s.pos)).toBeNull();
-  expect(control.SupportFor(before, { ...request, type: 'sarh' }, ship.helm.s.pos)).toBeNull();
+  expect(control.SupportFor(before, { ...request, ownerId: 20 })).toBeNull();
+  expect(control.SupportFor(before, { ...request, type: 'arm' })).toBeNull();
+  expect(control.SupportFor(before, { ...request, type: 'sarh' })).toBeNull();
   picture.tracks = [];
-  expect(control.SupportFor(ship.PublishPicture(4), request, ship.helm.s.pos)).toBeNull();
+  expect(control.SupportFor(ship.PublishPicture(4), request)).toBeNull();
   setFixtureEstimate(track, { lastUpdate: 5, publishedAt: 5, pos: { x: 10, y: 11 } });
   picture.tracks = [track];
-  expect(control.SupportFor(ship.PublishPicture(5), request, ship.helm.s.pos)?.pos).toEqual({ x: 10, y: 11 });
+  expect(control.SupportFor(ship.PublishPicture(5), request)?.pos).toEqual({ x: 10, y: 11 });
   expect(update.pos).toEqual({ x: 2001, y: 42 });
 });
 

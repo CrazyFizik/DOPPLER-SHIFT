@@ -2,7 +2,7 @@ import { RadialDisplay } from './RadialDisplay';
 import type { eSide } from '../sim/ship/enums';
 import { eCategory, eAssessment, eFireControlMode, eTrackMode, eTrackSource, eTrackStatus } from '../sim/sensors/enums';
 import { ContactSymbol } from '../game/ContactSymbol';
-import { eFixSource, eGuidanceLaw, eGuidanceMode, eGuidanceState, eNavigationPhase, eThrustPhase } from '../sim/weapons/enums';
+import { eGuidanceLaw, eGuidanceMode, eGuidanceState, eNavigationPhase, eThrustPhase } from '../sim/weapons/enums';
 import { InformationLadder, type IDisplayReading } from '../sim/sensors/InformationLadder';
 import { SHIP_TYPES } from '../sim/ship/registry';
 import type { OwnTorpedoView, ShipView, TrackView } from '../sim/ship/view';
@@ -106,9 +106,8 @@ export class ContactReadout
         if (!round.hasSeeker && round.mode === null) return 'NO CMD';
         if (round.guidanceState === eGuidanceState.Memory) return 'MEMORY';
         if (round.guidanceState === eGuidanceState.Search) return 'CUE';
-        if (round.lastSource === eFixSource.Receiver) return 'HEAD TRK';
-        if (!round.hasSeeker) return round.rangeHeld ? 'CMD TRK' : 'CMD PSV';
-        return 'SHIP TRK';
+        if (round.hasSeeker) return 'HEAD TRK';
+        return round.rangeHeld ? 'CMD TRK' : 'CMD PSV';
     }
 
     /** NAV has one line for the navigation task, receiver or link, and fitted computer. */
@@ -123,7 +122,7 @@ export class ContactReadout
     public static Support(round: OwnTorpedoView, now: number): IContactField
     {
         const age = round.lastShipUpdate === null ? 'WAIT' : ContactReadout.Duration(now - round.lastShipUpdate);
-        return { label: 'LINK', value: round.linked ? age : 'NONE', title: 'Time since last ship update' };
+        return { label: 'LINK', value: round.linked ? age : 'NONE', title: 'Time since last CMD update' };
     }
 
     public static Evidence(round: OwnTorpedoView, now: number): IContactField

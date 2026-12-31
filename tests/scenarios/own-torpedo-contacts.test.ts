@@ -436,22 +436,22 @@ test.each([
     }
 });
 
-test('the head can be in memory while the ship still supports the computer during boost', () =>
+test('the radar head and computer remember a lost echo without a command receiver', () =>
 {
     const round = { ...munition(7, 1, 2), armed: true, mode: eGuidanceMode.SemiActive, seekerAcquired: true, homing: null,
         aim: direction(0, 30), burning: true,
-        thrustPhase: eThrustPhase.Boost, guidanceState: eGuidanceState.Track, lastSource: eFixSource.Ship };
+        thrustPhase: eThrustPhase.Boost, guidanceState: eGuidanceState.Memory, lastSource: eFixSource.Receiver };
     const model = ownView(round);
     const card = wpnContactDetails(model, own)!;
     expect(card.fields).toHaveLength(15);
     const values = Object.fromEntries(card.fields.map(f => [f.label, f.value]));
-    expect(values).toMatchObject({ TYP: 'OWN TORPEDO', PHASE: 'MID TPN', HEAD: 'SARH MEM', GUIDE: 'SHIP TRK', FUSE: 'ARMED', ΔV: 'BOOST 7.00 KM/S' });
+    expect(values).toMatchObject({ TYP: 'OWN TORPEDO', PHASE: 'MID TPN', HEAD: 'SARH MEM', GUIDE: 'MEMORY', LINK: 'NONE', FUSE: 'ARMED', ΔV: 'BOOST 7.00 KM/S' });
     const nav = navContactDetails(model, own)!.fields;
     expect(nav.find(f => f.label === 'PHASE')?.value).toBe('MID SARH MEM TPN');
-    const local = ownView({ ...round, mode: eGuidanceMode.Active, aim: { ...round.aim, close: true }, lastSource: eFixSource.Receiver, homing: 88, thrustPhase: eThrustPhase.Sprint });
+    const local = ownView({ ...round, mode: eGuidanceMode.Active, aim: { ...round.aim, close: true }, guidanceState: eGuidanceState.Track, homing: 88, thrustPhase: eThrustPhase.Sprint });
     const rows = wpnContactDetails(local, own)!.fields;
     expect(Object.fromEntries(rows.map(f => [f.label, f.value]))).toMatchObject({
-        PHASE: 'TERM TPN', HEAD: 'ARH', GUIDE: 'HEAD TRK', ΔV: 'SPRINT 7.00 KM/S',
+        PHASE: 'TERM TPN', HEAD: 'ARH', GUIDE: 'HEAD TRK', LINK: 'NONE', ΔV: 'SPRINT 7.00 KM/S',
     });
     expect(local.torpedoes[0]).not.toHaveProperty('homing');
     expect(local.torpedoes[0]).not.toHaveProperty('virtualHoming');

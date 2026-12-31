@@ -21,7 +21,6 @@ import type { ContactRecord } from '../../sensors/picture/ContactRecord';
 import type { IRadarState } from '../../sensors/units/RadarControls';
 import type { IContactPicture } from '../../sensors/picture/IContactPicture';
 import type { ISenseContext } from '../../sensors/units/ISenseContext';
-import type { IEchoTransfer } from '../../sensors/units/Cms';
 import type { RoundTelemetry } from '../../weapons/reports/RoundReadout';
 import { WEAPON_TUNING } from '../../weapons/tuning';
 import { orderSpeedLimit } from '../../flight/speedLimit';
@@ -73,7 +72,7 @@ export class SpaceShip implements IVessel
     private readonly _ew: ShipEw;
     private readonly _wcs: WeaponControlSystem;
     private readonly _weaponSignals = new WeaponSignals();
-    private _engagement: { picture: TacticalPicture; observer: Vec2 } | null = null;
+    private _engagement: TacticalPicture | null = null;
     private readonly _transponder = new Transponder();
     private readonly _beacon = new DistressBeacon();
     private readonly _sensors: SensorReadout;
@@ -204,11 +203,11 @@ export class SpaceShip implements IVessel
             lossAt: this._lossAt, reactorLost: this._reactorLost, air: this._air });
     }
 
-    public Sense(context: ISenseContext, time: number, dt: number): IEchoTransfer | null
+    public Sense(context: ISenseContext, time: number, dt: number): void
     {
         const transfer = this.Cms.Update(context, time, dt);
+        // Only pending orders follow a CMS reassignment. Rounds in flight see the physical illumination.
         if (transfer) this._wcs.FollowEcho(transfer);
-        return transfer;
     }
 
     public get Emitters(): Readonly<Record<ShipEmitter, IFingerprint>> { return this._emitters; }
@@ -245,7 +244,7 @@ export class SpaceShip implements IVessel
     {
         if (this.Destroyed) return [];
         const picture = this._wcs.Pending || this._ownRounds.length ? this.PublishPicture(time) : null;
-        this._engagement = picture && { picture, observer: { ...this._helm.s.pos } };
+        this._engagement = picture;
         const released = picture && this._wcs.Pending ? this._wcs.Update(this._helm.s, picture, this.Bay) : [];
         this.Bay.Update(time);
         return released;
@@ -267,8 +266,7 @@ export class SpaceShip implements IVessel
     public SupportFor(request: RoundRequest): GuidanceUpdate | null
     {
         if (!this._engagement || this.Destroyed || this.Cms.effectiveness() <= 0) return null;
-        const { picture, observer } = this._engagement;
-        return this._wcs.SupportFor(picture, request, observer);
+        return this._wcs.SupportFor(this._engagement, request);
     }
 
     public get Pds(): PointDefence { return this._units.weapons.pds; }

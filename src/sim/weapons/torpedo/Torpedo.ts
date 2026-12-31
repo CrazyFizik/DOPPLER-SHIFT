@@ -1,10 +1,9 @@
-import type { IEchoTransfer } from '../../sensors/units/Cms';
 import type { ISectionIntegrity, IVessel, VesselMotion } from '../../IVessel';
 import type { ISectionHit } from '../../VesselSection';
 import { TorpedoBattery } from './TorpedoBattery';
 import { TorpedoHull } from './TorpedoHull';
 import { add, scale, type Vec2 } from '../../vec';
-import { eDisarmReason, eFixSource, type eTorpedoComponent, eGuidanceMode, eGuidanceState, type eNavigationPhase, eRoundEnd, eRoundFormat, type eThrustPhase } from '../enums';
+import { eDisarmReason, eFixSource, eTorpedoComponent, eGuidanceMode, eGuidanceState, type eNavigationPhase, eRoundEnd, eRoundFormat, type eThrustPhase } from '../enums';
 import { positionAt } from '../physics/stepGeometry';
 import type { RoundState } from './RoundState';
 import { GuidanceFit } from '../catalog/GuidanceFit';
@@ -78,8 +77,8 @@ export class Torpedo implements IVessel
     private _commanded: boolean;
     private readonly _fuse: ProximityFuse;
     private readonly _warhead: FragmentWarhead;
-    private _number: number;
-    private _reference?: number;
+    private readonly _number: number;
+    private readonly _reference?: number;
     private _pos: Readonly<Vec2>;
     private _vel: Readonly<Vec2>;
     private _segment: FlightSegment | null = null;
@@ -112,10 +111,10 @@ export class Torpedo implements IVessel
             deltaV_kms: model.motor.deltaV_kms, propellant_kg: model.tank.propellant_kg, exhaust_kms: model.motor.exhaust_kms,
         }, state.deltaVLeft, state.dryAt ?? null);
         this._computer = new GuidanceComputer(model, state);
-        this._seeker = GuidanceFit.CommandOnly(model) ? null : new Seeker(model, state);
-        this._link = model.link ? new GuidanceLink(state.lastUpdate ?? null, GuidanceFit.CommandOnly(model)) : null;
-        // A failed local head may leave the ship's semi-active support as the sole current channel.
-        this._commanded = state.mode === model.link?.mode;
+        const command = GuidanceFit.CommandOnly(model);
+        this._seeker = command ? null : new Seeker(model, state);
+        this._link = command ? new GuidanceLink(state.lastUpdate ?? null) : null;
+        this._commanded = command && state.mode === eGuidanceMode.Command;
         if (!this._seeker && (state.homing !== null || state.virtualHoming != null))
             throw new RangeError('Command guidance has no physical acquisition');
         this._fuse = new ProximityFuse(model.fuse, state);
@@ -141,13 +140,25 @@ export class Torpedo implements IVessel
         if (launch.aim.bearing && GuidanceFit.ComputerNeedsPosition(model))
             throw new RangeError('The fitted computer requires a target position');
         return new Torpedo({ ...launch, id, launchVelocity: launch.vel, deltaVLeft: model.motor.deltaV_kms,
-            mode: model.midcourse?.mode ?? null, seekerOn: !GuidanceFit.CommandOnly(model), burning: false, homing: null, closest: null });
+            mode: model.seeker.semiActive ? eGuidanceMode.SemiActive : null, seekerOn: !GuidanceFit.CommandOnly(model),
+            burning: false, homing: null, closest: null });
     }
 
     /** Restore a completed live state, including a deliberately arranged encounter. */
     public static Restore(state: Readonly<RoundState>): Torpedo
     {
         const type = TorpedoCatalogue.SavedFamily(state.type, state.format);
+        // Older radar saves have no release axis. Keep the last direction as a cue, never a live ship fix.
+        if (state.seekerAxis_rad === undefined && (type === 'sarh' || type === 'dual'))
+        {
+            const memory = state.seekerAcquired === true;
+            return new Torpedo({ ...state, type, lastUpdate: undefined,
+                FailedComponents: state.FailedComponents?.filter(part => part !== eTorpedoComponent.Link),
+                ...(state.lastSource === eFixSource.Ship && {
+                    lastSource: eFixSource.Cue, held: memory,
+                    guidanceState: memory ? eGuidanceState.Memory : eGuidanceState.Search,
+                }) });
+        }
         return new Torpedo(type === state.type ? state : { ...state, type });
     }
 
@@ -156,6 +167,7 @@ export class Torpedo implements IVessel
     public get ownerId(): number { return this._owner; }
     public get launchNumber(): number { return this._serial; }
     public get launched(): number { return this._launched; }
+    public get completedAt(): number | undefined { return this._completed ?? undefined; }
     public get launchVelocity(): Readonly<Vec2> { return this._launchVelocity; }
     public get type(): TorpedoType { return this._type; }
     public get size(): eTubeSize { return this._size; }
@@ -171,7 +183,7 @@ export class Torpedo implements IVessel
     public get mode(): eGuidanceMode | null
     {
         if (this._seeker && !this._seeker.Failed) return this._seeker.Mode;
-        return this._commanded ? this._model.midcourse?.mode ?? eGuidanceMode.Command : null;
+        return this._commanded ? eGuidanceMode.Command : null;
     }
     public get seekerOn(): boolean { return this._seeker?.Enabled ?? false; }
     public get homing(): number | null { return this._seeker?.Target ?? null; }
@@ -222,15 +234,6 @@ export class Torpedo implements IVessel
     {
         return Object.freeze({ id: this._id, ownerId: this._owner, trackNumber: this._number,
             trackReference: this._reference, type: this._type, size: this._size });
-    }
-
-    public FollowEcho(owner: number, { From: from, To: to }: IEchoTransfer): void
-    {
-        if (this._outcome || owner !== this._owner || this._number !== from.number || this._reference !== from.reference
-            || this._model.midcourse?.mode !== eGuidanceMode.SemiActive) return;
-        this._number = to.number;
-        this._reference = to.reference;
-        this._computer.Reassign();
     }
 
     /** A live charge may still coast and burst after losing the entire guidance chain. */
@@ -286,7 +289,7 @@ export class Torpedo implements IVessel
 
         const delivered = this._link?.Receive(this, inputs.update, time) ?? null;
         const support = delivered && this._computer.Accepts(delivered) ? delivered : null;
-        const local = this._seeker?.Sample(this, inputs, support?.angle, time, dt) ?? null;
+        const local = this._seeker?.Sample(this, inputs, time, dt) ?? null;
         this._commanded = support !== null;
         this._computer.Update(local, support, time, dt);
         this._completed = time;
@@ -367,7 +370,8 @@ export class Torpedo implements IVessel
             thrustPhase: this.ThrustPhase, armed: this.armed, closest: this.closest, mode: this.mode, seekerOn: this.seekerOn, homing: this.homing,
             virtualHoming: this.virtualHoming, virtualSourceId: this.virtualSourceId,
             seekerAcquired: this._seeker?.Acquired,
-            aim: this.aim, held: this.held, guidanceState: this.GuidanceState, completedAt: this._completed ?? undefined,
+            ...(this._seeker && { seekerAxis_rad: this._seeker.Axis_rad }),
+            aim: this.aim, held: this.held, guidanceState: this.GuidanceState, completedAt: this.completedAt,
             lastUpdate: this.LastShipUpdate ?? undefined, lastSource: this.LastSource, sourceTime: this.SourceTime,
             ...(!this.aim.bearing && { passed: this.passed, rangedAt: this.RangedAt, rangeHeld: this.RangeHeld }),
         });
@@ -394,6 +398,8 @@ export class Torpedo implements IVessel
             throw new RangeError('Invalid launch identity');
         if (state.mode !== null && state.mode !== model.link?.mode && !GuidanceFit.Modes(model).includes(state.mode))
             throw new RangeError('Guidance channel absent from fitted torpedo');
+        if (!GuidanceFit.CommandOnly(model) && (state.lastSource === eFixSource.Ship || state.lastUpdate !== undefined))
+            throw new RangeError('Only a command receiver can hold a ship update');
         const vectors = [state.pos, state.vel, state.launchVelocity];
         const aim = state.aim;
         if (aim.bearing)

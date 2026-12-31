@@ -12,9 +12,9 @@ export class GuidanceFit
         return Object.keys(spec.seeker) as eGuidanceMode[];
     }
 
-    public static CommandOnly(spec: Pick<TorpedoBlueprint, 'link' | 'midcourse'>): boolean
+    public static CommandOnly(spec: Pick<TorpedoBlueprint, 'link'>): boolean
     {
-        return spec.link?.mode === eGuidanceMode.Command && !spec.midcourse;
+        return spec.link?.mode === eGuidanceMode.Command;
     }
 
     /** An autonomous passive head can start searching on the launch direction alone. */
@@ -37,7 +37,6 @@ export class GuidanceFit
 
     public static RequiresIllumination(spec: TorpedoBlueprint): boolean
     {
-        if (spec.link) return spec.link.mode === eGuidanceMode.SemiActive;
-        return GuidanceFit.Modes(spec).every(mode => mode === eGuidanceMode.SemiActive);
+        return !!spec.seeker.semiActive;
     }
 }

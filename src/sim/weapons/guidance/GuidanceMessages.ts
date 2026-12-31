@@ -30,8 +30,8 @@ export interface RoundRequest
     readonly size: eTubeSize;
 }
 
-/** Address and observation epoch are independent of the evidence being relayed. */
-interface Envelope
+/** Only a CMD receiver accepts a dated point. Illumination belongs to the physical scene. */
+export interface GuidanceUpdate extends VesselMotion
 {
     readonly ownerId: number;
     readonly roundId: number;
@@ -39,23 +39,6 @@ interface Envelope
     readonly trackReference?: number;
     readonly observedAt: number;
     readonly time: number;
-}
-
-/** The beam direction is measured at the ship. It cannot supply local rate or closure. */
-export interface DirectionUpdate extends Envelope
-{
-    readonly angle: number;
-    readonly rangedAt?: never;
-    readonly rangeHeld?: never;
-    readonly pos?: never;
-    readonly vel?: never;
-}
-
-export interface PointUpdate extends Envelope, VesselMotion
-{
-    readonly angle?: never;
     readonly rangedAt: number | null;
     readonly rangeHeld: boolean;
 }
-
-export type GuidanceUpdate = PointUpdate | DirectionUpdate;

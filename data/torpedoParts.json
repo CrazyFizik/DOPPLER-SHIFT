@@ -27,7 +27,7 @@
   },
   "seekers": {
     "radar": {
-      "mass_kg": 13,
+      "mass_kg": 14,
       "receiverSet": "radar",
       "geometry": {
         "fov_deg": 7.5,
@@ -36,7 +36,7 @@
       }
     },
     "radar2": {
-      "mass_kg": 13,
+      "mass_kg": 14,
       "receiverSet": "radar",
       "geometry": {
         "fov_deg": 5,
@@ -45,7 +45,7 @@
       }
     },
     "radar3": {
-      "mass_kg": 13,
+      "mass_kg": 14,
       "receiverSet": "radar",
       "geometry": {
         "fov_deg": 2.5,
@@ -113,10 +113,6 @@
     }
   },
   "links": {
-    "illumination": {
-      "mass_kg": 1,
-      "mode": "semiActive"
-    },
     "command": {
       "mass_kg": 2,
       "mode": "command"
