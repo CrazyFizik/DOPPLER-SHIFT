@@ -12,7 +12,8 @@ import { TubeGlass } from '../src/render/TubeGlass';
 import { eStandardIdentity } from '../src/sim/sensors/enums';
 import { ePowerState, eSide } from '../src/sim/ship/enums';
 import type { ShipView } from '../src/sim/ship/view';
-import { createNavContactCard } from '../src/ui/navContactCard';
+import { NAV_BLANK_CARD, navContactDetails } from '../src/ui/navContactCard';
+import { ContactCard } from '../src/ui/panels/ContactCard';
 
 // Vitest hands style sheets over empty, so the files are read from the disk.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -63,22 +64,27 @@ test('a contact and a warning take the colours of the chosen palette at once', (
 
 test('NAV recolours the existing card and badge once when the palette changes with the same selection', () =>
 {
-    const setProperty = vi.fn();
-    vi.stubGlobal('document', { createElement: () => ({ append() {}, classList: { toggle() {} }, dataset: {}, style: { setProperty } }) });
-    let label = '';
-    const badge = { style: {}, getAttribute: () => label, setAttribute: (_name: string, value: string) => { label = value; } } as unknown as HTMLElement;
-    const card = createNavContactCard(badge);
+    const setProperty = vi.fn(), setAttribute = vi.fn();
+    const element = () =>
+    {
+        const attributes = new Map<string, string>();
+        return { textContent: '', title: '', childElementCount: 0, children: [], append() {}, style: { setProperty }, hidden: false,
+            classList: { contains: () => false, toggle() {} }, getAttribute: (name: string) => attributes.get(name) ?? null,
+            setAttribute(name: string, value: string) { attributes.set(name, value); setAttribute(name, value); }, removeAttribute() {} };
+    };
+    vi.stubGlobal('document', { createElement: element });
+    const card = new ContactCard('nav-contact-details', NAV_BLANK_CARD, element() as unknown as HTMLElement);
     const view = { own: { pos: { x: 0, y: 0 } } } as ShipView;
     const base = { id: 1, name: 'Port', kind: eBaseKind.Port, side: eSide.Neutral, pos: { x: 1, y: 0 }, radius_km: 1, garrison: [] };
-    const update = () => card.update(view, { kind: 'base', number: base.id }, [base]);
+    const update = () => card.Update(navContactDetails(view, { kind: 'base', number: base.id }, [base]));
 
     update();
-    expect(badge.style.color).toBe(palettes.green.colors.white);
     Palette.Select('amber');
     update();
-    expect(badge.style.color).toBe(palettes.amber.colors.white);
     update();
-    expect(setProperty.mock.calls).toEqual([['--contact-ink', palettes.green.colors.white], ['--contact-ink', palettes.amber.colors.white]]);
+    const inks = [palettes.green.colors.white, palettes.amber.colors.white];
+    expect(setProperty.mock.calls).toEqual(inks.map(ink => ['--contact-ink', ink]));
+    expect(setAttribute.mock.calls.filter(([name]) => name === 'style')).toEqual(inks.map(ink => ['style', 'color: ' + ink]));
 });
 
 test('the dashes of a lock and of a launch run towards our ship, and stand still when switched off', () =>

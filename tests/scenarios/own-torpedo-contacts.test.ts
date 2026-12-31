@@ -8,7 +8,8 @@ import { Torpedo } from '../../src/sim/weapons/torpedo/Torpedo';
 import { RoundReadout } from '../../src/sim/weapons/reports/RoundReadout';
 import type { RoundState } from '../../src/sim/weapons/torpedo/RoundState';
 import { emitterOnBearing, pickContact, salvoOrder, selectedRadarTrack, visibleSelection, weaponControls } from '../../src/game/contactSelection';
-import { contactRows } from '../../src/ui/hud';
+import { ContactRows } from '../../src/ui/models/ContactRows';
+import { eBridgeStation } from '../../src/ui/enums';
 import { drawTracks } from '../../src/render/tracks';
 import { navContactDetails } from '../../src/ui/navContactCard';
 import { wpnContactDetails } from '../../src/ui/wpnContactCard';
@@ -74,7 +75,7 @@ test.each([
     expect(fields.find(f => f.label === 'ΔV')?.value).toBe(label);
     expect(fields.find(f => f.label === 'PHASE')?.value).toBe(station === 'navigation' ? 'INIT SEARCH PPN' : 'INIT PPN');
     if (station === 'weapon') expect(fields.find(f => f.label === 'HEAD')?.value).toBe('SEARCH');
-    expect(contactRows(view, station).find(row => row.selection.kind === 'ownTorpedo')?.identification).toContain(label);
+    expect(ContactRows.Read(view, station === 'navigation' ? eBridgeStation.Navigation : eBridgeStation.Weapon).find(row => row.selection.kind === 'ownTorpedo')?.identification).toContain(label);
   }
 });
 
@@ -84,8 +85,8 @@ test('NAV shows the track, identity, bearing and measured range while WEAPON kee
   const ray = { ...track, number: 7, status: eTrackStatus.Tentative as const, pos: null, bearing: Math.PI / 2, sources: [eTrackSource.Esm] as const };
   const rawEcho = { ...ranged, number: 8, status: eTrackStatus.Tentative as const };
   const observed = { ...view, tracks: [ranged, ray, rawEcho] };
-  const nav = contactRows(observed, 'navigation');
-  const weapon = contactRows(observed);
+  const nav = ContactRows.Read(observed, eBridgeStation.Navigation);
+  const weapon = ContactRows.Read(observed);
   expect(nav.map(row => row.selection)).toEqual([own, sensor, { kind: 'track', number: 7 }]);
   expect(nav.map(row => row.selection)).toEqual(weapon.map(row => row.selection));
   expect(nav.map(row => row.cells)).toEqual([
@@ -94,7 +95,7 @@ test('NAV shows the track, identity, bearing and measured range while WEAPON kee
   expect(weapon.every(row => row.cells.length === 5)).toBe(true);
   // A placeholder zero without precision is unknown. A measured zero remains a real reading.
   expect(weapon[2].cells).toEqual(['T07?', '000°', '—', '—', '—']);
-  const exact = contactRows({ ...view, tracks: [ranged, { ...ray, radialSigma: 0 }, rawEcho] });
+  const exact = ContactRows.Read({ ...view, tracks: [ranged, { ...ray, radialSigma: 0 }, rawEcho] });
   expect(exact[2].cells).toEqual(['T07?', '000°', '—', '0.00', '—']);
 });
 

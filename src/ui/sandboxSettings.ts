@@ -1,3 +1,5 @@
+import { eSoundGroup } from '../audio/enums';
+import type { SoundSwitches } from '../audio/SoundSwitches';
 import { Palette } from '../game/Palette';
 import { selectPalette } from './displaySettings';
 import { HIT_EFFECT_NAMES, HIT_EFFECTS, setHitEffect } from './hitEffects';
@@ -68,7 +70,7 @@ export class SandboxSettings {
   private readonly integrationButton: HTMLButtonElement;
   private readonly simulationStepButton: HTMLButtonElement;
 
-  constructor(topbar: HTMLElement, commands: ReadonlyMap<string, () => void>, onOpen?: () => void, devMode = false, seed?: number) {
+  constructor(topbar: HTMLElement, commands: ReadonlyMap<string, () => void>, sounds: SoundSwitches, onOpen?: () => void, devMode = false, seed?: number) {
     this.launcher = document.createElement('button');
     this.launcher.type = 'button';
     this.launcher.id = 'hud-settings-button';
@@ -143,6 +145,26 @@ export class SandboxSettings {
     });
     display.append(...palettes.map(({ key }) => key), crt, fpsToggle);
     this.dialog.append(display);
+    // SOUND: the two groups of sounds, each with its own key.
+    const sound = document.createElement('fieldset');
+    sound.className = 'hit-effects';
+    sound.innerHTML = '<legend>SOUND</legend>';
+    for (const [soundGroup, label, tip] of [
+      [eSoundGroup.Hits, 'HIT SOUNDS', 'Point defence, our hits and misses, damage to our ship'],
+      [eSoundGroup.Signals, 'CLICKS, ALARMS', 'The clicks of the keys, the double beep of a round, the SCRAM call and a distress call'],
+    ] as const) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = label;
+      toggle.title = tip;
+      toggle.setAttribute('aria-pressed', String(sounds.On(soundGroup)));
+      toggle.addEventListener('click', () => {
+        sounds.Toggle(soundGroup);
+        toggle.setAttribute('aria-pressed', String(sounds.On(soundGroup)));
+      });
+      sound.append(toggle);
+    }
+    this.dialog.append(sound);
     // EFFECTS: bursts on the plot, the glass of the tube and the running threat lines.
     const effects = document.createElement('fieldset');
     effects.className = 'hit-effects';

@@ -3,7 +3,7 @@ import { combatFeedback } from '../../src/game/combatFeedback';
 import { createCeresRun, stepSectorRun } from '../../src/game/sector';
 import { eStreamPurpose } from '../../src/sim/enums';
 import { eSection, eSide } from '../../src/sim/ship/enums';
-import { createBridgeReport } from '../../src/ui/duelControls';
+import { BridgeReportQueue } from '../../src/ui/BridgeReportQueue';
 import { sectionDetails, stateLabel } from '../../src/ui/equipmentCard';
 import { placedRound } from '../fixtures/weapons';
 
@@ -81,6 +81,7 @@ test('Ceres distinguishes frame hits from local failures in ENG and the combat l
     // A single high-warp frame delivers the whole burst, ending with a hull-only report.
     const log = combatFeedback(encounter, player.id);
     expect(log.at(-1)?.kind).toBe('damage');
-    const banner = createBridgeReport();
+    const queue = new BridgeReportQueue();
+  const banner = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
     expect(changes.map((_, i) => banner(log, i * 2000)?.text)).toEqual(changes);
 });

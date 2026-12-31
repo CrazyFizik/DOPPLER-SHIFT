@@ -1,6 +1,7 @@
 import { TorpedoCatalogue } from '../sim/weapons/catalog/TorpedoCatalogue';
 import { eLaunchLock, eLaunchReason } from '../sim/weapons/enums';
 import { LaunchChannel } from '../sim/weapons/control/LaunchChannel';
+import { Pursuit } from '../sim/ai/Pursuit';
 import { ContactQueries } from '../sim/sensors/picture/ContactQueries';
 import type { ShipView, TrackView } from '../sim/ship/view';
 import type { Order } from '../sim/ship/spaceShip';
@@ -135,6 +136,14 @@ export function emitterOnBearing(view: ShipView, bearing: number): ContactSelect
   return best ? { kind: 'track', number: best.track.number } : null;
 }
 
+/** A bearing alone cannot define the approach point. Do not retarget a reused track number. */
+export function canPursue(view: ShipView, selected: ContactSelection): boolean {
+  if (selected?.kind !== 'track') return false;
+  const track = view.tracks.find(candidate => candidate.number === selected.number);
+  return Pursuit.HasFix(track)
+    && (selected.reference === undefined || selected.reference === track.reference);
+}
+
 /** Fire control follows the selected ranged track independently of the navigation radar. */
 export function selectedRadarTrack(view: ShipView, selected: ContactSelection): number | null {
   selected = visibleSelection(view, selected);
@@ -168,11 +177,16 @@ export const launchReadout: Readonly<Record<eLaunchReason, { code: string; detai
   [eLaunchReason.NoSolution]: { code: 'NO LCK', detail: 'Fire control must lock the selected contact' },
 };
 
+/** Fire control had its full run of looks at the contact and still holds nothing. NO LCK stays for a lock still being built. */
+const acquisitionFailed = { code: 'NO ACQ', detail: 'Fire control cannot acquire the selected contact' };
+
 /** The two bridge panels and their hotkeys read one snapshot, including the selected lifetime. */
 export function weaponControls(view: ShipView, selected: ContactSelection) {
   selected = visibleSelection(view, selected);
   const track = selected?.kind === 'track' ? view.tracks.find(t => t.number === selected.number) : undefined;
   const w = view.weapons;
+  const failed = !!track && view.lock === track.number && view.radar.acquisitionFailed === true;
+  const inhibit = (reason: eLaunchReason) => reason === eLaunchReason.NoSolution && failed ? acquisitionFailed : launchReadout[reason];
   const locked = !!track && view.lock === track.number && view.radar.fireControlReady;
 
   let state = 'NO TARGET';
@@ -240,13 +254,14 @@ export function weaponControls(view: ShipView, selected: ContactSelection) {
       else if (track.mode === eTrackMode.DeadReckoning) fireReason = 'Dead reckoning / no sensor holds it';
       else fireReason = 'No confirmed contact';
     } else {
-      const reason = launchReadout[blocked[0]];
+      const reason = inhibit(blocked[0]);
       state = reason.code;
       fireReason = reason.detail;
     }
   }
   const target = selected?.kind === 'track' ? selected : null;
-  return { target, fireReason, salvoAllowed, channelReasons, tubeEngages, tubeFires, readyForTarget, tubeNoChannel, loading, state };
+  return { target, fireReason, salvoAllowed, channelReasons, inhibits: channelReasons.map(inhibit), tubeEngages, tubeFires, readyForTarget, tubeNoChannel,
+    loading, state };
 }
 
 /** Preserve the selected lifetime, including a member whose number is temporarily borrowed. */

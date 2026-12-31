@@ -718,12 +718,12 @@ test('a captain evades and deploys countermeasures on radar-detected inbound ord
     closure: eClosureSource.Doppler, reason: eDefenceReason.Inbound,
   };
   const defence = vi.spyOn(ship.Cms, 'Defence', 'get').mockReturnValue([distant]);
-  // Beyond inboundAlert_km, do not waste decoys early.
+  // Beyond CmsTuning.InboundAlert_km, do not waste decoys early.
   let orders = decisions(captain, ship, 2, true);
   expect(orders.some(o => o.kind === 'chaff')).toBe(false);
   expect(ship.ew.jammer).toBe(false);
 
-  // Inside inboundAlert_km with zero RWR warning (silent CMD or passive ARM): evade, drop chaff/flare and jam, no blind DRFM.
+  // Inside that range with zero RWR warning (silent CMD or passive ARM): evade, drop chaff/flare and jam, no blind DRFM.
   defence.mockReturnValue([{ ...distant, centre: { x: 800, y: 0 }, range: 800 }]);
   orders = decisions(captain, ship, 2, true);
   expect(orders.filter(o => o.kind === 'chaff')).toHaveLength(1);

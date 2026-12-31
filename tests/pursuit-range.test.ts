@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { eTrackMode, eTrackStatus } from '../src/sim/sensors/enums';
 import type { ShipView, TrackView } from '../src/sim/ship/view';
-import { canPursue } from '../src/ui/hud';
+import { canPursue } from '../src/game/contactSelection';
 import { PursuitRange } from '../src/ui/PursuitRange';
 
 afterEach(() => vi.unstubAllGlobals());

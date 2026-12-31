@@ -39,8 +39,7 @@ import { Formation } from './Formation';
 import { DefenceSearch } from './DefenceSearch';
 import { SensorTuning } from '../sensors/SensorTuning';
 import { type eShipRank, eUnitStatus } from '../ship/enums';
-import { eStandardIdentity, eCategory, eDefenceReason, eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
-import type { IDefenceContact } from '../sensors/picture/DefencePicture';
+import { eStandardIdentity, eCategory, eTrackMode, eTrackStatus, eBroadcastRole } from '../sensors/enums';
 
 export const HUNTER_TUNING = {
   decide_s: 5,
@@ -116,11 +115,6 @@ export const HUNTER_TUNING = {
   leg_km: 800,
   /** A patrol waypoint counts as reached within this distance. */
   reached_km: 20,
-  /**
-   * Radar-detected inbound ordnance inside this range permits evasion and countermeasures even
-   * without an active RWR warning (silent CMD or passive ARM rounds).
-   */
-  inboundAlert_km: 1_500,
   /**
    * SOS only in distress: hull at or below this percent (one more full SARH burst on a corvette,
    * a fifth of its hull, would leave almost nothing), tanks dry, or no drive or flight computer.
@@ -264,21 +258,7 @@ interface Decision {
   post: Post | null;
   /** A LOCK, a launch, a seeker or inbound ordnance on us: the post's pull no longer holds the captain back. */
   threat: boolean;
-  /** Closest radar-detected inbound ordnance within alert reach, if any. */
-  inbound: IDefenceContact | undefined;
   orders: Order[];
-}
-
-/** Closest radar-detected closing ordnance within evasion alert reach. */
-function nearestInbound(ship: SpaceShip): IDefenceContact | undefined
-{
-    let best: IDefenceContact | undefined;
-    for (const plot of ship.Cms.Defence)
-    {
-        if (plot.reason !== eDefenceReason.Inbound || plot.range === null || plot.range > HUNTER_TUNING.inboundAlert_km) continue;
-        if (!best || plot.range < best.range!) best = plot;
-    }
-    return best;
 }
 
 const range = (d: Decision, t: TrackView): number => (t.pos ? Math.hypot(t.pos.x - d.own.x, t.pos.y - d.own.y) : Infinity);
@@ -411,8 +391,7 @@ export class AiCaptain implements Controller {
     // The value of supporting our own rounds comes from their telemetry, not enemy truth.
     const view = commandView(ship, ship.PublishPicture(time));
     // The captain sees every held contact; a post weighs its choices (`pull`), it hides nothing.
-    const inbound = nearestInbound(ship);
-    const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker || inbound !== undefined || ship.Pds.Firing;
+    const threat = view.rwr.lock || view.rwr.launch || view.rwr.seeker || view.inbound !== null || ship.Pds.Firing;
     const tracks = view.tracks.filter(t => t.status === eTrackStatus.Confirmed || t.status === eTrackStatus.Coasting);
     // Sample a crew's willingness by local lifetime, independent of order, frame rate and
     // other state machines. Re-reading a weak clue every five seconds must not compound it.
@@ -429,7 +408,7 @@ export class AiCaptain implements Controller {
         && track.broadcastRole !== eBroadcastRole.Nav && !track.inert
         && (!track.categorySure || track.category === eCategory.Vessel)) investigate.push(track);
     }
-    const d: Decision = { ship, view, time, own: ship.helm.s.pos, tracks, hostile, investigate, leading, target: undefined, post: this.holding(), threat, inbound, orders: [] };
+    const d: Decision = { ship, view, time, own: ship.helm.s.pos, tracks, hostile, investigate, leading, target: undefined, post: this.holding(), threat, orders: [] };
     d.target = hostile.filter(t => t.pos).reduce<TrackView | undefined>((near, t) => (!near || range(d, t) < range(d, near) ? t : near), undefined);
     this.opposition = !!d.post?.ambush && hostile.length > 0;
     // Draw once per encounter. A fresh draw every few seconds would stop and start the ship until its tank is dry.
@@ -494,7 +473,7 @@ export class AiCaptain implements Controller {
           if (d.hostile.some(missing) || d.investigate.some(missing)) duration = visits * radar.frame_s;
       }
       if (d.view.lock !== null && this.fireControlTarget === d.view.lock
-          && d.ship.units.avionics.fireControl.AcquisitionFailed && d.time - this.unfilteredUntil >= lockWindow
+          && d.view.radar.acquisitionFailed && d.time - this.unfilteredUntil >= lockWindow
           && d.tracks.some(track => track.number === d.view.lock && fresh(track)))
           duration = Math.max(duration, lockWindow);
 
@@ -540,7 +519,7 @@ export class AiCaptain implements Controller {
 
   private helmStates(): Record<string, State<Decision>> {
     // A seeker, an illuminating radar, or radar-detected inbound ordnance / PDS fire: a round is homing either way.
-    const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch || d.inbound !== undefined || d.ship.Pds.Firing;
+    const seeker = (d: Decision) => d.view.rwr.seeker || d.view.rwr.launch || d.view.inbound !== null || d.ship.Pds.Firing;
     // A declined escape must still lead to a valid state if the previous order or target is gone.
     const evadeOr = (to: string): Choice[] => [
         { to: 'evade', weight: HUNTER_TUNING.evade },
@@ -680,7 +659,7 @@ export class AiCaptain implements Controller {
           else
           {
             // Ships without a patrol loop jink perpendicular to the threat axis instead of sitting stationary.
-            const axis = d.inbound?.bearing ?? d.view.rwr.launchBearings[0] ?? d.view.rwr.lockBearings[0]
+            const axis = d.view.inbound?.bearing ?? d.view.rwr.launchBearings[0] ?? d.view.rwr.lockBearings[0]
               ?? (d.target?.pos ? Math.atan2(d.target.pos.y - d.own.y, d.target.pos.x - d.own.x) : d.ship.helm.s.heading);
             const heading = axis + (this.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
             this.escape = {
@@ -1019,7 +998,7 @@ export class AiCaptain implements Controller {
     const probeChance = 1 - Math.exp(-HUNTER_TUNING.decide_s / probeTime);
     // A failed probe competes like a fresh request at the next reconsideration.
     // Finish an unfiltered check first. A passive fix alone cannot keep STT busy forever.
-    const persist = !d.ship.units.avionics.fireControl.AcquisitionFailed || d.time < this.unfilteredUntil;
+    const persist = !d.view.radar.acquisitionFailed || d.time < this.unfilteredUntil;
     for (const track of probes) {
       const value = persist && this.fireControlTarget === track.number ? 1 : tuning.dark * probeChance / (1 - probeChance) / probes.length;
       weights.set(track.number, (weights.get(track.number) ?? 0) + value);

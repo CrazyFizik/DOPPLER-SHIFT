@@ -10,7 +10,8 @@ import type { ShipView } from '../sim/ship/view';
 import { length, toBearingDeg } from '../sim/vec';
 import { createEquipmentCard, effectLabel, firstRepair, modelLabel, sectionDetails, stateLabel,
     workClock, workLabel, write, type Selection } from './equipmentCard';
-import { turnRateText, type HudModel } from './hud';
+import { FlightReadout } from './models/FlightReadout';
+import type { IFlightReadout } from './models/IFlightReadout';
 import './engineering.css';
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
@@ -48,26 +49,26 @@ function overview(rail: HTMLElement)
     power.innerHTML = '<strong>PWR</strong><span>GEN</span><b></b><b></b>';
     const [output, mode] = power.querySelectorAll('b');
     rail.append(top, power);
-    return (ship: SpaceShip, view: ShipView, model: HudModel) =>
+    return (ship: SpaceShip, view: ShipView, model: IFlightReadout) =>
     {
         const { flight: { tank, mainEngine }, energy: { powerPlant } } = ship.units;
-        const tv = model.targetVelocity;
+        const tv = model.Target;
         const target = (axis: 'x' | 'y') => tv ? `${tv.velocity[axis].toFixed(3)} KM/S${tv.open ? ' …' : ''}` : '—';
         flight([
-            `${length(view.own.vel).toFixed(3)} KM/S`, `${(model.accel * 1000).toFixed(3)} M/S²`,
-            `${String(Math.round(toBearingDeg(view.own.heading)) % 360).padStart(3, '0')}°`, turnRateText(view.own.angVel),
-            target('x'), target('y'), `${number.format(model.mass)} T`, `${number.format(massBudget(ship.blueprint).dry)} T`,
+            `${length(view.own.vel).toFixed(3)} KM/S`, `${(model.Accel_kms2 * 1000).toFixed(3)} M/S²`,
+            `${String(Math.round(toBearingDeg(view.own.heading)) % 360).padStart(3, '0')}°`, FlightReadout.TurnRate(view.own.angVel),
+            target('x'), target('y'), `${number.format(model.Mass_t)} T`, `${number.format(massBudget(ship.blueprint).dry)} T`,
         ]);
         const rated = mainEngine.spec.thrust_kN;
         const channel = (share?: number) => share === undefined ? '—'
             : `${Math.round(share * 100)} / ${Math.round(100 * RCS_CHANNEL_SHARE)} %`;
         engine([
-            `${model.dv.toFixed(2)} / ${model.dvFull.toFixed(2)} KM/S`,
+            `${model.DeltaV_kms.toFixed(2)} / ${model.FullDeltaV_kms.toFixed(2)} KM/S`,
             `${number.format(view.own.propellant)} / ${number.format(tank.spec.capacity_t)} T`,
-            `${Math.round(view.throttle * rated)} / ${rated} KN`, (model.mainAccelMax / standardGravity).toFixed(3),
+            `${Math.round(view.throttle * rated)} / ${rated} KN`, (model.MainAccel_kms2 / standardGravity).toFixed(3),
             `${number.format(mainEngine.spec.exhaustVelocity_kms * ship.helm.exhaustFactor)} KM/S`,
-            `${model.power.toFixed(1)} / ${model.powerMax.toFixed(1)} GW`,
-            channel(model.verniers?.translation), channel(model.verniers?.torque),
+            `${model.Power_GW.toFixed(1)} / ${model.FullPower_GW.toFixed(1)} GW`,
+            channel(model.Verniers?.Translation), channel(model.Verniers?.Torque),
         ]);
         const capacity = powerPlant.spec.electric_MW;
         const fraction = powerPlant.effectiveness();
@@ -252,7 +253,7 @@ export function createSupportStations(engineering: HTMLElement, toggle: (unit: S
     });
 
     return {
-        updateEngineering(ship: SpaceShip, view: ShipView, model: HudModel, blastIn: number | null, evacIn: number | null,
+        updateEngineering(ship: SpaceShip, view: ShipView, model: IFlightReadout, blastIn: number | null, evacIn: number | null,
             docked: boolean): void
         {
             if (map?.ship !== ship)

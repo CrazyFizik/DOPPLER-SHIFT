@@ -1,6 +1,6 @@
 import { Typeface } from './Typeface';
 import { Palette } from '../game/Palette';
-import { warningText } from '../game/bridgeWarnings';
+import { roundInbound, warningText } from '../game/bridgeWarnings';
 import type { ShipView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
 import type { ContactLabelLayout } from './ContactLabelLayout';
@@ -11,8 +11,8 @@ export const RWR_COLORS = {
   get seeker(): string { return Palette.Red; },
 };
 
-export function receiverWarningColor({ rwr }: Pick<ShipView, 'rwr'>): string {
-  return rwr.seeker || rwr.launch ? RWR_COLORS.seeker : RWR_COLORS.lock;
+export function receiverWarningColor(view: Pick<ShipView, 'rwr' | 'inbound'>): string {
+  return roundInbound(view) ? RWR_COLORS.seeker : RWR_COLORS.lock;
 }
 
 const WarningFont = Typeface.Of(14, true);

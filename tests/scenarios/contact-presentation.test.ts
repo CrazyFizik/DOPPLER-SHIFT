@@ -4,7 +4,8 @@ import { bearingColor, CONTACT_COLORS, drawTracks, SOURCE_COLORS } from '../../s
 import { RWR_COLORS } from '../../src/render/receiverWarning';
 import { Palette } from '../../src/game/Palette';
 import { shipView, type TrackView } from '../../src/sim/ship/view';
-import { contactRows } from '../../src/ui/hud';
+import { ContactRows } from '../../src/ui/models/ContactRows';
+import { eBridgeStation } from '../../src/ui/enums';
 import { duel } from '../fixtures/sensors';
 import { SensorTuning } from '../../src/sim/sensors/SensorTuning';
 import { eShipTypeCode, eSide, eShipType } from '../../src/sim/ship/enums';
@@ -27,7 +28,7 @@ test.each([
       arc() {}, closePath() {}, setLineDash() {}, fillText() {}, stroke() { strokes.push(this.strokeStyle); } };
     drawTracks(ctx as unknown as CanvasRenderingContext2D, camera, observed);
     expect(strokes).toEqual([color]);
-    const [row] = contactRows(observed);
+    const [row] = ContactRows.Read(observed);
     expect(row.color).toBe(color);
     expect(row.cells[3]).toBe(signed);
   }
@@ -125,7 +126,7 @@ test('the list keeps the wreck of a known ship under VE and hides nameless debri
     category: eCategory.Debris, categorySure: true, inert: true };
   const wreck = { ...base, number: 2, wreck: true, idSide: eSide.Red, sideSure: true, identity: eStandardIdentity.Hostile,
     hull: { side: eSide.Red, name: 'Bug', shipType: eShipType.PatrolShip, prefix: eShipTypeCode.PG, pennant: 'P20' }, hullSure: true };
-  const rows = contactRows({ ...view, tracks: [base, wreck] }, 'navigation', true);
+  const rows = ContactRows.Read({ ...view, tracks: [base, wreck] }, eBridgeStation.Navigation, true);
   expect(rows).toHaveLength(1);
   expect(rows[0].color).toBe(Palette.Red);
   expect(rows[0].cells[1]).toBe('◇P20');
@@ -297,6 +298,6 @@ test('a firm rock keeps its intensity but has no vector and its row respects the
   expect(alphas.length).toBeGreaterThan(0);
   expect(alphas.every(alpha => alpha === 1)).toBe(true);
   expect(lines).toHaveLength(0);
-  const [row] = contactRows(observed);
+  const [row] = ContactRows.Read(observed);
   expect(row.inert).toBe(true);
 });

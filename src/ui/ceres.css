@@ -16,7 +16,7 @@
   min-height: 0;
   background: var(--panel);
 }
-.astro-chart header, .astro-chart footer, .ceres-head, .ceres-status, #nav-draft {
+.astro-chart header, .astro-chart footer, #nav-draft {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -26,8 +26,8 @@
 .astro-chart header { border-bottom: 1px solid var(--edge); }
 .astro-chart footer { border-top: 1px solid var(--edge); gap: 15px; color: var(--text); }
 .astro-chart h2 { line-height: 1.2; font-size: 14px; letter-spacing: .13em; color: var(--bright); margin: 0 auto 0 0; }
-.astro-chart small, .astro-rail small, .ceres-registry small { color: var(--dim); font-size: 12px; font-weight: 400; }
-.astro-chart footer span:first-child, #app .ceres-order .section span, #astro-duty { color: var(--teal); }
+.astro-chart small, .astro-rail small { color: var(--dim); font-size: 12px; font-weight: 400; }
+.astro-chart footer span:first-child, #astro-duty { color: var(--teal); }
 .astro-chart footer span:nth-child(2), #astro-name, #app #nav-draft { color: var(--amber); }
 .astro-width { padding-inline: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #astro-scale { color: var(--text); font-weight: 700; }
@@ -43,7 +43,6 @@
 }
 .astro-directory { flex: 1; }
 #app .astro-rail .instrument { padding: 0 10px 10px; flex: none; }
-#app .astro-rail .section, #app .ceres-order .section, #app .ceres-registry .section { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
 .astro-rail button { width: 100%; padding: 6px 8px; }
 .astro-rail h3 { font-size: 15px; margin: 6px 0; font-weight: normal; }
 .astro-rail p { color: var(--text); margin: 6px 0; }
@@ -67,8 +66,8 @@
 #astro-name { overflow-wrap: anywhere; }
 #astro-eta, #astro-xy, #astro-budget { font-size: 12px; }
 #astro-waypoints button:hover { border-color: var(--amber); }
-#astro-transfer, #app #comm-chart, #app #nav-accept { border-color: var(--bright); color: var(--bright); padding: 7px 10px; font-weight: 700; }
-#astro-transfer:not(:disabled):hover, #app #comm-chart:hover, #app #nav-accept:enabled:hover { background: var(--bright); color: var(--ground); }
+#astro-transfer, #app #nav-accept { border-color: var(--bright); color: var(--bright); padding: 7px 10px; font-weight: 700; }
+#astro-transfer:not(:disabled):hover, #app #nav-accept:enabled:hover { background: var(--bright); color: var(--ground); }
 #astro-ports, #astro-board { display: grid; gap: 4px; }
 #astro-ports button { display: grid; grid-template-columns: 1fr auto 3ch; align-items: baseline; gap: 8px; text-align: left; }
 #astro-ports button strong { text-align: right; }
@@ -81,71 +80,34 @@
   color: var(--amber);
 }
 #app .astro-rail button[aria-pressed="true"] small { color: var(--amber); }
-#astro-ports button[data-flag="red"] span, #ceres-sailings [data-flag="red"] { color: var(--red); }
-#astro-ports button[data-flag="blue"] span, #ceres-sailings [data-flag="blue"] { color: var(--blue); }
-#astro-net, #ceres-treasury { margin: 8px 0 0; color: var(--dim); font-size: 12px; }
+#astro-ports button[data-flag="red"] span { color: var(--red); }
+#astro-ports button[data-flag="blue"] span { color: var(--blue); }
+#astro-net { margin: 8px 0 0; color: var(--dim); font-size: 12px; }
 #nav-draft { grid-row: 2; grid-column: 1; min-width: 0; background: color-mix(in srgb, var(--amber) 10%, var(--panel)); border-top: 1px solid var(--amber); }
 #nav-draft span { flex: 1; min-width: 16ch; font-size: 12px; font-variant-numeric: tabular-nums; }
 #nav-draft .ceres-actions { min-width: 228px; }
 #nav-draft .ceres-actions button { padding: 4px; white-space: nowrap; }
 #plot-station:has(#nav-draft:not([hidden])) { grid-template-rows: minmax(0, 1fr) auto; }
-#app #station-communication .console-main { padding: 8px 0 8px 8px; border: none; }
-#app #station-communication .instrument { width: 100%; max-width: none; margin: 0; }
-#app #station-communication .instrument[hidden], #app #ceres-watch[hidden] { display: none; }
-#app #station-communication .ceres-order, #app #station-communication .ceres-registry { flex: none; padding: 0 10px 10px; }
-#app #station-communication .ceres-order { border-color: color-mix(in srgb, var(--teal) 50%, var(--panel)); }
-#app #station-communication .ceres-order h3 { color: var(--teal); font-size: clamp(15px, 1.4vw, 21px); margin: 0 auto 0 0; line-height: 1.2; }
-.ceres-head { margin: 5px 0 9px; }
-#station-communication .ceres-order p { margin: 4px 0; }
-#ceres-instruction { color: var(--white); }
-#ceres-alert { color: var(--amber); }
-#ceres-link { font-size: 11px; }
-.ceres-status { justify-content: space-between; margin-top: 10px; }
-#ceres-proof { color: var(--bright); }
-#ceres-watch { display: block; width: 100%; height: 4px; margin-top: 5px; border: 0; background: var(--line); accent-color: var(--teal); }
-#ceres-watch::-webkit-progress-bar { background: var(--line); }
-#ceres-watch::-webkit-progress-value { background: var(--teal); }
-#station-communication .comm-requests, .ceres-actions {
+.ceres-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
-#station-communication .comm-requests button, .ceres-actions button {
+.ceres-actions button {
   min-width: 0;
   padding: 6px 4px;
   font-size: 12px;
   line-height: 1.25;
 }
 .ceres-actions { min-width: 224px; }
-#app #comm-plot, #app .comm-reports button.can-report {
-  border-color: var(--teal);
-  color: var(--teal);
-  background: color-mix(in srgb, var(--teal) 14%, var(--panel));
-}
-#app #comm-plot:hover, #app .comm-reports button.can-report:hover { color: var(--ground); background: var(--teal); }
-#app .ceres-order .ceres-head { display: grid; grid-template-columns: 1fr auto; }
-@media (max-width: 1250px) {
-  #app .ceres-order .ceres-head { grid-template-columns: 1fr; }
-  .ceres-actions { min-width: 0; }
-}
-#ceres-sailings > div { display: grid; grid-template-columns: minmax(8ch, auto) 1fr 9ch 10ch; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 4px 0; }
-#ceres-sailings strong { color: var(--dim); font-weight: normal; }
-#ceres-sailings button { padding: 3px; }
-#app #station-communication .comm-reader { min-height: 9.6em; flex: 2 1 auto; }
-#station-communication .comm-inbox li[data-lamp="relieved"] { opacity: .75; }
-#app #station-communication .comm-inbox button { grid-template-columns: 8ch minmax(0, 1fr) auto; }
-#station-communication .rail-left { overflow: auto; scrollbar-width: thin; }
 @media (max-height: 840px) and (min-width: 901px) {
   #app .astro-rail .instrument { padding-bottom: 7px; }
   .astro-rail h3, .astro-rail p { margin: 3px 0; }
   .astro-rail button { padding: 3px 6px; font-size: 12px; }
   #astro-ports, #astro-board { gap: 2px; }
-  #app #station-communication .ceres-order, #app #station-communication .ceres-registry { padding-bottom: 7px; }
-  #ceres-sailings > div { padding: 2px 0; }
   #astro-ports small, #astro-net { font-size: 11px; }
 }
 @media (max-width: 1250px) {
-  #station-tabs button { padding-inline: 8px; }
   .astro-chart header, .astro-chart footer { gap: 6px; }
 }
 @media (max-width: 900px), (max-height: 590px) {
@@ -154,12 +116,8 @@
 @media (max-width: 900px) {
   #station-astrogation { grid-template-columns: minmax(0,1fr); grid-template-rows: 60vh auto; }
   .astro-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); align-items: start; }
-  #app #station-communication .console-main { padding: 0; }
   .astro-chart h2 small { display: none; }
 }
 @media (max-width: 560px) {
-  #station-tabs button { padding-inline: 4px; }
-  #ceres-sailings > div { font-size: 11px; gap: 4px; grid-template-columns: 8ch minmax(7ch, 1fr) 8ch 8ch; }
-  #app #station-communication .ceres-registry { padding-inline: 8px; }
   .astro-chart header button { padding: 4px; }
 }

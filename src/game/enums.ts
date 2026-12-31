@@ -227,5 +227,15 @@ export enum eCaption
     Selected = 0,
     Task = 1,
     Service = 2,
-    Place = 3,
+    /** An enemy another ship of ours reported. */
+    Report = 3,
+    Place = 4,
+}
+
+/** The worth of a shot at the selected contact, in thirds of the warhead (ShotWorth). Values are the words on the bridge. */
+export enum eShotWorth
+{
+    Good = 'GOOD',
+    Fair = 'FAIR',
+    Poor = 'POOR',
 }

@@ -5,7 +5,7 @@ import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../../../src/sim/ship/view';
 import { ContactReadout } from '../../../src/ui/ContactReadout';
 import { RadialDisplay } from '../../../src/ui/RadialDisplay';
-import { contactRows } from '../../../src/ui/hud';
+import { ContactRows } from '../../../src/ui/models/ContactRows';
 import { navContactDetails } from '../../../src/ui/navContactCard';
 
 const origin = { x: 0, y: 0 };
@@ -80,7 +80,7 @@ test('list and card use the same digit without changing the observation or its p
     const row = sample(-0.37, 0.024);
     const view = { ...shipView(player), tracks: [row] };
     instrument.Update(view.tracks);
-    expect(contactRows(view)[0].cells[3]).toBe('−0.40');
+    expect(ContactRows.Read(view)[0].cells[3]).toBe('−0.40');
     const card = navContactDetails(view, { kind: 'track', number: row.number })!;
     expect(card.fields.find(field => field.label === 'RV')?.value).toBe('−0.40 KM/S');
     expect(row).toMatchObject({ radial: -0.37, radialSigma: 0.024 });

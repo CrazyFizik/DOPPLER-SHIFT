@@ -3,6 +3,7 @@ import { wrapAngle, type Vec2 } from '../../vec';
 import { eStandardIdentity, eCategory, eClosureSource, eDefenceReason, eTrackMode, eTrackStatus } from '../enums';
 import { ContactAffiliation } from './ContactAffiliation';
 import { ContactQueries } from './ContactQueries';
+import { CmsTuning } from '../units/CmsTuning';
 import type { BridgeContact } from './ContactRecord';
 import type { ICmsPicture } from './ICmsPicture';
 
@@ -69,6 +70,18 @@ export class DefencePicture
             plots.push(DefencePicture.Read(track.Record, sample, side, now, cutoff));
         }
         return plots.length ? Object.freeze(plots) : DefencePicture.Empty;
+    }
+
+    /** The nearest round that comes at us inside the alert range. The bridge and the captain take the same alarm from it. */
+    public static Inbound(plots: readonly IDefenceContact[]): IDefenceContact | null
+    {
+        let nearest: IDefenceContact | null = null;
+        for (const plot of plots)
+        {
+            if (plot.reason !== eDefenceReason.Inbound || plot.range === null || plot.range > CmsTuning.InboundAlert_km) continue;
+            if (!nearest || plot.range < nearest.range!) nearest = plot;
+        }
+        return nearest;
     }
 
     public static Current(at: number | null, until: number | null, now: number): boolean

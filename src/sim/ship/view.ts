@@ -1,5 +1,5 @@
 import type { WeaponSignal } from '../weapons/reports/WeaponSignals';
-import type { IDefenceContact } from '../sensors/picture/DefencePicture';
+import { DefencePicture, type IDefenceContact } from '../sensors/picture/DefencePicture';
 import type { TacticalPicture } from '../sensors/picture/TacticalPicture';
 import type { DefenceReadout } from '../weapons/defence/PointDefence';
 import type { ShipStatus } from './core/SpaceShip';
@@ -225,6 +225,8 @@ export interface ShipView extends WorldView {
     fireControlMode?: eFireControlMode;
     /** The designated track has a usable FCR solution, including through a short gap. */
     fireControlReady: boolean;
+    /** Fire control had its full run of looks at the designated track and holds no solution. Absent in a hand-built view. */
+    acquisitionFailed?: boolean;
     /** It supports a semi-active round from launch, including terminal search and reacquisition. */
     illuminating: boolean };
   /** ESM, IR and passive radar work (the shared sensor electronics). */
@@ -276,6 +278,8 @@ export interface ShipView extends WorldView {
     bayEffectiveness: number;
   };
   rwr: Readonly<IRwr>;
+  /** The nearest round our radar sees coming at us, with or without a warning tone, or null. Absent in a hand-built view. */
+  inbound?: IDefenceContact | null;
   /**
    * SOS calls our comms terminal's guard receiver decodes: the caller's broadcast position (when it
    * called) and its class prefix and pennant.
@@ -288,7 +292,8 @@ export interface ShipView extends WorldView {
 }
 
 /** Both helms use the same instruments and detached picture at decision time. */
-export type CommandView = Pick<ShipView, 'tracks' | 'identity' | 'radar' | 'ew' | 'cmee' | 'cmsAvailable' | 'rwr' | 'lock'>;
+export type CommandView = Pick<ShipView, 'tracks' | 'identity' | 'radar' | 'ew' | 'cmee' | 'cmsAvailable' | 'rwr' | 'lock'>
+  & { readonly inbound: IDefenceContact | null };
 
 export function commandView(ship: SpaceShip, picture: TacticalPicture): CommandView
 {
@@ -310,7 +315,7 @@ export function commandView(ship: SpaceShip, picture: TacticalPicture): CommandV
       sees_km: !picture.Available ? 0 : Math.min(radar.range_km, RadarEquation.SearchRange(radar.spec, frame, Signature.HullRcs(ship.blueprint), Detection.ReferenceSnr, power / (1 + background))),
       heard_km: RadarEquation.EsmReach_km(RadarEquation.SearchEsmPower(radar.spec, power)),
       fireControlAvailable, fireControlRange_km: ship.units.avionics.fireControl.spec.range_km,
-      fireControlReady: picture.SupportedTarget !== null,
+      fireControlReady: picture.SupportedTarget !== null, acquisitionFailed: ship.units.avionics.fireControl.AcquisitionFailed,
       fireControlMode: fcMode, illuminating: fcMode === eFireControlMode.Illuminate },
     cmsAvailable: picture.Available,
     ew: { available: ewAvailable, jammer: ewAvailable && ship.ew.jammer, drfmActive: ewAvailable && drfm.ghosts.length > 0,
@@ -319,7 +324,7 @@ export function commandView(ship: SpaceShip, picture: TacticalPicture): CommandV
       busy: ship.Cmee.Busy, readyIn_s: ship.Cmee.ReadyIn_s },
     rwr: { ...ship.rwr, lockReferences: [...ship.rwr.lockReferences], launchReferences: [...ship.rwr.launchReferences],
       lockBearings: [...ship.rwr.lockBearings], launchBearings: [...ship.rwr.launchBearings], seekerBearings: [...ship.rwr.seekerBearings] },
-    lock: picture.Lock,
+    lock: picture.Lock, inbound: DefencePicture.Inbound(picture.DefenceContacts),
   };
 }
 

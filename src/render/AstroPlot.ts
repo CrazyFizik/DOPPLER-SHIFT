@@ -1,5 +1,6 @@
 import { Typeface } from './Typeface';
 import { Palette } from '../game/Palette';
+import { FleetReports } from './FleetReports';
 import type { CeresSector } from '../game/ceres/CeresSector';
 import { eDuty } from '../game/ceres/enums';
 import { CERES } from '../game/ceres/tuning';
@@ -303,13 +304,12 @@ export class AstroPlot
             this.Caption(this.Screen(sailing.Crossing), '#' + sailing.Id, sailing.Id === preview.Bill ? Palette.Amber : Palette.White,
                 { Bill: sailing.Id });
         }
-        const reports = this._sector.Connected ? this._sector.Republic.Fixes(time).slice(-5) : [];
+        const reports = this._sector.Connected ? this._sector.Republic.Fixes(time).slice(-CERES.chartedReports) : [];
         for (const report of reports)
         {
             const p = this.Screen(report.Point);
-            const label = report.Lost ? 'LOST' : 'FIX';
             this.Circle(p, 5, Palette.Red);
-            this.Caption(p, label + '  −' + Math.floor((time - report.Time) / 60) + 'M', Palette.Red, { Fix: report.Point });
+            this.Caption(p, FleetReports.Label(report, time), Palette.Red, { Fix: report.Point });
         }
         this.Circle(ship, 7, Palette.Bright);
         this.Circle(ship, 2.5, Palette.Bright, true);

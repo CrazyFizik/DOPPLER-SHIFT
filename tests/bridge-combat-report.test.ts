@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { eReport, eReportLevel } from '../src/game/enums';
-import { createBridgeReport } from '../src/ui/duelControls';
+import { BridgeReportQueue } from '../src/ui/BridgeReportQueue';
 import type { CombatFeedbackEntry } from '../src/game/combatFeedback';
 
 function entry(id: number, kind: CombatFeedbackEntry['kind']): CombatFeedbackEntry {
@@ -8,7 +8,8 @@ function entry(id: number, kind: CombatFeedbackEntry['kind']): CombatFeedbackEnt
 }
 
 test('a hit stays readable across frames at high warp and outranks routine reports arriving together', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const intercepted = entry(1, 'defence');
   const damage = entry(2, 'damage');
   const missed = entry(3, 'miss');
@@ -20,7 +21,8 @@ test('a hit stays readable across frames at high warp and outranks routine repor
 });
 
 test('the last bridge report remains visible until another arrives', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const intercepted = entry(1, 'defence');
   expect(report([], 0)).toBeUndefined();
   expect(report([intercepted], 50)).toBe(intercepted);
@@ -32,7 +34,8 @@ function fault(id: number, text: string, report: eReport, level: eReportLevel): 
 }
 
 test('a later hull hit cannot replace a pending equipment alert at high warp', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const hull = entry(1, 'damage');
   const fuel = fault(2, 'FUEL DAMAGED', eReport.UnitDamaged, eReportLevel.Caution);
   const hits = [hull, fuel, entry(3, 'damage'), entry(4, 'hit')];
@@ -44,7 +47,8 @@ test('a later hull hit cannot replace a pending equipment alert at high warp', (
 });
 
 test('each equipment transition reaches the banner once, in order, even as the log rolls over', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const pds = fault(2, 'PDS DAMAGED', eReport.UnitDamaged, eReportLevel.Caution);
   const fuel = fault(3, 'FUEL DAMAGED', eReport.UnitDamaged, eReportLevel.Caution);
   const failure = fault(5, 'PDS FAILURE', eReport.UnitCritical, eReportLevel.Warning);
@@ -62,7 +66,8 @@ test('each equipment transition reaches the banner once, in order, even as the l
 });
 
 test('crew outcomes take precedence and retire obsolete equipment alerts after ship loss', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const fuel = fault(1, 'FUEL DAMAGED', eReport.UnitDamaged, eReportLevel.Caution);
   const pds = fault(2, 'PDS FAILURE', eReport.UnitCritical, eReportLevel.Warning);
   expect(report([fuel, pds], 0)).toBe(fuel);
@@ -73,7 +78,8 @@ test('crew outcomes take precedence and retire obsolete equipment alerts after s
 });
 
 test('a power transition and a subsequent air warning cannot erase equipment reports', () => {
-  const report = createBridgeReport();
+  const queue = new BridgeReportQueue();
+  const report = (entries: Parameters<BridgeReportQueue['Update']>[0], now: number) => queue.Update(entries, now);
   const failure = fault(1, 'ENGINE FAILURE', eReport.UnitCritical, eReportLevel.Warning);
   const scram = entry(2, 'power');
   const fuel = fault(3, 'FUEL DAMAGED', eReport.UnitDamaged, eReportLevel.Caution);

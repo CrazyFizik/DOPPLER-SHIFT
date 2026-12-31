@@ -1,15 +1,15 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { twinDefence } from './fixtures/defence';
 import { createCombatSounds } from '../src/audio/combatSounds';
+import { eSoundGroup } from '../src/audio/enums';
 import { PdsRattle } from '../src/audio/PdsRattle';
+import { SoundSwitches } from '../src/audio/SoundSwitches';
 import { BridgeCues, type IBridgeCues } from '../src/game/BridgeCues';
 import { eRoundEnd, eWeaponSignal } from '../src/sim/weapons/enums';
 
 afterEach(() => vi.unstubAllGlobals());
 
 function fixture() {
-  const button = new EventTarget();
-  Object.assign(button, { setAttribute() {} });
   const doc = Object.assign(new EventTarget(), { hidden: false });
   const starts: number[][] = [], notes: number[][] = [], stops: number[] = [];
   const audio = {
@@ -40,11 +40,12 @@ function fixture() {
   vi.stubGlobal('document', doc);
   vi.stubGlobal('window', { AudioContext: function () { return audio; } });
   vi.stubGlobal('AudioContext', window.AudioContext);
-  const play = createCombatSounds(button as HTMLButtonElement);
+  const switches = new SoundSwitches();
+  const play = createCombatSounds(switches);
   const send = (fields: Partial<IBridgeCues>) => play({
     reset: false, flashes: [], fire: false, defence: false, lost: false, hit: false, damage: false, warning: false, ...fields,
   });
-  return { doc, button, audio, starts, notes, stops, send, play };
+  return { doc, switches, audio, starts, notes, stops, send, play };
 }
 
 test('the opening rattle is short, deterministic and independent of game randomness', () => {
@@ -88,15 +89,15 @@ test('the four independent cues retain onset, rising kill, falling loss and outg
 });
 
 test('muting, tab visibility and a suspended context do not enqueue or resume past notices', () => {
-  const { doc, audio, button, starts, notes, stops, play } = fixture();
+  const { doc, audio, switches, starts, notes, stops, play } = fixture();
   const feed = new BridgeCues(), scene = { blasts: [] };
   const step = (sequence: number) => play(feed.Read(scene, 1, [{ time: 1, sequence, kind: eWeaponSignal.Fire }], []));
   doc.dispatchEvent(new Event('keydown'));
   step(1);
-  button.dispatchEvent(new Event('click'));
+  switches.Toggle(eSoundGroup.Hits);
   expect(stops).toHaveLength(1);
   step(2);
-  button.dispatchEvent(new Event('click'));
+  switches.Toggle(eSoundGroup.Hits);
   step(2);
   doc.hidden = true;
   doc.dispatchEvent(new Event('visibilitychange'));
@@ -154,4 +155,20 @@ test.each([false, true])('two paid bridges play two openings, one kill and one l
   expect(listeners.map(l => l.flashes)).toEqual([[3], [3], [3]]);
   expect(world.intercepts).toHaveLength(1);
   expect([raider, escort].map(s => s.Pds.Capacity - s.Pds.Total)).toEqual([4, 4]);
+});
+
+test('SETTINGS switches the hits and the signals apart', () => {
+  const { doc, switches, starts, notes, send, play } = fixture();
+  doc.dispatchEvent(new Event('keydown'));
+  switches.Toggle(eSoundGroup.Hits);
+  send({ fire: true });
+  expect(starts).toHaveLength(0);
+  play.seeker(true);
+  expect(notes).toHaveLength(2);
+  switches.Toggle(eSoundGroup.Hits);
+  switches.Toggle(eSoundGroup.Signals);
+  play.scram(true);
+  expect(notes).toHaveLength(2);
+  send({ fire: true });
+  expect(starts).toHaveLength(1);
 });

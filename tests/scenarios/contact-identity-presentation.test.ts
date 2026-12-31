@@ -5,7 +5,8 @@ import { eTrackMode, eTrackSource, eTrackStatus } from '../../src/sim/sensors/en
 import { type IffReply } from '../../src/sim/ship/registry';
 import { sideNames } from '../../src/sim/factions';
 import { shipView, type ShipView, type TrackView } from '../../src/sim/ship/view';
-import { contactRows } from '../../src/ui/hud';
+import { ContactRows } from '../../src/ui/models/ContactRows';
+import { eBridgeStation } from '../../src/ui/enums';
 import { navContactDetails } from '../../src/ui/navContactCard';
 import { wpnContactDetails } from '../../src/ui/wpnContactCard';
 import { duel } from '../fixtures/sensors';
@@ -60,8 +61,8 @@ test.each([
   const view = { ...base, tracks: [contact], plots: [] };
   const snapshot = structuredClone(contact);
   expect(mapLabels(view)).toContain(`T01 ${compact}`);
-  expect(contactRows(view, 'navigation')[0].cells[1]).toContain(compact);
-  expect(contactRows(view, 'weapon')[0].cells[4]).toContain(compact);
+  expect(ContactRows.Read(view, eBridgeStation.Navigation)[0].cells[1]).toContain(compact);
+  expect(ContactRows.Read(view, eBridgeStation.Weapon)[0].cells[4]).toContain(compact);
   expect(navContactDetails(view, selected)!.fields.find(field => field.label === 'NAME'))
     .toMatchObject({ value: full.toUpperCase(), stale });
   expect(wpnContactDetails(view, selected)!.fields.find(field => field.label === 'NAME'))
@@ -79,7 +80,7 @@ test.each([eTrackMode.Bearing, eTrackMode.Datum])('selected %s label retains the
 test('a conflict is explicit in list and card evidence without changing the classifier claim', () => {
   const contact = { ...track, iff: null, lastIff: remembered, hull: inferred, hullSure: true };
   const view = { ...base, tracks: [contact], plots: [] };
-  const row = contactRows(view)[0];
+  const row = ContactRows.Read(view)[0];
   expect(row.identityConflict).toBe(true);
   expect(row.identification.toLowerCase()).toContain('conflict');
   expect(row.identification).toContain('P102* Dawn');
@@ -94,7 +95,7 @@ test('equal pennants from different observed navies explain the conflict in thei
   const contact = { ...track, iff: null, lastIff: remembered,
     hull: { ...remembered, side: eSide.Blue }, hullSure: true };
   const view = { ...base, tracks: [contact], plots: [] };
-  const row = contactRows(view)[0];
+  const row = ContactRows.Read(view)[0];
   expect(row.cells[4]).toContain('P102* / P102?');
   expect(row.identification).toContain(sideNames(eSide.Red).name);
   expect(row.identification).toContain(sideNames(eSide.Blue).name);

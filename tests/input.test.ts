@@ -19,7 +19,7 @@ test('right click navigates and keeps tracking; a middle drag pans until V recen
   const goTo = vi.fn();
   attachInput(canvas as unknown as HTMLCanvasElement, () => cam, (updated) => (cam = updated), {
     goTo, select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(), openSimulationStep: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), pursue: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), pursue: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), zoom: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
     recenter: () => (cam = recenterOnShip(cam, ship)),
     toggleSpectrumHistory: vi.fn(), toggleVesselFilter: vi.fn(),
   });
@@ -83,7 +83,7 @@ function bindInput(shortcutAvailable?: (key: string) => boolean, keyboard = new 
   let camera: Camera = { center: vec(0, 0), followOffset: null, kmPerPx: 1, widthPx: 800, heightPx: 600 };
   const handlers = {
     goTo: vi.fn(), select: vi.fn(), openModels: vi.fn(), openMass: vi.fn(), nextChannel: vi.fn(), toggleMti: vi.fn(),
-    openPilots: vi.fn(), openIntegration: vi.fn(), openSimulationStep: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), pursue: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), setWarp: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
+    openPilots: vi.fn(), openIntegration: vi.fn(), openSimulationStep: vi.fn(), toggleCourse: vi.fn(), coast: vi.fn(), plotTool: vi.fn(), courseTool: vi.fn(), pursue: vi.fn(), activeTool: () => null, clearTool: vi.fn(), stop: vi.fn(), toggleRadar: vi.fn(), toggleTransponder: vi.fn(), toggleJammer: vi.fn(), startDrfm: vi.fn(), dropChaff: vi.fn(), clearMemory: vi.fn(), startSalvo: vi.fn(), endSalvo: vi.fn(), toggleGuides: vi.fn(), toggleTruth: vi.fn(), fireTube: vi.fn(),
     recenter: vi.fn(), zoom: vi.fn(), toggleSpectrumHistory: vi.fn(), toggleVesselFilter: vi.fn(),
   };
   const cancelPlotGesture = attachInput(canvas as unknown as HTMLCanvasElement, () => camera, (next) => (camera = next), handlers,
@@ -296,10 +296,9 @@ test('all flight and camera shortcuts keep their physical keys on another layout
     ['Digit1', '&'], ['Digit2', 'é'], ['KeyC', 'с'],
     ['KeyH', 'р'], ['KeyV', 'м'], ['KeyM', 'ь'], ['KeyK', 'л'],
   ]) expect(press(code, key)).toBe(true);
-  // The digits fire tubes by their physical keys (warp has header buttons only).
+  // The digits fire tubes by their physical keys.
   expect(press('Numpad3', '3')).toBe(true);
   expect(handlers.fireTube.mock.calls.flat()).toEqual([0, 1, 2]);
-  expect(handlers.setWarp).not.toHaveBeenCalled();
   expect(handlers.courseTool).toHaveBeenCalledOnce();
   expect(handlers.stop).toHaveBeenCalledOnce();
   expect(handlers.recenter).toHaveBeenCalledOnce();
@@ -349,6 +348,40 @@ test('SALVO respects text fields and native Space on other focused buttons', () 
   input.release('Space', ' ');
   expect(input.handlers.startSalvo).toHaveBeenCalledOnce();
   expect(input.handlers.endSalvo).toHaveBeenCalledOnce();
+});
+
+test('a list opened by the pointer gives the keyboard back, one reached by Tab keeps it', () => {
+  const input = bindInput();
+  let open = false;
+  const list = { closest: (s: string): object | null => s.includes('select') ? list : null, matches: () => open, blur: vi.fn() };
+  function at(type: string, props: object = {}) {
+    const event = Object.assign(new Event(type, { cancelable: true }), props);
+    Object.defineProperty(event, 'target', { value: list });
+    input.keyboard.dispatchEvent(event);
+  }
+  const stop = () => at('keydown', { code: 'KeyH', key: 'h' });
+  const use = () => { at('pointerdown', { button: 0 }); at('focusin'); };
+
+  use();
+  at('change');
+  expect(list.blur).toHaveBeenCalledOnce();
+
+  // Open: the key belongs to the choices. Closed without a choice: it belongs to the bridge.
+  use();
+  open = true;
+  stop();
+  expect(input.handlers.stop).not.toHaveBeenCalled();
+  open = false;
+  stop();
+  expect(input.handlers.stop).toHaveBeenCalledOnce();
+  expect(list.blur).toHaveBeenCalledTimes(2);
+
+  input.press('Tab', 'Tab');
+  at('focusin');
+  stop();
+  at('change');
+  expect(input.handlers.stop).toHaveBeenCalledOnce();
+  expect(list.blur).toHaveBeenCalledTimes(2);
 });
 
 test.each(['NAV', 'WPN'])('%s uses the visible SALVO after a pointer click and preserves native keyboard focus', station => {

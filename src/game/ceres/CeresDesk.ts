@@ -196,7 +196,7 @@ export class CeresDesk
                 const strength = known ? ShipRating.Design(known)
                     : !lost && body.rank ? CERES.observedStrength * Math.sqrt(RANK_VALUE[body.rank] / 2)
                         : CERES.observedStrength;
-                staff.Sighting(signal.Id, ship.id, body.track, body.pos, strength, body.time, lost);
+                staff.Sighting(signal.Id, ship.id, body.track, body.pos, strength, body.time, lost, ship.identity.pennant);
                 if (!lost && body.time >= order.Issued)
                 {
                     order.Fix(ship.helm.s.pos, body.pos);

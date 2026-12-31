@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { contactRows } from '../src/ui/hud';
+import { eBridgeStation } from '../src/ui/enums';
+import { ContactRows } from '../src/ui/models/ContactRows';
 import { eCategory, eStandardIdentity, eTrackMode, eTrackSource, eTrackStatus } from '../src/sim/sensors/enums';
 import { eSide } from '../src/sim/ship/enums';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
@@ -16,8 +17,8 @@ function contact(number: number, range: number, identity: eStandardIdentity, mor
         sources: [eTrackSource.Radar], ...more,
     };
 }
-const numbers = (tracks: TrackView[], ...rest: [('navigation' | 'weapon')?, boolean?, { kind: 'track'; number: number }?]) =>
-    contactRows({ ...view, tracks }, ...rest).map(row => row.selection.number);
+const numbers = (tracks: TrackView[], ...rest: [eBridgeStation?, boolean?, { kind: 'track'; number: number }?]) =>
+    ContactRows.Read({ ...view, tracks }, ...rest).map(row => row.selection.number);
 
 const scene = (step: number) => [
     contact(9, 500, eStandardIdentity.Friend),
@@ -30,7 +31,7 @@ const scene = (step: number) => [
 
 test('contacts stand by group and by number, however their ranges change', () =>
 {
-    for (const station of ['navigation', 'weapon'] as const)
+    for (const station of [eBridgeStation.Navigation, eBridgeStation.Weapon])
         for (let step = 0; step < 10; step++)
             expect(numbers(scene(step), station)).toEqual([5, 8, 2, 3, 4, 9]);
 });
@@ -48,8 +49,8 @@ test('VE hides lost contacts and inert bodies but never the selected contact', (
     const lost = contact(6, 3_000, eStandardIdentity.Hostile, { status: eTrackStatus.Lost, mode: eTrackMode.Lost });
     const rock = contact(7, 2_000, eStandardIdentity.Unknown, { inert: true, category: eCategory.Rock });
     const tracks = [...scene(0), lost, rock];
-    expect(numbers(tracks, 'navigation', true)).toEqual([5, 8, 2, 3, 4, 9]);
-    expect(numbers(tracks, 'navigation', true, { kind: 'track', number: 6 })).toEqual([5, 8, 2, 3, 4, 9, 6]);
-    expect(numbers(tracks, 'navigation')).toContain(7);
-    expect(numbers(tracks, 'navigation').at(-1)).toBe(6);
+    expect(numbers(tracks, eBridgeStation.Navigation, true)).toEqual([5, 8, 2, 3, 4, 9]);
+    expect(numbers(tracks, eBridgeStation.Navigation, true, { kind: 'track', number: 6 })).toEqual([5, 8, 2, 3, 4, 9, 6]);
+    expect(numbers(tracks, eBridgeStation.Navigation)).toContain(7);
+    expect(numbers(tracks, eBridgeStation.Navigation).at(-1)).toBe(6);
 });

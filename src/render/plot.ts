@@ -10,7 +10,7 @@ import { pathMarks, type PathClock, type PathMark } from './pathMarks';
 import { ChartCaptions } from './ChartCaptions';
 import { ContactLabelLayout } from './ContactLabelLayout';
 import { ReserveReceiverWarning } from './receiverWarning';
-import { drawTracks } from './tracks';
+import { drawTracks, nameExposureRings } from './tracks';
 import type { ContactSelection } from '../game/contactSelection';
 
 const distanceNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
@@ -32,21 +32,24 @@ export function gridSpacingKm(cam: Camera): number {
   return decade;
 }
 
-/**
- * A sparse square Cartesian grid fixed to the sector (north up, lines through the sector origin):
- * it does not move with the ship, so the ship's motion reads against it. Sector coordinates are
- * labelled along the bottom and left edges.
- */
-function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera, top_px: number): void {
+/** The grid lines on the screen: the spacing, the sector's origin and the numbers of the first and last lines. */
+function gridLines(cam: Camera) {
   const spacing = gridSpacingKm(cam);
   const step = spacing / cam.kmPerPx;
   const o = worldToScreen(cam, { x: 0, y: 0 });
-  const firstX = Math.ceil(-o.x / step);
-  const lastX = Math.floor((cam.widthPx - o.x) / step);
-  const firstY = Math.ceil(-o.y / step);
-  const lastY = Math.floor((cam.heightPx - o.y) / step);
+  return {
+    spacing, step, o, firstX: Math.ceil(-o.x / step), lastX: Math.floor((cam.widthPx - o.x) / step),
+    firstY: Math.ceil(-o.y / step), lastY: Math.floor((cam.heightPx - o.y) / step),
+  };
+}
+
+/**
+ * A sparse square Cartesian grid fixed to the sector (north up, lines through the sector origin):
+ * it does not move with the ship, so the ship's motion reads against it.
+ */
+function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera): void {
+  const { step, o, firstX, lastX, firstY, lastY } = gridLines(cam);
   ctx.lineWidth = 1;
-  ctx.font = Typeface.Of(11);
   ctx.strokeStyle = Palette.Line;
   ctx.beginPath();
   for (let i = firstX; i <= lastX; i++) {
@@ -60,14 +63,26 @@ function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera, top_px: number): v
     ctx.lineTo(cam.widthPx, y);
   }
   ctx.stroke();
+}
+
+/**
+ * Sector coordinates along the bottom and left edges. They are written last, in the room that everything else has
+ * left: a number under a key or through a name says nothing.
+ */
+function drawGridNumbers(ctx: CanvasRenderingContext2D, cam: Camera, layout: ContactLabelLayout): void {
+  const { spacing, step, o, firstX, lastX, firstY, lastY } = gridLines(cam);
+  ctx.save();
+  ctx.font = Typeface.Of(11);
   ctx.fillStyle = Palette.Dim;
-  for (let i = firstX; i <= lastX; i++) {
-    ctx.fillText(distanceNumber.format(i * spacing), o.x + i * step + 3, cam.heightPx - 5);
-  }
-  for (let j = firstY; j <= lastY; j++) {
-    // A label half under the plot keys says nothing.
-    if (o.y + j * step - 14 > top_px) ctx.fillText(distanceNumber.format(j === 0 ? 0 : -j * spacing), 4, o.y + j * step - 3);
-  }
+  const write = (value: number, x: number, y: number) => {
+    const text = distanceNumber.format(value);
+    const width = Math.ceil(ctx.measureText?.(text)?.width ?? text.length * 6.6);
+    const box = layout.PlaceFirst([{ x, y }], width);
+    if (box) ctx.fillText(text, box.x, box.y + box.h - 3);
+  };
+  for (let j = firstY; j <= lastY; j++) write(j === 0 ? 0 : -j * spacing, 4, o.y + j * step - 15);
+  for (let i = firstX; i <= lastX; i++) write(i * spacing, o.x + i * step + 3, cam.heightPx - 17);
+  ctx.restore();
 }
 
 /** Draw the line and clock dots under the contacts. Reserve the text for the remaining gaps. */
@@ -217,12 +232,12 @@ export function drawPlot(
   extension: TrackExtension | null = null,
   selected: ContactSelection = null,
   pathClock?: PathClock,
-  drawChartLayers?: (captions: ChartCaptions) => void,
+  drawChartLayers?: (captions: ChartCaptions, labels: ContactLabelLayout) => void,
   labelTop_px = 0,
 ): ContactLabelLayout {
   ctx.fillStyle = Palette.Ground;
   ctx.fillRect(0, 0, cam.widthPx, cam.heightPx);
-  drawGrid(ctx, cam, labelTop_px);
+  drawGrid(ctx, cam);
   if (route) drawRoute(ctx, cam, w.own.pos, route);
   const end = path.at(-1);
   let showEstimateKey = false;
@@ -246,10 +261,12 @@ export function drawPlot(
   drawTracks(ctx, cam, w, selected, { echoes: true, vectors: true, fans: false, labels }, () => {
     if (target) drawTarget(ctx, cam, target);
     drawShip(ctx, cam, w);
-    drawChartLayers?.(captions);
+    drawChartLayers?.(captions, labels);
   });
   captions.Draw(ctx, labels);
+  nameExposureRings(ctx, cam, w, labels);
   DrawPathLabels(ctx, labels, marks, shipPx);
+  drawGridNumbers(ctx, cam, labels);
   if (showEstimateKey) drawEstimateKey(ctx, cam.heightPx);
   return labels;
 }

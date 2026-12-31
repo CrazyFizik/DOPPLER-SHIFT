@@ -1,0 +1,70 @@
+/* COM, the radio room. The wide side is for reading, the keys and our own reports stand beside it, the net at the edge. */
+/* RADIO holds its longest line, about fifty characters after the time, without a second row. */
+@media (min-width: 901px) {
+  .comm-console { grid-template-columns: minmax(0, 1fr) calc(var(--col-inner) * var(--ui-scale)) calc(520px * var(--ui-scale)); }
+}
+.comm-console .console-main { padding-left: 8px; }
+.comm-console p { margin: 4px 0; }
+
+/* ---- the order in force: teal, as every order on the bridge ---- */
+#app [data-box="standing-order"] { border-color: color-mix(in srgb, var(--teal) 50%, var(--panel)); }
+#app [data-box="standing-order"] > .section { color: var(--teal); }
+[data-box="standing-order"] .box-state { color: var(--bright); }
+.order-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 5px 0; }
+.order-head h3 { margin: 0; color: var(--teal); font-size: 18px; line-height: 1.2; }
+.order-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.order-actions button { min-height: 32px; font-size: 12px; white-space: nowrap; }
+/* The way to fly the order is the first step of every run. The map is a second look. */
+#app #comm-plot, #app .com-keys button.can-report { border-color: var(--teal); color: var(--teal); background: color-mix(in srgb, var(--teal) 16%, var(--panel)); font-weight: 700; }
+#app #comm-plot:hover, #app .com-keys button.can-report:hover { color: var(--ground); background: var(--teal); }
+.order-instruction { color: var(--white); }
+.order-alert { color: var(--amber); }
+.order-status { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.order-progress { color: var(--bright); }
+[data-box="standing-order"] progress { display: block; width: 100%; height: 4px; margin-top: 5px; border: 0; background: var(--line); accent-color: var(--teal); }
+[data-box="standing-order"] progress[hidden] { display: none; }
+[data-box="standing-order"] progress::-webkit-progress-bar { background: var(--line); }
+[data-box="standing-order"] progress::-webkit-progress-value { background: var(--teal); }
+
+/* ---- the mail: a line for each message. The open one stands on a tint with its text under it. ---- */
+.mail { list-style: none; margin: 0 -4px; padding: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.mail li { border-bottom: 1px solid var(--line); }
+.mail li > button {
+  display: grid; grid-template-columns: 6ch 9ch minmax(0, 1fr) auto; align-items: baseline; gap: 8px;
+  width: 100%; padding: 5px 4px; border: 0; text-align: start; text-transform: uppercase; font-variant-numeric: tabular-nums;
+}
+.mail li > button:hover { background: var(--tint); }
+.mail li > button:focus-visible { outline-offset: -2px; }
+.mail li > button[aria-expanded="true"] { color: var(--bright); background: var(--tint); }
+.mail-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-state { color: var(--dim); font-size: 12px; letter-spacing: .08em; }
+.mail li[data-state="new"] .mail-state, .unread { color: var(--amber); }
+.mail li:is([data-state="open"], [data-state="brief"]) .mail-state { color: var(--bright); }
+.mail li[data-state="failed"] .mail-state { color: var(--red); }
+.mail-reward { color: var(--bright); }
+.mail article { padding: 2px 4px 6px; background: var(--tint); }
+.mail article p { margin: 0 0 8px; line-height: 1.5; }
+.mail article .mail-note { margin: 0; color: var(--dim); }
+
+/* ---- the port registry ---- */
+#app [data-box="registry"] small { color: var(--dim); font-size: 12px; font-weight: 400; }
+.sailings { text-transform: uppercase; }
+.sailings > div { display: grid; grid-template-columns: 8ch minmax(0, 1fr) 9ch 9ch; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.sailings strong { color: var(--dim); font-weight: normal; }
+.sailings [data-flag="red"] { color: var(--red); }
+.sailings [data-flag="blue"] { color: var(--blue); }
+.sailings button { min-height: 25px; padding: 1px 3px; font-size: 12px; }
+.ledger { color: var(--dim); font-size: 12px; text-transform: uppercase; }
+
+/* ---- the keys. COMPLETE takes the teal edge when the order is done: it is the one key that moves the run on. ---- */
+.key-group { margin: 4px 0 6px; color: var(--dim); font: inherit; font-size: 11px; letter-spacing: .12em; }
+.com-keys { --key-h: 32px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 6px; }
+.com-keys button { grid-template-columns: minmax(0, 1fr) auto; }
+/* Distress stands apart, red: lit while the beacon calls. */
+#app #comm-sos:enabled { width: 100%; min-height: 34px; border-color: var(--red); color: var(--red); font-weight: 700; letter-spacing: .3em; }
+#app #comm-sos[aria-pressed="true"] { border-color: var(--red); color: var(--ground); background: var(--red); opacity: 1; }
+
+/* ---- the net: services on their way head the traffic in friendly blue, with the time left ---- */
+.traffic.radio-timers { flex: none; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.radio-timers :is(li, .report-time) { color: var(--blue); font-weight: 700; }
+[data-box="radio"] .traffic li { white-space: nowrap; }

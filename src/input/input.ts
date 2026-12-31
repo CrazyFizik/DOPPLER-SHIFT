@@ -1,5 +1,4 @@
 import { createWheelSteps, screenToWorld, wheelStep, type Camera, type ZoomDirection } from '../render/camera';
-import type { Warp } from '../sim/clock';
 import { vec, type Vec2 } from '../sim/vec';
 
 export interface InputHandlers {
@@ -39,7 +38,6 @@ export interface InputHandlers {
   /** Space or the FIRE button: press starts the action and release ends it. */
   startSalvo(): void;
   endSalvo(): void;
-  setWarp(w: Warp): void;
   recenter(): void;
   zoom(direction: ZoomDirection): void;
   /** 1–9: fire that torpedo tube. */
@@ -270,10 +268,29 @@ export function attachInput(
   // Clicking a bridge control leaves DOM focus there. Space still runs the game shortcut.
   // A button reached by Tab or programmatic focus keeps its normal keyboard activation.
   let pointerFocusedButton: HTMLButtonElement | null = null;
+  // A list keeps the focus after a choice too, and with it every key of the bridge. One opened by the pointer gives
+  // the keyboard back. One reached by Tab keeps it for its own arrows.
+  let pointerFocusedList: HTMLSelectElement | null = null;
   window.addEventListener('pointerdown', event => {
     const target = event.target as Element | null;
     pointerFocusedButton = event.button === 0 ? target?.closest?.('button') ?? null : null;
+    pointerFocusedList = event.button === 0 ? target?.closest?.('select') ?? null : null;
   }, true);
+  window.addEventListener('change', event => {
+    if (pointerFocusedList && event.target === pointerFocusedList) releaseList();
+  });
+  function releaseList(): void {
+    pointerFocusedList?.blur();
+    pointerFocusedList = null;
+  }
+  /** Its choices are on the screen and wait for a key. Older browsers cannot tell: there a choice alone frees the keys. */
+  function listOpen(list: HTMLSelectElement): boolean {
+    try {
+      return list.matches(':open');
+    } catch {
+      return true;
+    }
+  }
   window.addEventListener('keyup', (e) => {
     if (isSpace(e) && salvoSource === 'keyboard') {
       endSalvo();
@@ -284,6 +301,7 @@ export function attachInput(
   window.addEventListener('blur', cancelInput);
   window.addEventListener('focusin', event => {
     if (event.target !== pointerFocusedButton) pointerFocusedButton = null;
+    if (event.target !== pointerFocusedList) pointerFocusedList = null;
     if (event.target !== heldButton) endSalvo();
   });
   const page = canvas.ownerDocument;
@@ -298,11 +316,14 @@ export function attachInput(
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') {
       pointerFocusedButton = null;
+      pointerFocusedList = null;
       endSalvo();
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
-    if (target?.isContentEditable || target?.closest?.('form, dialog, [role="dialog"], select, input, textarea, [role="textbox"]')) return;
+    // Closed again without a choice: the list still has the focus and the captain is back at the bridge.
+    if (pointerFocusedList && target === pointerFocusedList && !listOpen(pointerFocusedList)) releaseList();
+    else if (target?.isContentEditable || target?.closest?.('form, dialog, [role="dialog"], select, input, textarea, [role="textbox"]')) return;
     if (isSpace(e)) {
       // NAV and WPN have separate controls. A disabled SALVO still owns Space after a pointer click.
       const salvoButton = salvoButtons.find(button => !button.closest('[hidden]'));

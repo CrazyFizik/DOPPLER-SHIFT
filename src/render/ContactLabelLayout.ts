@@ -158,6 +158,19 @@ export class ContactLabelLayout
         return null;
     }
 
+    /** Take the first of these upper left corners where the text has room. */
+    public PlaceFirst(corners: readonly Vec2[], width: number): ILabelBox | null
+    {
+        for (const { x, y } of corners)
+        {
+            const box = { x, y, w: width, h: ContactLabelLayout.Height };
+            if (!this.Free(box)) continue;
+            this._placed.push(box);
+            return box;
+        }
+        return null;
+    }
+
     /** Clock text may change side, but must stay next to the dot it describes. */
     public PlaceTime(at: Vec2, width: number): ILabelBox | null
     {

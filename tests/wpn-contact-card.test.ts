@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 
 import { wpnContactDetails } from '../src/ui/wpnContactCard';
 import { navContactDetails } from '../src/ui/navContactCard';
-import { contactRows } from '../src/ui/hud';
+import { ContactRows } from '../src/ui/models/ContactRows';
+import { eBridgeStation } from '../src/ui/enums';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../src/sim/ship/view';
@@ -64,7 +65,7 @@ test('the WPN and NAV cards are separate: WPN detail never leaks into the NAV bo
 });
 
 test('the WPN contact list has five columns: number, bearing, range, radial velocity and identity', () => {
-  const [row] = contactRows({ ...view, tracks: [{ ...track, iff }] }, 'weapon');
+  const [row] = ContactRows.Read({ ...view, tracks: [{ ...track, iff }] }, eBridgeStation.Weapon);
   expect(row.cells).toEqual(['T12 ', '037°', '500', '−0.12', '◇F72']);
 });
 
@@ -94,11 +95,11 @@ test('affiliation can precede a class, an attributed action is independent and a
     const id = mark + ' T12';
     expect(card(entry).id).toBe(id);
     expect(nav.id).toBe(id);
-    const row = contactRows({ ...view, tracks: [entry] }, 'navigation')[0];
+    const row = ContactRows.Read({ ...view, tracks: [entry] }, eBridgeStation.Navigation)[0];
     expect(row.color).toBe(card(entry).color);
     expect(row.cells[1].match(/^[○△◇]/)?.[0] ?? '□').toBe(mark);
     expect(row.cells[0]).toBe(hostileAction ? 'T12!' : 'T12 ');
-    expect(contactRows({ ...view, tracks: [entry] }, 'weapon')[0].cells[0]).toBe(row.cells[0]);
+    expect(ContactRows.Read({ ...view, tracks: [entry] }, eBridgeStation.Weapon)[0].cells[0]).toBe(row.cells[0]);
     const indication = hostile ? 'HOSTILE' : label;
     expect(values(entry).IFF).toBe(indication);
     const restored = { ...entry, hostileAction: false };
@@ -119,8 +120,8 @@ test('identifying a decoy retires the ship label, including an unanswered previo
   const scene = { ...view, tracks: [decoy] };
   const nav = navContactDetails(scene, selected)!;
   expect(nav.fields.slice(0, 4).map(f => f.value)).toEqual(['—', 'DECOY', '—', '—']);
-  expect(contactRows(scene, 'navigation')[0].cells[1]).toBe('DECOY');
-  expect(contactRows(scene, 'weapon')[0].identification).not.toContain('F72');
+  expect(ContactRows.Read(scene, eBridgeStation.Navigation)[0].cells[1]).toBe('DECOY');
+  expect(ContactRows.Read(scene, eBridgeStation.Weapon)[0].identification).not.toContain('F72');
 });
 
 test('CHN distinguishes the search stage from FCR without adding controls or lamps', () => {
@@ -144,7 +145,7 @@ test('both cards and the list bind to a contact lifetime', () => {
   const old = { ...selected, reference: 73 };
   expect(navContactDetails(frame, old)).toBeNull();
   expect(wpnContactDetails(frame, old)).toBeNull();
-  expect(contactRows(frame)[0].selection.reference).toBe(74);
+  expect(ContactRows.Read(frame)[0].selection.reference).toBe(74);
 });
 
 test('report a historical acceleration lower bound on the existing speed line', () => {

@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>DOPPLER SHIFT</title>
     <link rel="stylesheet" href="./src/style.css" />
-    <link rel="stylesheet" href="./src/ui/stations.css" />
     <link rel="stylesheet" href="./src/ui/console.css" />
+    <link rel="stylesheet" href="./src/ui/com.css" />
     <link rel="stylesheet" href="./src/ui/ceres.css" />
   </head>
   <body>
@@ -16,14 +16,13 @@
           <button type="button" role="tab" id="tab-navigation" aria-controls="station-navigation" aria-selected="true" aria-keyshortcuts="Alt+1" title="Navigation (Alt+1)">NAV</button>
           <button type="button" role="tab" id="tab-weapon" aria-controls="station-weapon" aria-selected="false" tabindex="-1" aria-label="Weapon" aria-keyshortcuts="Alt+2" title="Weapon (Alt+2)" data-short="WPN"><span>WPN</span></button>
           <button type="button" role="tab" id="tab-engineering" aria-controls="station-engineering" aria-selected="false" tabindex="-1" aria-label="Engineering" aria-keyshortcuts="Alt+3" title="Engineering (Alt+3)" data-short="ENG"><span>ENG</span></button>
-          <button type="button" role="tab" id="tab-communication" aria-controls="station-communication" aria-selected="false" tabindex="-1" data-short="COM" data-unread aria-label="Communications, unread order" aria-keyshortcuts="Alt+4" title="Communications — unread order (Alt+4)"><span>COM</span></button>
+          <button type="button" role="tab" id="tab-communication" aria-controls="station-communication" aria-selected="false" tabindex="-1" data-short="COM" aria-label="Communications" aria-keyshortcuts="Alt+4" title="Communications (Alt+4)"><span>COM</span></button>
           <button type="button" role="tab" id="tab-astrogation" aria-controls="station-astrogation" aria-selected="false" tabindex="-1" aria-label="Map" aria-keyshortcuts="Alt+5" title="Sector map (Alt+5)" data-short="MAP"><span>MAP</span></button>
         </nav>
-        <div id="bridge-readouts" role="region" aria-label="Ship status and time controls"></div>
-        <div id="bridge-settings"><span id="hud-fps" class="hud-fps" title="Render frame rate and average frame time"></span><button type="button" id="hud-sound" aria-pressed="true" title="Toggle bridge and combat audio">SFX</button></div>
+        <div id="bridge-readouts" role="region" aria-label="Ship status and time"></div>
+        <div id="bridge-settings"></div>
       </header>
       <main id="station-navigation" role="tabpanel" aria-labelledby="tab-navigation" tabindex="0">
-        <aside id="panel" aria-label="Flight instruments and orders"></aside>
         <section id="plot-station" aria-label="Navigation plotter">
           <div id="plot-tools" role="group" aria-label="Plot controls"></div>
           <canvas id="plot" aria-label="Flight plot" aria-description="Right-click to fly to a point. Shift + right click to append a waypoint. Left-click to select a contact. Middle-drag, arrows or WASD to pan. Use the wheel to zoom."></canvas>
@@ -31,24 +30,10 @@
       </main>
       <section id="station-weapon" role="tabpanel" aria-labelledby="tab-weapon" tabindex="0" hidden>
         <div class="weapon-layout">
-          <div id="weapon-systems" role="group" aria-label="Sensor and electronic warfare controls"></div>
           <section class="scope-instrument" aria-label="Circular radar display">
-            <header class="scope-tools">
-              <h2>RADAR</h2>
-              <button type="button" id="scope-echoes" class="scope-layer" aria-pressed="true" title="Show raw radar echoes and afterglow">ECHOES</button>
-              <button type="button" id="scope-vectors" class="scope-layer" aria-pressed="true" title="Show motion vectors for mature tracks">VECTORS</button>
-              <label>RANGE <select id="scope-range">
-                <option value="500">500 KM</option><option value="1000">1,000 KM</option>
-                <option value="2000">2,000 KM</option>
-                <option value="5000" selected>5,000 KM</option><option value="10000">10,000 KM</option>
-                <option value="20000">20,000 KM</option>
-              </select></label>
-              <button type="button" id="scope-zoom-out" data-key="-" aria-keyshortcuts="-" aria-label="Zoom radar out" title="Zoom radar out">−</button>
-              <button type="button" id="scope-zoom-in" data-key="+" aria-keyshortcuts="Plus =" aria-label="Zoom radar in" title="Zoom radar in">+</button>
-            </header>
+            <header class="scope-tools"></header>
             <canvas id="weapon-scope" aria-label="Ship-centred radar with range rings and observed tracks" aria-description="Scroll to change the displayed range. Click a contact to select it. Right-click to set course and speed: the middle ring is cruise speed, the centre is a stop. Plot waypoints on NAV."></canvas>
           </section>
-          <div id="weapon-instruments"></div>
         </div>
       </section>
       <section id="station-engineering" role="tabpanel" aria-labelledby="tab-engineering" tabindex="0" hidden></section>

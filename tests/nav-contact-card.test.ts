@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 
 import { navContactDetails } from '../src/ui/navContactCard';
-import { contactRows } from '../src/ui/hud';
+import { ContactRows } from '../src/ui/models/ContactRows';
+import { eBridgeStation } from '../src/ui/enums';
 import { createDefaultFlight } from '../src/sim/ship/flightState';
 import { createSpaceShip, PlayerHelm } from '../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../src/sim/ship/view';
@@ -60,7 +61,7 @@ test('without a reply the card shows the classifier ladder: "?" until firm, the 
 
 test('a ship role in the world alone cannot supply a public SHIP label', () => {
   const reading = { ...track, broadcastRole: eBroadcastRole.Ship, identity: eStandardIdentity.Unknown };
-  expect(contactRows({ ...view, tracks: [reading] }, 'navigation')[0].cells[1]).toBe('—');
+  expect(ContactRows.Read({ ...view, tracks: [reading] }, eBridgeStation.Navigation)[0].cells[1]).toBe('—');
 });
 
 test('a passive IR bearing does not supply a hull class, name, range or radial speed', () => {

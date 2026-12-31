@@ -126,7 +126,7 @@ export class Cms extends SubSystem<UnitSpec & { set: ISensorUnitSpec }>
         const lock = available && control.Armed && control.effectiveness() > 0 && control.spec.range_km > 0
             ? this.DesignatedTrack : null;
         return new TacticalPicture(this._picture, {
-            owner, time, available, lock, CanHold: canHold, defence: available ? this._defence : DefencePicture.Empty,
+            owner, time, available, lock, CanHold: canHold, defence: available ? this.Defence : DefencePicture.Empty,
             supported: lock !== null && control.HasSolution,
             echo: lock !== null ? control.EchoTrack : null,
             launchReferences: this._esm.Rwr.launchReferences,

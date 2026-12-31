@@ -26,7 +26,7 @@ Fleet Command sets your objective. You choose the route and when to break radio 
 
 ## Controls
 
-Use **×1** or **×60** to change speed. **SFX** and **HIT SOUNDS** on COM share one sound switch. **SETTINGS** opens display options. **Esc** closes them. With a station tab focused, ← / → cycle through stations and Home / End jump to NAV / MAP.
+Time runs at **×60** on NAV and WPN, an hour in a minute, and at **×1** on ENG, COM and MAP. The header shows the rate beside the clock. **SETTINGS** holds the palette, sound and effects. **Esc** closes it. With a station tab focused, ← / → cycle through stations and Home / End jump to NAV / MAP.
 
 ### Navigation
 

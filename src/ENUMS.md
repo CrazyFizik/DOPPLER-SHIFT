@@ -15,6 +15,8 @@ Every enum name starts with **e** followed by its domain name in PascalCase, for
 | [sim/ai/enums.ts](sim/ai/enums.ts) | Fleet-command group assignments. |
 | [sim/enums.ts](sim/enums.ts) | Simulation-wide RNG stream purposes. |
 | [game/enums.ts](game/enums.ts) | Sector missions, support services, duel results and bridge reports. |
+| [ui/enums.ts](ui/enums.ts) | Stations of the bridge and the colours of its keys. |
+| [audio/enums.ts](audio/enums.ts) | Groups of sounds that the player can switch off. |
 | [game/ceres/enums.ts](game/ceres/enums.ts) | Ceres chart keys, assignments and fleet traffic. |
 
 ## Using and changing enums
@@ -112,7 +114,7 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | Enum and definition | Meaning and stable values |
 |---|---|
 | [eLaunchLock](sim/weapons/enums.ts) | A prospective STT can justify a plan. Only held STT can authorize a semi-active release. |
-| [eLaunchReason](sim/weapons/enums.ts) | `ready` permits release. The first missing requirement maps to NO TRK (assignment), NO CMS (ship computer), NO RNG (position) or NO LCK (held lock). |
+| [eLaunchReason](sim/weapons/enums.ts) | `ready` permits release. The first missing requirement maps to NO TRK (assignment), NO CMS (ship computer), NO RNG (position) or NO LCK (held lock, NO ACQ once fire control has given up). |
 | [eGuidanceMode](sim/weapons/enums.ts) | `semiActive`, `active`, `antiRadiation`, `infrared`, `command`: one enum for midcourse, terminal receivers, AI and display data. SARH and DUAL use `midcourse.mode = semiActive`. Only DUAL carries an active radar. The command channel is a link, never a seeker. CMD with LP requires a position at release, including DR or DATUM. Only a confirmed point on the assigned track can update it. Burevestnik carries DUAL, ARM and CMD. |
 | [eGuidanceLaw](sim/weapons/enums.ts) | `pursuit` (PP), `leadPursuit` (LP, CMD), `pureProportional` (PPN, ARM), `trueProportional` (TPN, SARH and DUAL) and `augmented` (APN). [GuidanceFactory](sim/weapons/guidance/GuidanceFactory.ts) installs one instance per computer. A receiver change preserves it. |
 | [eRoundFormat](sim/weapons/enums.ts) | Saved round and magazine keys. Format 1 maps the combined `sarh` to `dual`. Format 2 keeps both families distinct. An unversioned `sarh` is ambiguous. |
@@ -133,7 +135,11 @@ Not every string is an enum value. Keys of editable equipment, radar and torpedo
 | [eDuelStatus](game/enums.ts) | Historical duel result lifecycle: `active`, `resolving`, `victory`, `defeat`, `mutual-loss`, `disarmed`. A duel result does not terminate the surviving sector. |
 | [eMissionKind](game/enums.ts) | Task objective: `navigate`, `hunt`, `convoy`, `strike`, `destroy`, `identify`; Fleet Command's net orders `patrol`, `attack`, `recon`, `rtb`. |
 | [eBaseKind](game/enums.ts) | A charted base, keyed in [data/sector.json](../data/sector.json): `fleetBase`, `navalBase`, `outpost` (a picket, no trade), `port` (neutral trade). |
-| [eCaption](game/enums.ts) | Order in which chart names claim room on NAV: `Selected`, `Task`, `Service`, `Place`. |
+| [eCaption](game/enums.ts) | Order in which chart names claim room on NAV: `Selected`, `Task`, `Service`, `Report` (an enemy another ship reported), `Place`. |
+| [eShotWorth](game/enums.ts) | `GOOD`, `FAIR`, `POOR`: the worth of a shot at the selected contact, from the number a captain weighs. |
+| [eSoundGroup](audio/enums.ts) | `hits`, `signals`: the two switches of SETTINGS · SOUND. |
+| [eBridgeStation](ui/enums.ts) | The five stations. Values are the ids of their panels in the page. |
+| [eKeyLamp](ui/enums.ts) | `busy`, `fail`: the colour of a key that is not simply on or off, the `data-lamp` attribute of the style sheet. |
 | [eMissionStatus](game/enums.ts) | Task progress includes `open`, `done`, `failed` and `relieved` (replaced without credit). Crew outcomes determine run end. |
 | [eCeresPort](game/ceres/enums.ts) | Stable station indices 0–6 identify Khiva, Crown, Merv, Termez, Occator, Dawn and Haulani. |
 | [eDuty](game/ceres/enums.ts) | One current assignment per group or private captain. Naval duties are `depart` (outbound gate), `survey`, `patrol`, `ambush` (contest an opposing lane), `guard`, `escort`, `search`, `interdict` and `return`. Commercial duties include `deliver`, `recover`, `escort` and `raid`. |

@@ -7,6 +7,7 @@ import type { Mission } from '../game/sector';
 import type { Vec2 } from '../sim/vec';
 import { worldToScreen, type Camera } from './camera';
 import type { ChartCaptions } from './ChartCaptions';
+import type { ContactLabelLayout } from './ContactLabelLayout';
 import { strokeVisibleCirclePx, strokeVisibleSegmentPx } from './trackExtension';
 import { eCaption, eMissionStatus } from '../game/enums';
 
@@ -14,6 +15,10 @@ import { eCaption, eMissionStatus } from '../game/enums';
 
 /** Length of a guide line at the edge of the plot, px. */
 const GuideLength_px = 60;
+/** The coordinates of the grid stand along the lower edge: the guides end over them, px. */
+const ScaleHeight_px = 20;
+/** One line of a guide's caption, px. */
+const GuideHeight_px = 15;
 
 /** One place a guide line points to: a task mark or a service point, in its own colour. */
 export interface GuideMark {
@@ -26,12 +31,16 @@ export interface GuideMark {
  * Guides (MARKS [O]): the way to the tasks and to the base. A mark on the plot shows itself and needs
  * no line. One off the plot gets its name, true bearing and range at the plot's edge, with a short
  * dotted line in its colour pointing on. These are directions to known places, not sensor bearings.
+ * `top_px`: the height of the keys over the plot. `layout` keeps the names clear of each other and of the contacts.
  */
-export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: Vec2, marks: readonly GuideMark[]): void {
+export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: Vec2, marks: readonly GuideMark[],
+  top_px = 0, layout?: ContactLabelLayout): void {
   const from = worldToScreen(cam, own);
   const margin = 8;
-  const box = { left: margin, top: margin, right: cam.widthPx - margin, bottom: cam.heightPx - margin };
+  const box = { left: margin, top: top_px + margin, right: cam.widthPx - margin, bottom: cam.heightPx - ScaleHeight_px };
   const inside = (p: Vec2) => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
+  // A mark in the strip outside the box is on the plot all the same and shows itself.
+  const visible = (p: Vec2) => p.x >= 0 && p.x <= cam.widthPx && p.y >= 0 && p.y <= cam.heightPx;
   ctx.save();
   ctx.font = Typeface.Of(10);
   ctx.lineWidth = 1;
@@ -44,22 +53,32 @@ export function drawGuideLines(ctx: CanvasRenderingContext2D, cam: Camera, own: 
     const to = worldToScreen(cam, mark.pos);
     ctx.strokeStyle = mark.color;
     ctx.fillStyle = mark.color;
-    if (inside(to)) continue;
+    if (visible(to)) continue;
     const edge = edgePoint(inside(from) ? from : { x: cam.widthPx / 2, y: cam.heightPx / 2 }, to, box);
     const bearing = ((90 - Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
     const text = `${mark.label} ${String(Math.round(bearing) % 360).padStart(3, '0')}° ${Math.round(range).toLocaleString('en-US')} km`;
-    // The caption hangs inward from the edge it sits on.
-    ctx.textAlign = edge.x >= box.right - 1 ? 'right' : edge.x <= box.left + 1 ? 'left' : 'center';
-    ctx.textBaseline = edge.y >= box.bottom - 1 ? 'bottom' : edge.y <= box.top + 1 ? 'top' : 'middle';
-    const width = ctx.measureText(text).width;
-    const x = ctx.textAlign === 'center' ? Math.min(box.right - width / 2, Math.max(box.left + width / 2, edge.x)) : edge.x;
+    const width = Math.ceil(ctx.measureText(text).width);
+    const caption = placeGuide(edge, box, width, layout);
     ctx.globalAlpha = 0.5;
     const back = Math.min(1, GuideLength_px / Math.max(1, Math.hypot(edge.x - from.x, edge.y - from.y)));
     strokeVisibleSegmentPx(ctx, cam, { x: edge.x + (from.x - edge.x) * back, y: edge.y + (from.y - edge.y) * back }, edge);
     ctx.globalAlpha = 0.85;
-    ctx.fillText(text, x, edge.y);
+    if (caption) ctx.fillText(text, caption.x, caption.y + GuideHeight_px - 3);
   }
   ctx.restore();
+}
+
+/** The caption hangs inward from the edge it sits on and moves along that edge until it is clear. */
+function placeGuide(edge: Vec2, box: { left: number; top: number; right: number; bottom: number }, width: number, layout?: ContactLabelLayout): Vec2 | null {
+  const h = GuideHeight_px;
+  const side = edge.x <= box.left + 1 || edge.x >= box.right - 1;
+  const x = Math.max(box.left, Math.min(box.right - width, side ? edge.x : edge.x - width / 2));
+  const y = Math.max(box.top, Math.min(box.bottom - h, side ? edge.y - h / 2 : edge.y));
+  if (!layout) return { x, y };
+  const steps = [0, 1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8];
+  // Along an upright edge the lines of text stack. Along the top and the bottom a second row is nearer than a free place beside.
+  const inward = edge.y >= box.bottom - 1 ? -1 : 1;
+  return layout.PlaceFirst(steps.map(step => ({ x, y: side ? y + step * h : y + inward * Math.abs(step) * h })), width);
 }
 
 /** Where the line from `from` (inside the box) to `to` (outside it) crosses the box's edge. */

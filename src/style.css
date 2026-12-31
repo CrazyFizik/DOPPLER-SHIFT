@@ -40,109 +40,7 @@ body {
   height: 100dvh;
 }
 
-#station-navigation {
-  display: grid;
-  grid-template-columns: clamp(210px, 18%, 258px) minmax(0, 1fr) clamp(248px, 21%, 310px);
-  grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
-}
-
-#topbar {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  white-space: nowrap;
-}
-
-.flight-status, .flight-id {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.flight-status { width: max-content; }
-#bridge-readouts { margin-left: auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-#bridge-settings { flex: none; }
-#hud-rwr:empty { display: none; }
-#topbar .warp { gap: 3px; }
-#topbar .warp button { padding-inline: 5px; }
-
-#plot-station {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-width: 0;
-  min-height: 0;
-}
-
-
-#plot-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 16px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-
-.tool-group, .warp, .plot-scale {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.tool-group + .tool-group {
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
-}
-
-.tool-label, .plot-scale, #hud-camera {
-  font-size: 11px;
-  letter-spacing: .04em;
-  color: var(--dim);
-}
-
-#hud-camera {
-  min-width: 6ch;
-  margin-left: 3px;
-}
-
-.plot-scale {
-  flex-wrap: wrap;
-  gap: 3px 16px;
-  margin-left: auto;
-}
-
-.plot-scale span {
-  white-space: nowrap;
-}
-
-.plot-scale b {
-  font-weight: normal;
-  color: var(--text);
-}
-
-#plot {
-  width: 100%;
-  height: 100%;
-  display: block;
-  cursor: crosshair;
-}
-
-#panel, #station-navigation #sensor-station {
-  background: var(--panel);
-  padding: 10px 12px;
-}
-#panel {
-  border-right: 1px solid var(--line);
-  overflow: auto;
-}
-
-
+/* ---- keys: a square edge and a plain legend. Lit is a filled face, see console.css for the four colours. ---- */
 button {
   font: inherit;
   color: var(--text);
@@ -169,7 +67,14 @@ button:disabled {
   cursor: default;
 }
 
+button:is([aria-pressed="true"], [aria-pressed="mixed"]) {
+  border-color: var(--bright);
+  color: var(--ground);
+  background: var(--bright);
+}
+
 button kbd {
+  margin-left: 4px;
   color: var(--dim);
   font: inherit;
   font-size: 11px;
@@ -177,47 +82,9 @@ button kbd {
 
 button kbd::before { content: '['; }
 button kbd::after { content: ']'; }
+button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd { color: var(--ground); }
 
-#plot-tools button[data-key="-"], #plot-tools button[data-key="+"] {
-  min-width: 32px;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.instrument {
-  border: 1px solid var(--line);
-  padding: 5px 8px;
-}
-
-.instrument + .instrument {
-  margin-top: 8px;
-}
-
-.section {
-  font: inherit;
-  margin: 12px 0 4px;
-  color: var(--dim);
-  letter-spacing: 0.15em;
-  border-bottom: 1px solid var(--line);
-}
-
-.section:first-child {
-  margin-top: 0;
-}
-
-.row {
-  display: flex;
-  justify-content: space-between;
-}
-
-.row span:last-child {
-  color: var(--bright);
-}
-
-#hud-order {
-  color: var(--bright);
-}
-
+/* ---- dialogs ---- */
 .flight-options button {
   display: flex;
   justify-content: space-between;
@@ -270,136 +137,6 @@ button kbd::after { content: ']'; }
 .flight-options button kbd {
   margin-left: auto;
 }
-
-#hud-nav-limit.power-down { color: var(--amber); font-weight: 700; }
-#hud-nav-limit.alarm { font-weight: 700; }
-
-#hud-phase.alarm, #hud-prop.alarm, #hud-dv.alarm, #hud-nav-limit.alarm {
-  color: var(--red);
-}
-
-#hud-phase.warn, #hud-route-fuel.warn, #hud-saturation.warn, #hud-dv.warn {
-  color: var(--amber);
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-button:is([aria-pressed="true"], [aria-pressed="mixed"]) {
-  border-color: var(--bright);
-  color: var(--ground);
-  background: var(--bright);
-}
-
-button:is([aria-pressed="true"], [aria-pressed="mixed"]) kbd {
-  color: var(--ground);
-}
-
-@media (max-width: 860px) {
-  #plot-tools { gap: 5px 10px; }
-  .plot-scale { margin-left: 0; }
-}
-
-@media (max-width: 850px) {
-  #topbar { gap: 6px; padding-inline: 4px; }
-  .flight-status, .flight-id { gap: 5px; }
-  .warp-caption { display: none; }
-}
-@media (max-width: 1050px) {
-  .flight-id { display: contents; }
-  #hud-time { order: -1; }
-  .callsign-slot { order: 1; }
-}
-@media (max-width: 600px) {
-  .flight-status { font-size: 12px; }
-  #topbar .warp button { padding-inline: 3px; }
-}
-@media (max-width: 360px) {
-  #hud-rwr { font-size: 11px; }
-}
-
-
-/* Flight orders, central navigation plot, then the shared tactical instruments. */
-#panel { grid-column: 1; grid-row: 1; }
-#plot-station { grid-column: 2; grid-row: 1; }
-#sensor-station { grid-column: 3; grid-row: 1; }
-
-#sensor-station {
-  padding: 8px 10px;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  overflow: auto;
-}
-
-#hud-target { font-size: 12px; }
-#hud-target .row { gap: 6px; }
-#hud-target .row > :last-child { text-align: right; }
-#station-navigation #hud-target-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-#hud-nav-contact-id { font-weight: 700; letter-spacing: .03em; }
-.nav-contact-details {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
-  gap: 3px 9px;
-  font-variant-numeric: tabular-nums;
-}
-.nav-contact-details > div { min-width: 0; }
-.nav-contact-details dt { color: var(--text); }
-.nav-contact-details dd { margin: 0; color: var(--bright); text-align: end; overflow-wrap: anywhere; }
-.nav-contact-details .contact-iff dd { color: var(--contact-ink); }
-.nav-contact-details .contact-wide {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 6.5ch minmax(0, 1fr);
-  align-items: baseline;
-}
-.nav-contact-details .contact-wide + div:not(.contact-wide),
-.nav-contact-details .contact-wide + div:not(.contact-wide) + div { margin-top: 3px; }
-/* Expand into the free space to the left. Keep the clock, call sign and warp keys still. */
-#hud-rwr { order: -2; font-weight: bold; }
-
-#sensor-station .contacts-section {
-  display: flex;
-  flex-direction: column;
-  font-size: 11px;
-}
-
-.contact[role="option"] { cursor: pointer; }
-.contact.selected { background: var(--tint); outline: 1px solid currentColor; outline-offset: -1px; }
-
-.contacts {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.contact.empty {
-  display: block;
-  color: var(--dim);
-}
-
-#station-navigation .extended-detail { display: none; }
-#station-navigation #hud-target { font-size: 13px; }
-#sensor-station .buttons, #weapon-systems .buttons { margin-top: 4px; gap: 4px; }
-#weapon-instruments .buttons button, #weapon-systems .buttons button { padding-inline: 6px; }
-#weapon-instruments .buttons b, #weapon-systems .buttons b { font-weight: 600; }
-#station-navigation .nav-command-group .buttons b { font-weight: inherit; }
-#hud-tube-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 8px; margin: 3px 0; color: var(--dim); }
-#hud-weapon-state { margin-top: 3px; color: var(--dim); }
-#hud-fire.is-held { color: var(--ground); background: var(--amber); border-color: var(--amber); outline: 2px solid var(--amber); outline-offset: 1px; }
-#hud-fire.is-held kbd { color: var(--ground); }
 
 /* ---- KEY PARAMETERS: the balance table (src/ui/parameterTable.ts) ---- */
 .parameter-dialog { width: min(1200px, 96vw); max-height: 90vh; overflow: auto; }

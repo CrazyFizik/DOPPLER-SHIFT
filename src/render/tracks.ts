@@ -495,26 +495,43 @@ class EchoLayer
  * profile half the time, and the far range at which every ESM hears it. Always: the range at which
  * an IRST sees our heat half the time. No moving beam.
  */
-function drawExposureRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
-  const c = worldToScreen(cam, view.own.pos);
+function exposureRings(view: ShipView): readonly (readonly [number, string, string])[] {
   const rings: [number, string, string][] = [];
   if (view.radar.on && view.radar.sees_km !== undefined && view.radar.heard_km !== undefined) {
     rings.push([view.radar.sees_km, Palette.Echo, 'RADAR SEES'], [view.radar.heard_km, Palette.Amber, 'RADAR HEARD']);
   }
   if (view.irSeen_km !== undefined && view.irSeen_km > 0) rings.push([view.irSeen_km, Palette.Violet, 'IR SEEN']);
+  return rings;
+}
+
+function drawExposureRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView): void {
+  const rings = exposureRings(view);
   if (rings.length === 0) return;
+  const c = worldToScreen(cam, view.own.pos);
   ctx.save();
   ctx.lineWidth = 1;
-  ctx.font = Typeface.Of(10);
-  for (const [range, colour, caption] of rings) {
-    const r = range / cam.kmPerPx;
+  ctx.globalAlpha = 0.35;
+  ctx.setLineDash([10, 6]);
+  for (const [range, colour] of rings) {
     ctx.strokeStyle = colour;
+    strokeVisibleCirclePx(ctx, cam, c, range / cam.kmPerPx);
+  }
+  ctx.restore();
+}
+
+/** Each ring is named where its line has room for the words, after every other caption: over or under it, at the top or at the bottom. */
+export function nameExposureRings(ctx: CanvasRenderingContext2D, cam: Camera, view: ShipView, layout: ContactLabelLayout): void {
+  const c = worldToScreen(cam, view.own.pos);
+  ctx.save();
+  ctx.font = Typeface.Of(10);
+  ctx.globalAlpha = 0.6;
+  for (const [range, colour, caption] of exposureRings(view)) {
+    const r = range / cam.kmPerPx;
+    const width = Math.ceil(ctx.measureText?.(caption)?.width ?? caption.length * 6);
+    const box = layout.PlaceFirst([-r - 16, -r + 2, r + 2, r - 16].map(dy => ({ x: c.x + 4, y: c.y + dy })), width);
+    if (!box) continue;
     ctx.fillStyle = colour;
-    ctx.globalAlpha = 0.35;
-    ctx.setLineDash([10, 6]);
-    strokeVisibleCirclePx(ctx, cam, c, r);
-    ctx.globalAlpha = 0.6;
-    ctx.fillText(caption, c.x + 4, c.y - r - 4);
+    ctx.fillText(caption, box.x, box.y + box.h - 3);
   }
   ctx.restore();
 }

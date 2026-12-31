@@ -6,7 +6,8 @@ import { createSpaceShip, PlayerHelm } from '../../../src/sim/ship/spaceShip';
 import { shipView, type TrackView } from '../../../src/sim/ship/view';
 import { deg } from '../../../src/sim/vec';
 import { ContactReadout } from '../../../src/ui/ContactReadout';
-import { contactRows } from '../../../src/ui/hud';
+import { ContactRows } from '../../../src/ui/models/ContactRows';
+import { eBridgeStation } from '../../../src/ui/enums';
 import { navContactDetails } from '../../../src/ui/navContactCard';
 import { wpnContactDetails } from '../../../src/ui/wpnContactCard';
 
@@ -62,8 +63,8 @@ test('a coarser angle and unsupported RV are consistent across both cards and li
         });
         expect(details.fields.find(field => field.label === 'BRG')?.title).toContain(reading.BearingStep + '°');
     }
-    expect(contactRows(view, 'navigation')[0].cells.slice(2)).toEqual([reading.Bearing, '50']);
-    expect(contactRows(view, 'weapon')[0].cells.slice(1, 4)).toEqual([reading.Bearing, '50', '—']);
+    expect(ContactRows.Read(view, eBridgeStation.Navigation)[0].cells.slice(2)).toEqual([reading.Bearing, '50']);
+    expect(ContactRows.Read(view, eBridgeStation.Weapon)[0].cells.slice(1, 4)).toEqual([reading.Bearing, '50', '—']);
 });
 
 test('a fixed error ellipse projects onto the current line of sight and the transverse direction', () =>

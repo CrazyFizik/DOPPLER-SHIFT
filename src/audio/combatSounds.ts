@@ -1,33 +1,27 @@
 import { WeaponSounds } from './WeaponSounds';
 import type { IBridgeCues } from '../game/BridgeCues';
+import { eSoundGroup } from './enums';
+import type { SoundSwitches } from './SoundSwitches';
 
 /** An echo ping for an outgoing hit, a low falling alarm for hull damage and the bridge's switch clicks. */
-export function createCombatSounds(...buttons: HTMLButtonElement[]) {
+export function createCombatSounds(switches: SoundSwitches) {
   let audio: AudioContext | undefined;
-  let enabled = true;
   let weapons: WeaponSounds | undefined;
 
   function unlock(): void {
-    if (!enabled || !window.AudioContext) return;
+    if (!window.AudioContext || !switches.On(eSoundGroup.Hits) && !switches.On(eSoundGroup.Signals)) return;
     audio ??= new AudioContext();
     weapons ??= new WeaponSounds(audio);
     if (audio.state === 'suspended') void audio.resume().catch(() => {});
   }
-  function syncButtons(): void {
-    for (const button of buttons) button.setAttribute('aria-pressed', String(enabled));
-  }
   // Browsers require a user gesture before the bridge can play sound.
   document.addEventListener('pointerdown', unlock, { passive: true });
   document.addEventListener('keydown', unlock);
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      enabled = !enabled;
-      syncButtons();
-      if (enabled) unlock();
-      else weapons?.Silence();
-    });
-  }
-  syncButtons();
+  // The switches are in SETTINGS. A click on one is the gesture that may start the sound.
+  switches.OnChange(() => {
+    unlock();
+    if (!switches.On(eSoundGroup.Hits)) weapons?.Silence();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) weapons?.Silence();
   });
@@ -40,7 +34,7 @@ export function createCombatSounds(...buttons: HTMLButtonElement[]) {
    * that does its work, a step of the scope's range.
    */
   function click(): void {
-    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    if (!switches.On(eSoundGroup.Signals) || document.hidden || audio?.state !== 'running') return;
     if (audio.currentTime - lastClick < CLICK_GAP_S) return;
     lastClick = audio.currentTime;
     const start = audio.currentTime;
@@ -81,7 +75,7 @@ export function createCombatSounds(...buttons: HTMLButtonElement[]) {
    * Semi-active, anti-radiation and infrared seekers are silent, so they give none.
    */
   function seeker(active: boolean): void {
-    if (!active || !enabled || document.hidden || audio?.state !== 'running') return;
+    if (!active || !switches.On(eSoundGroup.Signals) || document.hidden || audio?.state !== 'running') return;
     if (audio.currentTime < nextSeekerBeep) return;
     nextSeekerBeep = audio.currentTime + SEEKER_REPEAT_S;
     for (const offset of [0, 0.16]) {
@@ -111,7 +105,7 @@ export function createCombatSounds(...buttons: HTMLButtonElement[]) {
       nextScramCall = 0;
       return;
     }
-    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    if (!switches.On(eSoundGroup.Signals) || document.hidden || audio?.state !== 'running') return;
     if (audio.currentTime < nextScramCall) return;
     nextScramCall = audio.currentTime + SCRAM_REPEAT_S;
     for (const [offset, hz] of [[0, 392], [0.42, 311]] as const) {
@@ -142,7 +136,7 @@ export function createCombatSounds(...buttons: HTMLButtonElement[]) {
   function distress(ids: readonly number[]): void {
     const fresh = ids.filter((id) => !heard.has(id));
     heard = new Set(ids);
-    if (fresh.length === 0 || !enabled || document.hidden || audio?.state !== 'running') return;
+    if (fresh.length === 0 || !switches.On(eSoundGroup.Signals) || document.hidden || audio?.state !== 'running') return;
     let at = audio.currentTime + 0.05;
     for (const letter of [['dot', 'dot', 'dot'], ['dash', 'dash', 'dash'], ['dot', 'dot', 'dot']] as const) {
       for (const mark of letter) {
@@ -167,7 +161,7 @@ export function createCombatSounds(...buttons: HTMLButtonElement[]) {
   }
 
   function play(cues: IBridgeCues): void {
-    if (!enabled || document.hidden || audio?.state !== 'running') return;
+    if (!switches.On(eSoundGroup.Hits) || document.hidden || audio?.state !== 'running') return;
     weapons?.Play(cues);
   }
 

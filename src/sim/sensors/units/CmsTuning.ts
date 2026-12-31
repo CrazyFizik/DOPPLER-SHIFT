@@ -49,6 +49,11 @@ export const CmsTuning = {
     Lost_s: 3_600,
     /** Duration of the faded line after a bearing is lost, s. */
     BearingLost_s: 600,
+    /**
+     * A round our radar sees closing raises the alarm within this range, km, also without a warning tone: a command
+     * round is silent and an anti-radiation round only listens.
+     */
+    InboundAlert_km: 1_500,
     /** How long a lost contact keeps its number and identity, s. */
     Retention_s: 600,
 } as const;

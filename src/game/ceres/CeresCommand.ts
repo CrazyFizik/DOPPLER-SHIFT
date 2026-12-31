@@ -38,6 +38,10 @@ export interface Observation
     readonly Strength: number;
     readonly Time: number;
     readonly Lost: boolean;
+    /** The pennant of the ship that reported on the net. Empty for a position that no call gave. */
+    readonly Call: string;
+    /** The number that ship gave the contact, as in its call. */
+    readonly Track: number;
 }
 
 /** One command picture. Only reports, the common chart, port bulletins and own returns enter it. */
@@ -76,13 +80,13 @@ export class CeresCommand
         this._disruptedUntil = time + CERES.response;
     }
 
-    public Sighting(signal: number, source: number, track: number, point: Vec2, strength: number, time: number, lost = false): void
+    public Sighting(signal: number, source: number, track: number, point: Vec2, strength: number, time: number, lost = false, call = ''): void
     {
         const key = source + '/' + track;
         const last = this._observations.get(key);
         if (last && last.Time > time) return;
         this._observations.set(key, { Cause: signal, Source: source, Point: { ...point }, Time: time,
-            Strength: lost && last ? last.Strength : strength, Lost: lost });
+            Strength: lost && last ? last.Strength : strength, Lost: lost, Call: call, Track: track });
         if (!lost) this.Disruption(time);
     }
 

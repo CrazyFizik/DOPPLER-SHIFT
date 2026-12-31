@@ -25,11 +25,9 @@ function bearing(angle: number): string {
   return String(Math.round(toBearingDeg(angle)) % 360).padStart(3, '0') + '°';
 }
 
-/** The card always shows this many rows, a contact's rows written over them, so the box never jumps. */
-export const WPN_CARD_ROWS = 15;
-/** The card with nothing selected: a contact's rows, every value blank. */
-const BLANK: WpnReadout[] = ['NAME', 'TYP', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'TQ', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD'].map((label) => ({ label, value: '—' }));
-BLANK.push(ContactReadout.Channels());
+/** The card with nothing selected: a contact's rows, every value blank. Every card has as many rows. */
+export const WPN_BLANK_CARD: WpnReadout[] = ['NAME', 'TYP', 'CLS', 'IFF', 'BRG', 'RNG', 'ERR', 'TQ', 'RV', 'CRS', 'SPD', 'CPA', 'TCPA', 'LCD'].map((label) => ({ label, value: '—' }));
+WPN_BLANK_CARD.push(ContactReadout.Channels());
 
 /** Signed radial velocity: minus closes, plus opens. */
 const radialSpeed = (radial: number) => `${radial < 0 ? '−' : '+'}${Math.abs(radial).toFixed(2)} KM/S`;
@@ -122,67 +120,4 @@ export function wpnContactDetails(view: ShipView, selection: ContactSelection): 
   fields.push({ label: 'LCD', value: ContactReadout.Lifecycle(track) });
   fields.push(ContactReadout.Channels(view, track));
   return { id: `${symbol.Mark} T${id}`, description: `${symbol.Iff} contact T${id}`, color: symbol.Color, fields };
-}
-
-/** The WPN card's DOM: live values as text, rows reused between ticks so the box never jumps. */
-export function createWpnContactCard(badge: HTMLElement) {
-  const body = document.createElement('div');
-  const list = document.createElement('dl');
-  list.className = 'wpn-contact-details';
-  body.append(list);
-  // A fixed set of rows, written once: a selection fills them, the rest stay blank.
-  const lines = Array.from({ length: WPN_CARD_ROWS }, () => {
-    const row = document.createElement('div');
-    const label = document.createElement('dt');
-    const value = document.createElement('dd');
-    row.append(label, value);
-    list.append(row);
-    return { row, label, value };
-  });
-  let shown = '';
-
-  return {
-    body,
-    update(view: ShipView, selected: ContactSelection) {
-      const card = wpnContactDetails(view, selected);
-      badge.hidden = !card;
-      body.classList.toggle('contact-blank', !card);
-      const key = card ? `${card.id}|${card.color}` : '';
-      if (card && (shown !== key || badge.textContent !== card.id || badge.getAttribute('aria-label') !== card.description)) {
-        badge.textContent = card.id;
-        badge.setAttribute('aria-label', card.description);
-        badge.style.color = card.color;
-        body.style.setProperty('--contact-ink', card.color);
-        shown = key;
-      }
-      const fields = card?.fields ?? BLANK;
-      for (const [i, { row, label, value }] of lines.entries()) {
-        const field: WpnReadout = fields[i] ?? { label: '', value: '' };
-        row.classList.toggle('wpn-contact-stale', !!field.stale);
-        const band = field.label === 'BRG' ? 'kinematics' : field.label === 'LCD' ? 'state' : '';
-        if ((row.dataset.band ?? '') !== band) {
-          if (band) row.dataset.band = band;
-          else delete row.dataset.band;
-        }
-        if (label.textContent !== field.label) label.textContent = field.label;
-        const labelTip = ContactReadout.FieldDescriptions[field.label] ?? '';
-        if (label.title !== labelTip) label.title = labelTip;
-        if (value.title !== (field.title ?? '')) value.title = field.title ?? '';
-        if (field.lamps) {
-          if (value.childElementCount !== field.lamps.length) {
-            value.replaceChildren(...field.lamps.map(() => document.createElement('span')));
-            value.className = 'source-lamps';
-          }
-          for (const [k, lamp] of field.lamps.entries()) {
-            const span = value.children[k] as HTMLElement;
-            if (span.textContent !== lamp.letter) span.textContent = lamp.letter;
-            span.dataset.on = String(lamp.on);
-          }
-        } else {
-          if (value.className) value.className = '';
-          if (value.textContent !== field.value) value.textContent = field.value;
-        }
-      }
-    },
-  };
 }

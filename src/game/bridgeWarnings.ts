@@ -1,7 +1,7 @@
 import { SensorTuning } from '../sim/sensors/SensorTuning';
 import type { ShipView } from '../sim/ship/view';
 
-type WarningView = Pick<ShipView, 'rwr' | 'time'>;
+type WarningView = Pick<ShipView, 'rwr' | 'time' | 'inbound'>;
 
 /** Display memory uses simulation time. It cannot prolong a sample, threat or bearing. */
 export function radarHeard({ rwr, time }: WarningView): boolean {
@@ -18,11 +18,20 @@ export function receiverLamps(view: WarningView): { readonly signal: boolean; re
   return { signal: radarHeard(view), lock: rwr.lock, launch: rwr.launch || rwr.seeker };
 }
 
-/** Both stations read the same receiver. A search emission alone cannot establish a lock. */
+/** A round comes at us, whichever set says so: its seeker, the ship that lights us for it, or our own radar. */
+export function roundInbound({ rwr, inbound }: Pick<ShipView, 'rwr' | 'inbound'>): boolean {
+  return rwr.seeker || rwr.launch || !!inbound;
+}
+
+/**
+ * Both stations read the same receiver. A search emission alone cannot establish a lock. A command or anti-radiation
+ * round gives no tone: only our radar sees it, and its warning stands above a LOCK and below a LAUNCH.
+ */
 export function warningText(view: WarningView): string {
   const { rwr } = view;
   if (rwr.seeker) return rwr.lock ? 'TORPEDO LOCK / RADAR LOCK' : 'TORPEDO LOCK';
   if (rwr.launch) return 'LAUNCH / ILLUMINATED';
+  if (view.inbound) return 'TORPEDO INBOUND';
   if (rwr.lock) return 'RADAR LOCK';
   return radarHeard(view) ? 'RADAR EMISSION' : '';
 }

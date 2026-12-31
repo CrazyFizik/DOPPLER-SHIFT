@@ -4,7 +4,7 @@ import type { ShipView } from '../sim/ship/view';
 import type { Vec2 } from '../sim/vec';
 import { createWheelSteps, screenToWorld, type Camera, type ZoomDirection } from './camera';
 import { formatPlotDistance } from './plot';
-import { drawTracks } from './tracks';
+import { drawTracks, nameExposureRings } from './tracks';
 import { drawReceiverWarning, drawRwrBearings, ReserveReceiverWarning } from './receiverWarning';
 import { ContactLabelLayout } from './ContactLabelLayout';
 import type { ContactSelection } from '../game/contactSelection';
@@ -25,7 +25,9 @@ function scopeRadius(width: number, height: number): number {
   return Math.min(width / 2 - RIM_MARGIN, height / 2 - TOP_RIM_MARGIN);
 }
 
-function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, rangeKm: number): void {
+/** Draws the rings and returns the places of their numbers, so that no contact caption is written over them. */
+function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, rangeKm: number): { x: number; y: number; w: number; h: number }[] {
+  const numbers: { x: number; y: number; w: number; h: number }[] = [];
   ctx.save();
   ctx.translate(center.x, center.y);
   ctx.fillStyle = Palette.Panel;
@@ -51,7 +53,9 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
     ctx.stroke();
     if (i === 2 || (radius >= 165 && i < 4)) {
       const offset = ring * Math.SQRT1_2;
-      ctx.fillText(formatPlotDistance(rangeKm * i / 4), offset + 2, offset - 2);
+      const text = formatPlotDistance(rangeKm * i / 4);
+      ctx.fillText(text, offset + 2, offset - 2);
+      numbers.push({ x: center.x + offset + 2, y: center.y + offset - 12, w: ctx.measureText?.(text)?.width ?? text.length * 6, h: 12 });
     }
   }
 
@@ -68,6 +72,7 @@ function drawScale(ctx: CanvasRenderingContext2D, center: Vec2, radius: number, 
   ctx.stroke();
 
   ctx.restore();
+  return numbers;
 }
 
 interface ScopeControls {
@@ -206,12 +211,13 @@ export function createWeaponScope(
       camera = { center: { ...view.own.pos }, kmPerPx: rangeKm / radius, widthPx: width, heightPx: height,
         followOffset: { x: 0, y: 0 } };
       const center = { x: width / 2, y: height / 2 };
-      drawScale(ctx, center, radius, rangeKm);
+      const numbers = drawScale(ctx, center, radius, rangeKm);
       ctx.save();
       ctx.beginPath();
       ctx.arc(center.x, center.y, radius, 0, FULL_CIRCLE);
       ctx.clip();
       const labels = new ContactLabelLayout(camera, WARNING_TOP_PX, radius);
+      for (const { x, y, w, h } of numbers) labels.ReserveBox(x, y, w, h);
       labels.ReserveHeading(center, view.own.heading, HEADING_LENGTH_PX);
       ReserveReceiverWarning(ctx, labels, view, width, WARNING_TOP_PX);
       drawTracks(ctx, camera, view, selected, { ...layers, fans: false, labels }, () => {
@@ -229,6 +235,7 @@ export function createWeaponScope(
         ctx.stroke();
         ctx.restore();
       });
+      nameExposureRings(ctx, camera, view, labels);
       overlay?.(ctx, camera, radius, labels);
       ctx.restore();
       new ScopeBezel(center, radius).Draw(ctx, view, motion, width, height);
